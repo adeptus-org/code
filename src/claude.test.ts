@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Duration, Effect, Layer, Option, Stream, SubscriptionRef } from "effect"
+import { Duration, Effect, Fiber, Layer, Option, Stream, SubscriptionRef } from "effect"
 import { expect, it } from "@effect/vitest"
 import { createServerEntry } from "@adeptus/core/server"
 import { app } from "./app"
@@ -453,13 +453,18 @@ it.live("lets a running turn's agent list and message other threads, a few hops 
     expect(text(yield* call(ta, "send_message", { thread: b, text: "one" }))).toContain("Sent")
     yield* Effect.sleep("300 millis")
     // Hops: a person asked A (0), A told B (1), B tells A (2), A tells B (3), and B may not go on.
-    for (const [to, hop] of [[a, "two"], [b, "three"]] as const) {
-      const token = yield* latest
-      yield* post(entry, "/t/" + to, "stop")
-      yield* Effect.sleep("300 millis")
-      expect(text(yield* call(token, "send_message", { thread: to, text: hop }))).toContain("Sent")
-      yield* Effect.sleep("300 millis")
-    }
+    // B answers while A's turn still runs, and the answer waits for that turn to end.
+    const fromB = yield* latest
+    const answer = yield* Effect.forkChild(call(fromB, "send_message", { thread: a, text: "two" }))
+    yield* Effect.sleep("300 millis")
+    yield* post(entry, "/t/" + a, "stop")
+    expect(text(yield* Fiber.join(answer))).toContain("Sent")
+    yield* Effect.sleep("300 millis")
+    const fromA = yield* latest
+    yield* post(entry, "/t/" + b, "stop")
+    yield* Effect.sleep("300 millis")
+    expect(text(yield* call(fromA, "send_message", { thread: b, text: "three" }))).toContain("Sent")
+    yield* Effect.sleep("300 millis")
     const last = yield* latest
     yield* post(entry, "/t/" + a, "stop")
     yield* Effect.sleep("300 millis")

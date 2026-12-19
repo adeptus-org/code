@@ -11,7 +11,8 @@ const SendMessage = Tool.make("send_message", {
   description:
     "Send a message to another thread of this Adeptus Code workspace. It arrives there as the next prompt, " +
     "and that thread's agent answers it in its own turn, and can message you back the same way. " +
-    "Use it when the user asks you to hand work to, ask or tell another thread.",
+    "Use it when the user asks you to hand work to, ask or tell another thread. It changes no files, so it works in plan mode. " +
+    "Agents can pass at most 3 messages between threads before the user has to send the next one.",
   parameters: Schema.Struct({
     thread: Schema.String.annotate({ description: "The id of the thread to message, from list_threads." }),
     text: Schema.String.check(Schema.isNonEmpty()).annotate({ description: "The message, written for the other agent." }),
@@ -21,7 +22,9 @@ const SendMessage = Tool.make("send_message", {
   failureMode: "return",
   // Read on each call: the server entry gives a request its services, Turns among them.
   dependencies: [HttpServerRequest.HttpServerRequest, Turns],
-})
+  // Read-only as far as this machine goes: it changes no file, so plan mode, which allows only
+  // such tools, lets a planning thread talk to the others.
+}).annotate(Tool.Readonly, true)
 
 const ListThreads = Tool.make("list_threads", {
   description: "List the other threads of this workspace that you can message, newest first.",
@@ -29,7 +32,7 @@ const ListThreads = Tool.make("list_threads", {
   failure: Schema.String,
   failureMode: "return",
   dependencies: [HttpServerRequest.HttpServerRequest, Turns],
-})
+}).annotate(Tool.Readonly, true)
 
 const Messaging = Toolkit.make(SendMessage, ListThreads)
 

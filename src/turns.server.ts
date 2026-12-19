@@ -82,12 +82,19 @@ export const ServerOrigin = Context.Reference<string>("harness/ServerOrigin", { 
  * agents can't keep each other busy for ever. */
 const maxHops = 3
 
+/** How long an agent's message waits for a busy thread's turn to end. */
+const agentWait = "1 minute"
+
 /** The CLI flags that connect a turn to the messaging tools, as the thread holding `token`. */
 const messagingArgs = (origin: string, token: string): ReadonlyArray<string> => [
   "--mcp-config",
   JSON.stringify({ mcpServers: { "adeptus-code": { type: "http", url: origin + "/api/mcp", headers: { Authorization: "Bearer " + token } } } }),
   "--allowedTools",
   "mcp__adeptus-code__send_message,mcp__adeptus-code__list_threads",
+  // Plan mode alone makes the model refuse every outward call, these included.
+  "--append-system-prompt",
+  "The adeptus-code tools send_message and list_threads change no files, so they are allowed in plan mode too. " +
+    "Use them whenever the user asks you to message, ask or answer another thread.",
 ]
 
 const fileName = /^([\w-]+)\.jsonl$/
@@ -243,9 +250,10 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         // The losing side is interrupted, which stops the CLI when the turn was forgotten.
         Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (reason) => append({ _tag: "failed", reason }) })),
         Effect.onInterrupt(() => append({ _tag: "failed", reason: "Stopped." })),
+        // Unclaimed before the log says the turn is over, so a message waiting for that can start the next turn.
         Effect.ensuring(
-          Effect.andThen(SubscriptionRef.update(log, (was) => ({ ...was, over: true })), Semaphore.release(slot, 1)).pipe(
-            Effect.andThen(unclaim),
+          Effect.andThen(unclaim, SubscriptionRef.update(log, (was) => ({ ...was, over: true }))).pipe(
+            Effect.andThen(Semaphore.release(slot, 1)),
             Effect.andThen(Effect.sync(() => tokens.delete(token))),
             Effect.andThen(changed),
           ),
@@ -409,6 +417,24 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         return yield* Effect.fail(
           `This conversation has already passed ${maxHops} messages between threads. Tell the user what you need instead; they can carry it on.`,
         )
+      // An answer often comes back while the asking turn is still wrapping up, so a message to a
+      // busy thread waits a while for its turn to end. The person's wording of a busy thread tells
+      // them to wait; an agent can't, so it says what to tell them.
+      const free = yield* Option.match(Option.fromUndefinedOr(runs.get(to)), {
+        onNone: () => Effect.succeed(Option.some(undefined)),
+        onSome: (run) =>
+          SubscriptionRef.changes(run.log).pipe(
+            // Over, not just done: the CLI reports its result a moment before it exits.
+            Stream.filter((log) => log.over),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.timeoutOption(agentWait),
+          ),
+      })
+      if (Option.isNone(free)) {
+        const title = yield* Option.match(get(to), { onNone: () => Effect.succeed(to), onSome: (read) => read.pipe(Effect.map((s) => s.title.split("\n")[0]!.trim())) })
+        return yield* Effect.fail(`The thread "${title}" is running a turn; tell the user to try again when it finishes.`)
+      }
       return yield* send(from, to, text, "agent")
     })
 
