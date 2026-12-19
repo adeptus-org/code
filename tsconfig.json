@@ -6,6 +6,7 @@
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,
+    "preserveSymlinks": true,
     "types": ["vite/client", "node"]
   },
   "include": ["src", "src/.adeptus/*.ts", "*.ts"]

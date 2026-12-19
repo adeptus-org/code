@@ -12,21 +12,23 @@
     "preview": "vp preview",
     "typecheck": "adeptus sync && tsc --noEmit",
     "test": "vp test run",
-    "start": "node dist/server/start.mjs"
+    "start": "node dist/server/start.mjs",
+    "link:adeptus": "for p in core:adeptus ui:adeptus-ui devtools:adeptus-devtools; do rm -rf node_modules/@adeptus/${p%%:*} && ln -s ../../../adeptus/packages/${p#*:} node_modules/@adeptus/${p%%:*}; done && ls -l node_modules/@adeptus",
+    "unlink:adeptus": "rm -f node_modules/@adeptus/core node_modules/@adeptus/ui node_modules/@adeptus/devtools && npm install"
   },
   "dependencies": {
     "@adeptus/core": "0.4.2",
+    "@adeptus/ui": "0.4.2",
     "effect": "4.2.1"
   },
   "devDependencies": {
+    "@adeptus/devtools": "0.4.2",
     "@effect/vitest": "4.2.1",
     "@types/node": "^24.12.0",
     "typescript": "7.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
     "vite-plus": "1.9.0",
-    "vitest": "5.1.2",
-    "@adeptus/devtools": "0.4.2",
-    "@adeptus/ui": "0.4.2"
+    "vitest": "5.1.2"
   },
   "overrides": {
     "vite": "$vite",
