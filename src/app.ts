@@ -2,8 +2,10 @@ import { Effect, Schema } from "effect"
 import { FormAction, Route } from "@adeptus/core"
 import { App, Form, Page, RouterStatus } from "@adeptus/core/web"
 import { Button } from "@adeptus/ui/button"
+import { Drawer } from "@adeptus/ui/drawer"
 import { Field } from "@adeptus/ui/field"
 import { Textarea } from "@adeptus/ui/input"
+import { markdown } from "./markdown"
 import { ThreadFeed, Turn, type Status, type Step } from "./turn"
 import {
   Changes,
@@ -99,8 +101,15 @@ const Composer = Page.component(
       ui.el(
         "div",
         { class: "controls" },
-        ui.el("span", { class: "chip" }, ui.el("span", { class: "dot", "data-tone": "accent" }), "Claude Code · your subscription"),
-        ui.el("span", { class: "chip" }, ui.el("span", { class: "dot" }), "Plan mode · read-only"),
+        // A phone shows only each chip's first words, so both fit on one row beside Send.
+        ui.el(
+          "span",
+          { class: "chip" },
+          ui.el("span", { class: "dot", "data-tone": "accent" }),
+          "Claude Code",
+          ui.el("span", { class: "more" }, " · your subscription"),
+        ),
+        ui.el("span", { class: "chip" }, ui.el("span", { class: "dot" }), "Plan mode", ui.el("span", { class: "more" }, " · read-only")),
         ui.el("span", { class: "spacer" }),
         ui.el("span", { class: "hint", "aria-hidden": "true" }, "⌘ ↵"),
         // focusableWhenDisabled keeps focus on the button while the turn starts.
@@ -135,6 +144,129 @@ const ThreadLink = Page.component(
       ui.el("span", { class: "title" }, titleOf(props.thread.prompt)),
       ui.el("span", { class: "meta" }, stateLabel[props.thread.state]),
     ),
+)
+
+interface ThreadsProps {
+  readonly project: string
+  readonly branch: string
+  readonly newHref: string
+  readonly threads: ReadonlyArray<{ readonly thread: ThreadSummary; readonly href: string }>
+}
+
+const Brand = (ui: Page.TemplateUI) =>
+  ui.el(
+    "p",
+    { class: "brand" },
+    ui.el("span", { class: "mark" }),
+    ui.el("strong", {}, "Adeptus Code"),
+    ui.el("span", { class: "spacer" }),
+    ui.el("span", { class: "host" }, "local"),
+  )
+
+/** The sidebar's links, drawn in the sidebar and, on a phone, in the threads drawer. */
+const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps) => [
+  ui.el("a", { class: "new-thread", href: props.newHref }, "+ New thread"),
+  ui.el(
+    "section",
+    { class: "project" },
+    ui.el("h2", {}, `${props.project.toUpperCase()}  ·  ${props.branch}`),
+    props.threads.length
+      ? ui.el(
+          "ul",
+          {},
+          ...props.threads.map(({ thread, href }) => ui.el("li", { key: thread.id }, ThreadLink(ui, { thread, href }))),
+        )
+      : ui.el("p", { class: "empty" }, "No threads yet."),
+  ),
+]
+
+// The shell stays mounted while its pages change, so the drawer remembers the page it was
+// opened on and shows closed once a link in it has gone somewhere else.
+const ThreadsDrawer = Page.component(
+  {
+    uses: { status: RouterStatus },
+    follows: ({ status }) => ({ shown: status.page }),
+    state: () => ({ openOn: "", drawer: Drawer.local({ id: "threads-drawer", side: "start" }) }),
+  },
+  (props: ThreadsProps, _services, ui, { shown }) => {
+    const { openOn, drawer } = ui.state.value
+    const open = openOn === shown.href
+    return drawer.render({ open, onOpenChange: (next) => ui.state.update((s) => ({ ...s, openOn: next ? shown.href : "" })) }, () =>
+      ui.el(
+        "div",
+        { class: "drawer-host threads-host" },
+        // Drawn, not typed: iOS has no glyph for ☰ and shows a box instead.
+        Drawer.Trigger(
+          ui,
+          drawer,
+          { attrs: { class: "bar-button" } },
+          ui.svg(
+            "svg",
+            { class: "icon", viewBox: "0 0 12 10", width: "12", height: "10", "aria-hidden": "true" },
+            ui.svg("path", { d: "M0 1h12M0 5h12M0 9h12", stroke: "currentColor", "stroke-width": "1.5" }),
+          ),
+          "Threads",
+        ),
+        Drawer.Backdrop(ui, drawer, { attrs: { class: "drawer-backdrop" } }),
+        Drawer.Viewport(
+          ui,
+          drawer,
+          { attrs: { class: "drawer-viewport" } },
+          Drawer.Content(
+            ui,
+            drawer,
+            { attrs: { class: "drawer sidebar" } },
+            ui.el(
+              "div",
+              { class: "drawer-head" },
+              Drawer.Title(ui, drawer, { attrs: { class: "visually-hidden" } }, "Threads"),
+              Brand(ui),
+              Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close threads" } }, "✕"),
+            ),
+            ...ThreadList(ui, props),
+          ),
+        ),
+      ),
+    )
+  },
+)
+
+const ChangesDrawer = Page.component(
+  { state: () => ({ open: false, drawer: Drawer.local({ id: "changes-drawer", side: "end" }) }) },
+  (props: { readonly files: ReadonlyArray<FileChange>; readonly branch: string }, _services, ui) => {
+    const { open, drawer } = ui.state.value
+    return drawer.render({ open, onOpenChange: (next) => ui.state.update((s) => ({ ...s, open: next })) }, () =>
+      ui.el(
+        "div",
+        { class: "drawer-host changes-host" },
+        Drawer.Trigger(
+          ui,
+          drawer,
+          { attrs: { class: "bar-button" } },
+          props.files.length ? `Changes · ${props.files.length}` : "Changes",
+        ),
+        Drawer.Backdrop(ui, drawer, { attrs: { class: "drawer-backdrop" } }),
+        Drawer.Viewport(
+          ui,
+          drawer,
+          { attrs: { class: "drawer-viewport" } },
+          Drawer.Content(
+            ui,
+            drawer,
+            { attrs: { class: "drawer changes" } },
+            ui.el(
+              "div",
+              { class: "tabs" },
+              Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "tab" } }, "Changes"),
+              ui.el("span", { class: "spacer" }),
+              Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close changes" } }, "✕"),
+            ),
+            ChangesPanel(ui, props),
+          ),
+        ),
+      ),
+    )
+  },
 )
 
 // ---------------------------------------------------------------- Thread
@@ -175,7 +307,8 @@ const Reply = Page.component(
     ui.el(
       "div",
       { class: "reply", "aria-busy": status._tag === "Running" || status._tag === "Connecting" ? "true" : "false" },
-      ...reply.map((text, index) => ui.el("p", { key: index }, text)),
+      // Each part of the reply is Markdown, drawn again as it streams in.
+      ...reply.map((text, index) => ui.el("div", { key: index, class: "part" }, ...markdown(ui, text))),
     ),
 )
 
@@ -194,7 +327,13 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number) => {
       { class: "lane" },
       // The left edge leaves room for a running bar's 24px minimum.
       ui.el("span", { class: "bar", style: `left: min(${left}%, 100% - 24px); width: ${width}%` }),
-      ui.el("code", { class: "label", style: `margin-left: ${Math.min(left, 70)}%` }, step.detail),
+      // A label starts inside a long bar, and just past a short one so the bar can't cover it.
+      ui.el(
+        "code",
+        // The offset is a variable so a phone, with too little width for a timeline, can drop it.
+        { class: "label", style: width < 8 ? `--at: calc(${Math.min(left + width, 70)}% + 4px)` : `--at: ${Math.min(left, 70)}%` },
+        step.detail,
+      ),
     ),
     // The state is said in words too, not only by the bar's colour.
     ui.el("span", { class: "dur" }, step.state === "running" ? "running" : step.state === "failed" ? "failed" : seconds(end - step.at)),
@@ -396,36 +535,28 @@ const shell = App.layout({
   resources: () => ({ changes: Route.query(Changes, {}) }),
   provides: ThreadFeed.layer,
   pages: [newThread, threadPage],
-  view: (page, ui) =>
-    ui.el(
+  view: (page, ui) => {
+    const threads: ThreadsProps = {
+      project: page.data.project,
+      branch: page.data.branch,
+      newHref: page.href(newThread),
+      threads: page.data.threads.map((thread) => ({ thread, href: page.href(threadPage, { id: thread.id }) })),
+    }
+    return ui.el(
       "div",
       { class: "app", ref: followThreads() },
+      ui.el("nav", { class: "sidebar", "aria-label": "Threads" }, Brand(ui), ...ThreadList(ui, threads)),
+      // Narrow screens hide the sidebar or the Changes panel; this bar opens each in a drawer.
       ui.el(
-        "nav",
-        { class: "sidebar", "aria-label": "Threads" },
-        ui.el(
-          "p",
-          { class: "brand" },
-          ui.el("span", { class: "mark" }),
-          ui.el("strong", {}, "Adeptus Code"),
-          ui.el("span", { class: "spacer" }),
-          ui.el("span", { class: "host" }, "local"),
-        ),
-        ui.el("a", { class: "new-thread", href: page.href(newThread) }, "+ New thread"),
-        ui.el(
-          "section",
-          { class: "project" },
-          ui.el("h2", {}, `${page.data.project.toUpperCase()}  ·  ${page.data.branch}`),
-          page.data.threads.length
-            ? ui.el(
-                "ul",
-                {},
-                ...page.data.threads.map((thread) =>
-                  ui.el("li", { key: thread.id }, ThreadLink(ui, { thread, href: page.href(threadPage, { id: thread.id }) })),
-                ),
-              )
-            : ui.el("p", { class: "empty" }, "No threads yet."),
-        ),
+        "div",
+        { class: "topbar" },
+        ThreadsDrawer(ui, threads),
+        ui.el("span", { class: "spacer" }),
+        ui.stream(page.resources.changes, {
+          loading: () => ui.el("span", {}),
+          ready: (changes) => ChangesDrawer(ui, { files: changes.files, branch: page.data.branch }),
+          error: () => ui.el("span", {}),
+        }),
       ),
       ui.outlet(),
       ui.el(
@@ -438,7 +569,8 @@ const shell = App.layout({
           error: () => ui.el("p", { class: "panel-note", role: "alert" }, "Couldn't read the working tree."),
         }),
       ),
-    ),
+    )
+  },
 })
 
 export const app = App.define({ pages: [shell] })

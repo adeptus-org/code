@@ -1,0 +1,98 @@
+import { Lexer, type Token, type Tokens } from "marked"
+import type { Page } from "@adeptus/core/web"
+
+// Claude's replies are Markdown. They are parsed into tokens and drawn as elements, never as
+// HTML: text is set as text, so raw HTML in a reply shows as written, and links keep only
+// web and mail addresses.
+
+type Node = Page.TemplateElement | string
+
+// marked's Token union includes a generic token whose fields are `any`, so each text read
+// goes through String to keep `any` out of the elements' types.
+
+const safeHref = (href: string) => {
+  if (!URL.canParse(href)) return undefined
+  const { protocol } = new URL(href)
+  return protocol === "https:" || protocol === "http:" || protocol === "mailto:" ? href : undefined
+}
+
+const inline = (ui: Page.TemplateUI, tokens: ReadonlyArray<Token> = []): Array<Node> =>
+  tokens.map((token): Node => {
+    switch (token.type) {
+      case "strong":
+        return ui.el("strong", {}, ...inline(ui, token.tokens))
+      case "em":
+        return ui.el("em", {}, ...inline(ui, token.tokens))
+      case "del":
+        return ui.el("del", {}, ...inline(ui, token.tokens))
+      case "codespan":
+        return ui.el("code", {}, String(token.text))
+      case "br":
+        return ui.el("br", {})
+      case "link": {
+        const href = safeHref(token.href)
+        const text = inline(ui, token.tokens)
+        return href ? ui.el("a", { href, target: "_blank", rel: "noopener noreferrer" }, ...text) : ui.el("span", {}, ...text)
+      }
+      // An image is shown as its description, so a reply can't make the browser fetch anything.
+      case "image":
+        return String(token.text)
+      case "text":
+        return "tokens" in token && token.tokens ? ui.el("span", {}, ...inline(ui, token.tokens)) : String(token.text)
+      default:
+        return "text" in token ? String(token.text) : token.raw
+    }
+  })
+
+const block = (ui: Page.TemplateUI, token: Token): Node | undefined => {
+  switch (token.type) {
+    case "space":
+      return undefined
+    case "paragraph":
+      return ui.el("p", {}, ...inline(ui, token.tokens))
+    // A reply sits under the thread's own heading, so its headings stay small.
+    case "heading":
+      return ui.el(token.depth <= 2 ? "h3" : "h4", {}, ...inline(ui, token.tokens))
+    case "code":
+      return ui.el("pre", {}, ui.el("code", {}, String(token.text)))
+    case "blockquote":
+      return ui.el("blockquote", {}, ...blocks(ui, token.tokens ?? []))
+    case "hr":
+      return ui.el("hr", {})
+    case "list": {
+      const list = token as Tokens.List
+      const items = list.items.map((item) => ui.el("li", {}, ...blocks(ui, item.tokens)))
+      return list.ordered
+        ? ui.el("ol", typeof list.start === "number" && list.start !== 1 ? { start: String(list.start) } : {}, ...items)
+        : ui.el("ul", {}, ...items)
+    }
+    case "table": {
+      const table = token as Tokens.Table
+      return ui.el(
+        "div",
+        { class: "table" },
+        ui.el(
+          "table",
+          {},
+          ui.el("thead", {}, ui.el("tr", {}, ...table.header.map((cell) => ui.el("th", {}, ...inline(ui, cell.tokens))))),
+          ui.el(
+            "tbody",
+            {},
+            ...table.rows.map((row) => ui.el("tr", {}, ...row.map((cell) => ui.el("td", {}, ...inline(ui, cell.tokens))))),
+          ),
+        ),
+      )
+    }
+    // A tight list item's text, inside an `li`.
+    case "text":
+      return "tokens" in token && token.tokens ? ui.el("span", {}, ...inline(ui, token.tokens)) : String(token.text)
+    default:
+      return ui.el("p", {}, token.raw)
+  }
+}
+
+const blocks = (ui: Page.TemplateUI, tokens: ReadonlyArray<Token>): Array<Node> =>
+  tokens.flatMap((token) => block(ui, token) ?? [])
+
+/** Draws Markdown text as elements. */
+export const markdown = (ui: Page.TemplateUI, text: string): Array<Node> => blocks(ui, Lexer.lex(text))

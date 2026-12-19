@@ -129,9 +129,82 @@ button {
 
 .app {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr) 400px;
+  grid-template:
+    "side top changes" auto
+    "side main changes" minmax(0, 1fr)
+    / 248px minmax(0, 1fr) 400px;
   height: 100vh;
+  height: 100dvh;
 }
+
+.app > .sidebar { grid-area: side; }
+.app > .topbar { grid-area: top; }
+.app > [data-router-outlet] { grid-area: main; }
+.app > .changes { grid-area: changes; }
+
+/* Shown only on narrow screens, where it opens the hidden sidebar or Changes panel. */
+.topbar {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sunken);
+}
+
+.bar-button {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text2);
+  background: var(--bg);
+  font: 600 12px var(--sans);
+  cursor: pointer;
+}
+
+.bar-button:hover { color: var(--text); background: var(--raised); }
+
+.bar-button .icon { margin-right: 6px; vertical-align: -1px; }
+
+/* Drawers: the threads slide in from the left, the changes from the right. */
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: oklch(0.2 0.01 150 / 0.35);
+}
+
+.drawer-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  pointer-events: none;
+}
+
+.drawer-viewport[data-side="right"] { justify-content: flex-end; }
+.drawer-viewport > * { pointer-events: auto; }
+
+.drawer {
+  width: min(340px, 88vw);
+  height: 100%;
+  overflow-y: auto;
+  box-shadow: 0 0 32px oklch(0.2 0.01 150 / 0.18);
+  outline: none;
+}
+
+.drawer.changes { width: min(440px, 94vw); }
+
+.drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.drawer-head .brand { flex: 1; }
+
+.drawer.changes .tabs { align-items: center; padding-top: 10px; }
+.drawer.changes .tab { margin: 0; }
 
 /* ui.outlet() draws the active page inside a <div data-router-outlet>: it is the grid cell. */
 [data-router-outlet] {
@@ -319,10 +392,13 @@ button.quiet {
 
 .author {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   font-size: 12px;
 }
+
+.author strong { white-space: nowrap; }
 
 .author .dot {
   width: 8px;
@@ -336,13 +412,82 @@ button.quiet {
 
 .reply {
   color: var(--text2);
-}
-
-.reply p {
-  margin: 0 0 8px;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.reply .part > :first-child { margin-top: 0; }
+
+.reply p,
+.reply ul,
+.reply ol,
+.reply pre,
+.reply blockquote,
+.reply .table {
+  margin: 0 0 10px;
+}
+
+.reply ul,
+.reply ol {
+  padding-left: 22px;
+}
+
+.reply li { margin: 2px 0; }
+.reply li > ul,
+.reply li > ol { margin: 4px 0 0; }
+
+.reply h3,
+.reply h4 {
+  margin: 16px 0 6px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.reply strong { color: var(--text); font-weight: 600; }
+
+.reply code {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--raised);
+  font: 0.86em var(--mono);
+}
+
+.reply pre {
+  padding: 12px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.reply pre code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.reply blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--line);
+  color: var(--text3);
+}
+
+.reply hr {
+  margin: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.reply a { color: var(--accent-text); }
+
+.reply .table { overflow-x: auto; }
+.reply table { border-collapse: collapse; font-size: 13px; }
+.reply th,
+.reply td { padding: 4px 10px; border: 1px solid var(--line); text-align: left; }
 
 /* The turn trace: one bar per tool call, on the turn's own clock. */
 .trace {
@@ -409,7 +554,8 @@ button.quiet {
 
 .step .lane {
   position: relative;
-  display: block;
+  display: flex;
+  align-items: center;
   height: 22px;
 }
 
@@ -417,6 +563,7 @@ button.quiet {
   position: absolute;
   top: 0;
   bottom: 0;
+  min-width: 4px;
   border-radius: 4px;
   background: var(--kind);
   opacity: 0.35;
@@ -436,6 +583,7 @@ button.quiet {
 .step .label {
   position: relative;
   display: block;
+  margin-left: var(--at, 0);
   overflow: hidden;
   padding: 0 6px;
   line-height: 22px;
@@ -526,12 +674,14 @@ button.quiet {
 
 .controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
 .chip {
   display: inline-flex;
+  white-space: nowrap;
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
@@ -544,6 +694,7 @@ button.quiet {
 .hint {
   color: var(--text3);
   font: 11px var(--mono);
+  white-space: nowrap;
 }
 
 button.send {
@@ -651,7 +802,6 @@ button.file:hover {
   display: grid;
   margin: 0;
   padding: 10px 0;
-  overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--text2);
@@ -659,15 +809,20 @@ button.file:hover {
   font: 11px/1.6 var(--mono);
 }
 
+/* Long lines wrap under their own text, past the sign column, so none run off the panel. */
 .diff .line {
   display: block;
-  padding: 0 12px;
-  white-space: pre;
+  padding: 0 12px 0 calc(12px + 1.4em);
+  text-indent: -1.4em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .diff .sign {
   display: inline-block;
   width: 1.4em;
+  /* An inline-block inherits the line's negative text-indent and would shift its sign out of the box. */
+  text-indent: 0;
   color: var(--text3);
 }
 
@@ -687,13 +842,63 @@ button.file:hover {
 /* ---------------------------------------------------------------- Narrow screens */
 
 @media (max-width: 1180px) {
-  .app { grid-template-columns: 248px minmax(0, 1fr); }
-  .changes { display: none; }
+  .app {
+    grid-template:
+      "side top" auto
+      "side main" minmax(0, 1fr)
+      / 248px minmax(0, 1fr);
+  }
+  .app > .changes { display: none; }
+  .topbar { display: flex; }
+  .threads-host { display: none; }
+}
+
+@media (min-width: 1181px) {
+  .drawer-host { display: none; }
 }
 
 @media (max-width: 760px) {
-  .app { grid-template-columns: minmax(0, 1fr); }
-  .sidebar { display: none; }
+  .app {
+    grid-template:
+      "top" auto
+      "main" minmax(0, 1fr)
+      / minmax(0, 1fr);
+  }
+  .app > .sidebar { display: none; }
+  .threads-host { display: block; }
+  /* The trace: each label gets the row's full width, with the timeline as a thin track below it. */
+  .trace-head { flex-wrap: wrap; }
+  .trace-head .label { white-space: nowrap; }
+  .step { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
+  .step .kind { grid-column: 1; }
+  .step .dur { grid-column: 2; grid-row: 1; }
+  .step .lane {
+    grid-column: 1 / -1;
+    display: block;
+    height: auto;
+    padding-bottom: 8px;
+    /* The turn's clock as a faint 4px track, with each call's bar on it. */
+    background: linear-gradient(var(--line), var(--line)) bottom / 100% 4px no-repeat;
+    border-radius: 2px;
+  }
+  .step .label { margin-left: 0; padding: 0; }
+  .step .bar { top: auto; height: 4px; border-radius: 2px; }
+  .step[data-state="done"] .bar { opacity: 0.6; }
+  /* A phone has no ⌘ key; the send button is the way to send. */
+  .hint { display: none; }
+  /* The model's name and the plan line each keep to one line. */
+  .author .via { flex-basis: 100%; padding-left: 16px; }
+  /* One 16px edge for the title, the messages and the composer. */
+  .thread-head { padding-inline: 16px; }
   .conversation, .composer-area { padding-inline: 16px; }
+  .conversation { padding-block: 16px; }
+  .welcome { padding-inline: 16px; }
+  /* The home indicator sits over the bottom of the screen on recent iPhones. */
+  .composer-area { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  /* iOS Safari zooms into a field whose text is under 16px, and the page stays shifted. */
+  .composer textarea { font-size: 16px; }
+  .composer { padding: 12px 14px; }
+  .controls { flex-wrap: nowrap; }
+  .chip .more { display: none; }
   .url-chip { display: none; }
 }

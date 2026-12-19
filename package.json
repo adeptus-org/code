@@ -19,7 +19,8 @@
   "dependencies": {
     "@adeptus/core": "0.4.2",
     "@adeptus/ui": "0.4.2",
-    "effect": "4.2.1"
+    "effect": "4.2.1",
+    "marked": "18.4.2"
   },
   "devDependencies": {
     "@adeptus/devtools": "0.4.2",
