@@ -572,7 +572,9 @@ const StepInspector = Page.component(
                   ui.el(
                     "pre",
                     { class: "inspector-text", "data-state": step.state },
-                    step.output ?? (step.state === "running" ? "The tool hasn't answered yet." : "Not recorded for this step."),
+                    // Logs from before results were kept read as empty, and the CLI words a tool's
+                    // empty answer itself, so an empty result was never recorded.
+                    step.state === "running" && !step.output ? "The tool hasn't answered yet." : step.output || "Not recorded for this step.",
                   ),
                 )
               : ui.el(

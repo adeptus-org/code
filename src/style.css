@@ -638,6 +638,7 @@ a.step {
 a.step:hover { background: var(--sunken); }
 a.step:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 a.step[aria-current="true"] { background: var(--accent-soft); }
+a.step[aria-current="true"][data-state="failed"] { background: var(--bad-soft); }
 
 .step[data-kind="read"] { --kind: var(--k-read); }
 .step[data-kind="edit"] { --kind: var(--k-edit); }
