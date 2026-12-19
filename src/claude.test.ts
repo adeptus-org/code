@@ -380,7 +380,8 @@ it.live("keeps threads on disk, and ends a turn the server was running when it s
       { id: ended, prompt: "First\nsecond line", state: "done", turns: 1 },
       { id: open, prompt: "Half done", state: "stopped", turns: 1 },
     ])
-    expect((yield* Effect.promise(() => stat(join(dir, open + ".jsonl")))).mtimeMs).toBe(hourAgo.getTime())
+    // Filesystems keep the time at their own precision, so compare to the millisecond.
+    expect(Math.round((yield* Effect.promise(() => stat(join(dir, open + ".jsonl")))).mtimeMs)).toBe(hourAgo.getTime())
     const log = yield* Stream.runCollect(Option.getOrThrow(turns.read(ended, 0)))
     expect(log.map(({ entry }) => entry.event._tag)).toEqual(["prompt", "start", "done"])
     // A follow-up resumes the same Claude session after the restart.
