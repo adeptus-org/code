@@ -182,14 +182,19 @@ const handlers = HttpApiBuilder.group(api, "turns", (group) =>
 // needs its random ID, which only the start form returns. These checks keep other sites
 // out: a page on another name that resolves here (DNS rebinding) still sends its own Host,
 // and a cross-site request says so in Sec-Fetch-Site or Origin.
+// HARNESS_HOSTS adds exact hosts to trust, such as "192.168.1.20:5176" to open the app from
+// a phone on the same network. Anyone who can reach such a host can start turns.
 const loopback = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/
+const extraHosts = new Set((process.env.HARNESS_HOSTS ?? "").split(",").map((host) => host.trim()).filter(Boolean))
 const sameApp = HttpRouter.middleware((app) =>
   Effect.gen(function* () {
     const { headers } = yield* HttpServerRequest.HttpServerRequest
     const host = headers.host ?? ""
+    const site = headers["sec-fetch-site"]
+    // Browsers send Sec-Fetch-Site only to secure origins, so plain http to a LAN address has
+    // none. A cross-origin EventSource or fetch still sends Origin, which must match.
     const trusted =
-      loopback.test(host) &&
-      headers["sec-fetch-site"] === "same-origin" &&
+      (loopback.test(host) ? site === "same-origin" : extraHosts.has(host) && (site === undefined || site === "same-origin")) &&
       (headers.origin === undefined || (URL.canParse(headers.origin) && new URL(headers.origin).host === host))
     if (!trusted) return HttpServerResponse.text("Turns are read only from this app.", { status: 403 })
     return yield* Effect.map(app, HttpServerResponse.setHeaders({ "cache-control": "no-store, no-transform" }))
