@@ -375,6 +375,18 @@ button.quiet {
   overflow-y: auto;
 }
 
+/* Earlier turns of the thread, spaced like the newest one. */
+.history,
+.exchange {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.history:empty { display: none; }
+
+.history .exchange:not(:last-child) { padding-bottom: 4px; }
+
 .user-message {
   max-width: 560px;
   padding: 12px 16px;

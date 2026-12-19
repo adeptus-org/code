@@ -2,7 +2,7 @@ import { Effect, Layer } from "effect"
 import { Changes, Thread, ThreadNotFound, Workspace, type ThreadSummary } from "./threads"
 
 /** The thread screen's reads over fixed data, for tests. */
-export const thread: ThreadSummary = { id: "a1", prompt: "What does src/app.ts do?\nKeep it short.", state: "done" }
+export const thread: ThreadSummary = { id: "a1", prompt: "What does src/app.ts do?\nKeep it short.", latest: "What does src/app.ts do?\nKeep it short.", turns: 1, state: "done" }
 
 export const fakeThreads = Layer.mergeAll(
   Workspace.toLayer(() => Effect.succeed({ project: "demo", branch: "main", threads: [thread] })),

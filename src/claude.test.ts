@@ -41,7 +41,8 @@ it("turns Claude Code's stream into the page's events", () => {
 })
 
 // A stand-in for the CLI: a Node script that reads the prompt and acts as told.
-const fake = (script: string) => [process.execPath, "-e", script]
+// "--" hands the arguments the server adds, such as --resume, to the script instead of Node.
+const fake = (script: string) => [process.execPath, "-e", script, "--"]
 const turn = (script: string, grace?: number) => claudeTurn("hello", process.cwd(), fake(script), grace)
 const run = (script: string) => Stream.runCollect(turn(script))
 
@@ -188,10 +189,13 @@ const startTurn = (entry: Entry, prompt = "hello") =>
 
 it.live("starts a turn from the form and streams its log, resuming after Last-Event-ID", () =>
   Effect.gen(function* () {
+    // A resumed session reports itself as the one it resumed, plus "+".
     const entry = yield* serve(`
       let prompt = ""
+      const resumed = process.argv.indexOf("--resume")
+      const session = resumed < 0 ? "s" : process.argv[resumed + 1] + "+"
       process.stdin.on("data", (c) => (prompt += c)).on("end", () => {
-        console.log(JSON.stringify({ type: "system", subtype: "init", model: prompt, session_id: "s" }))
+        console.log(JSON.stringify({ type: "system", subtype: "init", model: prompt, session_id: session }))
         console.log(JSON.stringify({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 }))
       })`)
     // The form trims the prompt before the CLI reads it on stdin.
@@ -199,12 +203,23 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
     const events = yield* get(entry, "/api/turns/" + id + "/events")
     expect(events.headers.get("content-type")).toContain("text/event-stream")
     expect(yield* read(events)).toEqual([
-      { id: "1", event: "start", data: { _tag: "start", model: "hello", session: "s" } },
-      { id: "2", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
+      { id: "1", event: "prompt", data: { _tag: "prompt", text: "hello" } },
+      { id: "2", event: "start", data: { _tag: "start", model: "hello", session: "s" } },
+      { id: "3", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
     ])
     // A reconnecting browser gets only what it has not seen.
-    expect(yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "1" }))).toEqual([
-      { id: "2", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
+    expect(yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "2" }))).toEqual([
+      { id: "3", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
+    ])
+
+    // A follow-up stays in the thread and continues the first turn's Claude session.
+    const answered = yield* post(entry, "/t/" + id, "reply", { prompt: "  again  " })
+    expect(answered.status).toBe(303)
+    expect(answered.headers.get("location")).toBe("/t/" + id)
+    expect(yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "3" }))).toEqual([
+      { id: "4", event: "prompt", data: { _tag: "prompt", text: "again" } },
+      { id: "5", event: "start", data: { _tag: "start", model: "again", session: "s+" } },
+      { id: "6", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
     ])
   }),
 )
@@ -241,11 +256,12 @@ it.live("runs one turn at a time, and Stop ends it and its process", () =>
     expect((yield* post(entry, "/t/" + id, "stop")).status).toBe(303)
     const events = yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
     expect(events.map((e) => e.data)).toEqual([
+      { _tag: "prompt", text: "hello" },
       { _tag: "start", model: expect.any(String), session: "s" },
       { _tag: "failed", reason: "Stopped." },
     ])
     yield* Effect.sleep("400 millis")
-    expect(alive(Number(events[0]!.data.model))).toBe(false)
+    expect(alive(Number(events[1]!.data.model))).toBe(false)
     // The slot frees once the turn ends.
     yield* startTurn(entry)
   }),
@@ -264,7 +280,7 @@ it.live("stops a turn nobody is reading, but not while someone reads it", () =>
       Effect.promise(async () => {
         const text = await (await entry.handleRequest(new Request(local + "/api/turns/" + id + "/events", { headers: ours })))!.text()
         const data = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)))
-        return { first: data[0].event, last: data[data.length - 1] }
+        return { first: data[1].event, last: data[data.length - 1] }
       })
     const reason = "Stopped because nobody had this turn open."
 

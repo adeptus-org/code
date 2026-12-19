@@ -3,6 +3,8 @@ import { Workspace } from "./threads"
 
 /** What a turn reports, in order. The server builds them from Claude Code's output. */
 export const TurnEvent = Schema.Union([
+  // What the user asked; each turn of a thread starts with one.
+  Schema.TaggedStruct("prompt", { text: Schema.String }),
   Schema.TaggedStruct("start", { model: Schema.String, session: Schema.String }),
   Schema.TaggedStruct("text-start", {}),
   Schema.TaggedStruct("text", { text: Schema.String }),
@@ -17,7 +19,7 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("failed", { reason: Schema.String }),
 ])
 export type TurnEvent = typeof TurnEvent.Type
-export const tags = ["start", "text-start", "text", "tool", "tool-done", "done", "failed"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "done", "failed"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -48,15 +50,17 @@ const decode = Schema.decodeUnknownOption(wire)
 const failed = (reason: string): Entry => ({ at: 0, event: { _tag: "failed", reason } })
 const terminal = (entry: Entry) => entry.event._tag === "done" || entry.event._tag === "failed"
 
-// The turn's log as the browser's EventSource reads it, from the first event. On a dropped
+// A thread's log as the browser's EventSource reads it, from the first event. On a dropped
 // connection the browser reconnects with Last-Event-ID and the server sends only what follows.
-const entries = (id: string): Stream.Stream<Entry> =>
+// It ends once `turns` turns have ended, so the browser doesn't reconnect to a finished thread.
+const entries = (id: string, turns: number): Stream.Stream<Entry> =>
   Stream.callback<Entry>(
     Effect.fnUntraced(function* (queue) {
       const source = yield* Effect.acquireRelease(
         Effect.sync(() => new EventSource(eventsPath(id))),
         (source) => Effect.sync(() => source.close()),
       )
+      let ended = 0
       const end = (entry: Entry) => {
         Queue.offerUnsafe(queue, entry)
         Queue.endUnsafe(queue)
@@ -66,8 +70,7 @@ const entries = (id: string): Stream.Stream<Entry> =>
         if (Option.isNone(entry) || entry.value.event._tag !== message.type) {
           return end(failed("The server sent an unreadable event."))
         }
-        // The last event closes the connection, so the browser doesn't reconnect to a finished turn.
-        if (terminal(entry.value)) return end(entry.value)
+        if (terminal(entry.value) && ++ended >= turns) return end(entry.value)
         Queue.offerUnsafe(queue, entry.value)
       }
       for (const tag of tags) source.addEventListener(tag, receive)
@@ -79,10 +82,24 @@ const entries = (id: string): Stream.Stream<Entry> =>
     }),
   )
 
-/** The turn the page shows. Each part is its own ref, so a token redraws only the reply. */
+/** A turn that has ended, kept as it was last drawn. */
+export interface Exchange {
+  readonly prompt: string
+  readonly status: Status
+  readonly steps: ReadonlyArray<Step>
+  readonly reply: ReadonlyArray<string>
+  readonly model: string
+  readonly elapsed: number
+}
+
+/** The thread the page shows. The newest turn's parts are each their own ref, so a token
+ * redraws only the reply; earlier turns sit in `history` and are drawn once. */
 export class Turn extends Context.Service<
   Turn,
   {
+    readonly history: SubscriptionRef.SubscriptionRef<ReadonlyArray<Exchange>>
+    /** What the newest turn was asked, once its log says so. */
+    readonly prompt: SubscriptionRef.SubscriptionRef<string>
     readonly status: SubscriptionRef.SubscriptionRef<Status>
     readonly steps: SubscriptionRef.SubscriptionRef<ReadonlyArray<Step>>
     readonly reply: SubscriptionRef.SubscriptionRef<ReadonlyArray<string>>
@@ -90,8 +107,8 @@ export class Turn extends Context.Service<
     readonly model: SubscriptionRef.SubscriptionRef<string>
     /** Seconds since the turn started, as of its latest step or its end. */
     readonly elapsed: SubscriptionRef.SubscriptionRef<number>
-    /** Reads turn `id` from its start, replacing whatever was shown. */
-    readonly watch: (id: string) => Effect.Effect<void>
+    /** Reads thread `id`, which has `turns` turns, from its start, replacing whatever was shown. */
+    readonly watch: (id: string, turns: number) => Effect.Effect<void>
     /** Applies one entry of the log. */
     readonly apply: (entry: Entry) => Effect.Effect<void>
   }
@@ -101,6 +118,8 @@ export class Turn extends Context.Service<
   static readonly layer = Layer.effect(
     Turn,
     Effect.gen(function* () {
+      const history = yield* SubscriptionRef.make<ReadonlyArray<Exchange>>([])
+      const prompt = yield* SubscriptionRef.make("")
       const status = yield* SubscriptionRef.make<Status>({ _tag: "Connecting" })
       const steps = yield* SubscriptionRef.make<ReadonlyArray<Step>>([])
       const reply = yield* SubscriptionRef.make<ReadonlyArray<string>>([])
@@ -117,8 +136,33 @@ export class Turn extends Context.Service<
           SubscriptionRef.set(elapsed, at),
         )
 
+      // Clears the newest turn's parts, keeping them in history first when they hold a turn.
+      const next = (asked: string) =>
+        Effect.gen(function* () {
+          const was = yield* SubscriptionRef.get(prompt)
+          if (was) {
+            const exchange: Exchange = {
+              prompt: was,
+              status: yield* SubscriptionRef.get(status),
+              steps: yield* SubscriptionRef.get(steps),
+              reply: yield* SubscriptionRef.get(reply),
+              model: yield* SubscriptionRef.get(model),
+              elapsed: yield* SubscriptionRef.get(elapsed),
+            }
+            yield* SubscriptionRef.update(history, (all) => [...all, exchange])
+          }
+          yield* SubscriptionRef.set(prompt, asked)
+          yield* SubscriptionRef.set(status, { _tag: "Connecting" })
+          yield* SubscriptionRef.set(steps, [])
+          yield* SubscriptionRef.set(reply, [])
+          yield* SubscriptionRef.set(model, "")
+          yield* SubscriptionRef.set(elapsed, 0)
+        })
+
       const apply = ({ at, event }: Entry): Effect.Effect<void> => {
         switch (event._tag) {
+          case "prompt":
+            return next(event.text)
           case "start":
             return Effect.andThen(SubscriptionRef.set(model, event.model), SubscriptionRef.set(status, { _tag: "Running", model: event.model }))
           case "text-start":
@@ -154,19 +198,17 @@ export class Turn extends Context.Service<
         }
       }
 
-      const watch = (id: string) =>
+      const watch = (id: string, turns: number) =>
         Effect.gen(function* () {
-          // Stop reading the previous turn first, so none of its events land in this one.
+          // Stop reading the previous thread first, so none of its events land in this one.
           yield* FiberHandle.clear(reading)
-          yield* SubscriptionRef.set(status, { _tag: "Connecting" })
-          yield* SubscriptionRef.set(steps, [])
-          yield* SubscriptionRef.set(reply, [])
-          yield* SubscriptionRef.set(model, "")
-          yield* SubscriptionRef.set(elapsed, 0)
-          yield* FiberHandle.run(reading, Stream.runForEach(entries(id), apply))
+          yield* SubscriptionRef.set(prompt, "")
+          yield* SubscriptionRef.set(history, [])
+          yield* next("")
+          yield* FiberHandle.run(reading, Stream.runForEach(entries(id, turns), apply))
         })
 
-      return { status, steps, reply, model, elapsed, watch, apply }
+      return { history, prompt, status, steps, reply, model, elapsed, watch, apply }
     }),
   )
 }

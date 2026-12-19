@@ -34,6 +34,13 @@ export const start = FormAction.define({
   error: Schema.String,
 })
 
+/** Asks a follow-up in the thread of the page it is posted from, in the same Claude session. */
+export const reply = FormAction.define({
+  input: Schema.Struct({ prompt: Schema.Trim.check(Schema.isNonEmpty({ message: "Write a prompt." })) }),
+  success: Schema.String,
+  error: Schema.String,
+})
+
 /** Stops the turn of the page it is posted from. */
 export const stop = FormAction.define({ input: Schema.Struct({}), success: Schema.Void, error: Schema.String })
 
@@ -70,14 +77,16 @@ const seconds = (value: number) => value.toFixed(1) + " s"
 const Composer = Page.component(
   {
     uses: { status: RouterStatus },
-    follows: ({ status }) => ({ run: status.form(start) }),
+    follows: ({ status }) => ({ started: status.form(start), replied: status.form(reply) }),
     state: () => ({
       field: Field.local({ id: "prompt-field", name: "prompt" }),
       prompt: Textarea.local({ id: "prompt", autoResize: true, submitShortcut: "mod+enter" }),
       send: Button.local({ id: "send", type: "submit" }),
     }),
   },
-  (props: { readonly intent: Intent<"start">; readonly placeholder: string }, _services, ui, { run }) => {
+  (props: { readonly intent: Intent<"start" | "reply">; readonly placeholder: string }, _services, ui, { started, replied }) => {
+    // The same composer starts a thread or answers in one; its form is the one it posts.
+    const run = props.intent.value === "start" ? started : replied
     const { field, prompt, send } = ui.state.value
     const pending = run._tag === "Pending"
     const issues = Form.field(run, { name: "prompt", id: "prompt" })
@@ -106,10 +115,14 @@ const Composer = Page.component(
           "span",
           { class: "chip" },
           ui.el("span", { class: "dot", "data-tone": "accent" }),
-          "Claude Code",
-          ui.el("span", { class: "more" }, " · your subscription"),
+          ui.el("span", {}, "Claude Code", ui.el("span", { class: "more" }, " · your subscription")),
         ),
-        ui.el("span", { class: "chip" }, ui.el("span", { class: "dot" }), "Plan mode", ui.el("span", { class: "more" }, " · read-only")),
+        ui.el(
+          "span",
+          { class: "chip" },
+          ui.el("span", { class: "dot" }),
+          ui.el("span", {}, "Plan mode", ui.el("span", { class: "more" }, " · read-only")),
+        ),
         ui.el("span", { class: "spacer" }),
         ui.el("span", { class: "hint", "aria-hidden": "true" }, "⌘ ↵"),
         // focusableWhenDisabled keeps focus on the button while the turn starts.
@@ -287,28 +300,59 @@ const statusText = (status: Status): string => {
   }
 }
 
+const drawAuthor = (ui: Page.TemplateUI, model: string) =>
+  ui.el(
+    "p",
+    { class: "author" },
+    ui.el("span", { class: "dot", "data-tone": "accent" }),
+    ui.el("strong", {}, model ? modelName(model) : "Claude Code"),
+    ui.el("span", { class: "via" }, "via your Claude subscription · plan mode"),
+  )
+
+// No aria-live on a reply: it would re-announce it on every token. The trace's status
+// announces when the turn ends, and aria-busy tells readers the reply is still coming.
+const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, busy: boolean) =>
+  ui.el(
+    "div",
+    { class: "reply", "aria-busy": busy ? "true" : "false" },
+    // Each part of the reply is Markdown, drawn again as it streams in.
+    ...reply.map((text, index) => ui.el("div", { key: index, class: "part" }, ...markdown(ui, text))),
+  )
+
 const Author = Page.component(
   { uses: { turn: Turn }, follows: ({ turn }) => ({ model: turn.model }) },
-  (_: {}, _services, ui, { model }) =>
-    ui.el(
-      "p",
-      { class: "author" },
-      ui.el("span", { class: "dot", "data-tone": "accent" }),
-      ui.el("strong", {}, model ? modelName(model) : "Claude Code"),
-      ui.el("span", { class: "via" }, "via your Claude subscription · plan mode"),
-    ),
+  (_: {}, _services, ui, { model }) => drawAuthor(ui, model),
 )
 
 const Reply = Page.component(
-  // No aria-live here: it would re-announce the reply on every token. The trace's status
-  // announces when the turn ends, and aria-busy tells readers the reply is still coming.
   { uses: { turn: Turn }, follows: ({ turn }) => ({ reply: turn.reply, status: turn.status }) },
   (_: {}, _services, ui, { reply, status }) =>
+    drawReply(ui, reply, status._tag === "Running" || status._tag === "Connecting"),
+)
+
+/** What the newest turn was asked: the server's answer first, then the log's. */
+const Asked = Page.component(
+  { uses: { turn: Turn }, follows: ({ turn }) => ({ prompt: turn.prompt }) },
+  (props: { readonly latest: string }, _services, ui, { prompt }) =>
+    ui.el("div", { class: "user-message" }, prompt || props.latest),
+)
+
+/** The turns before the newest, drawn once each as they end. */
+const History = Page.component(
+  { uses: { turn: Turn }, follows: ({ turn }) => ({ history: turn.history }) },
+  (_: {}, _services, ui, { history }) =>
     ui.el(
       "div",
-      { class: "reply", "aria-busy": status._tag === "Running" || status._tag === "Connecting" ? "true" : "false" },
-      // Each part of the reply is Markdown, drawn again as it streams in.
-      ...reply.map((text, index) => ui.el("div", { key: index, class: "part" }, ...markdown(ui, text))),
+      { class: "history" },
+      ...history.map((exchange, index) =>
+        ui.el(
+          "div",
+          { key: index, class: "exchange" },
+          ui.el("div", { class: "user-message" }, exchange.prompt),
+          ui.el("div", { class: "agent-message" }, drawAuthor(ui, exchange.model), drawReply(ui, exchange.reply, false)),
+          drawTrace(ui, exchange.steps, exchange.status, exchange.elapsed, false),
+        ),
+      ),
     ),
 )
 
@@ -340,9 +384,8 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number) => {
   )
 }
 
-const Trace = Page.component(
-  { uses: { turn: Turn }, follows: ({ turn }) => ({ steps: turn.steps, status: turn.status, elapsed: turn.elapsed }) },
-  (_: {}, _services, ui, { steps, status, elapsed }) => {
+/** A turn's tool calls on its clock. Only the live trace announces its status. */
+const drawTrace = (ui: Page.TemplateUI, steps: ReadonlyArray<Step>, status: Status, elapsed: number, live: boolean) => {
     const total = Math.max(elapsed, ...steps.map((step) => step.ended ?? step.at))
     return ui.el(
       "section",
@@ -352,13 +395,17 @@ const Trace = Page.component(
         { class: "trace-head" },
         ui.el("span", { class: "label" }, "TRACE · " + steps.length + (steps.length === 1 ? " STEP" : " STEPS")),
         ui.el("span", { class: "spacer" }),
-        ui.el("span", { class: "total", role: "status" }, statusText(status)),
+        ui.el("span", { class: "total", ...(live ? { role: "status" } : {}) }, statusText(status)),
       ),
       steps.length
         ? ui.el("ol", { class: "steps" }, ...steps.map((step) => traceRow(ui, step, total)))
         : ui.el("p", { class: "empty" }, status._tag === "Done" ? "No tool calls." : "No tool calls yet."),
     )
-  },
+}
+
+const Trace = Page.component(
+  { uses: { turn: Turn }, follows: ({ turn }) => ({ steps: turn.steps, status: turn.status, elapsed: turn.elapsed }) },
+  (_: {}, _services, ui, { steps, status, elapsed }) => drawTrace(ui, steps, status, elapsed, true),
 )
 
 const StopTurn = Page.component(
@@ -378,10 +425,11 @@ const StopTurn = Page.component(
   },
 )
 
-// Refs run only in the browser, in the element's scope, and again when the ID changes. This
-// one draws nothing: it tells the page's Turn service which turn to read.
-const watch = Page.ref<HTMLElement, { readonly id: string }>()((_element, { id }) =>
-  Effect.flatMap(Turn, (turn) => turn.watch(id)),
+// Refs run only in the browser, in the element's scope, and again when what they capture
+// changes. This one draws nothing: it tells the page's Turn service which thread to read,
+// and reads it again once the server reports a new turn in it.
+const watch = Page.ref<HTMLElement, { readonly id: string; readonly turns: number }>()((_element, { id, turns }) =>
+  Effect.flatMap(Turn, (turn) => turn.watch(id, turns)),
 )
 
 // ---------------------------------------------------------------- Changes panel
@@ -483,7 +531,7 @@ export const threadPage = Page.define({
   query: ({ params }) => Route.query(Thread, params),
   onLoadError: "destination",
   provides: Turn.layer,
-  actions: { start, stop },
+  actions: { reply, stop },
   head: (page) => ({ title: titleOf(page.data.prompt) + " · Adeptus Code" }),
   screens: {
     error: (_, ui) =>
@@ -501,7 +549,7 @@ export const threadPage = Page.define({
   view: (page, ui) =>
     ui.el(
       "div",
-      { class: "thread", ref: watch({ id: page.params.id }) },
+      { class: "thread", ref: watch({ id: page.params.id, turns: page.data.turns }) },
       ui.el(
         "header",
         { class: "thread-head" },
@@ -513,14 +561,15 @@ export const threadPage = Page.define({
       ui.el(
         "div",
         { class: "conversation" },
-        ui.el("div", { class: "user-message" }, page.data.prompt),
+        History(ui, {}),
+        Asked(ui, { latest: page.data.latest }),
         ui.el("div", { class: "agent-message" }, Author(ui, {}), Reply(ui, {})),
         Trace(ui, {}),
       ),
       ui.el(
         "form",
         { method: "post", class: "composer-area" },
-        Composer(ui, { intent: page.intent("start"), placeholder: "Start another thread in this repository…" }),
+        Composer(ui, { intent: page.intent("reply"), placeholder: "Ask a follow-up in this thread…" }),
       ),
     ),
 })

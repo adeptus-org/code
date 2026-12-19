@@ -1,4 +1,4 @@
-import { Clock, Context, Duration, Effect, Fiber, Layer, Option, Ref, Schema, Stream, SubscriptionRef } from "effect"
+import { Clock, Context, Duration, Effect, Fiber, Layer, Option, Schema, Semaphore, Stream, SubscriptionRef } from "effect"
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { claudeCommand, claudeTurn } from "./claude.server"
@@ -10,16 +10,18 @@ interface Log {
   /** True once the last entry, `done` or `failed`, is in. */
   readonly over: boolean
 }
+/** A thread: its turns share one log, each starting with a `prompt` entry. */
 interface Run {
-  readonly prompt: string
   readonly log: SubscriptionRef.SubscriptionRef<Log>
   /** How many connections are reading the log now. */
   readonly readers: SubscriptionRef.SubscriptionRef<number>
-  readonly fiber: Fiber.Fiber<void>
+  /** The latest turn, running or ended. */
+  fiber?: Fiber.Fiber<void>
 }
 
 const stateOf = ({ entries, over }: Log): ThreadState => {
   const last = entries.at(-1)?.event
+  if (last?._tag === "prompt") return "running"
   if (last?._tag === "done") return last.ok ? "done" : "failed"
   if (last?._tag === "failed") return last.reason.startsWith("Stopped") ? "stopped" : "failed"
   return over ? "failed" : "running"
@@ -42,22 +44,26 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     // The layer's scope owns every turn: releasing the app's services stops them.
     const scope = yield* Effect.scope
     const runs = new Map<string, Run>()
-    const busy = yield* Ref.make(false)
+    // One turn at a time per server, so a second tab doesn't spend the subscription twice.
+    const slot = yield* Semaphore.make(1)
     // Counts every start and end, so a reader of the thread list knows when to read it again.
     const version = yield* SubscriptionRef.make(0)
     const changed = SubscriptionRef.update(version, (n) => n + 1)
 
-    const start = Effect.fn("Turns.start")(function* (prompt: string) {
-      // One turn at a time per server, so a second tab doesn't spend the subscription twice.
-      if (yield* Ref.getAndSet(busy, true)) return yield* Effect.fail("Another turn is running. Wait for it, or stop it.")
-      const id = crypto.randomUUID()
-      const log = yield* SubscriptionRef.make<Log>({ entries: [], over: false })
-      const readers = yield* SubscriptionRef.make(0)
+    /** Runs one turn of `run`'s thread, after the turns it already has. */
+    const begin = Effect.fn("Turns.begin")(function* (id: string, run: Run, prompt: string, session: Option.Option<string>) {
+      // The CLI exits a moment after it reports its result, so a follow-up sent the instant a
+      // turn ends waits briefly for it instead of being refused.
+      const free = yield* Semaphore.take(slot, 1).pipe(Effect.timeoutOption("2 seconds"))
+      if (Option.isNone(free)) return yield* Effect.fail("Another turn is running. Wait for it, or stop it.")
+      const { log, readers } = run
       const began = yield* Clock.currentTimeMillis
+      // Entry times count from the start of their own turn.
       const append = (event: TurnEvent) =>
         Effect.flatMap(Clock.currentTimeMillis, (now) =>
           SubscriptionRef.update(log, (was) => ({ ...was, entries: [...was.entries, { at: (now - began) / 1000, event }] })),
         )
+      yield* SubscriptionRef.update(log, (was) => ({ entries: [...was.entries, { at: 0, event: { _tag: "prompt" as const, text: prompt } }], over: false }))
       const until = (ready: (count: number) => boolean) =>
         SubscriptionRef.changes(readers).pipe(Stream.filter(ready), Stream.take(1), Stream.runDrain)
       // Ends once nobody has read the turn for `idleAfter`. A reader who comes back in time resets it.
@@ -71,8 +77,10 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
           if (idle) return
         }
       })
-      const work = Stream.runForEach(claudeTurn(prompt, process.cwd(), command, grace), append)
-      const fiber = yield* Effect.raceFirst(
+      // A follow-up continues the CLI's own session, so Claude remembers the earlier turns.
+      const args = Option.match(session, { onNone: () => command, onSome: (id) => [...command, "--resume", id] })
+      const work = Stream.runForEach(claudeTurn(prompt, process.cwd(), args, grace), append)
+      run.fiber = yield* Effect.raceFirst(
         Effect.as(work, Option.none<string>()),
         Effect.as(forgotten, Option.some("Stopped because nobody had this turn open.")),
       ).pipe(
@@ -80,18 +88,41 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (reason) => append({ _tag: "failed", reason }) })),
         Effect.onInterrupt(() => append({ _tag: "failed", reason: "Stopped." })),
         Effect.ensuring(
-          Effect.andThen(SubscriptionRef.update(log, (was) => ({ ...was, over: true })), Ref.set(busy, false)).pipe(
+          Effect.andThen(SubscriptionRef.update(log, (was) => ({ ...was, over: true })), Semaphore.release(slot, 1)).pipe(
             Effect.andThen(changed),
           ),
         ),
         Effect.forkIn(scope),
       )
-      runs.set(id, { prompt, log, readers, fiber })
-      for (const [old, run] of runs) {
+      // The thread with the latest turn goes to the top of the list.
+      runs.delete(id)
+      runs.set(id, run)
+      for (const [old, other] of runs) {
         if (runs.size <= kept) break
-        if (run.fiber.pollUnsafe() !== undefined) runs.delete(old)
+        if (other.fiber?.pollUnsafe() !== undefined) runs.delete(old)
       }
       yield* changed
+    })
+
+    /** Starts a thread with its first turn, and answers with its ID. */
+    const start = Effect.fn("Turns.start")(function* (prompt: string) {
+      const id = crypto.randomUUID()
+      const run: Run = {
+        log: yield* SubscriptionRef.make<Log>({ entries: [], over: true }),
+        readers: yield* SubscriptionRef.make(0),
+      }
+      yield* begin(id, run, prompt, Option.none())
+      return id
+    })
+
+    /** Asks a follow-up in thread `id`, in the same Claude Code session. */
+    const reply = Effect.fn("Turns.reply")(function* (id: string, prompt: string) {
+      const run = runs.get(id)
+      if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
+      const { entries } = yield* SubscriptionRef.get(run.log)
+      const session = Option.fromUndefinedOr(entries.flatMap(({ event }) => (event._tag === "start" ? [event.session] : [])).at(-1))
+      if (Option.isNone(session)) return yield* Effect.fail("This thread never started a Claude session, so it can't continue.")
+      yield* begin(id, run, prompt, session)
       return id
     })
 
@@ -119,11 +150,14 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     const stop = (id: string) =>
       Option.match(find(id), {
         onNone: () => Effect.fail("This turn is not on the server any more."),
-        onSome: ({ fiber }) => Effect.asVoid(Fiber.interrupt(fiber)),
+        onSome: ({ fiber }) => (fiber ? Effect.asVoid(Fiber.interrupt(fiber)) : Effect.void),
       })
 
     const summary = (id: string, run: Run) =>
-      Effect.map(SubscriptionRef.get(run.log), (log): ThreadSummary => ({ id, prompt: run.prompt, state: stateOf(log) }))
+      Effect.map(SubscriptionRef.get(run.log), (log): ThreadSummary => {
+        const prompts = log.entries.flatMap(({ event }) => (event._tag === "prompt" ? [event.text] : []))
+        return { id, prompt: prompts[0] ?? "", latest: prompts.at(-1) ?? "", turns: prompts.length, state: stateOf(log) }
+      })
 
     /** Every turn the server still keeps, newest first. */
     const list = Effect.suspend(() => Effect.forEach([...runs].reverse(), ([id, run]) => summary(id, run)))
@@ -132,7 +166,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     /** The list's version now, then each time a turn starts or ends. */
     const changes = SubscriptionRef.changes(version)
 
-    return { start, read, stop, list, get, changes }
+    return { start, reply, read, stop, list, get, changes }
   })
 
 /** The turns this server is running or has run, built once for the server in `appLayer`. */

@@ -9,7 +9,11 @@ export type ThreadState = typeof ThreadState.Type
 
 export const ThreadSummary = Schema.Struct({
   id: Schema.String,
+  /** The first prompt, which names the thread. */
   prompt: Schema.String,
+  /** The latest prompt, which the newest turn answers. */
+  latest: Schema.String,
+  turns: Schema.Number,
   state: ThreadState,
 })
 export type ThreadSummary = typeof ThreadSummary.Type

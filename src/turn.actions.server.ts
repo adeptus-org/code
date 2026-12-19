@@ -5,14 +5,17 @@ import { Turns } from "./turns.server"
 
 const start = ({ input }: { readonly input: { readonly prompt: string } }) =>
   Effect.flatMap(Turns, (turns) => turns.start(input.prompt))
-// After it starts, the browser moves to the new thread's page, with or without JavaScript.
+// After a turn starts, the browser moves to its thread's page, with or without JavaScript.
 const toThread = { start: { redirect: (id: string) => app.href(threadPage, { id }) } }
 
 export default [
   ...ServerActions.forPage(newThread, { start }, toThread),
   ...ServerActions.forPage(
     threadPage,
-    { start, stop: ({ params }) => Effect.flatMap(Turns, (turns) => turns.stop(params.id)) },
-    toThread,
+    {
+      reply: ({ input, params }) => Effect.flatMap(Turns, (turns) => turns.reply(params.id, input.prompt)),
+      stop: ({ params }) => Effect.flatMap(Turns, (turns) => turns.stop(params.id)),
+    },
+    { reply: toThread.start },
   ),
 ] as const
