@@ -2,15 +2,21 @@ import { Effect } from "effect"
 import { expect, it } from "@effect/vitest"
 import { Testing } from "@adeptus/core/testing"
 import { app } from "./app"
+import { fakeThreads } from "./threads.fake"
 
 // The server answers in process, as the built server entry does, without a port.
-// Give it the action groups of `src/**/*.actions.server.ts` with `actions`, and the
-// services of `src/app.server.ts` with `services` (built once) or `requestLayer`.
-it.effect("renders a trail on the server", () =>
+it.effect("renders a thread with its sidebar on the server, and a 404 for a missing one", () =>
   Effect.gen(function* () {
-    const server = yield* Testing.server(app)
-    const response = yield* server.fetch("/trails/Calima")
+    const server = yield* Testing.server(app, { services: fakeThreads })
+    const response = yield* server.fetch("/t/a1")
     expect(response.status).toBe(200)
-    expect(yield* Effect.promise(() => response.text())).toContain("Notes for Calima")
+    const html = yield* Effect.promise(() => response.text())
+    // The header shows the prompt's first line, the message shows all of it.
+    expect(html).toContain("<h1")
+    expect(html).toContain("What does src/app.ts do?</h1>")
+    expect(html).toContain("Keep it short.")
+    expect(html).toContain("DEMO  ·  main")
+    expect(html).toContain('aria-current="page"')
+    expect((yield* server.fetch("/t/gone")).status).toBe(404)
   }),
 )

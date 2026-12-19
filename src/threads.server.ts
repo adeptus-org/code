@@ -1,0 +1,95 @@
+import { execFile } from "node:child_process"
+import { readFile } from "node:fs/promises"
+import { basename } from "node:path"
+import { Effect, Layer, Option } from "effect"
+import { Turns } from "./turns.server"
+import { Changes, Thread, ThreadNotFound, Workspace, type DiffLine, type FileChange } from "./threads"
+
+// A git failure here is the server's fault, not the reader's, so it fails as a defect (a 500).
+const git = (...args: ReadonlyArray<string>) =>
+  Effect.promise(
+    () =>
+      new Promise<string>((resolve, reject) =>
+        execFile("git", args, { cwd: process.cwd(), maxBuffer: 16 * 1024 * 1024 }, (error, stdout) =>
+          error ? reject(error) : resolve(stdout),
+        ),
+      ),
+  )
+
+/** How many lines of one file's diff the panel shows. */
+const lineLimit = 400
+
+const diffLines = (patch: string): ReadonlyArray<DiffLine> =>
+  patch
+    .split("\n")
+    // Skip the header: "diff --git", "index", "---" and "+++" lines come before the first hunk.
+    .slice(Math.max(0, patch.split("\n").findIndex((line) => line.startsWith("@@"))))
+    .filter((line) => line !== "" && !line.startsWith("\\"))
+    .map((line): DiffLine => {
+      const sign = line[0]
+      if (sign === "@") return { sign: "@", code: line.replace(/^@@[^@]*@@ ?/, "") }
+      return { sign: sign === "+" || sign === "-" ? sign : " ", code: line.slice(1) }
+    })
+
+const tracked = Effect.gen(function* () {
+  const stats = (yield* git("diff", "HEAD", "--numstat", "-z")).split("\0").filter(Boolean)
+  return yield* Effect.forEach(stats, (stat) =>
+    Effect.gen(function* () {
+      const [added, removed, path = ""] = stat.split("\t")
+      // Binary files report "-" and have no lines to show.
+      const binary = added === "-"
+      const lines = binary ? [] : diffLines(yield* git("diff", "HEAD", "--no-color", "-U2", "--", path))
+      return {
+        path,
+        added: binary ? 0 : Number(added),
+        removed: binary ? 0 : Number(removed),
+        lines: lines.slice(0, lineLimit),
+        cut: lines.length > lineLimit,
+      } satisfies FileChange
+    }),
+  )
+})
+
+const untracked = Effect.gen(function* () {
+  const paths = (yield* git("ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean)
+  return yield* Effect.forEach(paths, (path) =>
+    Effect.map(
+      Effect.promise(() => readFile(path, "utf8").catch(() => "")),
+      (text): FileChange => {
+        const lines = text.split("\n")
+        if (lines.at(-1) === "") lines.pop()
+        return {
+          path,
+          added: lines.length,
+          removed: 0,
+          lines: lines.slice(0, lineLimit).map((code) => ({ sign: "+" as const, code })),
+          cut: lines.length > lineLimit,
+        }
+      },
+    ),
+  )
+})
+
+/** The thread screen's reads on the server, over the `Turns` of `appLayer`. */
+export const threadServices = Layer.mergeAll(
+  Workspace.toLayer(() =>
+    Effect.gen(function* () {
+      const turns = yield* Turns
+      const branch = (yield* git("rev-parse", "--abbrev-ref", "HEAD")).trim()
+      return { project: basename(process.cwd()), branch, threads: yield* turns.list }
+    }),
+  ),
+  Thread.toLayer(({ id }) =>
+    Effect.flatMap(Turns, (turns) =>
+      Option.match(turns.get(id), {
+        onNone: () => Effect.fail(new ThreadNotFound({ id })),
+        onSome: (summary) => summary,
+      }),
+    ),
+  ),
+  Changes.toLayer(() =>
+    Effect.map(Effect.all([tracked, untracked]), ([changed, added]) => ({
+      files: [...changed, ...added].sort((a, b) => a.path.localeCompare(b.path)),
+    })),
+  ),
+)

@@ -1,31 +1,440 @@
 import { Effect, Schema } from "effect"
-import { App, Page } from "@adeptus/core/web"
+import { FormAction, Route } from "@adeptus/core"
+import { App, Form, Page, RouterStatus } from "@adeptus/core/web"
+import { Button } from "@adeptus/ui/button"
+import { Field } from "@adeptus/ui/field"
+import { Textarea } from "@adeptus/ui/input"
+import { Turn, type Status, type Step } from "./turn"
+import {
+  Changes,
+  changesEndpoint,
+  Thread,
+  threadEndpoint,
+  Workspace,
+  workspaceEndpoint,
+  type FileChange,
+  type ThreadState,
+  type ThreadSummary,
+} from "./threads"
 
-const trails = ["Calima", "Dapa", "Pance", "Farallones"]
+/** The reads the browser fetches from the server; the generated entries wire them. */
+export const queries = [workspaceEndpoint, threadEndpoint, changesEndpoint] as const
 
 // After a navigation the router focuses the element marked data-router-focus, so
 // keyboard and screen reader users land on the new page instead of the body.
 const focusHere = { tabindex: "-1", "data-router-focus": "" }
 
-const trail = Page.define({
-  path: "/trails/:name",
-  params: { name: Schema.String },
-  load: { success: Schema.String, run: ({ params }) => Effect.succeed("Notes for " + params.name) },
-  ssr: true,
-  head: (page) => ({ title: page.data }),
-  view: (page, { el }) => el("article", {}, el("h1", focusHere, page.data), el("a", { href: "/" }, "All trails")),
+/** Starts a turn on the server. The prompt travels in the POST body, never in a URL, and the
+ * framework refuses submissions from other sites. It answers with the new turn's ID. */
+export const start = FormAction.define({
+  input: Schema.Struct({ prompt: Schema.Trim.check(Schema.isNonEmpty({ message: "Write a prompt." })) }),
+  success: Schema.String,
+  error: Schema.String,
 })
 
-const home = Page.define({
-  path: "/",
-  head: () => ({ title: "Trail notes" }),
-  view: (page, { el }) =>
-    el(
+/** Stops the turn of the page it is posted from. */
+export const stop = FormAction.define({ input: Schema.Struct({}), success: Schema.Void, error: Schema.String })
+
+type Intent<Name extends string> = { readonly name: "intent"; readonly value: Name }
+
+const titleOf = (prompt: string) => {
+  const line = prompt.split("\n")[0]!.trim()
+  return line.length > 80 ? line.slice(0, 79) + "…" : line
+}
+
+/** "claude-opus-5-5" reads "Claude Opus 5.5"; a trailing date stamp is dropped. */
+const modelName = (id: string) => {
+  const parts = id.split("-").filter((part) => !/^\d{8}$/.test(part))
+  const words = parts.filter((part) => !/^\d+$/.test(part)).map((word) => word[0]!.toUpperCase() + word.slice(1))
+  const version = parts.filter((part) => /^\d+$/.test(part)).join(".")
+  return [...words, version].filter(Boolean).join(" ")
+}
+
+/** What kind of work a tool does, which picks its colour in the trace. */
+const kindOf = (tool: string) => {
+  if (tool.startsWith("mcp__")) return "mcp"
+  if (["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "NotebookRead"].includes(tool)) return "read"
+  if (["Edit", "MultiEdit", "Write", "NotebookEdit"].includes(tool)) return "edit"
+  if (tool === "Bash" || tool === "BashOutput") return "shell"
+  return "other"
+}
+
+const seconds = (value: number) => value.toFixed(1) + " s"
+
+// ---------------------------------------------------------------- Composer
+
+// Each control here belongs to one component, so it lives in that component's state with
+// `local`. The field's error and the button's pending state come from the form's status.
+const Composer = Page.component(
+  {
+    uses: { status: RouterStatus },
+    follows: ({ status }) => ({ run: status.form(start) }),
+    state: () => ({
+      field: Field.local({ id: "prompt-field", name: "prompt" }),
+      prompt: Textarea.local({ id: "prompt", autoResize: true, submitShortcut: "mod+enter" }),
+      send: Button.local({ id: "send", type: "submit" }),
+    }),
+  },
+  (props: { readonly intent: Intent<"start">; readonly placeholder: string }, _services, ui, { run }) => {
+    const { field, prompt, send } = ui.state.value
+    const pending = run._tag === "Pending"
+    const issues = Form.field(run, { name: "prompt", id: "prompt" })
+    const refused = run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message : ""
+    return ui.el(
+      "div",
+      { class: "composer" },
+      // invalid: undefined, not false, so the browser's own "required" message still shows.
+      field.render({ invalid: issues.invalid || undefined }, () =>
+        Field.Root(
+          ui,
+          field,
+          { attrs: { class: "field" } },
+          Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Prompt"),
+          prompt.render({}, () =>
+            Textarea.Root(ui, prompt, { attrs: { name: "prompt", rows: 2, required: true, placeholder: props.placeholder } }),
+          ),
+          Field.Error(ui, field, { slotProps: { value: "issues" } }, issues.issues.map((issue) => issue.message).join(" ")),
+        ),
+      ),
+      ui.el(
+        "div",
+        { class: "controls" },
+        ui.el("span", { class: "chip" }, ui.el("span", { class: "dot", "data-tone": "accent" }), "Claude Code · your subscription"),
+        ui.el("span", { class: "chip" }, ui.el("span", { class: "dot" }), "Plan mode · read-only"),
+        ui.el("span", { class: "spacer" }),
+        ui.el("span", { class: "hint", "aria-hidden": "true" }, "⌘ ↵"),
+        // focusableWhenDisabled keeps focus on the button while the turn starts.
+        send.render({ disabled: pending, focusableWhenDisabled: true }, () =>
+          Button.Root(ui, send, { attrs: { class: "send", "aria-label": pending ? "Starting" : "Send", ...props.intent } }, "↑"),
+        ),
+      ),
+      ui.el("p", { class: "refused", role: "status" }, refused),
+    )
+  },
+)
+
+// ---------------------------------------------------------------- Sidebar
+
+const stateLabel: Record<ThreadState, string> = { running: "running", done: "done", failed: "failed", stopped: "stopped" }
+
+const ThreadLink = Page.component(
+  {
+    uses: { status: RouterStatus },
+    follows: ({ status }) => ({ shown: status.page }),
+  },
+  (props: { readonly thread: ThreadSummary; readonly href: string }, _services, ui, { shown }) =>
+    ui.el(
+      "a",
+      {
+        class: "thread-link",
+        href: props.href,
+        "data-state": props.thread.state,
+        ...(shown.href === props.href ? { "aria-current": "page" } : {}),
+      },
+      ui.el("span", { class: "dot" }),
+      ui.el("span", { class: "title" }, titleOf(props.thread.prompt)),
+      ui.el("span", { class: "meta" }, stateLabel[props.thread.state]),
+    ),
+)
+
+// ---------------------------------------------------------------- Thread
+
+const statusText = (status: Status): string => {
+  switch (status._tag) {
+    case "Connecting":
+      return "Starting…"
+    case "Running":
+      return "Running…"
+    case "Done":
+      return (
+        `${status.ok ? "" : "Ended with an error · "}${seconds(status.ms / 1000)} · ${status.turns} model calls` +
+        (status.cost === undefined ? "" : ` · $${status.cost.toFixed(2)} at API rates`)
+      )
+    case "Failed":
+      return status.reason
+  }
+}
+
+const Author = Page.component(
+  { uses: { turn: Turn }, follows: ({ turn }) => ({ model: turn.model }) },
+  (_: {}, _services, ui, { model }) =>
+    ui.el(
+      "p",
+      { class: "author" },
+      ui.el("span", { class: "dot", "data-tone": "accent" }),
+      ui.el("strong", {}, model ? modelName(model) : "Claude Code"),
+      ui.el("span", { class: "via" }, "via your Claude subscription · plan mode"),
+    ),
+)
+
+const Reply = Page.component(
+  // No aria-live here: it would re-announce the reply on every token. The trace's status
+  // announces when the turn ends, and aria-busy tells readers the reply is still coming.
+  { uses: { turn: Turn }, follows: ({ turn }) => ({ reply: turn.reply, status: turn.status }) },
+  (_: {}, _services, ui, { reply, status }) =>
+    ui.el(
+      "div",
+      { class: "reply", "aria-busy": status._tag === "Running" || status._tag === "Connecting" ? "true" : "false" },
+      ...reply.map((text, index) => ui.el("p", { key: index }, text)),
+    ),
+)
+
+/** One tool call as a bar on the turn's clock: where it starts and how long it took. */
+const traceRow = (ui: Page.TemplateUI, step: Step, total: number) => {
+  const end = step.ended ?? total
+  // A bar keeps a sliver of width, so one that just started still shows at the clock's end.
+  const width = total > 0 ? Math.max(((end - step.at) / total) * 100, 1.5) : 100
+  const left = total > 0 ? Math.min((step.at / total) * 100, 100 - width) : 0
+  return ui.el(
+    "li",
+    { key: step.id, class: "step", "data-kind": kindOf(step.name), "data-state": step.state },
+    ui.el("span", { class: "kind" }, step.name),
+    ui.el(
+      "span",
+      { class: "lane" },
+      // The left edge leaves room for a running bar's 24px minimum.
+      ui.el("span", { class: "bar", style: `left: min(${left}%, 100% - 24px); width: ${width}%` }),
+      ui.el("code", { class: "label", style: `margin-left: ${Math.min(left, 70)}%` }, step.detail),
+    ),
+    // The state is said in words too, not only by the bar's colour.
+    ui.el("span", { class: "dur" }, step.state === "running" ? "running" : step.state === "failed" ? "failed" : seconds(end - step.at)),
+  )
+}
+
+const Trace = Page.component(
+  { uses: { turn: Turn }, follows: ({ turn }) => ({ steps: turn.steps, status: turn.status, elapsed: turn.elapsed }) },
+  (_: {}, _services, ui, { steps, status, elapsed }) => {
+    const total = Math.max(elapsed, ...steps.map((step) => step.ended ?? step.at))
+    return ui.el(
       "section",
-      {},
-      el("h1", focusHere, "Trail notes"),
-      el("ul", {}, ...trails.map((name) => el("li", {}, el("a", { href: page.href(trail, { name }) }, name)))),
+      { class: "trace", "aria-label": "Turn trace", "data-status": status._tag },
+      ui.el(
+        "div",
+        { class: "trace-head" },
+        ui.el("span", { class: "label" }, "TRACE · " + steps.length + (steps.length === 1 ? " STEP" : " STEPS")),
+        ui.el("span", { class: "spacer" }),
+        ui.el("span", { class: "total", role: "status" }, statusText(status)),
+      ),
+      steps.length
+        ? ui.el("ol", { class: "steps" }, ...steps.map((step) => traceRow(ui, step, total)))
+        : ui.el("p", { class: "empty" }, status._tag === "Done" ? "No tool calls." : "No tool calls yet."),
+    )
+  },
+)
+
+const StopTurn = Page.component(
+  {
+    uses: { turn: Turn },
+    follows: ({ turn }) => ({ status: turn.status }),
+    state: () => ({ submit: Button.local({ id: "stop-turn", type: "submit" }) }),
+  },
+  (intent: Intent<"stop">, _services, ui, { status }) => {
+    const { submit } = ui.state.value
+    const running = status._tag === "Connecting" || status._tag === "Running"
+    return ui.el(
+      "div",
+      { class: "stop" },
+      ui.when(running, () => submit.render({}, () => Button.Root(ui, submit, { attrs: { class: "quiet", ...intent } }, "Stop"))),
+    )
+  },
+)
+
+// Refs run only in the browser, in the element's scope, and again when the ID changes. This
+// one draws nothing: it tells the page's Turn service which turn to read.
+const watch = Page.ref<HTMLElement, { readonly id: string }>()((_element, { id }) =>
+  Effect.flatMap(Turn, (turn) => turn.watch(id)),
+)
+
+// ---------------------------------------------------------------- Changes panel
+
+const ChangesPanel = Page.component(
+  { state: () => ({ selected: "" }) },
+  (props: { readonly files: ReadonlyArray<FileChange>; readonly branch: string }, _services, ui) => {
+    const { files } = props
+    const shown = files.find((file) => file.path === ui.state.value.selected) ?? files[0]
+    const added = files.reduce((sum, file) => sum + file.added, 0)
+    const removed = files.reduce((sum, file) => sum + file.removed, 0)
+    return ui.el(
+      "div",
+      { class: "panel-body" },
+      ui.el(
+        "p",
+        { class: "label" },
+        files.length ? `${files.length} ${files.length === 1 ? "FILE" : "FILES"} · +${added} −${removed}` : "NO CHANGES",
+      ),
+      ui.when(files.length > 0, () =>
+        ui.el(
+          "ul",
+          { class: "files" },
+          ...files.map((file) =>
+            ui.el(
+              "li",
+              { key: file.path },
+              ui.el(
+                "button",
+                {
+                  type: "button",
+                  class: "file",
+                  "aria-pressed": file === shown ? "true" : "false",
+                  on: { click: () => ui.state.update((s) => ({ ...s, selected: file.path })) },
+                },
+                ui.el("span", { class: "path" }, file.path),
+                ui.el("span", { class: "add" }, "+" + file.added),
+                ui.when(file.removed > 0, () => ui.el("span", { class: "del" }, "−" + file.removed)),
+              ),
+            ),
+          ),
+        ),
+      ),
+      ...(shown
+        ? [
+            ui.el(
+              "pre",
+              { class: "diff", "aria-label": "Diff of " + shown.path },
+              ...shown.lines.map((line, index) =>
+                ui.el(
+                  "span",
+                  { key: index, class: "line", "data-sign": line.sign },
+                  ui.el("span", { class: "sign", "aria-hidden": "true" }, line.sign === "@" ? "" : line.sign),
+                  line.code,
+                ),
+              ),
+              ...(shown.cut ? [ui.el("span", { class: "line cut" }, "… cut short")] : []),
+            ),
+          ]
+        : []),
+      ui.el("p", { class: "branch" }, props.branch),
+    )
+  },
+)
+
+// ---------------------------------------------------------------- Pages
+
+export const newThread = Page.define({
+  path: "/",
+  actions: { start },
+  head: () => ({ title: "New thread · Adeptus Code" }),
+  view: (page, ui) =>
+    ui.el(
+      "div",
+      { class: "thread fresh" },
+      ui.el(
+        "div",
+        { class: "welcome" },
+        ui.el("h1", focusHere, "New thread"),
+        ui.el(
+          "p",
+          {},
+          "Claude Code runs in this repository on your signed-in subscription, in plan mode: it reads files and runs read-only commands, but doesn't edit.",
+        ),
+      ),
+      ui.el(
+        "form",
+        { method: "post", class: "composer-area" },
+        Composer(ui, { intent: page.intent("start"), placeholder: "What does src/app.ts do?" }),
+      ),
     ),
 })
 
-export const app = App.define({ pages: [home, trail] })
+// The page reads the turn while it is open. The turn runs on the server until it ends or
+// someone stops it, so leaving and coming back shows it again from the start.
+export const threadPage = Page.define({
+  path: "/t/:id",
+  params: { id: Schema.String },
+  query: ({ params }) => Route.query(Thread, params),
+  onLoadError: "destination",
+  provides: Turn.layer,
+  actions: { start, stop },
+  head: (page) => ({ title: titleOf(page.data.prompt) + " · Adeptus Code" }),
+  screens: {
+    error: (_, ui) =>
+      ui.el(
+        "div",
+        { class: "thread fresh" },
+        ui.el(
+          "div",
+          { class: "welcome" },
+          ui.el("h1", focusHere, "Thread not found"),
+          ui.el("p", {}, "The server keeps the last 20 threads in memory, and forgets them when it restarts."),
+        ),
+      ),
+  },
+  view: (page, ui) =>
+    ui.el(
+      "div",
+      { class: "thread", ref: watch({ id: page.params.id }) },
+      ui.el(
+        "header",
+        { class: "thread-head" },
+        ui.el("h1", focusHere, titleOf(page.data.prompt)),
+        ui.el("span", { class: "spacer" }),
+        ui.el("form", { method: "post" }, StopTurn(ui, page.intent("stop"))),
+        ui.el("code", { class: "url-chip" }, page.hrefSelf()),
+      ),
+      ui.el(
+        "div",
+        { class: "conversation" },
+        ui.el("div", { class: "user-message" }, page.data.prompt),
+        ui.el("div", { class: "agent-message" }, Author(ui, {}), Reply(ui, {})),
+        Trace(ui, {}),
+      ),
+      ui.el(
+        "form",
+        { method: "post", class: "composer-area" },
+        Composer(ui, { intent: page.intent("start"), placeholder: "Start another thread in this repository…" }),
+      ),
+    ),
+})
+
+/** The shell from design/harness.pen: threads on the left, the thread, and its changes. */
+const shell = App.layout({
+  path: "/",
+  query: () => Route.query(Workspace, {}),
+  resources: () => ({ changes: Route.query(Changes, {}) }),
+  pages: [newThread, threadPage],
+  view: (page, ui) =>
+    ui.el(
+      "div",
+      { class: "app" },
+      ui.el(
+        "nav",
+        { class: "sidebar", "aria-label": "Threads" },
+        ui.el(
+          "p",
+          { class: "brand" },
+          ui.el("span", { class: "mark" }),
+          ui.el("strong", {}, "Adeptus Code"),
+          ui.el("span", { class: "spacer" }),
+          ui.el("span", { class: "host" }, "local"),
+        ),
+        ui.el("a", { class: "new-thread", href: page.href(newThread) }, "+ New thread"),
+        ui.el(
+          "section",
+          { class: "project" },
+          ui.el("h2", {}, `${page.data.project.toUpperCase()}  ·  ${page.data.branch}`),
+          page.data.threads.length
+            ? ui.el(
+                "ul",
+                {},
+                ...page.data.threads.map((thread) =>
+                  ui.el("li", { key: thread.id }, ThreadLink(ui, { thread, href: page.href(threadPage, { id: thread.id }) })),
+                ),
+              )
+            : ui.el("p", { class: "empty" }, "No threads yet."),
+        ),
+      ),
+      ui.outlet(),
+      ui.el(
+        "aside",
+        { class: "changes", "aria-label": "Changes" },
+        ui.el("div", { class: "tabs" }, ui.el("h2", { class: "tab" }, "Changes")),
+        ui.stream(page.resources.changes, {
+          loading: () => ui.el("p", { class: "panel-note" }, "Reading the working tree…"),
+          ready: (changes) => ChangesPanel(ui, { files: changes.files, branch: page.data.branch }),
+          error: () => ui.el("p", { class: "panel-note", role: "alert" }, "Couldn't read the working tree."),
+        }),
+      ),
+    ),
+})
+
+export const app = App.define({ pages: [shell] })

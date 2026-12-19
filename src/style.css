@@ -1,80 +1,699 @@
+/* The UI controls' base layer comes first, so these app styles always win. */
+@import "@adeptus/ui/layer.css";
+
+/* Tokens from design/harness.pen. Light is the default; dark follows the system. */
+:root {
+  color-scheme: light dark;
+  --bg: #f8fbf8;
+  --raised: #ffffff;
+  --sunken: #f0f4f0;
+  --line: #dce1dc;
+  --text: #1a201a;
+  --text2: #4b524b;
+  --text3: #6b716a;
+  --accent: #46661a;
+  --accent-text: #405d1a;
+  --accent-soft: #e7f6da;
+  --on-accent: #ffffff;
+  --k-read: #0096af;
+  --k-edit: #9372c8;
+  --k-shell: #b37903;
+  --k-check: #009b8f;
+  --k-nav: #5685d4;
+  --ok: #179765;
+  --ok-text: #006c45;
+  --ok-soft: #dbf6e7;
+  --warn-text: #775300;
+  --bad: #c25d58;
+  --bad-text: #8e3e3a;
+  --bad-soft: #ffe9e6;
+  --sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e100e;
+    --raised: #171a17;
+    --sunken: #090b09;
+    --line: #282d28;
+    --text: #e9f1e9;
+    --text2: #b2bab2;
+    --text3: #888e88;
+    --accent: #97ca5d;
+    --accent-text: #a8d578;
+    --accent-soft: #1e2b0f;
+    --on-accent: #0d100d;
+    --k-read: #1ec5e4;
+    --k-edit: #be9df7;
+    --k-shell: #e1a447;
+    --k-check: #1dcbbc;
+    --k-nav: #82b2ff;
+    --ok: #53c48e;
+    --ok-text: #80daac;
+    --ok-soft: #112a1d;
+    --warn-text: #eabc6e;
+    --bad: #f28881;
+    --bad-text: #ffaba3;
+    --bad-soft: #351c1a;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
 body {
   margin: 0;
-  color: #1e332d;
-  background: #f8f8f1;
-  font:
-    1.125rem/1.5 system-ui,
-    sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  font: 13px/1.5 var(--sans);
 }
 
 main {
-  max-width: 36rem;
-  margin: 12vh auto;
-  padding: 0 1.5rem;
-}
-
-h1 {
-  font:
-    500 clamp(2rem, 7vw, 4rem)/1.1 Georgia,
-    serif;
-}
-
-/* The router focuses the heading marked data-router-focus after a navigation,
-   so screen readers announce the new page. It is not a control: no ring. */
-[data-router-focus]:focus {
+  height: 100vh;
   outline: none;
 }
 
-ul {
-  list-style: none;
-  padding: 0;
-}
-
-li {
-  border-top: 1px solid #ced8d0;
+h1,
+h2,
+p {
+  margin: 0;
 }
 
 a {
-  display: block;
-  padding-block: 0.8rem;
-  color: #14634a;
-  text-underline-offset: 0.25em;
+  color: inherit;
 }
 
-a:hover {
-  color: #8e4424;
+button {
+  font: inherit;
+  color: inherit;
 }
 
-/* The router focuses the new page's heading after a navigation. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The router moves focus to the page's heading for screen readers; it needs no ring. */
 [data-router-focus]:focus {
   outline: none;
 }
 
-[data-router-focus]:focus-visible {
-  outline: 2px solid #14634a;
-  outline-offset: 0.2em;
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-/* The link that started a navigation says how it goes while the current page
-   stays on screen: "pending" while the next page loads, "committing" while it
-   is drawn, and "failed" if its data could not be loaded. */
-a[data-navigation="pending"],
-a[data-navigation="committing"] {
+.spacer {
+  flex: 1;
+}
+
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text3);
+}
+
+.dot[data-tone="accent"] {
+  background: var(--accent);
+}
+
+/* ---------------------------------------------------------------- Shell */
+
+.app {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr) 400px;
+  height: 100vh;
+}
+
+/* ui.outlet() draws the active page inside a <div data-router-outlet>: it is the grid cell. */
+[data-router-outlet] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* ---------------------------------------------------------------- Sidebar */
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 12px;
+  overflow-y: auto;
+  background: var(--sunken);
+  border-right: 1px solid var(--line);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 16px;
+  font-size: 15px;
+}
+
+.brand .mark {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.brand .host {
+  color: var(--text3);
+  font: 11px var(--mono);
+}
+
+.new-thread {
+  padding: 7px 8px;
+  border-radius: 6px;
+  color: var(--accent-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.new-thread:hover {
+  background: var(--raised);
+}
+
+.project {
+  display: grid;
+  gap: 2px;
+  padding: 12px 0 8px;
+}
+
+.project h2 {
+  padding: 0 8px 6px;
+  color: var(--text3);
+  font: 400 10px var(--mono);
+  white-space: pre;
+}
+
+.project li {
+  min-width: 0;
+}
+
+.project ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project .empty {
+  padding: 0 8px;
+  color: var(--text3);
+}
+
+.thread-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  color: var(--text2);
+  text-decoration: none;
+}
+
+.thread-link:hover,
+.thread-link[aria-current="page"] {
+  color: var(--text);
+  background: var(--raised);
+}
+
+.thread-link .title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-link .meta {
+  color: var(--text3);
+  font: 11px var(--mono);
+}
+
+.thread-link[data-state="running"] .dot { background: var(--warn-text); }
+.thread-link[data-state="done"] .dot { background: var(--ok-text); }
+.thread-link[data-state="failed"] .dot { background: var(--bad); }
+.thread-link[data-navigation="pending"] { opacity: 0.6; }
+
+/* ---------------------------------------------------------------- Thread */
+
+.thread {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.thread-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 53px;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.thread-head h1 {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.url-chip {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text2);
+  font: 11px var(--mono);
+  white-space: nowrap;
+}
+
+button.quiet {
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--bad-text);
+  background: var(--raised);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.conversation {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 20px;
+  padding: 24px 32px;
+  overflow-y: auto;
+}
+
+.user-message {
+  max-width: 560px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sunken);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agent-message {
+  display: grid;
+  gap: 8px;
+}
+
+.author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.author .dot {
+  width: 8px;
+  height: 8px;
+}
+
+.author .via {
+  color: var(--text3);
+  font: 11px var(--mono);
+}
+
+.reply {
+  color: var(--text2);
+}
+
+.reply p {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The turn trace: one bar per tool call, on the turn's own clock. */
+.trace {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+}
+
+.trace-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font: 11px var(--mono);
+}
+
+.trace-head .label {
+  color: var(--accent-text);
+}
+
+.trace-head .total {
+  color: var(--text2);
+  text-align: right;
+}
+
+.trace[data-status="Failed"] .total {
+  color: var(--bad-text);
+}
+
+.trace .empty {
+  color: var(--text3);
+}
+
+.steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  --kind: var(--k-check);
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 60px;
+  gap: 12px;
+  align-items: center;
+  font: 11px var(--mono);
+}
+
+.step[data-kind="read"] { --kind: var(--k-read); }
+.step[data-kind="edit"] { --kind: var(--k-edit); }
+.step[data-kind="shell"] { --kind: var(--k-shell); }
+.step[data-kind="mcp"] { --kind: var(--k-nav); }
+
+.step .kind {
+  overflow: hidden;
+  color: var(--text3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.step .lane {
+  position: relative;
+  display: block;
+  height: 22px;
+}
+
+.step .bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 4px;
+  background: var(--kind);
+  opacity: 0.35;
+}
+
+.step[data-state="running"] .bar {
+  min-width: 24px;
+  border: 1.5px solid var(--kind);
+  background: color-mix(in oklch, var(--kind) 18%, transparent);
+  opacity: 1;
+}
+
+.step[data-state="failed"] .bar {
+  background: var(--bad);
+}
+
+.step .label {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  padding: 0 6px;
+  line-height: 22px;
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.step .dur {
+  color: var(--text2);
+  text-align: right;
+}
+
+.step[data-state="running"] .dur { color: var(--accent-text); }
+.step[data-state="failed"] .dur { color: var(--bad-text); }
+
+/* ---------------------------------------------------------------- Composer */
+
+.thread.fresh {
+  justify-content: center;
+}
+
+.welcome {
+  display: grid;
+  gap: 8px;
+  width: min(640px, 100%);
+  margin: 0 auto;
+  padding: 0 32px 24px;
+}
+
+.welcome h1 {
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.welcome p {
+  color: var(--text2);
+}
+
+.composer-area {
+  padding: 0 32px 24px;
+}
+
+.fresh .composer-area {
+  width: min(704px, 100%);
+  margin: 0 auto;
+}
+
+.composer {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+}
+
+.composer:focus-within {
+  border-color: var(--accent);
+}
+
+.composer textarea {
+  width: 100%;
+  min-height: 2.6em;
+  max-height: 16rem;
+  padding: 0;
+  border: 0;
+  outline: none;
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  resize: none;
+}
+
+.composer textarea::placeholder {
+  color: var(--text3);
+}
+
+.composer [data-slot="field-error"],
+.composer .refused {
+  color: var(--bad-text);
+  font-size: 12px;
+}
+
+.composer .refused:empty {
+  display: none;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text2);
+  font-size: 12px;
+}
+
+.hint {
+  color: var(--text3);
+  font: 11px var(--mono);
+}
+
+button.send {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--bg);
+  background: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+button.send[aria-disabled="true"] {
+  opacity: 0.5;
   cursor: progress;
-  opacity: 0.6;
 }
 
-a[data-navigation="failed"] {
-  color: #a12a1b;
+/* ---------------------------------------------------------------- Changes */
+
+.changes {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--sunken);
+  border-left: 1px solid var(--line);
 }
 
-a[data-navigation="failed"]::after {
-  content: " (could not open, try again)";
-  font-size: 0.875em;
+.changes .tabs {
+  display: flex;
+  gap: 20px;
+  padding: 16px 20px 0;
+  border-bottom: 1px solid var(--line);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  a[data-navigation] {
-    transition: opacity 150ms ease;
-  }
+.changes .tab {
+  padding-bottom: 12px;
+  border-bottom: 2px solid var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.panel-note {
+  padding: 20px;
+  color: var(--text3);
+}
+
+.panel-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.panel-body .label {
+  color: var(--text3);
+  font: 10px var(--mono);
+}
+
+.files {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+button.file {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text2);
+  background: transparent;
+  font: 12px var(--mono);
+  text-align: left;
+  cursor: pointer;
+}
+
+button.file[aria-pressed="true"],
+button.file:hover {
+  color: var(--text);
+  background: var(--raised);
+}
+
+.file .path {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file .add { color: var(--ok-text); font-size: 11px; }
+.file .del { color: var(--bad-text); font-size: 11px; }
+
+.diff {
+  display: grid;
+  margin: 0;
+  padding: 10px 0;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text2);
+  background: var(--raised);
+  font: 11px/1.6 var(--mono);
+}
+
+.diff .line {
+  display: block;
+  padding: 0 12px;
+  white-space: pre;
+}
+
+.diff .sign {
+  display: inline-block;
+  width: 1.4em;
+  color: var(--text3);
+}
+
+.diff .line[data-sign="+"] { color: var(--text); background: var(--ok-soft); }
+.diff .line[data-sign="+"] .sign { color: var(--ok-text); }
+.diff .line[data-sign="-"] { color: var(--text); background: var(--bad-soft); }
+.diff .line[data-sign="-"] .sign { color: var(--bad-text); }
+.diff .line[data-sign="@"] { margin-top: 6px; color: var(--text3); }
+.diff .cut { color: var(--text3); }
+
+.branch {
+  margin-top: auto;
+  color: var(--text2);
+  font: 11px var(--mono);
+}
+
+/* ---------------------------------------------------------------- Narrow screens */
+
+@media (max-width: 1180px) {
+  .app { grid-template-columns: 248px minmax(0, 1fr); }
+  .changes { display: none; }
+}
+
+@media (max-width: 760px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { display: none; }
+  .conversation, .composer-area { padding-inline: 16px; }
+  .url-chip { display: none; }
 }

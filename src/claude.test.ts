@@ -1,0 +1,290 @@
+import { Duration, Effect, Layer, Stream } from "effect"
+import { expect, it } from "@effect/vitest"
+import { createServerEntry } from "@adeptus/core/server"
+import { app } from "./app"
+import { claudeTurn, toEvents } from "./claude.server"
+import actions from "./turn.actions.server"
+import { services } from "./app.server"
+import { makeTurns, routes, Turns } from "./turns.server"
+// Lines shaped like `claude -p --output-format stream-json --verbose --include-partial-messages`
+// output, trimmed to the fields that matter.
+const lines = [
+  { type: "system", subtype: "hook_started", hook_name: "SessionStart:startup" },
+  { type: "system", subtype: "init", model: "claude-opus-5-5", session_id: "s1" },
+  { type: "stream_event", event: { type: "content_block_delta", delta: { type: "thinking_delta", thinking: "" } } },
+  { type: "stream_event", event: { type: "content_block_start", content_block: { type: "text", text: "" } } },
+  { type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Line one\nline two" } } },
+  {
+    type: "assistant",
+    message: { content: [{ type: "thinking" }, { type: "tool_use", id: "t1", name: "Bash", input: { command: "ls -la" } }] },
+  },
+  { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", is_error: true, content: "boom" }] } },
+  // A tool call whose input is null must not throw inside the line listener.
+  // A malformed block is skipped; the valid one beside it still counts.
+  {
+    type: "assistant",
+    message: { content: [{ type: "tool_use", name: 7 }, { type: "tool_use", id: "t2", name: "Odd", input: null }] },
+  },
+  { type: "result", subtype: "success", is_error: false, duration_ms: 5111, num_turns: 2, total_cost_usd: 0.22 },
+].map((line) => JSON.stringify(line))
+
+it("turns Claude Code's stream into the page's events", () => {
+  expect([...lines, "not json", "null"].flatMap(toEvents)).toEqual([
+    { _tag: "start", model: "claude-opus-5-5", session: "s1" },
+    { _tag: "text-start" },
+    { _tag: "text", text: "Line one\nline two" },
+    { _tag: "tool", id: "t1", name: "Bash", detail: "ls -la" },
+    { _tag: "tool-done", id: "t1", ok: false },
+    { _tag: "tool", id: "t2", name: "Odd", detail: "{}" },
+    { _tag: "done", ok: true, ms: 5111, turns: 2, cost: 0.22 },
+  ])
+})
+
+// A stand-in for the CLI: a Node script that reads the prompt and acts as told.
+const fake = (script: string) => [process.execPath, "-e", script]
+const turn = (script: string, grace?: number) => claudeTurn("hello", process.cwd(), fake(script), grace)
+const run = (script: string) => Stream.runCollect(turn(script))
+
+it.live("ends with done when the CLI reports a result, after reading the prompt", () =>
+  Effect.gen(function* () {
+    const events = yield* run(`
+      let prompt = ""
+      process.stdin.on("data", (c) => (prompt += c)).on("end", () => {
+        console.log(JSON.stringify({ type: "system", subtype: "init", model: prompt, session_id: "s" }))
+        console.log(JSON.stringify({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 }))
+      })`)
+    // A result without a cost leaves it out rather than inventing one.
+    expect(events).toEqual([
+      { _tag: "start", model: "hello", session: "s" },
+      { _tag: "done", ok: true, ms: 1, turns: 1 },
+    ])
+  }),
+)
+
+it.live("fails with the CLI's own message when it exits with an error", () =>
+  Effect.gen(function* () {
+    expect(yield* run(`process.stderr.write("Not signed in"); process.exit(1)`)).toEqual([
+      { _tag: "failed", reason: "Not signed in" },
+    ])
+  }),
+)
+
+it.live("fails when the CLI exits without a result", () =>
+  Effect.gen(function* () {
+    expect(yield* run(`process.exit(0)`)).toEqual([{ _tag: "failed", reason: process.execPath + " exited with code 0" }])
+  }),
+)
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+it.live("stops the CLI and what it started when the reader leaves, even if it ignores SIGTERM", () =>
+  Effect.gen(function* () {
+    let pids: Array<number> = []
+    let aliveWhileRunning = false
+    // The fake CLI ignores SIGTERM and starts a long command, then reports both pids.
+    yield* turn(
+      `
+        process.on("SIGTERM", () => {})
+        const tool = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"])
+        console.log(JSON.stringify({ type: "system", subtype: "init", model: process.pid + "," + tool.pid, session_id: "s" }))
+        setInterval(() => {}, 1000)`,
+      200,
+    ).pipe(
+      Stream.tap((event) =>
+        Effect.sync(() => {
+          if (event._tag !== "start") return
+          pids = event.model.split(",").map(Number)
+          aliveWhileRunning = pids.every(alive)
+        }),
+      ),
+      Stream.take(1),
+      Stream.runDrain,
+    )
+    expect(pids).toHaveLength(2)
+    expect(aliveWhileRunning).toBe(true)
+    yield* Effect.sleep("800 millis")
+    expect(pids.filter(alive)).toEqual([])
+  }),
+)
+
+it.live("stops a tool that ignores SIGTERM after the CLI itself has exited", () =>
+  Effect.gen(function* () {
+    let tool = 0
+    yield* turn(
+      `
+        // The tool says it is ready once it ignores SIGTERM, and only then does the turn start.
+        const tool = require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000)"])
+        tool.stdout.once("data", () =>
+          console.log(JSON.stringify({ type: "system", subtype: "init", model: String(tool.pid), session_id: "s" })))
+        setInterval(() => {}, 1000)`,
+      200,
+    ).pipe(
+      Stream.tap((event) => Effect.sync(() => event._tag === "start" && (tool = Number(event.model)))),
+      Stream.take(1),
+      Stream.runDrain,
+    )
+    yield* Effect.sleep("100 millis")
+    // The CLI is gone on SIGTERM, but its tool is still in the group until SIGKILL.
+    expect(alive(tool)).toBe(true)
+    yield* Effect.sleep("600 millis")
+    expect(alive(tool)).toBe(false)
+  }),
+)
+
+// The server as the generated entry builds it: the real routes and form actions, over a
+// Turns service that runs a stand-in CLI instead of Claude Code.
+const local = "http://localhost:5176"
+const ours = { "sec-fetch-site": "same-origin", host: "localhost:5176" }
+const serve = (script: string, idleAfter: Duration.Input = "1 minute") =>
+  Effect.acquireRelease(
+    Effect.sync(() =>
+      createServerEntry(app, {
+        routes,
+        appLayer: Layer.effect(Turns, makeTurns({ command: fake(script), grace: 200, idleAfter })),
+        requestLayer: () => services,
+        actions,
+      }),
+    ),
+    (entry) => Effect.promise(() => entry.dispose()),
+  )
+type Entry = Effect.Success<ReturnType<typeof serve>>
+
+const post = (entry: Entry, path: string, intent: string, fields: Record<string, string> = {}) =>
+  Effect.promise(async () => {
+    const body = new FormData()
+    for (const [name, value] of Object.entries(fields)) body.set(name, value)
+    body.set("intent", intent)
+    return (await entry.handleRequest(new Request(local + path, { method: "POST", body, headers: { origin: local } })))!
+  })
+const get = (entry: Entry, path: string, headers: Record<string, string> = ours) =>
+  Effect.promise(async () => (await entry.handleRequest(new Request(local + path, { headers })))!)
+
+// The id, name and data of each event in a server-sent event stream.
+const read = (response: Response) =>
+  Effect.promise(async () =>
+    (await response.text())
+      .split("\n\n")
+      .filter((block) => block.includes("data:"))
+      .map((block) => {
+        const field = (name: string) => block.split("\n").find((line) => line.startsWith(name + ":"))?.slice(name.length + 1).trim()
+        return { id: field("id"), event: field("event"), data: JSON.parse(field("data")!).event }
+      }),
+  )
+
+const startTurn = (entry: Entry, prompt = "hello") =>
+  Effect.gen(function* () {
+    const response = yield* post(entry, "/", "start", { prompt })
+    expect(response.status).toBe(303)
+    const id = response.headers.get("location")!.match(/^\/t\/([\w-]+)$/)![1]!
+    return id
+  })
+
+it.live("starts a turn from the form and streams its log, resuming after Last-Event-ID", () =>
+  Effect.gen(function* () {
+    const entry = yield* serve(`
+      let prompt = ""
+      process.stdin.on("data", (c) => (prompt += c)).on("end", () => {
+        console.log(JSON.stringify({ type: "system", subtype: "init", model: prompt, session_id: "s" }))
+        console.log(JSON.stringify({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 }))
+      })`)
+    // The form trims the prompt before the CLI reads it on stdin.
+    const id = yield* startTurn(entry, "  hello  ")
+    const events = yield* get(entry, "/api/turns/" + id + "/events")
+    expect(events.headers.get("content-type")).toContain("text/event-stream")
+    expect(yield* read(events)).toEqual([
+      { id: "1", event: "start", data: { _tag: "start", model: "hello", session: "s" } },
+      { id: "2", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
+    ])
+    // A reconnecting browser gets only what it has not seen.
+    expect(yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "1" }))).toEqual([
+      { id: "2", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
+    ])
+  }),
+)
+
+it.live("refuses a blank prompt, and reads only from this app", () =>
+  Effect.gen(function* () {
+    const entry = yield* serve(`process.exit(0)`)
+    expect((yield* post(entry, "/", "start", { prompt: "   " })).status).toBe(422)
+    const id = yield* startTurn(entry)
+    const path = "/api/turns/" + id + "/events"
+    // Another site, a script with no browser headers, a page on another name rebound to this
+    // machine, and a cross-origin request from a same-site page.
+    for (const headers of [
+      { ...ours, "sec-fetch-site": "cross-site" },
+      {},
+      { ...ours, host: "evil.example:5176" },
+      { ...ours, origin: "http://evil.example:5176" },
+    ]) {
+      expect((yield* get(entry, path, headers)).status).toBe(403)
+    }
+    expect((yield* get(entry, "/api/turns/nope/events")).status).toBe(404)
+    expect((yield* get(entry, path)).status).toBe(200)
+  }),
+)
+
+it.live("runs one turn at a time, and Stop ends it and its process", () =>
+  Effect.gen(function* () {
+    const entry = yield* serve(`
+      console.log(JSON.stringify({ type: "system", subtype: "init", model: String(process.pid), session_id: "s" }))
+      setInterval(() => {}, 1000)`)
+    const id = yield* startTurn(entry)
+    yield* Effect.sleep("300 millis")
+    expect((yield* post(entry, "/", "start", { prompt: "again" })).status).toBe(422)
+    expect((yield* post(entry, "/t/" + id, "stop")).status).toBe(303)
+    const events = yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
+    expect(events.map((e) => e.data)).toEqual([
+      { _tag: "start", model: expect.any(String), session: "s" },
+      { _tag: "failed", reason: "Stopped." },
+    ])
+    yield* Effect.sleep("400 millis")
+    expect(alive(Number(events[0]!.data.model))).toBe(false)
+    // The slot frees once the turn ends.
+    yield* startTurn(entry)
+  }),
+)
+
+it.live("stops a turn nobody is reading, but not while someone reads it", () =>
+  Effect.gen(function* () {
+    const entry = yield* serve(
+      `
+      console.log(JSON.stringify({ type: "system", subtype: "init", model: String(process.pid), session_id: "s" }))
+      setInterval(() => {}, 1000)`,
+      "300 millis",
+    )
+    // The last entry of a turn's log, with when it happened.
+    const last = (id: string) =>
+      Effect.promise(async () => {
+        const text = await (await entry.handleRequest(new Request(local + "/api/turns/" + id + "/events", { headers: ours })))!.text()
+        const data = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)))
+        return { first: data[0].event, last: data[data.length - 1] }
+      })
+    const reason = "Stopped because nobody had this turn open."
+
+    // Nobody opens the turn's page.
+    const unread = yield* startTurn(entry)
+    yield* Effect.sleep("800 millis")
+    const forgotten = yield* last(unread)
+    expect(forgotten.last.event).toEqual({ _tag: "failed", reason })
+    expect(alive(Number(forgotten.first.model))).toBe(false)
+
+    // A reader holds the connection open well past the limit, then leaves.
+    const read = yield* startTurn(entry)
+    const body = (yield* get(entry, "/api/turns/" + read + "/events")).body!.getReader()
+    yield* Effect.promise(() => body.read())
+    yield* Effect.sleep("800 millis")
+    yield* Effect.promise(() => body.cancel())
+    yield* Effect.sleep("800 millis")
+    const watched = yield* last(read)
+    expect(watched.last.event).toEqual({ _tag: "failed", reason })
+    // It ran on while read, so it stopped only a limit after the reader left.
+    expect(watched.last.at).toBeGreaterThan(1)
+  }),
+)

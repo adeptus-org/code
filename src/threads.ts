@@ -1,0 +1,68 @@
+import { Schema } from "effect"
+import { Query } from "@adeptus/core"
+
+// The reads behind the thread screen. The server answers them in `threads.server.ts`; the
+// browser reaches the same answers through each endpoint.
+
+export const ThreadState = Schema.Literals(["running", "done", "failed", "stopped"])
+export type ThreadState = typeof ThreadState.Type
+
+export const ThreadSummary = Schema.Struct({
+  id: Schema.String,
+  prompt: Schema.String,
+  state: ThreadState,
+})
+export type ThreadSummary = typeof ThreadSummary.Type
+
+/** The repository the server runs in and its threads, newest first. */
+export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
+  success: Schema.Struct({
+    project: Schema.String,
+    branch: Schema.String,
+    threads: Schema.Array(ThreadSummary),
+  }),
+  error: Query.TransportError,
+}) {}
+
+export class ThreadNotFound extends Schema.TaggedError<ThreadNotFound>()(
+  "ThreadNotFound",
+  { id: Schema.String },
+  { httpApiStatus: 404 },
+) {
+  get message() {
+    return "This thread is not on the server any more."
+  }
+}
+
+/** One thread: what was asked and where it stands. */
+export class Thread extends Query.Service<Thread>()("harness/Thread", {
+  args: { id: Schema.String },
+  success: ThreadSummary,
+  error: Schema.Union([ThreadNotFound, Query.TransportError]),
+}) {}
+
+export const DiffLine = Schema.Struct({
+  sign: Schema.Literals([" ", "+", "-", "@"]),
+  code: Schema.String,
+})
+export type DiffLine = typeof DiffLine.Type
+
+export const FileChange = Schema.Struct({
+  path: Schema.String,
+  added: Schema.Number,
+  removed: Schema.Number,
+  lines: Schema.Array(DiffLine),
+  /** True when the diff was cut short for size. */
+  cut: Schema.Boolean,
+})
+export type FileChange = typeof FileChange.Type
+
+/** The working tree's changes against HEAD, untracked files included. */
+export class Changes extends Query.Service<Changes>()("harness/Changes", {
+  success: Schema.Struct({ files: Schema.Array(FileChange) }),
+  error: Query.TransportError,
+}) {}
+
+export const workspaceEndpoint = Query.endpoint(Workspace, { path: "/_data/workspace" })
+export const threadEndpoint = Query.endpoint(Thread, { path: "/_data/thread" })
+export const changesEndpoint = Query.endpoint(Changes, { path: "/_data/changes" })

@@ -2,19 +2,19 @@ import { Effect } from "effect"
 import { expect, it } from "@effect/vitest"
 import { Testing } from "@adeptus/core/testing"
 import { app } from "./app"
+import { fakeThreads, thread } from "./threads.fake"
 
 // The router runs without a browser: in-memory history, no session, no cache and
-// nothing drawing the screens. Pages that read a service get it from
-// `Testing.router(app, { services })`, a Layer of the test's own. `it.effect` gives
-// the test a Scope and a TestClock: move time with `TestClock.adjust`.
-it.effect("opens a trail from the list", () =>
+// nothing drawing the screens. `it.effect` gives the test a Scope and a TestClock.
+it.effect("opens a thread, and shows a missing one at its own URL", () =>
   Effect.gen(function* () {
-    const router = yield* Testing.router(app)
-    yield* router.navigate("/trails/Calima")
-    expect((yield* router.state).screen).toMatchObject({
-      _tag: "Ready",
-      href: "/trails/Calima",
-      data: "Notes for Calima",
-    })
+    const router = yield* Testing.router(app, { services: fakeThreads })
+    yield* router.navigate("/t/a1")
+    expect((yield* router.state).screen).toMatchObject({ _tag: "Ready", href: "/t/a1", data: thread })
+    // A thread the server forgot fails at the destination, so its URL stays shareable.
+    yield* router.navigate("/t/gone").pipe(Effect.ignore)
+    const state = yield* router.state
+    expect(state.screen.href).toBe("/t/gone")
+    expect(state.screen._tag).not.toBe("Ready")
   }),
 )
