@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { basename } from "node:path"
 import { Effect, Layer, Option } from "effect"
 import { Turns } from "./turns.server"
-import { Changes, Thread, ThreadNotFound, Workspace, type DiffLine, type FileChange } from "./threads"
+import { Thread, ThreadNotFound, Workspace, type DiffLine, type FileChange } from "./threads"
 
 // A git failure here is the server's fault, not the reader's, so it fails as a defect (a 500).
 const git = (...args: ReadonlyArray<string>) =>
@@ -76,7 +76,9 @@ export const threadServices = Layer.mergeAll(
     Effect.gen(function* () {
       const turns = yield* Turns
       const branch = (yield* git("rev-parse", "--abbrev-ref", "HEAD")).trim()
-      return { project: basename(process.cwd()), branch, threads: yield* turns.list }
+      const [changed, added] = yield* Effect.all([tracked, untracked])
+      const files = [...changed, ...added].sort((a, b) => a.path.localeCompare(b.path))
+      return { project: basename(process.cwd()), branch, threads: yield* turns.list, files }
     }),
   ),
   Thread.toLayer(({ id }) =>
@@ -86,10 +88,5 @@ export const threadServices = Layer.mergeAll(
         onSome: (summary) => summary,
       }),
     ),
-  ),
-  Changes.toLayer(() =>
-    Effect.map(Effect.all([tracked, untracked]), ([changed, added]) => ({
-      files: [...changed, ...added].sort((a, b) => a.path.localeCompare(b.path)),
-    })),
   ),
 )

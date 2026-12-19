@@ -1,15 +1,17 @@
 import { Effect, Layer } from "effect"
-import { Changes, Thread, ThreadNotFound, Workspace, type ThreadSummary } from "./threads"
+import { Thread, ThreadNotFound, Workspace, type ThreadSummary } from "./threads"
 
 /** The thread screen's reads over fixed data, for tests. */
 export const thread: ThreadSummary = { id: "a1", prompt: "What does src/app.ts do?\nKeep it short.", latest: "What does src/app.ts do?\nKeep it short.", turns: 1, state: "done", mode: "build", model: "sonnet" }
 
 export const fakeThreads = Layer.mergeAll(
-  Workspace.toLayer(() => Effect.succeed({ project: "demo", branch: "main", threads: [thread] })),
-  Thread.toLayer(({ id }) => (id === thread.id ? Effect.succeed(thread) : Effect.fail(new ThreadNotFound({ id })))),
-  Changes.toLayer(() =>
+  Workspace.toLayer(() =>
     Effect.succeed({
+      project: "demo",
+      branch: "main",
+      threads: [thread],
       files: [{ path: "src/app.ts", added: 1, removed: 1, cut: false, lines: [{ sign: "+" as const, code: "const added = 1" }] }],
     }),
   ),
+  Thread.toLayer(({ id }) => (id === thread.id ? Effect.succeed(thread) : Effect.fail(new ThreadNotFound({ id })))),
 )

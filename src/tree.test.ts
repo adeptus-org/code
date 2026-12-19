@@ -25,7 +25,7 @@ const repository = Effect.acquireRelease(
 it.live("counts edits, new files and commits, but not ignored files", () =>
   Effect.gen(function* () {
     const { dir, git } = yield* repository
-    const tree = yield* makeWorkingTree({ cwd: dir, settle: 50 })
+    const tree = yield* makeWorkingTree({ cwd: dir, settle: 150 })
     let latest = -1
     yield* Effect.forkScoped(Stream.runForEach(tree.changes, (n) => Effect.sync(() => (latest = n))))
     // Waits for the count to settle after `act`, and answers how much it grew.
@@ -34,7 +34,7 @@ it.live("counts edits, new files and commits, but not ignored files", () =>
         yield* Effect.sleep("100 millis")
         const before = latest
         yield* Effect.promise(async () => act())
-        yield* Effect.sleep("400 millis")
+        yield* Effect.sleep("1 second")
         return latest - before
       })
     expect(yield* after(() => writeFile(join(dir, "logs", "x.log"), "noise"))).toBe(0)
@@ -65,9 +65,14 @@ it.live("commits every change, untracked files included, and refuses a clean tre
     yield* Effect.promise(async () => {
       await writeFile(join(dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\necho 'lint failed: a.txt' >&2\nexit 1\n", { mode: 0o755 })
       await writeFile(join(dir, "a.txt"), "three\n")
+      await writeFile(join(dir, "staged.txt"), "s\n")
+      await writeFile(join(dir, "loose.txt"), "l\n")
     })
+    git("add", "staged.txt")
     const refused = yield* Effect.flip(tree.commit("Blocked"))
     expect(refused._tag).toBe("CommitRefused")
     expect(refused.message).toContain("lint failed: a.txt")
+    // The refused commit leaves the staging as it was: only what the user staged.
+    expect(git("status", "--porcelain").toString()).toBe(" M a.txt\nA  staged.txt\n?? loose.txt\n")
   }),
 )

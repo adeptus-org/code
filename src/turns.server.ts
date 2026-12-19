@@ -270,10 +270,19 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     /** The list's version now, then each time a turn starts or ends. */
     const changes = SubscriptionRef.changes(version)
 
-    /** Whether a turn is running, which may still be editing files. */
-    const busy = Effect.sync(() => [...runs.values()].some(({ fiber }) => fiber !== undefined && fiber.pollUnsafe() === undefined))
+    /** Runs `work` while no turn runs, holding the turn slot so none starts meanwhile. A turn
+     * that just reported its result gets a moment for its CLI to exit, as a follow-up does.
+     * Answers none when a turn is still running after that. */
+    const whileIdle = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+      Effect.flatMap(
+        Semaphore.take(slot, 1).pipe(Effect.timeoutOption("2 seconds")),
+        Option.match({
+          onNone: () => Effect.succeed(Option.none<A>()),
+          onSome: () => work.pipe(Effect.map(Option.some), Effect.ensuring(Semaphore.release(slot, 1))),
+        }),
+      )
 
-    return { start, reply, read, stop, list, get, changes, busy }
+    return { start, reply, read, stop, list, get, changes, whileIdle }
   })
 
 /** The turns this server is running or has run, built once for the server in `appLayer`. */

@@ -823,13 +823,6 @@ button.send[aria-disabled="true"] {
   border-left: 1px solid var(--line);
 }
 
-/* ADEPTUS-WORKAROUND: ui.stream wraps what it draws in an unstyled <div data-router-region>,
-   which sat between this flex column and .panel-body, so a long diff grew the whole page
-   instead of scrolling inside the panel. Leaving the wrapper out of layout restores it. */
-.changes > [data-router-region] {
-  display: contents;
-}
-
 .changes .tabs {
   display: flex;
   gap: 20px;
@@ -842,11 +835,6 @@ button.send[aria-disabled="true"] {
   border-bottom: 2px solid var(--accent);
   font-size: 12px;
   font-weight: 600;
-}
-
-.panel-note {
-  padding: 20px;
-  color: var(--text3);
 }
 
 .panel-body {

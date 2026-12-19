@@ -28,16 +28,6 @@ export const ThreadSummary = Schema.Struct({
 })
 export type ThreadSummary = typeof ThreadSummary.Type
 
-/** The repository the server runs in and its threads, newest first. */
-export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
-  success: Schema.Struct({
-    project: Schema.String,
-    branch: Schema.String,
-    threads: Schema.Array(ThreadSummary),
-  }),
-  error: Query.TransportError,
-}) {}
-
 export class ThreadNotFound extends Schema.TaggedError<ThreadNotFound>()(
   "ThreadNotFound",
   { id: Schema.String },
@@ -71,9 +61,16 @@ export const FileChange = Schema.Struct({
 })
 export type FileChange = typeof FileChange.Type
 
-/** The working tree's changes against HEAD, untracked files included. */
-export class Changes extends Query.Service<Changes>()("harness/Changes", {
-  success: Schema.Struct({ files: Schema.Array(FileChange) }),
+/** The repository the server runs in: its branch, its threads, newest first, and the working
+ * tree's changes against HEAD, untracked files included. The shell reads it all at once, so the
+ * server draws the Changes panel and its commit form in the first HTML, with or without JavaScript. */
+export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
+  success: Schema.Struct({
+    project: Schema.String,
+    branch: Schema.String,
+    threads: Schema.Array(ThreadSummary),
+    files: Schema.Array(FileChange),
+  }),
   error: Query.TransportError,
 }) {}
 
@@ -97,4 +94,3 @@ export class CommitRefused extends Schema.TaggedError<CommitRefused>()(
 
 export const workspaceEndpoint = Query.endpoint(Workspace, { path: "/_data/workspace" })
 export const threadEndpoint = Query.endpoint(Thread, { path: "/_data/thread" })
-export const changesEndpoint = Query.endpoint(Changes, { path: "/_data/changes" })

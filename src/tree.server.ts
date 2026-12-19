@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process"
 import { watch } from "node:fs"
-import { Context, Effect, Layer, Stream, SubscriptionRef } from "effect"
+import { Context, Duration, Effect, FiberHandle, Layer, Queue, Stream, SubscriptionRef } from "effect"
 import { CommitRefused, NothingToCommit } from "./threads"
 
 /** The files under `.git` whose change also changes the Changes panel: staging, commits and
@@ -36,39 +36,46 @@ const relevant = (cwd: string, paths: ReadonlyArray<string>) =>
 export interface WorkingTreeOptions {
   readonly cwd?: string
   /** How long to gather changes before reporting them once. */
-  readonly settle?: number
+  readonly settle?: Duration.Input
 }
 
 /** Watches the repository and counts each change that can show in the Changes panel, such as
  * Claude Code's edits, the user's own, or a commit. Changes to ignored files, like the thread
  * logs or a build, are not counted. */
-export const makeWorkingTree = ({ cwd = process.cwd(), settle = 200 }: WorkingTreeOptions = {}) =>
+export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: WorkingTreeOptions = {}) =>
   Effect.gen(function* () {
     const version = yield* SubscriptionRef.make(0)
     const pending = new Set<string>()
-    let timer: ReturnType<typeof setTimeout> | undefined
     // Gathers the paths of a burst of changes, such as a save that writes several files, and
-    // checks them once it settles.
-    const flush = Effect.gen(function* () {
-      const paths = [...pending]
-      pending.clear()
-      if (yield* relevant(cwd, paths)) yield* SubscriptionRef.update(version, (n) => n + 1)
-    })
-    yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        watch(cwd, { recursive: true }, (_event, name) => {
-          if (name === null) return
-          pending.add(name.split("\\").join("/"))
-          clearTimeout(timer)
-          timer = setTimeout(() => Effect.runFork(flush), settle)
-        }),
-      ),
-      (watcher) =>
-        Effect.sync(() => {
-          clearTimeout(timer)
-          watcher.close()
-        }),
+    // checks them once it settles. It runs whole once begun, so a path it took is never lost.
+    const flush = Effect.uninterruptible(
+      Effect.gen(function* () {
+        const paths = [...pending]
+        pending.clear()
+        if (yield* relevant(cwd, paths)) yield* SubscriptionRef.update(version, (n) => n + 1)
+      }),
     )
+    const changed = Stream.callback<string>(
+      Effect.fnUntraced(function* (queue) {
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            watch(cwd, { recursive: true }, (_event, name) => {
+              if (name !== null) Queue.offerUnsafe(queue, name.split("\\").join("/"))
+            }),
+          ),
+          (watcher) => Effect.sync(() => watcher.close()),
+        )
+      }),
+    )
+    // Each change restarts the wait on Effect's clock: running a new fiber in the handle
+    // interrupts the one still waiting. The layer's scope ends both the watcher and the wait.
+    const settling = yield* FiberHandle.make()
+    yield* Stream.runForEach(changed, (path) =>
+      Effect.andThen(
+        Effect.sync(() => pending.add(path)),
+        FiberHandle.run(settling, Effect.andThen(Effect.sleep(settle), flush)),
+      ),
+    ).pipe(Effect.forkScoped)
     // Git's own answer, kept for the reader when it refuses. No shell runs, so a message is
     // only ever an argument.
     const git = (...args: ReadonlyArray<string>) =>
@@ -87,10 +94,13 @@ export const makeWorkingTree = ({ cwd = process.cwd(), settle = 200 }: WorkingTr
       const status = yield* git("status", "--porcelain")
       if (!status.ok) return yield* refuse(status)
       if (status.out.trim() === "") return yield* new NothingToCommit()
+      // What was staged before, put back if the commit fails, so a careful partial staging survives.
+      const staged = yield* git("write-tree")
+      const restore = staged.ok ? git("read-tree", staged.out.trim()) : Effect.void
       const added = yield* git("add", "-A")
-      if (!added.ok) return yield* refuse(added)
+      if (!added.ok) return yield* Effect.andThen(restore, Effect.fail(refuse(added)))
       const made = yield* git("commit", "--quiet", "-m", message)
-      if (!made.ok) return yield* refuse(made)
+      if (!made.ok) return yield* Effect.andThen(restore, Effect.fail(refuse(made)))
       return (yield* git("rev-parse", "--short", "HEAD")).out.trim()
     })
 

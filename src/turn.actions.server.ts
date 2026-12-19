@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { ServerActions } from "@adeptus/core/server"
 import { app, newThread, shell, threadPage } from "./app"
 import { WorkingTree } from "./tree.server"
@@ -25,10 +25,12 @@ export default [
     // A running turn may be halfway through its edits, so it isn't committed until it ends.
     commit: ({ input }) =>
       Effect.gen(function* () {
-        if (yield* Effect.flatMap(Turns, (turns) => turns.busy)) {
+        const tree = yield* WorkingTree
+        const made = yield* (yield* Turns).whileIdle(tree.commit(input.message))
+        if (Option.isNone(made)) {
           return yield* new CommitRefused({ reason: "A turn is running. Wait for it to end, or stop it, then commit." })
         }
-        return yield* Effect.flatMap(WorkingTree, (tree) => tree.commit(input.message))
+        return made.value
       }),
   }),
 ] as const

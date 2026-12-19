@@ -47,7 +47,7 @@ Adeptus `main` (through `ffa6b818`) addresses every finding from the first two r
 **What the app does now:**
 
 - The server streams version numbers on `GET /api/events`, sending the current ones first: a `threads` event when any turn starts or ends, and a `tree` event when the working tree changes.
-- The layout's `provides` has a `LiveFeed` service. Its listener is forked in the layer's scope, so `Workspace.invalidate({})` and `Changes.invalidate({})` need no named types. Invalidating `Changes` refreshes the layout's streamed resource in place, without its loading state. It waits on a `Deferred` until a `Page.ref` on the shell starts it, so server rendering never opens an `EventSource`.
+- The layout's `provides` has a `LiveFeed` service. Its listener is forked in the layer's scope, so `Workspace.invalidate({})` needs no named types. The Changes panel was first a streamed layout resource, but `ui.stream` draws its ready view in a `<template>` only JavaScript moves into place, so the panel and its commit form never showed without JavaScript. Its files now come with the layout's `Workspace` query, which both events refresh in place. It waits on a `Deferred` until a `Page.ref` on the shell starts it, so server rendering never opens an `EventSource`.
 
 **Suggested change:** add this case to `live-events.md`: a feed that refreshes a layout query, in the layout's `provides`, with the listener forked in the layer and started by a ref. The `Deferred` that keeps it closed during server rendering is the part an agent is least likely to find alone; if a layer can tell it runs in the browser, say how.
 

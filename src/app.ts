@@ -10,8 +10,6 @@ import { Select } from "@adeptus/ui/select"
 import { markdown } from "./markdown"
 import { Choice, LiveFeed, Turn, type Status, type Step } from "./turn"
 import {
-  Changes,
-  changesEndpoint,
   CommitRefused,
   NothingToCommit,
   Thread,
@@ -26,7 +24,7 @@ import {
 } from "./threads"
 
 /** The reads the browser fetches from the server; the generated entries wire them. */
-export const queries = [workspaceEndpoint, threadEndpoint, changesEndpoint] as const
+export const queries = [workspaceEndpoint, threadEndpoint] as const
 
 // After a navigation the router focuses the element marked data-router-focus, so
 // keyboard and screen reader users land on the new page instead of the body.
@@ -729,7 +727,6 @@ const followServer = Page.ref<HTMLElement>()(() => Effect.flatMap(LiveFeed, (fee
 export const shell = App.layout({
   path: "/",
   query: () => Route.query(Workspace, {}),
-  resources: () => ({ changes: Route.query(Changes, {}) }),
   provides: LiveFeed.layer,
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
   actions: { commit },
@@ -751,29 +748,20 @@ export const shell = App.layout({
         { class: "topbar" },
         ThreadsDrawer(ui, threads),
         ui.el("span", { class: "spacer" }),
-        ui.stream(page.resources.changes, {
-          loading: () => ui.el("span", {}),
-          ready: (changes) => ChangesDrawer(ui, { files: changes.files, branch: page.data.branch, intent: page.intent("commit") }),
-          error: () => ui.el("span", {}),
-        }),
+        ChangesDrawer(ui, { files: page.data.files, branch: page.data.branch, intent: page.intent("commit") }),
       ),
       ui.outlet(),
       ui.el(
         "aside",
         { class: "changes", "aria-label": "Changes" },
         ui.el("div", { class: "tabs" }, ui.el("h2", { class: "tab" }, "Changes")),
-        ui.stream(page.resources.changes, {
-          loading: () => ui.el("p", { class: "panel-note" }, "Reading the working tree…"),
-          // The diff scrolls; the commit form stays below it.
-          ready: (changes) =>
-            ui.el(
-              "div",
-              { class: "panel" },
-              ChangesPanel(ui, { files: changes.files }),
-              PanelCommit(ui, { intent: page.intent("commit"), branch: page.data.branch, files: changes.files.length }),
-            ),
-          error: () => ui.el("p", { class: "panel-note", role: "alert" }, "Couldn't read the working tree."),
-        }),
+        // The diff scrolls; the commit form stays below it.
+        ui.el(
+          "div",
+          { class: "panel" },
+          ChangesPanel(ui, { files: page.data.files }),
+          PanelCommit(ui, { intent: page.intent("commit"), branch: page.data.branch, files: page.data.files.length }),
+        ),
       ),
     )
   },

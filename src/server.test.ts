@@ -16,6 +16,11 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(html).toContain("What does src/app.ts do?</h1>")
     expect(html).toContain("Keep it short.")
     expect(html).toContain("DEMO  ·  main")
+    // The Changes panel and its commit form are in the first HTML, not a template only
+    // JavaScript moves into place, so they work without it.
+    expect(html).not.toContain("<template")
+    expect(html).toMatch(/class="path">src\/app.ts</)
+    expect(html).toMatch(/name="intent" value="commit"/)
     expect(html).toContain('aria-current="page"')
     // A follow-up starts from the newest turn's mode and model, even before the page hydrates.
     expect(html).toMatch(/name="mode" value="build"/)
