@@ -292,7 +292,7 @@ const statusText = (status: Status): string => {
       return "Running…"
     case "Done":
       return (
-        `${status.ok ? "" : "Ended with an error · "}${seconds(status.ms / 1000)} · ${status.turns} model calls` +
+        `${status.ok ? "" : "Ended with an error · "}${seconds(status.ms / 1000)} · ${status.turns} model ${status.turns === 1 ? "call" : "calls"}` +
         (status.cost === undefined ? "" : ` · $${status.cost.toFixed(2)} at API rates`)
       )
     case "Failed":
