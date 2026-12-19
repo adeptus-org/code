@@ -379,9 +379,12 @@ const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, busy: bool
     ...reply.map((text, index) => ui.el("div", { key: index, class: "part" }, ...markdown(ui, text))),
   )
 
+/** Who answers the newest turn. Until its log arrives, such as on the server, it is the mode
+ * and model the thread's newest turn was asked to run with. */
 const Author = Page.component(
-  { uses: { turn: Turn }, follows: ({ turn }) => ({ model: turn.model, mode: turn.mode }) },
-  (_: {}, _services, ui, { model, mode }) => drawAuthor(ui, model, mode),
+  { uses: { turn: Turn }, follows: ({ turn }) => ({ prompt: turn.prompt, model: turn.model, mode: turn.mode }) },
+  (asked: Choice, _services, ui, { prompt, model, mode }) =>
+    prompt ? drawAuthor(ui, model, mode) : drawAuthor(ui, asked.model === "default" ? "" : asked.model, asked.mode),
 )
 
 const Reply = Page.component(
@@ -623,7 +626,7 @@ export const threadPage = Page.define({
         { class: "conversation" },
         History(ui, {}),
         Asked(ui, { latest: page.data.latest }),
-        ui.el("div", { class: "agent-message" }, Author(ui, {}), Reply(ui, {})),
+        ui.el("div", { class: "agent-message" }, Author(ui, { mode: page.data.mode, model: page.data.model }), Reply(ui, {})),
         Trace(ui, {}),
       ),
       ui.el(

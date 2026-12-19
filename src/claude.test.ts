@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Duration, Effect, Layer, Option, Stream } from "effect"
@@ -366,14 +366,21 @@ it.live("keeps threads on disk, and ends a turn the server was running when it s
     )
     // A server that stopped mid-turn left a log with no end; a torn last line is skipped.
     const prompt = JSON.stringify({ at: 0, event: { _tag: "prompt", text: "Half done" } })
-    yield* Effect.promise(() => writeFile(join(dir, open + ".jsonl"), prompt + "\n" + '{"at":1,"ev'))
+    // It was last active an hour before the other thread.
+    const hourAgo = new Date(Date.now() - 3_600_000)
+    yield* Effect.promise(async () => {
+      await writeFile(join(dir, open + ".jsonl"), prompt + "\n" + '{"at":1,"ev')
+      await utimes(join(dir, open + ".jsonl"), hourAgo, hourAgo)
+    })
 
     const turns = yield* makeTurns({ command: fake(script), grace: 200, dir })
-    // The newest activity is on top; the open turn's file was written last.
+    // The newest activity is on top. Rewriting the open turn's file kept its time, so it
+    // stays below the thread that was active after it.
     expect((yield* turns.list).map(({ id, prompt, state, turns }) => ({ id, prompt, state, turns }))).toEqual([
-      { id: open, prompt: "Half done", state: "stopped", turns: 1 },
       { id: ended, prompt: "First\nsecond line", state: "done", turns: 1 },
+      { id: open, prompt: "Half done", state: "stopped", turns: 1 },
     ])
+    expect((yield* Effect.promise(() => stat(join(dir, open + ".jsonl")))).mtimeMs).toBe(hourAgo.getTime())
     const log = yield* Stream.runCollect(Option.getOrThrow(turns.read(ended, 0)))
     expect(log.map(({ entry }) => entry.event._tag)).toEqual(["prompt", "start", "done"])
     // A follow-up resumes the same Claude session after the restart.

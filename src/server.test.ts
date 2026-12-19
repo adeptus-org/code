@@ -22,6 +22,9 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(html).not.toMatch(/name="mode" value="plan"/)
     expect(html).toMatch(/name="model" value="sonnet"/)
     expect(html).toMatch(/data-slot="select-value"[^>]*>Sonnet</)
+    // Before its log arrives, the newest turn's author is the model and mode it was asked for.
+    expect(html).toMatch(/<strong>Sonnet<\/strong>/)
+    expect(html).toContain(">build mode<")
     expect((yield* server.fetch("/t/gone")).status).toBe(404)
   }),
 )

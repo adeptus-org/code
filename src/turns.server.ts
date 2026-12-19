@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Clock, Context, Duration, Effect, Fiber, Layer, Option, Schema, Semaphore, Stream, SubscriptionRef } from "effect"
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
@@ -98,8 +98,8 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         const names = (await readdir(dir)).filter((name) => fileName.test(name))
         const files = await Promise.all(
           names.map(async (name) => {
-            // When it was last written, before a rewrite below, orders the list.
-            const modified = (await stat(join(dir, name))).mtimeMs
+            // When it was last written orders the list, so a rewrite below puts it back.
+            const { atime, mtime, mtimeMs: modified } = await stat(join(dir, name))
             const text = await readFile(join(dir, name), "utf8")
             // A line cut short by a crash, or one this version can't read, is skipped.
             const read = text.split("\n").flatMap((line) => Option.toArray(decodeEntry(line)))
@@ -109,10 +109,14 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
             const entries: ReadonlyArray<Entry> = open
               ? [...read, { at: last.at, event: { _tag: "failed", reason: "Stopped when the server restarted." } }]
               : read
-            // A file with a skipped line or a new ending is written again whole, so the next
-            // append starts on a line of its own.
+            // A file with a skipped line, a new ending or an older encoding is written again
+            // whole, so the next append starts on a line of its own. It keeps its time, which
+            // says when the thread was last active.
             const clean = entries.map((entry) => encodeEntry(entry) + "\n").join("")
-            if (clean !== text) await writeFile(join(dir, name), clean)
+            if (clean !== text) {
+              await writeFile(join(dir, name), clean)
+              await utimes(join(dir, name), atime, mtime)
+            }
             return { id: name.match(fileName)![1]!, modified, entries }
           }),
         )
