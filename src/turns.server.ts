@@ -350,7 +350,15 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     const forward = Effect.fn("Turns.forward")(function* (from: string, to: string) {
       const run = runs.get(from)
       if (run === undefined) return yield* Effect.fail("That thread is not on the server any more.")
-      const text = lastReply(yield* SubscriptionRef.get(run.log))
+      const log = yield* SubscriptionRef.get(run.log)
+      // Only a finished reply: one still being written, or cut short by Stop, is half a message.
+      const refusal = Match.value(stateOf(log)).pipe(
+        Match.when("running", () => Option.some("This thread is still writing its reply.")),
+        Match.when("done", () => Option.none<string>()),
+        Match.orElse(() => Option.some("This thread's last turn didn't finish, so it has no reply to send.")),
+      )
+      if (Option.isSome(refusal)) return yield* Effect.fail(refusal.value)
+      const text = lastReply(log)
       if (text === "") return yield* Effect.fail("This thread has no reply to send yet.")
       return yield* send(from, to, text)
     })

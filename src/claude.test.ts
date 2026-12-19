@@ -296,6 +296,10 @@ it.live("runs two turns at a time, one per thread, and Stop ends one and its pro
     yield* Effect.sleep("300 millis")
     // A third thread waits for a slot.
     expect((yield* post(entry, "/", "start", { prompt: "again" })).status).toBe(422)
+    // A reply still being written isn't sent to another thread.
+    const early = yield* post(entry, "/t/" + id + "?with=" + beside, "sendBeside", { from: id, to: beside })
+    expect(early.status).toBe(422)
+    expect(yield* Effect.promise(() => early.text())).toContain("This thread is still writing its reply.")
     expect((yield* post(entry, "/t/" + id, "stop")).status).toBe(303)
     const events = yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
     expect(events.map((e) => e.data)).toEqual([

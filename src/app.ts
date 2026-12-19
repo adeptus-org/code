@@ -839,7 +839,13 @@ const sendOver = (pane: Pane) =>
       state: () => ({ submit: Button.local({ id: pane + "-send-over", type: "submit" }) }),
     },
     (
-      props: { readonly from: string; readonly to: string; readonly intent: Intent<"sendBeside" | "sendBack"> },
+      props: {
+        readonly from: string
+        readonly to: string
+        readonly intent: Intent<"sendBeside" | "sendBack">
+        /** Whether the thread's last turn finished, as the server read it. */
+        readonly finished: boolean
+      },
       _services,
       ui,
       { reply, state, sent, other },
@@ -857,7 +863,12 @@ const sendOver = (pane: Pane) =>
       return ui.el(
         "form",
         { method: "post", class: "send-over" },
-        ...(state._tag === "Done" && reply.join("").trim() !== ""
+        // Until its log arrives, as on the server or without JavaScript, the thread's summary says.
+        ...(Match.value(state).pipe(
+          Match.tag("Done", () => reply.join("").trim() !== ""),
+          Match.tag("Connecting", () => props.finished),
+          Match.orElse(() => false),
+        )
           ? [
               ui.el("input", { type: "hidden", name: "from", value: props.from }),
               ui.el("input", { type: "hidden", name: "to", value: props.to }),
@@ -916,18 +927,48 @@ const followNewest = Page.ref<HTMLElement>()((element) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         let atEnd = true
-        const onScroll = () => {
-          atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 80
-        }
-        const observer = new MutationObserver(() => {
+        let height = element.scrollHeight
+        const toEnd = () => {
           if (atEnd) element.scrollTop = element.scrollHeight
-        })
+        }
+        // A scroll is the reader's when it follows their wheel, touch, key or pointer, or when the
+        // content kept its height. Otherwise the content changed under it, such as a turn redrawn
+        // from its start, and the browser moved the scroll: that says nothing about the reader.
+        let byReader = false
+        let holding = false
+        const reader = () => {
+          byReader = true
+        }
+        const hold = (down: boolean) => () => {
+          holding = down
+        }
+        const onScroll = () => {
+          if (byReader || holding || element.scrollHeight === height)
+            atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 80
+          byReader = false
+          height = element.scrollHeight
+        }
+        const inputs = [
+          ["wheel", reader],
+          ["touchmove", reader],
+          ["keydown", reader],
+          ["pointerdown", hold(true)],
+          ["pointerup", hold(false)],
+          ["pointercancel", hold(false)],
+        ] as const
+        const grown = new MutationObserver(toEnd)
+        // Also when the pane is shown, such as the phone's Beside tab: while hidden it had no height.
+        const resized = new ResizeObserver(toEnd)
         element.addEventListener("scroll", onScroll, { passive: true })
-        observer.observe(element, { childList: true, subtree: true, characterData: true })
-        element.scrollTop = element.scrollHeight
+        for (const [name, listener] of inputs) element.addEventListener(name, listener, { passive: true })
+        grown.observe(element, { childList: true, subtree: true, characterData: true })
+        resized.observe(element)
+        toEnd()
         return () => {
-          observer.disconnect()
+          grown.disconnect()
+          resized.disconnect()
           element.removeEventListener("scroll", onScroll)
+          for (const [name, listener] of inputs) element.removeEventListener(name, listener)
         }
       }),
       (stop) => Effect.sync(stop),
@@ -1147,7 +1188,7 @@ const SidePane = (
       Asked(ui, { pane: "side", latest: thread.latest }),
       ui.el("div", { class: "agent-message" }, Author(ui, { pane: "side", mode: thread.mode, model: thread.model }), Reply(ui, { pane: "side" })),
       Trace(ui, props.links),
-      SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack }),
+      SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, finished: thread.state === "done" }),
     ),
     ui.el(
       "form",
@@ -1258,7 +1299,7 @@ export const threadPage = Page.define({
           Reply(ui, { pane: "main" }),
         ),
         Trace(ui, links("main")),
-        ...(side === undefined ? [] : [SendBeside(ui, { from: page.params.id, to: side, intent: page.intent("sendBeside") })]),
+        ...(side === undefined ? [] : [SendBeside(ui, { from: page.params.id, to: side, intent: page.intent("sendBeside"), finished: page.data.state === "done" })]),
       ),
       ui.el(
         "form",

@@ -44,6 +44,8 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     const split = yield* text("/t/a1?with=gone")
     expect(split).toMatch(/class="panes" data-split=""/)
     expect(split).toMatch(/data-pane="side"[^>]*>.*Thread not found/s)
+    // The finished thread's send button is drawn on the server, so it works without JavaScript.
+    expect(split).toMatch(/name="intent" value="sendBeside"/)
     expect((yield* server.fetch("/t/gone")).status).toBe(404)
   }),
 )
