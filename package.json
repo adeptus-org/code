@@ -1,0 +1,35 @@
+{
+  "name": "code",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.18.0 || ^24.11.0 || >=26.15.1"
+  },
+  "scripts": {
+    "prepare": "adeptus init --optional",
+    "dev": "vp dev",
+    "build": "vp build",
+    "preview": "vp preview",
+    "typecheck": "adeptus sync && tsc --noEmit",
+    "test": "vp test run",
+    "start": "node dist/server/start.mjs"
+  },
+  "dependencies": {
+    "@adeptus/core": "0.4.2",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.1",
+    "@types/node": "^24.12.0",
+    "typescript": "7.0.2",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
+    "vite-plus": "1.9.0",
+    "vitest": "5.1.2",
+    "@adeptus/devtools": "0.4.2",
+    "@adeptus/ui": "0.4.2"
+  },
+  "overrides": {
+    "vite": "$vite",
+    "vitest": "$vitest"
+  }
+}

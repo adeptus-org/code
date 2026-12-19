@@ -1,0 +1,80 @@
+body {
+  margin: 0;
+  color: #1e332d;
+  background: #f8f8f1;
+  font:
+    1.125rem/1.5 system-ui,
+    sans-serif;
+}
+
+main {
+  max-width: 36rem;
+  margin: 12vh auto;
+  padding: 0 1.5rem;
+}
+
+h1 {
+  font:
+    500 clamp(2rem, 7vw, 4rem)/1.1 Georgia,
+    serif;
+}
+
+/* The router focuses the heading marked data-router-focus after a navigation,
+   so screen readers announce the new page. It is not a control: no ring. */
+[data-router-focus]:focus {
+  outline: none;
+}
+
+ul {
+  list-style: none;
+  padding: 0;
+}
+
+li {
+  border-top: 1px solid #ced8d0;
+}
+
+a {
+  display: block;
+  padding-block: 0.8rem;
+  color: #14634a;
+  text-underline-offset: 0.25em;
+}
+
+a:hover {
+  color: #8e4424;
+}
+
+/* The router focuses the new page's heading after a navigation. */
+[data-router-focus]:focus {
+  outline: none;
+}
+
+[data-router-focus]:focus-visible {
+  outline: 2px solid #14634a;
+  outline-offset: 0.2em;
+}
+
+/* The link that started a navigation says how it goes while the current page
+   stays on screen: "pending" while the next page loads, "committing" while it
+   is drawn, and "failed" if its data could not be loaded. */
+a[data-navigation="pending"],
+a[data-navigation="committing"] {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+a[data-navigation="failed"] {
+  color: #a12a1b;
+}
+
+a[data-navigation="failed"]::after {
+  content: " (could not open, try again)";
+  font-size: 0.875em;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  a[data-navigation] {
+    transition: opacity 150ms ease;
+  }
+}
