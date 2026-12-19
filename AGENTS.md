@@ -26,11 +26,15 @@ Then report it with send_thread_message to the Adeptus intake thread, https://am
 
 When the intake thread reports that a fix has landed, update Adeptus, remove the matching `ADEPTUS-WORKAROUND` (find them with `rg ADEPTUS-WORKAROUND`), and run `npm run typecheck` and `npm test`.
 
+## Visual QA
+
+After a change that users can see, such as a page, layout, style, or copy change, message the QA thread, https://ampcode.com/threads/T-01a28ee4-e080-7640-9a89-42ba8c28ed2b, with send_thread_message. Say what changed, which URLs show it, and your own thread URL. That thread checks it in a browser, fixes visual problems, and keeps `design/harness.pen` in sync.
+
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `npm run dev` | Start the Vite dev server |
+| `npm run dev -- --port 5176 --strictPort` | Start the Vite dev server with DevTools and the MCP endpoint |
 | `npm run typecheck` | Generate the server imports with `adeptus sync`, then run `tsc --noEmit` |
 | `npm test` | Run the Vitest tests in `src/**/*.test.ts` |
 | `npm run build` | Build for production |
@@ -50,4 +54,17 @@ Run `npm run typecheck` and `npm test` after every change.
 
 ## Inspect the running app
 
-`npm run dev` serves the DevTools MCP endpoint at `http://localhost:5173/__adeptus/mcp`, registered as `adeptus` in `.mcp.json`. Update the port there if Vite prints another one. Open the app in a browser tab, call `list_tabs`, then `get_snapshot`, `navigate` and `get_trace`. Follow `node_modules/@adeptus/core/skills/adeptus-verify/references/mcp.md`.
+Check every change that users can see, and every change to loaders, queries, navigation or streams, against the running app with the Adeptus DevTools. Use them before screenshots or ad hoc scripts. Read `node_modules/@adeptus/devtools/AGENTS.md` and `node_modules/@adeptus/core/skills/adeptus-verify/references/mcp.md` for the full tool list.
+
+- **Dev server:** run it on port 5176: `npm run dev -- --port 5176 --strictPort`. `vite.config.ts` keeps `adeptus({ devtools: true })`. Vite prints `➜ MCP: http://localhost:5176/__adeptus/mcp`, which is registered as `adeptus` in `.mcp.json`. If Vite prints another port, update `.mcp.json`.
+- **Panel:** the inspector panel loads in any browser tab of the dev server on `localhost`. On a LAN address over plain http (a phone through `HARNESS_HOSTS`), the app still works, but the inspector stays off, because it needs a secure context.
+- **MCP client:** the endpoint answers only loopback requests whose `Origin` is the dev server, such as `http://localhost:5176`. If the `adeptus` tools aren't in your session, call it over JSON-RPC: `initialize` first, then send its `mcp-session-id` header with every `tools/call`.
+- **Loop:**
+  1. Open the page in a browser tab on `localhost`, then call `list_tabs`.
+  2. After a hard reload, call `get_hydration_report` and expect `adopted: true`.
+  3. Call `navigate` with `{ "href": "/t/<id>" }`. The argument is `href`, not `path`. Then call `wait_for_idle`.
+  4. Read `get_console` for errors, `get_trace` with `view: "summary"`, then `get_bottleneck`.
+  5. `invalidate` with `keys` reloads a query on screen, such as `harness/Workspace`.
+  6. After any `set_chaos_rule`, call `clear_chaos_rules`, then `release_all_held`.
+- **`get_dom` lists hidden elements too.** Its outline includes elements under `display: none`, such as the narrow-screen top bar at desktop width. Confirm what is on screen with a screenshot at the width you care about.
+- **Threads live in memory.** Editing `src/app.ts` or any server file restarts the server and forgets every thread, so start a fresh turn to test against.

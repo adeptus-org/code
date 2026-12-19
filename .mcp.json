@@ -2,7 +2,7 @@
   "mcpServers": {
     "adeptus": {
       "type": "http",
-      "url": "http://localhost:5173/__adeptus/mcp"
+      "url": "http://localhost:5176/__adeptus/mcp"
     }
   }
 }

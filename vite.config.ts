@@ -16,9 +16,6 @@ export default defineConfig({
     optimizeDeps: { force: true },
   }),
   plugins: [
-    // ADEPTUS-WORKAROUND: DevTools calls crypto.randomUUID in the browser, which only exists in
-    // secure contexts, so over http to a LAN address the app fails to mount. Off when HARNESS_HOSTS
-    // opens the app to other devices.
-    adeptus({ devtools: !process.env.HARNESS_HOSTS }),
+    adeptus({ devtools: true }),
   ],
 })
