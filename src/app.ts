@@ -595,6 +595,8 @@ const commitForm = (place: "panel" | "drawer") =>
       const { field, message, send } = ui.state.value
       const pending = run._tag === "Pending"
       const issues = Form.field(run, { name: "message", id: `${place}-commit-message` })
+      // What a refused post sent, so the server's redraw keeps it; a commit starts empty.
+      const typed = run._tag === "Idle" || run._tag === "Succeeded" ? "" : (run.input.message ?? "")
       const said =
         run._tag === "Succeeded"
           ? `Committed ${run.result} on ${props.branch}.`
@@ -614,7 +616,7 @@ const commitForm = (place: "panel" | "drawer") =>
             Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Commit message"),
             message.render({}, () =>
               Input.Root(ui, message, {
-                attrs: { name: "message", required: true, autocomplete: "off", placeholder: "Commit message" },
+                attrs: { name: "message", value: typed, required: true, autocomplete: "off", placeholder: "Commit message" },
               }),
             ),
             Field.Error(ui, field, { slotProps: { value: "issues" } }, issues.issues.map((issue) => issue.message).join(" ")),

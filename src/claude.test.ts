@@ -449,7 +449,10 @@ it.live("commits from the Changes panel on any page, but not while a turn is run
     yield* Effect.sleep("200 millis")
     const refused = yield* post(entry, "/t/" + id, "commit", { message: "Save work" })
     expect(refused.status).toBe(409)
-    expect(yield* Effect.promise(() => refused.text())).toContain("A turn is running")
+    const redrawn = yield* Effect.promise(() => refused.text())
+    expect(redrawn).toContain("A turn is running")
+    // Without JavaScript the redrawn form keeps the message, so nobody types it again.
+    expect(redrawn).toMatch(/name="message" value="Save work"/)
     yield* post(entry, "/t/" + id, "stop")
     yield* Effect.sleep("300 millis")
     const made = yield* post(entry, "/t/" + id, "commit", { message: "Save work" })

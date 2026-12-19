@@ -32,5 +32,8 @@ export default [
         }
         return made.value
       }),
+  }, {
+    // Without JavaScript a refusal draws the page again; this keeps the message typed.
+    commit: { fields: ["message"] },
   }),
 ] as const

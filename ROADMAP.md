@@ -18,13 +18,12 @@ It also exists to prove that Adeptus holds up in a real product. Each feature be
 - **Mode and model.** The composer picks Plan or Build and the model for each turn; each turn shows its mode, and a follow-up starts from the thread's last choice.
 - **Threads survive a restart.** Each thread's log is kept in `.adeptus-code/threads/`; a turn the server was running when it stopped shows as stopped.
 
-What's missing: there is no way to commit, inspect a tool call, or tidy the thread list.
+What's missing: there is no way to inspect a tool call or tidy the thread list.
 
 ## Backlog, ranked
 
-1. **Commit from the Changes panel.** A commit message field and Commit button under the diff. It refuses an empty message or a clean tree with a clear error, shows a pending state, and refreshes the panel and branch when done. *Adeptus: form actions on a layout-level control, typed refusals, invalidation after a write.*
-2. **Step inspector.** Clicking a trace step opens its full input and result. The open step lives in the URL (`/t/:id?step=<id>`), so it can be shared, and Back closes it. *Adeptus: search schemas, typed links, history and focus.*
-3. **Rename and delete threads.** From the thread header: rename shows the new title at once (optimistic) and keeps it on the server; delete removes the thread and, when it was the open one, moves to New thread. *Adeptus: optimistic actions, redirects after a write, error rollback.*
+1. **Step inspector.** Clicking a trace step opens its full input and result. The open step lives in the URL (`/t/:id?step=<id>`), so it can be shared, and Back closes it. *Adeptus: search schemas, typed links, history and focus.*
+2. **Rename and delete threads.** From the thread header: rename shows the new title at once (optimistic) and keeps it on the server; delete removes the thread and, when it was the open one, moves to New thread. *Adeptus: optimistic actions, redirects after a write, error rollback.*
 
 Known issue, low priority: when the server process is killed with SIGKILL, the `claude -p` it started keeps running until its turn ends, though the thread already shows as stopped. SIGTERM and SIGINT stop it.
 
@@ -37,6 +36,6 @@ The app is in good shape, and exercises Adeptus well, when each of these has pas
 - [x] Threads survive a server restart, with their full history and correct state.
 - [x] Each turn runs in the mode and model chosen in the composer, and shows them.
 - [x] The Changes panel updates live while a turn edits files.
-- [ ] Changes can be committed from the panel, with validation and error states.
+- [x] Changes can be committed from the panel, with validation and error states.
 - [ ] A trace step opens in an inspector addressed by the URL, and Back closes it.
 - [ ] Threads can be renamed (optimistically) and deleted.
