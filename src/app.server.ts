@@ -1,14 +1,17 @@
 import { threadServices } from "./threads.server"
 import { Layer } from "effect"
+import { messagingRoutes } from "./messages.server"
 import { WorkingTree } from "./tree.server"
-import { Turns } from "./turns.server"
+import { routes as turnRoutes, ServerOrigin, Turns } from "./turns.server"
 
 // Server-only services. This module never reaches the browser.
 // Built once for the server and released on shutdown, which stops any running turn and the
 // working tree's watcher.
 export const appLayer = Layer.mergeAll(Turns.layer, WorkingTree.layer)
-// Built for each request over appLayer: a Layer, or a function from the current
-// Request to a Layer (a session, a client for the current user).
-export const services = threadServices
-// Extra HTTP endpoints, served by the generated entry under /api.
-export { routes } from "./turns.server"
+// Built for each request over appLayer: the threads' reads, and the address the request came
+// to, which a turn it starts gives its CLI to reach the messaging tools.
+export const services = (request: Request) =>
+  Layer.merge(threadServices, Layer.succeed(ServerOrigin, new URL(request.url).origin))
+// Extra HTTP endpoints, served by the generated entry under /api: the turns' events, and the
+// messaging tools each turn's CLI calls.
+export const routes = Layer.mergeAll(turnRoutes, messagingRoutes)

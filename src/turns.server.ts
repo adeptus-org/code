@@ -20,6 +20,8 @@ interface Run {
   readonly readers: SubscriptionRef.SubscriptionRef<number>
   /** The latest turn, running or ended. */
   fiber?: Fiber.Fiber<void>
+  /** How many messages between threads led to the newest turn: 0 when a person asked for it. */
+  hops?: number
   /** Set from the moment a turn is asked for until it ends, so two follow-ups sent at once
    * can't both start: the second sees it before either has yielded. */
   claimed?: boolean
@@ -68,7 +70,25 @@ export interface TurnsOptions {
   /** The directory that keeps each thread's log as `<id>.jsonl`, one entry per line, so threads
    * survive a restart. Without one, threads live only in memory. */
   readonly dir?: string
+  /** Gives each turn's CLI the tools to message other threads, served at `/api/mcp`. */
+  readonly messages?: boolean
 }
+
+/** Where this server answers, so a turn's CLI can reach its messaging tools. Each request
+ * gives its own, from its URL. */
+export const ServerOrigin = Context.Reference<string>("harness/ServerOrigin", { defaultValue: () => "http://localhost:5176" })
+
+/** How many messages agents may pass between threads before a person has to step in, so two
+ * agents can't keep each other busy for ever. */
+const maxHops = 3
+
+/** The CLI flags that connect a turn to the messaging tools, as the thread holding `token`. */
+const messagingArgs = (origin: string, token: string): ReadonlyArray<string> => [
+  "--mcp-config",
+  JSON.stringify({ mcpServers: { "adeptus-code": { type: "http", url: origin + "/api/mcp", headers: { Authorization: "Bearer " + token } } } }),
+  "--allowedTools",
+  "mcp__adeptus-code__send_message,mcp__adeptus-code__list_threads",
+]
 
 const fileName = /^([\w-]+)\.jsonl$/
 /** How many turns may run at once, each in its own thread. */
@@ -77,11 +97,13 @@ const parallel = 2
 /** Where the process keeps, for each threads directory, how to retire the services that own it. */
 const ownersKey = Symbol.for("adeptus-code/turns-owners")
 
-export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minutes", dir }: TurnsOptions = {}) =>
+export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minutes", dir, messages = false }: TurnsOptions = {}) =>
   Effect.gen(function* () {
     // The layer's scope owns every turn: releasing the app's services stops them.
     const scope = yield* Effect.scope
     const runs = new Map<string, Run>()
+    // Each running turn's token, which its CLI sends to the messaging tools, and its thread.
+    const tokens = new Map<string, string>()
     // Two turns at once, one per thread: enough for two threads side by side, without letting
     // more tabs spend the subscription many times over.
     const slot = yield* Semaphore.make(parallel)
@@ -159,7 +181,14 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     }
 
     /** Runs one turn of `run`'s thread, after the turns it already has. */
-    const begin = Effect.fn("Turns.begin")(function* (id: string, run: Run, prompt: string, choice: Choice, session: Option.Option<string>) {
+    const begin = Effect.fn("Turns.begin")(function* (
+      id: string,
+      run: Run,
+      prompt: string,
+      choice: Choice,
+      session: Option.Option<string>,
+      hops = 0,
+    ) {
       if (retired) return yield* Effect.fail("The server restarted. Reload the page and try again.")
       // Checked and set in one step, with nothing between them that could let another request in.
       const claim = yield* Effect.sync(() => (run.claimed ? false : (run.claimed = true)))
@@ -196,7 +225,11 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         }
       })
       // A follow-up continues the CLI's own session, so Claude remembers the earlier turns.
-      const args = [...command, ...choiceArgs(choice), ...Option.match(session, { onNone: () => [], onSome: (id) => ["--resume", id] })]
+      const token = crypto.randomUUID()
+      const tools = messages ? messagingArgs(yield* ServerOrigin, token) : []
+      tokens.set(token, id)
+      run.hops = hops
+      const args = [...command, ...choiceArgs(choice), ...tools, ...Option.match(session, { onNone: () => [], onSome: (id) => ["--resume", id] })]
       const work = Stream.runForEach(claudeTurn(prompt, process.cwd(), args, grace), append)
       // A turn that starts just as these services are retired ends at once, as stopped.
       run.fiber = yield* Effect.suspend(() =>
@@ -213,6 +246,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         Effect.ensuring(
           Effect.andThen(SubscriptionRef.update(log, (was) => ({ ...was, over: true })), Semaphore.release(slot, 1)).pipe(
             Effect.andThen(unclaim),
+            Effect.andThen(Effect.sync(() => tokens.delete(token))),
             Effect.andThen(changed),
           ),
         ),
@@ -244,7 +278,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     })
 
     /** Asks a follow-up in thread `id`, in the same Claude Code session. */
-    const reply = Effect.fn("Turns.reply")(function* (id: string, prompt: string, choice: Choice) {
+    const reply = Effect.fn("Turns.reply")(function* (id: string, prompt: string, choice: Choice, hops = 0) {
       const run = runs.get(id)
       if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
       const current = yield* SubscriptionRef.get(run.log)
@@ -253,7 +287,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       const { entries } = current
       const session = Option.fromUndefinedOr(entries.flatMap(({ event }) => (event._tag === "start" ? [event.session] : [])).at(-1))
       if (Option.isNone(session)) return yield* Effect.fail("This thread never started a Claude session, so it can't continue.")
-      yield* begin(id, run, prompt, choice, session)
+      yield* begin(id, run, prompt, choice, session, hops)
       return id
     })
 
@@ -334,16 +368,55 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     const get = (id: string) => Option.map(find(id), (run) => summary(id, run))
 
     /** Sends `text` from thread `from` to thread `to`, where it arrives as a follow-up, in the
-     * mode and on the model `to` last ran with. */
-    const send = Effect.fn("Turns.send")(function* (from: string, to: string, text: string) {
+     * mode and on the model `to` last ran with. A person sends a reply as it is; an agent's
+     * message is one more hop in a conversation between threads. */
+    const send = Effect.fn("Turns.send")(function* (from: string, to: string, text: string, by: "person" | "agent" = "person") {
       if (from === to) return yield* Effect.fail("A thread can't send a message to itself.")
       const summaryOf = (id: string) =>
         Option.match(get(id), { onNone: () => Effect.fail("That thread is not on the server any more."), onSome: (read) => read })
       const sender = yield* summaryOf(from)
       const receiver = yield* summaryOf(to)
       const name = sender.title.split("\n")[0]!.trim()
-      const prompt = `A message from the thread "${name}", which is open beside this one:\n\n${text}`
-      return yield* reply(to, prompt, { mode: receiver.mode, model: receiver.model })
+      const hops = Match.value(by).pipe(
+        Match.when("person", () => 0),
+        Match.when("agent", () => (runs.get(from)?.hops ?? 0) + 1),
+        Match.exhaustive,
+      )
+      const prompt = Match.value(by).pipe(
+        Match.when("person", () => `A message from the thread "${name}", which is open beside this one:\n\n${text}`),
+        Match.when(
+          "agent",
+          () =>
+            `A message from the agent of the thread "${name}" (id ${from}), sent with the send_message tool. ` +
+            `If it asks for an answer, send one with send_message and that id; otherwise there is no need to reply:\n\n${text}`,
+        ),
+        Match.exhaustive,
+      )
+      return yield* reply(to, prompt, { mode: receiver.mode, model: receiver.model }, hops)
+    })
+
+    /** The thread whose running turn holds `token`. */
+    const caller = (token: string) =>
+      Option.match(Option.fromUndefinedOr(tokens.get(token)), {
+        onNone: () => Effect.fail("This turn has ended, so it can't reach other threads."),
+        onSome: Effect.succeed,
+      })
+
+    /** What the agent of a running turn, holding `token`, sends to thread `to`. */
+    const message = Effect.fn("Turns.message")(function* (token: string, to: string, text: string) {
+      const from = yield* caller(token)
+      if ((runs.get(from)?.hops ?? 0) >= maxHops)
+        return yield* Effect.fail(
+          `This conversation has already passed ${maxHops} messages between threads. Tell the user what you need instead; they can carry it on.`,
+        )
+      return yield* send(from, to, text, "agent")
+    })
+
+    /** The other threads an agent holding `token` can message, newest first. */
+    const others = Effect.fn("Turns.others")(function* (token: string) {
+      const from = yield* caller(token)
+      const all = yield* list
+      return all.filter(({ id }) => id !== from)
     })
 
     /** Sends the newest reply of thread `from` to thread `to`. */
@@ -378,13 +451,13 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         }),
       )
 
-    return { start, reply, read, stop, rename, remove, send, forward, list, get, changes, whileIdle }
+    return { start, reply, read, stop, rename, remove, send, forward, message, others, list, get, changes, whileIdle }
   })
 
 /** The turns this server is running or has run, built once for the server in `appLayer`. */
 export class Turns extends Context.Service<Turns, Effect.Success<ReturnType<typeof makeTurns>>>()("harness/Turns") {
   // Threads are kept in the repository they work on, which .gitignore leaves out.
-  static readonly layer = Layer.effect(Turns, makeTurns({ dir: join(process.cwd(), ".adeptus-code", "threads") }))
+  static readonly layer = Layer.effect(Turns, makeTurns({ dir: join(process.cwd(), ".adeptus-code", "threads"), messages: true }))
 }
 
 const cursor = Schema.decodeUnknownOption(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))

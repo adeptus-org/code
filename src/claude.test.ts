@@ -10,6 +10,7 @@ import actions from "./turn.actions.server"
 import { services } from "./app.server"
 import { WorkingTree } from "./tree.server"
 import { makeTurns, routes, Turns } from "./turns.server"
+import { messagingRoutes } from "./messages.server"
 // Lines shaped like `claude -p --output-format stream-json --verbose --include-partial-messages`
 // output, trimmed to the fields that matter.
 const lines = [
@@ -160,16 +161,17 @@ const serve = (
   idleAfter: Duration.Input = "1 minute",
   tree: Stream.Stream<number> = Stream.concat(Stream.make(0), Stream.never),
   dir?: string,
+  messages = false,
 ) =>
   Effect.acquireRelease(
     Effect.sync(() =>
       createServerEntry(app, {
-        routes,
+        routes: Layer.mergeAll(routes, messagingRoutes),
         appLayer: Layer.mergeAll(
-          Layer.effect(Turns, makeTurns({ command: fake(script), grace: 200, idleAfter, dir })),
+          Layer.effect(Turns, makeTurns({ command: fake(script), grace: 200, idleAfter, dir, messages })),
           Layer.succeed(WorkingTree, { changes: tree, commit: () => Effect.succeed("abc1234") }),
         ),
-        requestLayer: () => services,
+        requestLayer: services,
         actions,
       }),
     ),
@@ -381,6 +383,93 @@ it.live("sends one thread's newest reply to the thread beside, as its next follo
     })
     // A thread can't message itself.
     expect((yield* post(entry, pair, "sendBack", { from: left, to: left })).status).toBe(422)
+  }),
+)
+
+// One JSON-RPC call to the messaging tools, as a turn's CLI makes it with its token.
+const mcp = (entry: Entry, token: string, method: string, params: object, session?: string) =>
+  Effect.promise(async () => {
+    const response = (await entry.handleRequest(
+      new Request(local + "/api/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer " + token,
+          ...(session ? { "mcp-session-id": session, "mcp-protocol-version": "2025-06-18" } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      }),
+    ))!
+    return { session: response.headers.get("mcp-session-id") ?? "", body: (await response.json()) as any }
+  })
+
+it.live("lets a running turn's agent list and message other threads, a few hops at most", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
+      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    )
+    // The stand-in CLI keeps running, and writes down the token its messaging tools carry.
+    const tokens = join(dir, "tokens")
+    const entry = yield* serve(
+      `
+      const config = JSON.parse(process.argv[process.argv.indexOf("--mcp-config") + 1])
+      const token = config.mcpServers["adeptus-code"].headers.Authorization.slice("Bearer ".length)
+      require("node:fs").appendFileSync(${JSON.stringify(tokens)}, token + "\\n")
+      console.log(JSON.stringify({ type: "system", subtype: "init", model: "m", session_id: "s" }))
+      setInterval(() => {}, 1000)`,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    )
+    const latest = Effect.promise(async () => (await readFile(tokens, "utf8")).trim().split("\n").at(-1)!)
+    const call = (token: string, name: string, args: object) =>
+      Effect.gen(function* () {
+        const { session } = yield* mcp(entry, token, "initialize", {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "test", version: "1" },
+        })
+        return (yield* mcp(entry, token, "tools/call", { name, arguments: args }, session)).body.result
+      })
+    const text = (result: any): string => result.content.map((part: any) => part.text).join("")
+
+    const a = yield* startTurn(entry, "a")
+    yield* Effect.sleep("300 millis")
+    const ta = yield* latest
+    // B has never run, so it needs a session first: start it, then stop it.
+    const b = yield* startTurn(entry, "b")
+    yield* Effect.sleep("300 millis")
+    yield* post(entry, "/t/" + b, "stop")
+    yield* Effect.sleep("300 millis")
+
+    // A's agent sees B, and its message starts B's next turn.
+    const listed = yield* call(ta, "list_threads", {})
+    expect(JSON.parse(text(listed))).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: b, title: "b" })]),
+    )
+    expect(text(yield* call(ta, "send_message", { thread: b, text: "one" }))).toContain("Sent")
+    yield* Effect.sleep("300 millis")
+    // Hops: a person asked A (0), A told B (1), B tells A (2), A tells B (3), and B may not go on.
+    for (const [to, hop] of [[a, "two"], [b, "three"]] as const) {
+      const token = yield* latest
+      yield* post(entry, "/t/" + to, "stop")
+      yield* Effect.sleep("300 millis")
+      expect(text(yield* call(token, "send_message", { thread: to, text: hop }))).toContain("Sent")
+      yield* Effect.sleep("300 millis")
+    }
+    const last = yield* latest
+    yield* post(entry, "/t/" + a, "stop")
+    yield* Effect.sleep("300 millis")
+    const refused = yield* call(last, "send_message", { thread: a, text: "four" })
+    expect(refused.isError).toBe(true)
+    expect(text(refused)).toContain("already passed 3 messages")
+    // A token from a turn that ended speaks for nobody.
+    const ended = yield* call(ta, "send_message", { thread: b, text: "late" })
+    expect(ended.isError).toBe(true)
+    expect(text(ended)).toContain("This turn has ended")
   }),
 )
 
