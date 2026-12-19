@@ -1,5 +1,5 @@
 import { Context, Deferred, Effect, FiberHandle, Layer, Option, Queue, Schema, Stream, SubscriptionRef } from "effect"
-import { Mode, Model, Workspace } from "./threads"
+import { Changes, Mode, Model, Workspace } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -230,16 +230,20 @@ export class Turn extends Context.Service<
   )
 }
 
-// Each time a turn starts or ends anywhere on the server, whichever page is open. The browser
-// reconnects on its own after a dropped connection; the server sends the current version
-// first, so a change missed while disconnected is still noticed.
-const threadChanges: Stream.Stream<void> = Stream.callback<void>(
+/** The server's change feed, `/api/events`: what each event says changed. */
+export const feeds = ["threads", "tree"] as const
+type Feed = (typeof feeds)[number]
+
+// Each time a turn starts or ends, or the working tree changes, whichever page is open. The
+// browser reconnects on its own after a dropped connection; the server sends each count first,
+// so a change missed while disconnected is still noticed.
+const serverChanges: Stream.Stream<Feed> = Stream.callback<Feed>(
   Effect.fnUntraced(function* (queue) {
     const source = yield* Effect.acquireRelease(
-      Effect.sync(() => new EventSource("/api/threads/events")),
+      Effect.sync(() => new EventSource("/api/events")),
       (source) => Effect.sync(() => source.close()),
     )
-    source.addEventListener("changed", () => Queue.offerUnsafe(queue, undefined))
+    for (const feed of feeds) source.addEventListener(feed, () => Queue.offerUnsafe(queue, feed))
     // Closed means the server refused; nothing would change by asking again.
     source.onerror = () => {
       if (source.readyState === EventSource.CLOSED) Queue.endUnsafe(queue)
@@ -247,23 +251,25 @@ const threadChanges: Stream.Stream<void> = Stream.callback<void>(
   }),
 )
 
-/** Keeps the thread list current, so a turn that ends after you left its page still shows it. */
-export class ThreadFeed extends Context.Service<ThreadFeed, { readonly watch: Effect.Effect<void> }>()(
-  "harness/ThreadFeed",
-) {
+/** Keeps the shell's reads current: the thread list, so a turn that ends after you left its page
+ * still shows it, and the Changes panel, which follows edits as Claude Code makes them. */
+export class LiveFeed extends Context.Service<LiveFeed, { readonly watch: Effect.Effect<void> }>()("harness/LiveFeed") {
   // Given with the layout's `provides`, so it lives as long as the shell. Built during server
   // rendering too, where it only waits: the layout's ref starts it in the browser. The
   // listener runs in this layer's scope, which can refresh the layout's queries.
   static readonly layer = Layer.effect(
-    ThreadFeed,
+    LiveFeed,
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>()
       yield* Deferred.await(started).pipe(
-        Effect.andThen(Stream.runForEach(threadChanges, () => Effect.ignore(Workspace.invalidate({})))),
+        Effect.andThen(
+          Stream.runForEach(serverChanges, (feed) =>
+            Effect.ignore(feed === "threads" ? Workspace.invalidate({}) : Changes.invalidate({})),
+          ),
+        ),
         Effect.forkScoped,
       )
       return { watch: Effect.asVoid(Deferred.succeed(started, undefined)) }
     }),
   )
 }
-

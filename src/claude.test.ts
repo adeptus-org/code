@@ -1,13 +1,14 @@
 import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Duration, Effect, Layer, Option, Stream } from "effect"
+import { Duration, Effect, Layer, Option, Stream, SubscriptionRef } from "effect"
 import { expect, it } from "@effect/vitest"
 import { createServerEntry } from "@adeptus/core/server"
 import { app } from "./app"
 import { claudeTurn, toEvents } from "./claude.server"
 import actions from "./turn.actions.server"
 import { services } from "./app.server"
+import { WorkingTree } from "./tree.server"
 import { makeTurns, routes, Turns } from "./turns.server"
 // Lines shaped like `claude -p --output-format stream-json --verbose --include-partial-messages`
 // output, trimmed to the fields that matter.
@@ -144,15 +145,23 @@ it.live("stops a tool that ignores SIGTERM after the CLI itself has exited", () 
 )
 
 // The server as the generated entry builds it: the real routes and form actions, over a
-// Turns service that runs a stand-in CLI instead of Claude Code.
+// Turns service that runs a stand-in CLI instead of Claude Code, and a working tree whose
+// changes the test reports itself.
 const local = "http://localhost:5176"
 const ours = { "sec-fetch-site": "same-origin", host: "localhost:5176" }
-const serve = (script: string, idleAfter: Duration.Input = "1 minute") =>
+const serve = (
+  script: string,
+  idleAfter: Duration.Input = "1 minute",
+  tree: Stream.Stream<number> = Stream.concat(Stream.make(0), Stream.never),
+) =>
   Effect.acquireRelease(
     Effect.sync(() =>
       createServerEntry(app, {
         routes,
-        appLayer: Layer.effect(Turns, makeTurns({ command: fake(script), grace: 200, idleAfter })),
+        appLayer: Layer.mergeAll(
+          Layer.effect(Turns, makeTurns({ command: fake(script), grace: 200, idleAfter })),
+          Layer.succeed(WorkingTree, { changes: tree }),
+        ),
         requestLayer: () => services,
         actions,
       }),
@@ -314,33 +323,38 @@ it.live("stops a turn nobody is reading, but not while someone reads it", () =>
   }),
 )
 
-it.live("tells the thread list when a turn starts and when it ends", () =>
+it.live("tells the shell when a turn starts or ends, and when the working tree changes", () =>
   Effect.gen(function* () {
-    const entry = yield* serve(`setTimeout(() => process.exit(0), 300)`)
-    const response = yield* get(entry, "/api/threads/events")
+    const tree = yield* SubscriptionRef.make(0)
+    const entry = yield* serve(`setTimeout(() => process.exit(0), 300)`, undefined, SubscriptionRef.changes(tree))
+    const response = yield* get(entry, "/api/events")
     // The feed never ends on its own: closing it also ends a read still waiting.
     const body = yield* Effect.acquireRelease(
       Effect.sync(() => response.body!.pipeThrough(new TextDecoderStream()).getReader()),
       (body) => Effect.promise(() => body.cancel()),
     )
     let text = ""
-    // The versions sent so far, waiting for at least `count` of them.
+    // Each feed's counts sent so far, waiting for at least `count` events in all.
     const versions = (count: number) =>
       Effect.promise(async () => {
-        const seen = () => [...text.matchAll(/^data: ?(\d+)$/gm)].map((match) => Number(match[1]))
+        const seen = () => [...text.matchAll(/^event: ?(\w+)\ndata: ?(\d+)$/gm)]
         while (seen().length < count) {
           const { done, value } = await body.read()
           if (done) break
           text += value
         }
-        return seen()
+        const of = (feed: string) => seen().filter((match) => match[1] === feed).map((match) => Number(match[2]))
+        return { threads: of("threads"), tree: of("tree") }
       }).pipe(Effect.timeout("3 seconds"))
-    // A reader that connects first learns the current version.
-    expect(yield* versions(1)).toEqual([0])
+    // A reader that connects first learns each current count.
+    expect(yield* versions(2)).toEqual({ threads: [0], tree: [0] })
     yield* startTurn(entry)
-    expect(yield* versions(2)).toEqual([0, 1])
+    expect(yield* versions(3)).toEqual({ threads: [0, 1], tree: [0] })
     // The turn ended on the server, with no one reading it.
-    expect(yield* versions(3)).toEqual([0, 1, 2])
+    expect(yield* versions(4)).toEqual({ threads: [0, 1, 2], tree: [0] })
+    // The working tree changed, say because the turn edited a file.
+    yield* SubscriptionRef.set(tree, 1)
+    expect(yield* versions(5)).toEqual({ threads: [0, 1, 2], tree: [0, 1] })
   }),
 )
 

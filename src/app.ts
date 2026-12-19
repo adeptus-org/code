@@ -8,7 +8,7 @@ import { Textarea } from "@adeptus/ui/input"
 import { SegmentedControl } from "@adeptus/ui/segmented-control"
 import { Select } from "@adeptus/ui/select"
 import { markdown } from "./markdown"
-import { Choice, ThreadFeed, Turn, type Status, type Step } from "./turn"
+import { Choice, LiveFeed, Turn, type Status, type Step } from "./turn"
 import {
   Changes,
   changesEndpoint,
@@ -642,15 +642,15 @@ export const threadPage = Page.define({
     ),
 })
 
-// Starts the layout's thread feed once the shell is in the browser.
-const followThreads = Page.ref<HTMLElement>()(() => Effect.flatMap(ThreadFeed, (feed) => feed.watch))
+// Starts the layout's change feed once the shell is in the browser.
+const followServer = Page.ref<HTMLElement>()(() => Effect.flatMap(LiveFeed, (feed) => feed.watch))
 
 /** The shell from design/harness.pen: threads on the left, the thread, and its changes. */
 const shell = App.layout({
   path: "/",
   query: () => Route.query(Workspace, {}),
   resources: () => ({ changes: Route.query(Changes, {}) }),
-  provides: ThreadFeed.layer,
+  provides: LiveFeed.layer,
   pages: [newThread, threadPage],
   view: (page, ui) => {
     const threads: ThreadsProps = {
@@ -661,7 +661,7 @@ const shell = App.layout({
     }
     return ui.el(
       "div",
-      { class: "app", ref: followThreads() },
+      { class: "app", ref: followServer() },
       ui.el("nav", { class: "sidebar", "aria-label": "Threads" }, Brand(ui), ...ThreadList(ui, threads)),
       // Narrow screens hide the sidebar or the Changes panel; this bar opens each in a drawer.
       ui.el(

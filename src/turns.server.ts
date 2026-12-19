@@ -4,7 +4,8 @@ import { Clock, Context, Duration, Effect, Fiber, Layer, Option, Schema, Semapho
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { choiceArgs, claudeCommand, claudeTurn } from "./claude.server"
-import { tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
+import { WorkingTree } from "./tree.server"
+import { feeds, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
 import type { ThreadState, ThreadSummary } from "./threads"
 
 interface Log {
@@ -288,10 +289,11 @@ const events = HttpApiEndpoint.get("events", "/api/turns/:id/events", {
   }),
   error: HttpApiError.NotFound,
 })
-// Says only that the thread list changed; the browser reads the list itself.
-const changes = HttpApiEndpoint.get("changes", "/api/threads/events", {
+// Says only that the thread list or the working tree changed, with a count of each; the browser
+// reads them again itself. One feed for both keeps to one connection per tab.
+const changes = HttpApiEndpoint.get("changes", "/api/events", {
   success: HttpApiSchema.StreamSse({
-    events: Schema.Struct({ id: Schema.String, event: Schema.Literals(["changed"]), data: Schema.NumberFromString }),
+    events: Schema.Struct({ id: Schema.String, event: Schema.Literals(feeds), data: Schema.NumberFromString }),
     keepAlive: "15 seconds",
   }),
 })
@@ -311,7 +313,9 @@ const handlers = HttpApiBuilder.group(api, "turns", (group) =>
   ).handle("changes", () =>
     Effect.gen(function* () {
       const turns = yield* Turns
-      return Stream.map(turns.changes, (version) => ({ id: String(version), event: "changed" as const, data: version }))
+      const tree = yield* WorkingTree
+      const counted = (event: (typeof feeds)[number]) => (version: number) => ({ id: event + "-" + version, event, data: version })
+      return Stream.merge(Stream.map(turns.changes, counted("threads")), Stream.map(tree.changes, counted("tree")))
     }),
   ),
 )
@@ -340,7 +344,8 @@ const sameApp = HttpRouter.middleware((app) =>
 ).layer
 
 /** GET /api/turns/:id/events: a turn's log as server-sent events, then what follows live.
- * GET /api/threads/events: an event each time a turn starts or ends, for the thread list. */
+ * GET /api/events: a `threads` event each time a turn starts or ends, for the thread list, and a
+ * `tree` event each time the working tree changes, for the Changes panel. */
 export const routes = HttpApiBuilder.layer(api).pipe(
   Layer.provide(handlers),
   Layer.provide(HttpServer.layerServices),
