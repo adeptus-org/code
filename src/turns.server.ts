@@ -1,3 +1,5 @@
+import { appendFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { Clock, Context, Duration, Effect, Fiber, Layer, Option, Schema, Semaphore, Stream, SubscriptionRef } from "effect"
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
@@ -27,8 +29,11 @@ const stateOf = ({ entries, over }: Log): ThreadState => {
   return over ? "failed" : "running"
 }
 
-/** How many finished turns the server keeps for readers who come back. */
-const kept = 20
+/** How many threads the server keeps; older ones are forgotten, and deleted from disk. */
+const kept = 50
+
+const encodeEntry = Schema.encodeSync(wire)
+const decodeEntry = Schema.decodeUnknownOption(wire)
 
 export interface TurnsOptions {
   /** The CLI to run, for tests. */
@@ -37,9 +42,14 @@ export interface TurnsOptions {
   readonly grace?: number
   /** How long a turn may run with nobody reading it before the server stops it. */
   readonly idleAfter?: Duration.Input
+  /** The directory that keeps each thread's log as `<id>.jsonl`, one entry per line, so threads
+   * survive a restart. Without one, threads live only in memory. */
+  readonly dir?: string
 }
 
-export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minutes" }: TurnsOptions = {}) =>
+const fileName = /^([\w-]+)\.jsonl$/
+
+export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minutes", dir }: TurnsOptions = {}) =>
   Effect.gen(function* () {
     // The layer's scope owns every turn: releasing the app's services stops them.
     const scope = yield* Effect.scope
@@ -49,6 +59,54 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     // Counts every start and end, so a reader of the thread list knows when to read it again.
     const version = yield* SubscriptionRef.make(0)
     const changed = SubscriptionRef.update(version, (n) => n + 1)
+
+    // A failed write loses that line of history but never ends the turn.
+    const disk = (what: string, write: (dir: string) => Promise<unknown>) =>
+      dir === undefined
+        ? Effect.void
+        : Effect.tryPromise(() => write(dir)).pipe(
+            Effect.catch((error) => Effect.logWarning(`Could not ${what}`, error)),
+          )
+    /** Adds one entry to thread `id`'s file. Appends run in order, as the turn reports them. */
+    const save = (id: string, entry: Entry) =>
+      disk("save thread " + id, (dir) => appendFile(join(dir, id + ".jsonl"), encodeEntry(entry) + "\n"))
+    const forget = (id: string) => disk("delete thread " + id, (dir) => rm(join(dir, id + ".jsonl"), { force: true }))
+
+    // The threads a previous run of the server left, oldest activity first, so the newest ends up on top.
+    if (dir !== undefined) {
+      const found = yield* Effect.promise(async () => {
+        await mkdir(dir, { recursive: true })
+        const names = (await readdir(dir)).filter((name) => fileName.test(name))
+        const files = await Promise.all(
+          names.map(async (name) => {
+            // When it was last written, before a rewrite below, orders the list.
+            const modified = (await stat(join(dir, name))).mtimeMs
+            const text = await readFile(join(dir, name), "utf8")
+            // A line cut short by a crash, or one this version can't read, is skipped.
+            const read = text.split("\n").flatMap((line) => Option.toArray(decodeEntry(line)))
+            // A turn the previous server was running when it stopped ends here, as stopped.
+            const last = read.at(-1)
+            const open = last !== undefined && last.event._tag !== "done" && last.event._tag !== "failed"
+            const entries: ReadonlyArray<Entry> = open
+              ? [...read, { at: last.at, event: { _tag: "failed", reason: "Stopped when the server restarted." } }]
+              : read
+            // A file with a skipped line or a new ending is written again whole, so the next
+            // append starts on a line of its own.
+            const clean = entries.map((entry) => encodeEntry(entry) + "\n").join("")
+            if (clean !== text) await writeFile(join(dir, name), clean)
+            return { id: name.match(fileName)![1]!, modified, entries }
+          }),
+        )
+        return files.sort((a, b) => a.modified - b.modified)
+      })
+      for (const { id, entries } of found.slice(-kept)) {
+        runs.set(id, {
+          log: yield* SubscriptionRef.make<Log>({ entries, over: true }),
+          readers: yield* SubscriptionRef.make(0),
+        })
+      }
+      for (const { id } of found.slice(0, -kept)) yield* forget(id)
+    }
 
     /** Runs one turn of `run`'s thread, after the turns it already has. */
     const begin = Effect.fn("Turns.begin")(function* (id: string, run: Run, prompt: string, session: Option.Option<string>) {
@@ -60,10 +118,13 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       const began = yield* Clock.currentTimeMillis
       // Entry times count from the start of their own turn.
       const append = (event: TurnEvent) =>
-        Effect.flatMap(Clock.currentTimeMillis, (now) =>
-          SubscriptionRef.update(log, (was) => ({ ...was, entries: [...was.entries, { at: (now - began) / 1000, event }] })),
-        )
-      yield* SubscriptionRef.update(log, (was) => ({ entries: [...was.entries, { at: 0, event: { _tag: "prompt" as const, text: prompt } }], over: false }))
+        Effect.flatMap(Clock.currentTimeMillis, (now) => {
+          const entry: Entry = { at: (now - began) / 1000, event }
+          return Effect.andThen(save(id, entry), SubscriptionRef.update(log, (was) => ({ ...was, entries: [...was.entries, entry] })))
+        })
+      const asked: Entry = { at: 0, event: { _tag: "prompt", text: prompt } }
+      yield* save(id, asked)
+      yield* SubscriptionRef.update(log, (was) => ({ entries: [...was.entries, asked], over: false }))
       const until = (ready: (count: number) => boolean) =>
         SubscriptionRef.changes(readers).pipe(Stream.filter(ready), Stream.take(1), Stream.runDrain)
       // Ends once nobody has read the turn for `idleAfter`. A reader who comes back in time resets it.
@@ -99,7 +160,11 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       runs.set(id, run)
       for (const [old, other] of runs) {
         if (runs.size <= kept) break
-        if (other.fiber?.pollUnsafe() !== undefined) runs.delete(old)
+        // A thread loaded from disk has no fiber, and has ended.
+        if (other.fiber === undefined || other.fiber.pollUnsafe() !== undefined) {
+          runs.delete(old)
+          yield* forget(old)
+        }
       }
       yield* changed
     })
@@ -171,7 +236,8 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
 
 /** The turns this server is running or has run, built once for the server in `appLayer`. */
 export class Turns extends Context.Service<Turns, Effect.Success<ReturnType<typeof makeTurns>>>()("harness/Turns") {
-  static readonly layer = Layer.effect(Turns, makeTurns())
+  // Threads are kept in the repository they work on, which .gitignore leaves out.
+  static readonly layer = Layer.effect(Turns, makeTurns({ dir: join(process.cwd(), ".adeptus-code", "threads") }))
 }
 
 const cursor = Schema.decodeUnknownOption(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))

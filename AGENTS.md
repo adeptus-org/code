@@ -67,4 +67,4 @@ Check every change that users can see, and every change to loaders, queries, nav
   5. `invalidate` with `keys` reloads a query on screen, such as `harness/Workspace`.
   6. After any `set_chaos_rule`, call `clear_chaos_rules`, then `release_all_held`.
 - **`get_dom` lists hidden elements too.** Its outline includes elements under `display: none`, such as the narrow-screen top bar at desktop width. Confirm what is on screen with a screenshot at the width you care about.
-- **Threads live in memory.** Editing `src/app.ts` or any server file restarts the server and forgets every thread, so start a fresh turn to test against.
+- **Threads are kept on disk** in `.adeptus-code/threads/`, one `<id>.jsonl` log each. Editing `src/app.ts` or any server file restarts the server's services: a running turn ends as stopped, and every thread is still listed.

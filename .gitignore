@@ -32,3 +32,4 @@ dist/
 .cloudflare/
 src/.adeptus/
 .env*
+.adeptus-code/

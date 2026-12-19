@@ -542,7 +542,7 @@ export const threadPage = Page.define({
           "div",
           { class: "welcome" },
           ui.el("h1", focusHere, "Thread not found"),
-          ui.el("p", {}, "The server keeps the last 20 threads in memory, and forgets them when it restarts."),
+          ui.el("p", {}, "The server keeps the 50 most recent threads, and this is not one of them."),
         ),
       ),
   },

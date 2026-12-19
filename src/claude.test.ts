@@ -1,4 +1,7 @@
-import { Duration, Effect, Layer, Stream } from "effect"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Duration, Effect, Layer, Option, Stream } from "effect"
 import { expect, it } from "@effect/vitest"
 import { createServerEntry } from "@adeptus/core/server"
 import { app } from "./app"
@@ -332,5 +335,47 @@ it.live("tells the thread list when a turn starts and when it ends", () =>
     expect(yield* versions(2)).toEqual([0, 1])
     // The turn ended on the server, with no one reading it.
     expect(yield* versions(3)).toEqual([0, 1, 2])
+  }),
+)
+
+it.live("keeps threads on disk, and ends a turn the server was running when it stopped", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
+      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    )
+    const script = `
+      process.stdin.resume().on("end", () => {
+        console.log(JSON.stringify({ type: "system", subtype: "init", model: "m", session_id: "s1" }))
+        console.log(JSON.stringify({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 }))
+      })`
+    // The first server runs a turn to its end, then shuts down.
+    const [ended, open] = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const turns = yield* makeTurns({ command: fake(script), grace: 200, dir })
+        const id = yield* turns.start("First\nsecond line")
+        yield* Stream.runDrain(Option.getOrThrow(turns.read(id, 0)))
+        return [id, crypto.randomUUID()] as const
+      }),
+    )
+    // A server that stopped mid-turn left a log with no end; a torn last line is skipped.
+    const prompt = JSON.stringify({ at: 0, event: { _tag: "prompt", text: "Half done" } })
+    yield* Effect.promise(() => writeFile(join(dir, open + ".jsonl"), prompt + "\n" + '{"at":1,"ev'))
+
+    const turns = yield* makeTurns({ command: fake(script), grace: 200, dir })
+    // The newest activity is on top; the open turn's file was written last.
+    expect((yield* turns.list).map(({ id, prompt, state, turns }) => ({ id, prompt, state, turns }))).toEqual([
+      { id: open, prompt: "Half done", state: "stopped", turns: 1 },
+      { id: ended, prompt: "First\nsecond line", state: "done", turns: 1 },
+    ])
+    const log = yield* Stream.runCollect(Option.getOrThrow(turns.read(ended, 0)))
+    expect(log.map(({ entry }) => entry.event._tag)).toEqual(["prompt", "start", "done"])
+    // A follow-up resumes the same Claude session after the restart.
+    yield* turns.reply(ended, "Again")
+    yield* Stream.runDrain(Option.getOrThrow(turns.read(ended, 3)))
+    expect((yield* Option.getOrThrow(turns.get(ended))).turns).toBe(2)
+    // The stopped turn's end was written too, so the next restart reads the same.
+    const lines = (yield* Effect.promise(() => readFile(join(dir, open + ".jsonl"), "utf8"))).trim().split("\n")
+    expect(JSON.parse(lines.at(-1)!).event).toEqual({ _tag: "failed", reason: "Stopped when the server restarted." })
   }),
 )
