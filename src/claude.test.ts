@@ -159,13 +159,14 @@ const serve = (
   script: string,
   idleAfter: Duration.Input = "1 minute",
   tree: Stream.Stream<number> = Stream.concat(Stream.make(0), Stream.never),
+  dir?: string,
 ) =>
   Effect.acquireRelease(
     Effect.sync(() =>
       createServerEntry(app, {
         routes,
         appLayer: Layer.mergeAll(
-          Layer.effect(Turns, makeTurns({ command: fake(script), grace: 200, idleAfter })),
+          Layer.effect(Turns, makeTurns({ command: fake(script), grace: 200, idleAfter, dir })),
           Layer.succeed(WorkingTree, { changes: tree, commit: () => Effect.succeed("abc1234") }),
         ),
         requestLayer: () => services,
@@ -308,6 +309,35 @@ it.live("runs two turns at a time, one per thread, and Stop ends one and its pro
     expect((yield* post(entry, "/t/" + beside, "reply", { prompt: "more" })).status).toBe(422)
     // The slot frees once the turn ends.
     yield* startTurn(entry)
+  }),
+)
+
+it.live("takes one of two follow-ups sent to a thread at the same moment", () =>
+  Effect.gen(function* () {
+    // On disk, as in the app: saving the prompt is the moment a second follow-up could slip in.
+    const dir = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
+      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    )
+    const entry = yield* serve(
+      `
+      console.log(JSON.stringify({ type: "system", subtype: "init", model: "m", session_id: "s" }))
+      setTimeout(() => console.log(JSON.stringify({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 })), 200)`,
+      undefined,
+      undefined,
+      dir,
+    )
+    const id = yield* startTurn(entry)
+    yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
+    // Two tabs, say, both answering the finished thread. Two slots are free, so only the
+    // thread itself can turn the second away.
+    const sent = yield* Effect.all(
+      ["one", "two"].map((prompt) => post(entry, "/t/" + id, "reply", { prompt })),
+      { concurrency: "unbounded" },
+    )
+    expect(sent.map(({ status }) => status).sort()).toEqual([303, 422])
+    const events = yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "3" }))
+    expect(events.map(({ data }) => data._tag)).toEqual(["prompt", "start", "done"])
   }),
 )
 

@@ -34,7 +34,9 @@ Known issue, low priority: when the server process is killed with SIGKILL, the `
 
 Known issue, low priority: a second tab left open on a thread deleted elsewhere keeps showing it with no notice. A follow-up there is refused with "This thread is not on the server any more."
 
-Known issue, low priority: without JavaScript, a finished thread's header still shows Stop and its trace says "Starting…", because the server draws the turn before its log streams.
+Known issue, low priority: without JavaScript, a thread's latest turn shows as "Starting…" with Stop and no reply, because the server draws the turn before its log streams. A no-JS user doesn't see the answer to a follow-up, in either pane of a split. Fixing it means drawing the turn from its log on the server.
+
+Known issue, low priority: without JavaScript, a split page on a screen 1180 px or narrower can't reach the Changes panel, whose drawer needs JavaScript. On wider screens the panel stays beside the two threads.
 
 Later, not needed for "Done when": filtering the sidebar by text (`?q=`), and keyboard shortcuts for New thread and switching threads.
 

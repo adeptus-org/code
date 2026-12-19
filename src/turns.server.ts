@@ -20,6 +20,9 @@ interface Run {
   readonly readers: SubscriptionRef.SubscriptionRef<number>
   /** The latest turn, running or ended. */
   fiber?: Fiber.Fiber<void>
+  /** Set from the moment a turn is asked for until it ends, so two follow-ups sent at once
+   * can't both start: the second sees it before either has yielded. */
+  claimed?: boolean
 }
 
 /** The newest entry of a turn, past any rename. */
@@ -142,10 +145,16 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     /** Runs one turn of `run`'s thread, after the turns it already has. */
     const begin = Effect.fn("Turns.begin")(function* (id: string, run: Run, prompt: string, choice: Choice, session: Option.Option<string>) {
       if (retired) return yield* Effect.fail("The server restarted. Reload the page and try again.")
+      // Checked and set in one step, with nothing between them that could let another request in.
+      const claim = yield* Effect.sync(() => (run.claimed ? false : (run.claimed = true)))
+      if (!claim) return yield* Effect.fail("This thread is already running a turn. Wait for it, or stop it.")
+      const unclaim = Effect.sync(() => {
+        run.claimed = false
+      })
       // The CLI exits a moment after it reports its result, so a follow-up sent the instant a
       // turn ends waits briefly for it instead of being refused.
       const free = yield* Semaphore.take(slot, 1).pipe(Effect.timeoutOption("2 seconds"))
-      if (Option.isNone(free)) return yield* Effect.fail("Two turns are running. Wait for one, or stop it.")
+      if (Option.isNone(free)) return yield* Effect.andThen(unclaim, Effect.fail("Two turns are running. Wait for one, or stop it."))
       const { log, readers } = run
       const began = yield* Clock.currentTimeMillis
       // Entry times count from the start of their own turn.
@@ -187,6 +196,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         Effect.onInterrupt(() => append({ _tag: "failed", reason: "Stopped." })),
         Effect.ensuring(
           Effect.andThen(SubscriptionRef.update(log, (was) => ({ ...was, over: true })), Semaphore.release(slot, 1)).pipe(
+            Effect.andThen(unclaim),
             Effect.andThen(changed),
           ),
         ),

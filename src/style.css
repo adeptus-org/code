@@ -461,8 +461,9 @@ button {
   white-space: nowrap;
 }
 
-/* Two threads need the room the Changes panel takes, so it moves into its drawer. */
-@media (min-width: 761px) {
+/* Two threads need the room the Changes panel takes, so it moves into its drawer. The drawer
+ * needs JavaScript, so without it the panel stays where it is. */
+@media (min-width: 761px) and (scripting: enabled) {
   .app:has(.panes[data-split]) {
     grid-template:
       "side top" auto
