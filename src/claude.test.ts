@@ -29,6 +29,11 @@ const lines = [
     type: "assistant",
     message: { content: [{ type: "tool_use", name: 7 }, { type: "tool_use", id: "t2", name: "Odd", input: null }] },
   },
+  // A result in blocks keeps its text and names what it can't show.
+  {
+    type: "user",
+    message: { content: [{ type: "tool_result", tool_use_id: "t2", content: [{ type: "text", text: "a" }, { type: "image" }, { type: "text", text: "b" }] }] },
+  },
   { type: "result", subtype: "success", is_error: false, duration_ms: 5111, num_turns: 2, total_cost_usd: 0.22 },
 ].map((line) => JSON.stringify(line))
 
@@ -37,9 +42,10 @@ it("turns Claude Code's stream into the page's events", () => {
     { _tag: "start", model: "claude-opus-5-5", session: "s1" },
     { _tag: "text-start" },
     { _tag: "text", text: "Line one\nline two" },
-    { _tag: "tool", id: "t1", name: "Bash", detail: "ls -la" },
-    { _tag: "tool-done", id: "t1", ok: false },
-    { _tag: "tool", id: "t2", name: "Odd", detail: "{}" },
+    { _tag: "tool", id: "t1", name: "Bash", detail: "ls -la", input: '{\n  "command": "ls -la"\n}' },
+    { _tag: "tool-done", id: "t1", ok: false, output: "boom" },
+    { _tag: "tool", id: "t2", name: "Odd", detail: "{}", input: "null" },
+    { _tag: "tool-done", id: "t2", ok: true, output: "a\n[non-text content]\nb" },
     { _tag: "done", ok: true, ms: 5111, turns: 2, cost: 0.22 },
   ])
 })

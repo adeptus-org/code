@@ -12,6 +12,8 @@ export interface Choice {
   readonly model: Model
 }
 
+const kept = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("")))
+
 /** What a turn reports, in order. The server builds them from Claude Code's output. */
 export const TurnEvent = Schema.Union([
   // What the user asked, and how; each turn of a thread starts with one.
@@ -19,8 +21,10 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("start", { model: Schema.String, session: Schema.String }),
   Schema.TaggedStruct("text-start", {}),
   Schema.TaggedStruct("text", { text: Schema.String }),
-  Schema.TaggedStruct("tool", { id: Schema.String, name: Schema.String, detail: Schema.String }),
-  Schema.TaggedStruct("tool-done", { id: Schema.String, ok: Schema.Boolean }),
+  // A tool call's full input and result, which the step inspector shows. Logs written before
+  // they were kept read as empty.
+  Schema.TaggedStruct("tool", { id: Schema.String, name: Schema.String, detail: Schema.String, input: kept }),
+  Schema.TaggedStruct("tool-done", { id: Schema.String, ok: Schema.Boolean, output: kept }),
   Schema.TaggedStruct("done", {
     ok: Schema.Boolean,
     ms: Schema.Number,
@@ -49,6 +53,10 @@ export interface Step {
   /** Seconds since the turn started when the tool reported back, or the turn ended. */
   readonly ended?: number
   readonly state: "running" | "done" | "failed"
+  /** The call's input, as JSON. */
+  readonly input: string
+  /** What the tool answered, once it has. */
+  readonly output?: string
 }
 
 export type Status =
@@ -194,7 +202,7 @@ export class Turn extends Context.Service<
               SubscriptionRef.set(elapsed, at),
               SubscriptionRef.update(steps, (all) => [
                 ...all,
-                { id: event.id, name: event.name, detail: event.detail, at, state: "running" as const },
+                { id: event.id, name: event.name, detail: event.detail, input: event.input, at, state: "running" as const },
               ]),
             )
           case "tool-done":
@@ -202,7 +210,7 @@ export class Turn extends Context.Service<
               SubscriptionRef.set(elapsed, at),
               SubscriptionRef.update(steps, (all) =>
                 all.map((step) =>
-                  step.id === event.id ? { ...step, state: event.ok ? "done" : "failed", ended: at } : step,
+                  step.id === event.id ? { ...step, state: event.ok ? "done" : "failed", ended: at, output: event.output } : step,
                 ),
               ),
             )

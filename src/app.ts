@@ -1,6 +1,6 @@
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { FormAction, Route } from "@adeptus/core"
-import { App, Form, Page, RouterStatus } from "@adeptus/core/web"
+import { App, Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { Button } from "@adeptus/ui/button"
 import { Drawer } from "@adeptus/ui/drawer"
 import { Field } from "@adeptus/ui/field"
@@ -418,7 +418,7 @@ const Asked = Page.component(
 /** The turns before the newest, drawn once each as they end. */
 const History = Page.component(
   { uses: { turn: Turn }, follows: ({ turn }) => ({ history: turn.history }) },
-  (_: {}, _services, ui, { history }) =>
+  (links: StepLinks, _services, ui, { history }) =>
     ui.el(
       "div",
       { class: "history" },
@@ -428,21 +428,37 @@ const History = Page.component(
           { key: index, class: "exchange" },
           ui.el("div", { class: "user-message" }, exchange.prompt),
           ui.el("div", { class: "agent-message" }, drawAuthor(ui, exchange.model, exchange.mode), drawReply(ui, exchange.reply, false)),
-          drawTrace(ui, exchange.steps, exchange.status, exchange.elapsed, false),
+          drawTrace(ui, exchange.steps, exchange.status, exchange.elapsed, false, links),
         ),
       ),
     ),
 )
 
-/** One tool call as a bar on the turn's clock: where it starts and how long it took. */
-const traceRow = (ui: Page.TemplateUI, step: Step, total: number) => {
+/** Where each step's inspector is, and which step is open, from the page's URL. */
+interface StepLinks {
+  readonly href: (step: string) => string
+  readonly open: string | undefined
+}
+
+/** One tool call as a bar on the turn's clock: where it starts and how long it took. It links
+ * to its inspector, so a step can be shared and Back closes it. */
+const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLinks) => {
   const end = step.ended ?? total
   // A bar keeps a sliver of width, so one that just started still shows at the clock's end.
   const width = total > 0 ? Math.max(((end - step.at) / total) * 100, 1.5) : 100
   const left = total > 0 ? Math.min((step.at / total) * 100, 100 - width) : 0
   return ui.el(
     "li",
-    { key: step.id, class: "step", "data-kind": kindOf(step.name), "data-state": step.state },
+    { key: step.id },
+    ui.el(
+      "a",
+      {
+        class: "step",
+        href: links.href(step.id),
+        "data-kind": kindOf(step.name),
+        "data-state": step.state,
+        ...(links.open === step.id ? { "aria-current": "true" } : {}),
+      },
     ui.el("span", { class: "kind" }, step.name),
     ui.el(
       "span",
@@ -459,11 +475,19 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number) => {
     ),
     // The state is said in words too, not only by the bar's colour.
     ui.el("span", { class: "dur" }, step.state === "running" ? "running" : step.state === "failed" ? "failed" : seconds(end - step.at)),
+    ),
   )
 }
 
 /** A turn's tool calls on its clock. Only the live trace announces its status. */
-const drawTrace = (ui: Page.TemplateUI, steps: ReadonlyArray<Step>, status: Status, elapsed: number, live: boolean) => {
+const drawTrace = (
+  ui: Page.TemplateUI,
+  steps: ReadonlyArray<Step>,
+  status: Status,
+  elapsed: number,
+  live: boolean,
+  links: StepLinks,
+) => {
     const total = Math.max(elapsed, ...steps.map((step) => step.ended ?? step.at))
     return ui.el(
       "section",
@@ -476,14 +500,91 @@ const drawTrace = (ui: Page.TemplateUI, steps: ReadonlyArray<Step>, status: Stat
         ui.el("span", { class: "total", ...(live ? { role: "status" } : {}) }, statusText(status)),
       ),
       steps.length
-        ? ui.el("ol", { class: "steps" }, ...steps.map((step) => traceRow(ui, step, total)))
+        ? ui.el("ol", { class: "steps" }, ...steps.map((step) => traceRow(ui, step, total, links)))
         : ui.el("p", { class: "empty" }, status._tag === "Done" ? "No tool calls." : "No tool calls yet."),
     )
 }
 
 const Trace = Page.component(
   { uses: { turn: Turn }, follows: ({ turn }) => ({ steps: turn.steps, status: turn.status, elapsed: turn.elapsed }) },
-  (_: {}, _services, ui, { steps, status, elapsed }) => drawTrace(ui, steps, status, elapsed, true),
+  (links: StepLinks, _services, ui, { steps, status, elapsed }) => drawTrace(ui, steps, status, elapsed, true, links),
+)
+
+/** One step's full input and result, in a drawer opened by the page's `?step=`. Closing it goes
+ * Back when the thread without the step is the entry before, so Back never reopens it, and
+ * replaces the URL otherwise, as after opening a shared link. */
+const StepInspector = Page.component(
+  {
+    uses: { turn: Turn, nav: Navigator },
+    follows: ({ turn }) => ({ history: turn.history, steps: turn.steps, status: turn.status }),
+    state: () => ({ drawer: Drawer.local({ id: "step-inspector", side: "end" }) }),
+  },
+  (props: { readonly open: string | undefined; readonly closed: string }, { nav }, ui, { history, steps, status }) => {
+    const { drawer } = ui.state.value
+    const step = [...history.flatMap((exchange) => exchange.steps), ...steps].find((s) => s.id === props.open)
+    const close = Effect.suspend(() => {
+      const before = nav.urlAt(-1)
+      return Option.isSome(before) && before.value.pathname + before.value.search === props.closed
+        ? nav.back
+        : nav.go(props.closed, { history: "replace" })
+    })
+    // The log arrives after the page, so a step not found yet may still be on its way.
+    const reading = status._tag === "Connecting" || status._tag === "Running"
+    return drawer.render({ open: props.open !== undefined, onOpenChange: (next) => (next ? Effect.void : close) }, () =>
+      ui.el(
+        "div",
+        { class: "drawer-host inspector-host" },
+        // ADEPTUS-WORKAROUND: a Drawer.local starts only once one of its parts mounts, and with
+        // no trigger nothing mounts while it is closed, so render({ open: true }) never opened
+        // it. The steps' links open it, so this trigger is hidden and never used.
+        Drawer.Trigger(ui, drawer, { attrs: { hidden: true, tabindex: "-1", "aria-hidden": "true" } }),
+        Drawer.Backdrop(ui, drawer, { attrs: { class: "drawer-backdrop" } }),
+        Drawer.Viewport(
+          ui,
+          drawer,
+          { attrs: { class: "drawer-viewport" } },
+          Drawer.Content(
+            ui,
+            drawer,
+            { attrs: { class: "drawer inspector", "data-kind": step ? kindOf(step.name) : "other" } },
+            ui.el(
+              "div",
+              { class: "inspector-head" },
+              Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "inspector-title" } }, step ? step.name : "Step"),
+              ui.el("span", { class: "spacer" }),
+              Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close step" } }, "✕"),
+            ),
+            step
+              ? ui.el(
+                  "div",
+                  { class: "inspector-body" },
+                  ui.el("p", { class: "inspector-detail" }, ui.el("code", {}, step.detail)),
+                  ui.el(
+                    "p",
+                    { class: "inspector-meta", "data-state": step.state },
+                    step.state === "running"
+                      ? `Running, started at ${seconds(step.at)}`
+                      : `${step.state === "failed" ? "Failed" : "Done"} in ${seconds((step.ended ?? step.at) - step.at)}, at ${seconds(step.at)} into the turn`,
+                  ),
+                  ui.el("h3", {}, "Input"),
+                  ui.el("pre", { class: "inspector-text" }, step.input || "Not recorded for this step."),
+                  ui.el("h3", {}, step.state === "failed" ? "Error" : "Result"),
+                  ui.el(
+                    "pre",
+                    { class: "inspector-text", "data-state": step.state },
+                    step.output ?? (step.state === "running" ? "The tool hasn't answered yet." : "Not recorded for this step."),
+                  ),
+                )
+              : ui.el(
+                  "p",
+                  { class: "inspector-body inspector-note" },
+                  reading ? "Reading this thread…" : "This thread has no such step.",
+                ),
+          ),
+        ),
+      ),
+    )
+  },
 )
 
 const StopTurn = Page.component(
@@ -671,6 +772,8 @@ export const newThread = Page.define({
 export const threadPage = Page.define({
   path: "/t/:id",
   params: { id: Schema.String },
+  // The step whose inspector is open, so it can be shared and Back closes it.
+  search: { step: Schema.optional(Schema.String) },
   query: ({ params }) => Route.query(Thread, params),
   onLoadError: "destination",
   provides: Turn.layer,
@@ -689,8 +792,10 @@ export const threadPage = Page.define({
         ),
       ),
   },
-  view: (page, ui) =>
-    ui.el(
+  view: (page, ui) => {
+    const closed = page.hrefSelf({ search: {} })
+    const links: StepLinks = { href: (step) => page.hrefSelf({ search: { step } }), open: page.search.step }
+    return ui.el(
       "div",
       { class: "thread", ref: watch({ id: page.params.id, turns: page.data.turns }) },
       ui.el(
@@ -699,15 +804,15 @@ export const threadPage = Page.define({
         ui.el("h1", focusHere, titleOf(page.data.prompt)),
         ui.el("span", { class: "spacer" }),
         ui.el("form", { method: "post" }, StopTurn(ui, page.intent("stop"))),
-        ui.el("code", { class: "url-chip" }, page.hrefSelf()),
+        ui.el("code", { class: "url-chip" }, page.hrefSelf({ search: {} })),
       ),
       ui.el(
         "div",
         { class: "conversation" },
-        History(ui, {}),
+        History(ui, links),
         Asked(ui, { latest: page.data.latest }),
         ui.el("div", { class: "agent-message" }, Author(ui, { mode: page.data.mode, model: page.data.model }), Reply(ui, {})),
-        Trace(ui, {}),
+        Trace(ui, links),
       ),
       ui.el(
         "form",
@@ -719,7 +824,9 @@ export const threadPage = Page.define({
           choice: { mode: page.data.mode, model: page.data.model },
         }),
       ),
-    ),
+      StepInspector(ui, { open: page.search.step, closed }),
+    )
+  },
 })
 
 // Starts the layout's change feed once the shell is in the browser.

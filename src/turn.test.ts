@@ -11,9 +11,9 @@ it.effect("draws a turn from its events", () =>
       { _tag: "text-start" },
       { _tag: "text", text: "I'll read " },
       { _tag: "text", text: "the file." },
-      { _tag: "tool", id: "a", name: "Read", detail: "src/app.ts" },
-      { _tag: "tool", id: "b", name: "Bash", detail: "ls" },
-      { _tag: "tool-done", id: "b", ok: false },
+      { _tag: "tool", id: "a", name: "Read", detail: "src/app.ts", input: "{}" },
+      { _tag: "tool", id: "b", name: "Bash", detail: "ls", input: '{ "command": "ls" }' },
+      { _tag: "tool-done", id: "b", ok: false, output: "ls: denied" },
       { _tag: "text-start" },
       { _tag: "text", text: "Done." },
     ]
@@ -25,6 +25,11 @@ it.effect("draws a turn from its events", () =>
     expect((yield* SubscriptionRef.get(turn.steps)).map((s) => [s.id, s.state, s.at, s.ended])).toEqual([
       ["a", "running", 5, undefined],
       ["b", "failed", 6, 7],
+    ])
+    // A step keeps its input, and once it reports back, its result, for the inspector.
+    expect((yield* SubscriptionRef.get(turn.steps)).map((s) => [s.input, s.output])).toEqual([
+      ["{}", undefined],
+      ['{ "command": "ls" }', "ls: denied"],
     ])
     expect(yield* SubscriptionRef.get(turn.model)).toBe("claude-opus-5-5")
 

@@ -195,6 +195,77 @@ button {
 
 .drawer.changes { width: min(440px, 94vw); }
 
+/* The step inspector: one tool call's input and result. */
+.drawer.inspector {
+  --kind: var(--k-check);
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 94vw);
+  background: var(--raised);
+}
+
+.drawer.inspector[data-kind="read"] { --kind: var(--k-read); }
+.drawer.inspector[data-kind="edit"] { --kind: var(--k-edit); }
+.drawer.inspector[data-kind="shell"] { --kind: var(--k-shell); }
+.drawer.inspector[data-kind="mcp"] { --kind: var(--k-nav); }
+
+.inspector-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  border-top: 3px solid var(--kind);
+}
+
+.inspector-title {
+  margin: 0;
+  font: 600 14px var(--mono);
+}
+
+.inspector-body {
+  display: grid;
+  gap: 8px;
+  padding: 16px 20px 24px;
+}
+
+.inspector-body h3 {
+  margin: 12px 0 0;
+  color: var(--text3);
+  font: 600 10px var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.inspector-detail {
+  margin: 0;
+  font: 12px var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.inspector-meta {
+  margin: 0;
+  color: var(--text2);
+  font-size: 12px;
+}
+
+.inspector-meta[data-state="failed"] { color: var(--bad-text); }
+
+.inspector-text {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sunken);
+  font: 11.5px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.inspector-text[data-state="failed"] { border-color: var(--bad); background: var(--bad-soft); }
+
+.inspector-note { color: var(--text3); }
+
 .drawer-head {
   display: flex;
   align-items: center;
@@ -554,6 +625,19 @@ button.quiet {
   align-items: center;
   font: 11px var(--mono);
 }
+
+/* Each step links to its inspector. */
+a.step {
+  margin: -3px -6px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+
+a.step:hover { background: var(--sunken); }
+a.step:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+a.step[aria-current="true"] { background: var(--accent-soft); }
 
 .step[data-kind="read"] { --kind: var(--k-read); }
 .step[data-kind="edit"] { --kind: var(--k-edit); }
@@ -1024,7 +1108,8 @@ button.file:hover {
 }
 
 @media (min-width: 1181px) {
-  .drawer-host { display: none; }
+  /* The phone drawers; the step inspector opens at every width. */
+  .drawer-host:not(.inspector-host) { display: none; }
 }
 
 @media (max-width: 760px) {

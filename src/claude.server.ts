@@ -43,7 +43,22 @@ const ToolResult = Schema.Struct({
   type: Schema.Literal("tool_result"),
   tool_use_id: Schema.String,
   is_error: Schema.optional(Schema.Boolean),
+  content: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.Unknown)])),
 })
+const TextBlock = Schema.Struct({ type: Schema.Literal("text"), text: Schema.String })
+const textBlock = Schema.decodeUnknownOption(TextBlock)
+
+/** How much of a tool's input or result a log keeps; a long file read is cut there. */
+const keptChars = 20_000
+const clip = (text: string) => (text.length > keptChars ? text.slice(0, keptChars) + "\n… cut short" : text)
+
+/** A tool result's text: its string, or its text blocks, with other blocks such as images named. */
+const resultText = (content: string | ReadonlyArray<unknown> | undefined) =>
+  clip(
+    typeof content === "string"
+      ? content
+      : (content ?? []).map((block) => Option.match(textBlock(block), { onNone: () => "[non-text content]", onSome: (b) => b.text })).join("\n"),
+  )
 const decodeLine = Schema.decodeUnknownOption(Line)
 const blocksOf = <A>(decode: (block: unknown) => Option.Option<A>, content: ReadonlyArray<unknown>) =>
   content.flatMap((block) => Option.toArray(decode(block)))
@@ -74,11 +89,11 @@ export const toEvents = (line: string): ReadonlyArray<TurnEvent> => {
         : [{ _tag: "text", text: message.event.delta.text }]
     case "assistant":
       return blocksOf(toolUse, message.message.content).map(
-        (block): TurnEvent => ({ _tag: "tool", id: block.id, name: block.name, detail: toolDetail(block.input) }),
+        (block): TurnEvent => ({ _tag: "tool", id: block.id, name: block.name, detail: toolDetail(block.input), input: clip(JSON.stringify(block.input ?? null, null, 2)) }),
       )
     case "user":
       return blocksOf(toolResult, message.message.content).map(
-        (block): TurnEvent => ({ _tag: "tool-done", id: block.tool_use_id, ok: !block.is_error }),
+        (block): TurnEvent => ({ _tag: "tool-done", id: block.tool_use_id, ok: !block.is_error, output: resultText(block.content) }),
       )
     case "result":
       return [
