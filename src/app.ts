@@ -55,7 +55,7 @@ export const rename = FormAction.define({
   input: Schema.Struct({
     title: Schema.Trim.check(
       Schema.isNonEmpty({ message: "Write a name." }),
-      Schema.isMaxLength(120, { message: "Keep the name under 120 characters." }),
+      Schema.isMaxLength(120, { message: "Use 120 characters or fewer." }),
     ),
   }),
   success: Schema.String,
@@ -606,6 +606,22 @@ const StepInspector = Page.component(
   },
 )
 
+// ADEPTUS-WORKAROUND: a Dialog.local drawn open from its first render stays closed once the
+// page hydrates, so a `?manage=` URL opened with JavaScript drops it and opens the dialog itself.
+const openFromUrl = Page.ref<HTMLElement, { readonly manage: "rename" | "delete" | undefined; readonly closed: string }>()(
+  (element, { manage, closed }) =>
+    manage === undefined
+      ? Effect.void
+      : Effect.flatMap(Navigator, (nav) =>
+          // The dialog starts after its parts mount, so the click waits for the next task. The
+          // URL changes last: that draws this ref again, which would cancel the click.
+          Effect.sleep(0).pipe(
+            Effect.andThen(Effect.sync(() => element.querySelector<HTMLElement>(`#${manage}-thread-trigger`)?.click())),
+            Effect.andThen(nav.go(closed, { history: "replace" })),
+          ),
+        ),
+)
+
 /** Rename and Delete beside the thread's title, each in its own dialog. A rename closes its
  * dialog as it is sent: the title changes at once, and a refusal shows beside it. */
 const ThreadActions = Page.component(
@@ -624,12 +640,24 @@ const ThreadActions = Page.component(
     }),
   },
   (
-    props: { readonly title: string; readonly rename: Intent<"rename">; readonly remove: Intent<"remove"> },
+    props: {
+      readonly title: string
+      /** The dialog the URL opens, and the hrefs that open and close it. */
+      readonly manage: "rename" | "delete" | undefined
+      readonly closed: string
+      readonly renaming: string
+      readonly deleting: string
+      readonly rename: Intent<"rename">
+      readonly remove: Intent<"remove">
+    },
     _services,
     ui,
     { renamed, removed },
   ) => {
     const { renaming, deleting, naming, confirm, field, name, save, erase } = ui.state.value
+    const openChange = (key: "renaming" | "deleting", open: boolean) => ui.state.update((s) => ({ ...s, [key]: open }))
+    // A name above the limit, such as a long first prompt, would start the field refused.
+    const prefill = props.title.split("\n")[0]!.trim().slice(0, 120)
     const issues = Form.field(renamed, { name: "title", id: "rename-title" })
     const said =
       renamed._tag === "Invalid"
@@ -643,15 +671,16 @@ const ThreadActions = Page.component(
               : removed._tag === "Failed"
                 ? "Not deleted: " + removed.message
                 : ""
-    const closeRenaming = ui.state.update((s) => ({ ...s, renaming: false }))
+    const closeRenaming = openChange("renaming", false)
     return ui.el(
       "div",
-      { class: "thread-actions" },
-      naming.render({ open: renaming, onOpenChange: (open) => ui.state.update((s) => ({ ...s, renaming: open })) }, () =>
+      { class: "thread-actions", ref: openFromUrl({ manage: props.manage, closed: props.closed }) },
+      naming.render({ open: renaming, onOpenChange: (open) => openChange("renaming", open) }, () =>
         ui.el(
           "div",
           {},
-          Dialog.Trigger(ui, naming, { attrs: { class: "plain" } }, "Rename"),
+          Dialog.Trigger(ui, naming, { attrs: { class: "plain js-only" } }, "Rename"),
+          ui.el("a", { class: "plain no-js-only", href: props.renaming }, "Rename"),
           Dialog.Backdrop(ui, naming, { attrs: { class: "drawer-backdrop" } }),
           Dialog.Content(
             ui,
@@ -660,7 +689,7 @@ const ThreadActions = Page.component(
             Dialog.Title(ui, naming, {}, "Rename thread"),
             ui.el(
               "form",
-              { method: "post", class: "dialog-form", on: { submit: () => closeRenaming } },
+              { method: "post", action: props.closed, class: "dialog-form", on: { submit: () => closeRenaming } },
               field.render({}, () =>
                 Field.Root(
                   ui,
@@ -668,7 +697,7 @@ const ThreadActions = Page.component(
                   { attrs: { class: "dialog-field" } },
                   Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Name"),
                   name.render({}, () =>
-                    Input.Root(ui, name, { attrs: { name: "title", value: props.title, required: true, maxlength: 120, autocomplete: "off" } }),
+                    Input.Root(ui, name, { attrs: { name: "title", value: prefill, required: true, maxlength: 120, autocomplete: "off" } }),
                   ),
                 ),
               ),
@@ -682,11 +711,12 @@ const ThreadActions = Page.component(
           ),
         ),
       ),
-      confirm.render({ open: deleting, onOpenChange: (open) => ui.state.update((s) => ({ ...s, deleting: open })) }, () =>
+      confirm.render({ open: deleting, onOpenChange: (open) => openChange("deleting", open) }, () =>
         ui.el(
           "div",
           {},
-          AlertDialog.Trigger(ui, confirm, { attrs: { class: "plain danger" } }, "Delete"),
+          AlertDialog.Trigger(ui, confirm, { attrs: { class: "plain danger js-only" } }, "Delete"),
+          ui.el("a", { class: "plain danger no-js-only", href: props.deleting }, "Delete"),
           AlertDialog.Backdrop(ui, confirm, { attrs: { class: "drawer-backdrop" } }),
           AlertDialog.Content(
             ui,
@@ -701,7 +731,7 @@ const ThreadActions = Page.component(
             ),
             ui.el(
               "form",
-              { method: "post", class: "dialog-buttons" },
+              { method: "post", action: props.closed, class: "dialog-buttons" },
               AlertDialog.Close(ui, confirm, { attrs: { class: "plain" } }, "Cancel"),
               erase.render({ disabled: removed._tag === "Pending", focusableWhenDisabled: true }, () =>
                 Button.Root(ui, erase, { attrs: { class: "primary danger", ...props.remove } }, removed._tag === "Pending" ? "Deleting…" : "Delete"),
@@ -710,6 +740,28 @@ const ThreadActions = Page.component(
           ),
         ),
       ),
+      // ADEPTUS-WORKAROUND: the server draws an open Dialog.local's trigger but none of its
+      // Content, so without JavaScript `?manage=` shows these plain forms instead.
+      ...(props.manage === undefined
+        ? []
+        : [
+            ui.el(
+              "form",
+              { method: "post", action: props.closed, class: "manage-panel no-js-only" },
+              ...(props.manage === "rename"
+                ? [
+                    ui.el("label", { for: "rename-plain" }, "Rename thread"),
+                    ui.el("input", { id: "rename-plain", name: "title", value: prefill, required: true, maxlength: 120, autocomplete: "off" }),
+                    ui.el("a", { class: "plain", href: props.closed }, "Cancel"),
+                    ui.el("button", { class: "primary", type: "submit", ...props.rename }, "Save"),
+                  ]
+                : [
+                    ui.el("p", {}, "Delete this thread? A running turn is stopped first. Files Claude changed stay as they are."),
+                    ui.el("a", { class: "plain", href: props.closed }, "Cancel"),
+                    ui.el("button", { class: "primary danger", type: "submit", ...props.remove }, "Delete"),
+                  ]),
+            ),
+          ]),
       ui.el("span", { class: "thread-said", role: "status" }, said),
     )
   },
@@ -901,7 +953,8 @@ export const threadPage = Page.define({
   path: "/t/:id",
   params: { id: Schema.String },
   // The step whose inspector is open, so it can be shared and Back closes it.
-  search: { step: Schema.optional(Schema.String) },
+  // `manage` opens the rename or delete dialog from a link, so they work without JavaScript.
+  search: { step: Schema.optional(Schema.String), manage: Schema.optional(Schema.Literals(["rename", "delete"])) },
   query: ({ params }: QueryContext<{ readonly id: string }>) => Route.query(Thread, params),
   onLoadError: "destination",
   provides: Turn.layer,
@@ -941,6 +994,10 @@ export const threadPage = Page.define({
         ThreadActions(ui, {
           key: page.params.id,
           title: page.data.title,
+          manage: page.search.manage,
+          closed,
+          renaming: page.hrefSelf({ search: { manage: "rename" } }),
+          deleting: page.hrefSelf({ search: { manage: "delete" } }),
           rename: page.intent("rename"),
           remove: page.intent("remove"),
         }),

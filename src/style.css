@@ -423,7 +423,8 @@ button {
 /* Its buttons sit in the header's row; a refusal wraps onto a line of its own below it. */
 .thread-actions { display: contents; }
 .thread-head { flex-wrap: wrap; row-gap: 4px; }
-.thread-actions button { flex: none; }
+.thread-actions button,
+.thread-actions a { flex: none; }
 
 .thread-said {
   flex-basis: 100%;
@@ -435,6 +436,7 @@ button {
 .thread-said:empty { display: none; }
 
 button.plain,
+a.plain,
 button.primary {
   padding: 4px 10px;
   border: 1px solid var(--line);
@@ -445,7 +447,33 @@ button.primary {
   cursor: pointer;
 }
 
-button.plain.danger { color: var(--bad-text); }
+a.plain { text-decoration: none; }
+button.plain.danger,
+a.plain.danger { color: var(--bad-text); }
+
+/* Without JavaScript the dialogs open and close by link, through the page's `?manage=`. */
+.no-js-only { display: none; }
+@media (scripting: none) {
+  .no-js-only { display: inline-block; }
+  .js-only { display: none; }
+}
+
+.manage-panel {
+  flex-basis: 100%;
+  order: 9;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+  font-size: 13px;
+}
+
+@media (scripting: none) { .manage-panel.no-js-only { display: flex; } }
+.manage-panel p { flex-basis: 100%; margin: 0; }
+.manage-panel input { flex: 1 1 240px; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 
 button.primary {
   border-color: var(--accent);
@@ -458,6 +486,7 @@ button.primary.danger { border-color: var(--bad); background: var(--bad); }
 button.primary[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 
 button.plain:focus-visible,
+a.plain:focus-visible,
 button.primary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

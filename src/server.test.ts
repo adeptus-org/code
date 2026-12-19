@@ -30,6 +30,14 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     // Before its log arrives, the newest turn's author is the model and mode it was asked for.
     expect(html).toMatch(/<strong>Sonnet<\/strong>/)
     expect(html).toContain(">build mode<")
+    // Without JavaScript, `?manage=` draws the rename and delete forms, posting to the thread.
+    expect(html).not.toContain("manage-panel")
+    const text = (path: string) => Effect.flatMap(server.fetch(path), (r) => Effect.promise(() => r.text()))
+    const renaming = yield* text("/t/a1?manage=rename")
+    expect(renaming).toMatch(/<form method="post" action="\/t\/a1" class="manage-panel[^"]*">/)
+    expect(renaming).toMatch(/id="rename-plain"[^>]*value="What does src\/app.ts do\?"/)
+    const deleting = yield* text("/t/a1?manage=delete")
+    expect(deleting).toMatch(/class="manage-panel[^"]*">.*name="intent" value="remove"/s)
     expect((yield* server.fetch("/t/gone")).status).toBe(404)
   }),
 )
