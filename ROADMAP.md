@@ -26,6 +26,8 @@ What's missing: threads live only in memory and vanish on every restart, turns a
 5. **Step inspector.** Clicking a trace step opens its full input and result. The open step lives in the URL (`/t/:id?step=<id>`), so it can be shared, and Back closes it. *Adeptus: search schemas, typed links, history and focus.*
 6. **Rename and delete threads.** From the thread header: rename shows the new title at once (optimistic) and keeps it on the server; delete removes the thread and, when it was the open one, moves to New thread. *Adeptus: optimistic actions, redirects after a write, error rollback.*
 
+Known issue, low priority: when the server process is killed with SIGKILL, the `claude -p` it started keeps running until its turn ends, though the thread already shows as stopped. SIGTERM and SIGINT stop it.
+
 Later, not needed for "Done when": filtering the sidebar by text (`?q=`), and keyboard shortcuts for New thread and switching threads.
 
 ## Done when

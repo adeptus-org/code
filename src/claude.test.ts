@@ -379,3 +379,32 @@ it.live("keeps threads on disk, and ends a turn the server was running when it s
     expect(JSON.parse(lines.at(-1)!).event).toEqual({ _tag: "failed", reason: "Stopped when the server restarted." })
   }),
 )
+
+it.live("hands the threads over when new services build before the old ones are released", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
+      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    )
+    // A CLI that reports a tool call every 50 ms and never ends on its own.
+    const busy = fake(`
+      process.stdin.resume().on("end", () => {
+        console.log(JSON.stringify({ type: "system", subtype: "init", model: "m", session_id: "s1" }))
+        let n = 0
+        setInterval(() => console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t" + n++, name: "Read", input: {} }] } })), 50)
+      })`)
+    const old = yield* makeTurns({ command: busy, grace: 200, dir })
+    const id = yield* old.start("Keep going")
+    yield* Effect.sleep("300 millis")
+    // The dev server builds the next services while the old ones still hold a request.
+    const next = yield* makeTurns({ command: busy, grace: 200, dir })
+    const file = Effect.promise(() => readFile(join(dir, id + ".jsonl"), "utf8"))
+    const written = (yield* file).trim().split("\n")
+    expect(JSON.parse(written.at(-1)!).event).toEqual({ _tag: "failed", reason: "Stopped." })
+    expect((yield* Option.getOrThrow(next.get(id))).state).toBe("stopped")
+    // The old services refuse new turns, and their stopped turn writes nothing more.
+    expect(yield* Effect.flip(old.start("Another"))).toBe("The server restarted. Reload the page and try again.")
+    yield* Effect.sleep("300 millis")
+    expect((yield* file).trim().split("\n")).toEqual(written)
+  }),
+)

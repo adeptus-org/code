@@ -48,6 +48,8 @@ export interface TurnsOptions {
 }
 
 const fileName = /^([\w-]+)\.jsonl$/
+/** Where the process keeps, for each threads directory, how to retire the services that own it. */
+const ownersKey = Symbol.for("adeptus-code/turns-owners")
 
 export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minutes", dir }: TurnsOptions = {}) =>
   Effect.gen(function* () {
@@ -71,6 +73,23 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     const save = (id: string, entry: Entry) =>
       disk("save thread " + id, (dir) => appendFile(join(dir, id + ".jsonl"), encodeEntry(entry) + "\n"))
     const forget = (id: string) => disk("delete thread " + id, (dir) => rm(join(dir, id + ".jsonl"), { force: true }))
+
+    // In development the dev server builds new services while the old ones still answer open
+    // requests, such as a live turn's events. Only one may own `dir`: a new owner retires the
+    // previous one first, which stops its turns and refuses new ones, so their last entries are
+    // on disk before this one reads them, and only one turn runs at a time.
+    let retired = false
+    if (dir !== undefined) {
+      const owners: Map<string, Effect.Effect<void>> = ((globalThis as any)[ownersKey] ??= new Map())
+      const previous = owners.get(dir)
+      if (previous !== undefined) yield* previous
+      const retire = Effect.suspend(() => {
+        retired = true
+        return Fiber.interruptAll([...runs.values()].flatMap(({ fiber }) => (fiber ? [fiber] : [])))
+      })
+      owners.set(dir, retire)
+      yield* Effect.addFinalizer(() => Effect.sync(() => owners.get(dir) === retire && owners.delete(dir)))
+    }
 
     // The threads a previous run of the server left, oldest activity first, so the newest ends up on top.
     if (dir !== undefined) {
@@ -110,6 +129,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
 
     /** Runs one turn of `run`'s thread, after the turns it already has. */
     const begin = Effect.fn("Turns.begin")(function* (id: string, run: Run, prompt: string, session: Option.Option<string>) {
+      if (retired) return yield* Effect.fail("The server restarted. Reload the page and try again.")
       // The CLI exits a moment after it reports its result, so a follow-up sent the instant a
       // turn ends waits briefly for it instead of being refused.
       const free = yield* Semaphore.take(slot, 1).pipe(Effect.timeoutOption("2 seconds"))
@@ -141,9 +161,14 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       // A follow-up continues the CLI's own session, so Claude remembers the earlier turns.
       const args = Option.match(session, { onNone: () => command, onSome: (id) => [...command, "--resume", id] })
       const work = Stream.runForEach(claudeTurn(prompt, process.cwd(), args, grace), append)
-      run.fiber = yield* Effect.raceFirst(
-        Effect.as(work, Option.none<string>()),
-        Effect.as(forgotten, Option.some("Stopped because nobody had this turn open.")),
+      // A turn that starts just as these services are retired ends at once, as stopped.
+      run.fiber = yield* Effect.suspend(() =>
+        retired
+          ? Effect.interrupt
+          : Effect.raceFirst(
+              Effect.as(work, Option.none<string>()),
+              Effect.as(forgotten, Option.some("Stopped because nobody had this turn open.")),
+            ),
       ).pipe(
         // The losing side is interrupted, which stops the CLI when the turn was forgotten.
         Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (reason) => append({ _tag: "failed", reason }) })),
