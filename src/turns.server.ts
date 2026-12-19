@@ -22,8 +22,11 @@ interface Run {
   fiber?: Fiber.Fiber<void>
 }
 
+/** The newest entry of a turn, past any rename. */
+const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title")
+
 const stateOf = ({ entries, over }: Log): ThreadState => {
-  const last = entries.at(-1)?.event
+  const last = lastTurnEntry(entries)?.event
   if (last?._tag === "prompt") return "running"
   if (last?._tag === "done") return last.ok ? "done" : "failed"
   if (last?._tag === "failed") return last.reason.startsWith("Stopped") ? "stopped" : "failed"
@@ -105,7 +108,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
             // A line cut short by a crash, or one this version can't read, is skipped.
             const read = text.split("\n").flatMap((line) => Option.toArray(decodeEntry(line)))
             // A turn the previous server was running when it stopped ends here, as stopped.
-            const last = read.at(-1)
+            const last = lastTurnEntry(read)
             const open = last !== undefined && last.event._tag !== "done" && last.event._tag !== "failed"
             const entries: ReadonlyArray<Entry> = open
               ? [...read, { at: last.at, event: { _tag: "failed", reason: "Stopped when the server restarted." } }]
@@ -248,13 +251,43 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         onSome: ({ fiber }) => (fiber ? Effect.asVoid(Fiber.interrupt(fiber)) : Effect.void),
       })
 
+    /** Names thread `id`. The name is an entry of its log, so it survives a restart. */
+    const rename = Effect.fn("Turns.rename")(function* (id: string, title: string) {
+      const run = runs.get(id)
+      if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
+      const entry: Entry = { at: 0, event: { _tag: "title", text: title } }
+      // A rename isn't activity: the file keeps its time, so the thread keeps its place after a restart.
+      yield* disk("rename thread " + id, async (dir) => {
+        const file = join(dir, id + ".jsonl")
+        const { atime, mtime } = await stat(file)
+        await appendFile(file, encodeEntry(entry) + "\n")
+        await utimes(file, atime, mtime)
+      })
+      yield* SubscriptionRef.update(run.log, (was) => ({ ...was, entries: [...was.entries, entry] }))
+      yield* changed
+      return title
+    })
+
+    /** Deletes thread `id` and its file, stopping its turn first if one is running. */
+    const remove = Effect.fn("Turns.remove")(function* (id: string) {
+      const run = runs.get(id)
+      if (run === undefined) return
+      // Waits for the turn to write its last entry, so the file is gone for good afterwards.
+      if (run.fiber) yield* Fiber.interrupt(run.fiber)
+      runs.delete(id)
+      yield* forget(id)
+      yield* changed
+    })
+
     const summary = (id: string, run: Run) =>
       Effect.map(SubscriptionRef.get(run.log), (log): ThreadSummary => {
         const prompts = log.entries.flatMap(({ event }) => (event._tag === "prompt" ? [event] : []))
         const latest = prompts.at(-1)
+        const named = log.entries.flatMap(({ event }) => (event._tag === "title" ? [event.text] : [])).at(-1)
         return {
           id,
           prompt: prompts[0]?.text ?? "",
+          title: named ?? prompts[0]?.text ?? "",
           latest: latest?.text ?? "",
           turns: prompts.length,
           state: stateOf(log),
@@ -282,7 +315,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         }),
       )
 
-    return { start, reply, read, stop, list, get, changes, whileIdle }
+    return { start, reply, read, stop, rename, remove, list, get, changes, whileIdle }
   })
 
 /** The turns this server is running or has run, built once for the server in `appLayer`. */

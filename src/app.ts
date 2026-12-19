@@ -1,7 +1,9 @@
 import { Effect, Option, Schema } from "effect"
-import { FormAction, Route } from "@adeptus/core"
+import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { Button } from "@adeptus/ui/button"
+import { AlertDialog } from "@adeptus/ui/alert-dialog"
+import { Dialog } from "@adeptus/ui/dialog"
 import { Drawer } from "@adeptus/ui/drawer"
 import { Field } from "@adeptus/ui/field"
 import { Input, Textarea } from "@adeptus/ui/input"
@@ -47,6 +49,21 @@ export const commit = FormAction.define({
   success: Schema.String,
   error: Schema.Union([NothingToCommit, CommitRefused]),
 })
+
+/** Names the thread of the page it is posted from. */
+export const rename = FormAction.define({
+  input: Schema.Struct({
+    title: Schema.Trim.check(
+      Schema.isNonEmpty({ message: "Write a name." }),
+      Schema.isMaxLength(120, { message: "Keep the name under 120 characters." }),
+    ),
+  }),
+  success: Schema.String,
+  error: Schema.String,
+})
+
+/** Deletes the thread of the page it is posted from, stopping its turn first. */
+export const remove = FormAction.define({ input: Schema.Struct({}), success: Schema.Void, error: Schema.String })
 
 /** Stops the turn of the page it is posted from. */
 export const stop = FormAction.define({ input: Schema.Struct({}), success: Schema.Void, error: Schema.String })
@@ -222,7 +239,7 @@ const ThreadLink = Page.component(
         ...(shown.href === props.href ? { "aria-current": "page" } : {}),
       },
       ui.el("span", { class: "dot" }),
-      ui.el("span", { class: "title" }, titleOf(props.thread.prompt)),
+      ui.el("span", { class: "title" }, titleOf(props.thread.title)),
       ui.el("span", { class: "meta" }, stateLabel[props.thread.state]),
     ),
 )
@@ -589,6 +606,115 @@ const StepInspector = Page.component(
   },
 )
 
+/** Rename and Delete beside the thread's title, each in its own dialog. A rename closes its
+ * dialog as it is sent: the title changes at once, and a refusal shows beside it. */
+const ThreadActions = Page.component(
+  {
+    uses: { status: RouterStatus },
+    follows: ({ status }) => ({ renamed: status.form(rename), removed: status.form(remove) }),
+    state: () => ({
+      renaming: false,
+      deleting: false,
+      naming: Dialog.local({ id: "rename-thread" }),
+      confirm: AlertDialog.local({ id: "delete-thread" }),
+      field: Field.local({ id: "rename-field", name: "title" }),
+      name: Input.local({ id: "rename-title" }),
+      save: Button.local({ id: "rename-save", type: "submit" }),
+      erase: Button.local({ id: "delete-confirm", type: "submit" }),
+    }),
+  },
+  (
+    props: { readonly title: string; readonly rename: Intent<"rename">; readonly remove: Intent<"remove"> },
+    _services,
+    ui,
+    { renamed, removed },
+  ) => {
+    const { renaming, deleting, naming, confirm, field, name, save, erase } = ui.state.value
+    const issues = Form.field(renamed, { name: "title", id: "rename-title" })
+    const said =
+      renamed._tag === "Invalid"
+        ? "Not renamed: " + issues.issues.map((issue) => issue.message).join(" ")
+        : renamed._tag === "Refused"
+          ? "Not renamed: " + renamed.error
+          : renamed._tag === "Failed"
+            ? "Not renamed: " + renamed.message
+            : removed._tag === "Refused"
+              ? "Not deleted: " + removed.error
+              : removed._tag === "Failed"
+                ? "Not deleted: " + removed.message
+                : ""
+    const closeRenaming = ui.state.update((s) => ({ ...s, renaming: false }))
+    return ui.el(
+      "div",
+      { class: "thread-actions" },
+      naming.render({ open: renaming, onOpenChange: (open) => ui.state.update((s) => ({ ...s, renaming: open })) }, () =>
+        ui.el(
+          "div",
+          {},
+          Dialog.Trigger(ui, naming, { attrs: { class: "plain" } }, "Rename"),
+          Dialog.Backdrop(ui, naming, { attrs: { class: "drawer-backdrop" } }),
+          Dialog.Content(
+            ui,
+            naming,
+            { attrs: { class: "dialog" } },
+            Dialog.Title(ui, naming, {}, "Rename thread"),
+            ui.el(
+              "form",
+              { method: "post", class: "dialog-form", on: { submit: () => closeRenaming } },
+              field.render({}, () =>
+                Field.Root(
+                  ui,
+                  field,
+                  { attrs: { class: "dialog-field" } },
+                  Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Name"),
+                  name.render({}, () =>
+                    Input.Root(ui, name, { attrs: { name: "title", value: props.title, required: true, maxlength: 120, autocomplete: "off" } }),
+                  ),
+                ),
+              ),
+              ui.el(
+                "div",
+                { class: "dialog-buttons" },
+                Dialog.Close(ui, naming, { attrs: { class: "plain" } }, "Cancel"),
+                save.render({}, () => Button.Root(ui, save, { attrs: { class: "primary", ...props.rename } }, "Save")),
+              ),
+            ),
+          ),
+        ),
+      ),
+      confirm.render({ open: deleting, onOpenChange: (open) => ui.state.update((s) => ({ ...s, deleting: open })) }, () =>
+        ui.el(
+          "div",
+          {},
+          AlertDialog.Trigger(ui, confirm, { attrs: { class: "plain danger" } }, "Delete"),
+          AlertDialog.Backdrop(ui, confirm, { attrs: { class: "drawer-backdrop" } }),
+          AlertDialog.Content(
+            ui,
+            confirm,
+            { attrs: { class: "dialog" } },
+            AlertDialog.Title(ui, confirm, {}, "Delete this thread?"),
+            AlertDialog.Description(
+              ui,
+              confirm,
+              { attrs: { class: "dialog-note" } },
+              "Its turns and their traces are deleted from this machine. A running turn is stopped first. Files Claude changed stay as they are.",
+            ),
+            ui.el(
+              "form",
+              { method: "post", class: "dialog-buttons" },
+              AlertDialog.Close(ui, confirm, { attrs: { class: "plain" } }, "Cancel"),
+              erase.render({ disabled: removed._tag === "Pending", focusableWhenDisabled: true }, () =>
+                Button.Root(ui, erase, { attrs: { class: "primary danger", ...props.remove } }, removed._tag === "Pending" ? "Deleting…" : "Delete"),
+              ),
+            ),
+          ),
+        ),
+      ),
+      ui.el("span", { class: "thread-said", role: "status" }, said),
+    )
+  },
+)
+
 const StopTurn = Page.component(
   {
     uses: { turn: Turn },
@@ -776,11 +902,19 @@ export const threadPage = Page.define({
   params: { id: Schema.String },
   // The step whose inspector is open, so it can be shared and Back closes it.
   search: { step: Schema.optional(Schema.String) },
-  query: ({ params }) => Route.query(Thread, params),
+  query: ({ params }: QueryContext<{ readonly id: string }>) => Route.query(Thread, params),
   onLoadError: "destination",
   provides: Turn.layer,
-  actions: { reply, stop },
-  head: (page) => ({ title: titleOf(page.data.prompt) + " · Adeptus Code" }),
+  // A new name shows at once, and goes back if the server refuses it.
+  actions: ({ action }) => ({
+    reply: action({ ...reply }),
+    stop: action({ ...stop }),
+    rename: action({ ...rename, optimistic: ({ data, input }) => ({ ...data, title: input.title }) }),
+    remove: action({ ...remove }),
+  }),
+  // ADEPTUS-WORKAROUND: with `actions` as a callback, an unannotated `head` parameter stops
+  // Page.define from inferring the page, and every action fails to type-check.
+  head: (page: { readonly data: ThreadSummary }) => ({ title: titleOf(page.data.title) + " · Adeptus Code" }),
   screens: {
     error: (_, ui) =>
       ui.el(
@@ -803,7 +937,13 @@ export const threadPage = Page.define({
       ui.el(
         "header",
         { class: "thread-head" },
-        ui.el("h1", focusHere, titleOf(page.data.prompt)),
+        ui.el("h1", focusHere, titleOf(page.data.title)),
+        ThreadActions(ui, {
+          key: page.params.id,
+          title: page.data.title,
+          rename: page.intent("rename"),
+          remove: page.intent("remove"),
+        }),
         ui.el("span", { class: "spacer" }),
         ui.el("form", { method: "post" }, StopTurn(ui, page.intent("stop"))),
         ui.el("code", { class: "url-chip" }, page.hrefSelf({ search: {} })),

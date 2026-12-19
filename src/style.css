@@ -417,6 +417,92 @@ button {
   white-space: nowrap;
 }
 
+/* Rename and Delete sit beside the title; the title gives way first. */
+.thread-head h1 { min-width: 0; }
+
+/* Its buttons sit in the header's row; a refusal wraps onto a line of its own below it. */
+.thread-actions { display: contents; }
+.thread-head { flex-wrap: wrap; row-gap: 4px; }
+.thread-actions button { flex: none; }
+
+.thread-said {
+  flex-basis: 100%;
+  order: 10;
+  color: var(--bad-text);
+  font-size: 12px;
+}
+
+.thread-said:empty { display: none; }
+
+button.plain,
+button.primary {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text2);
+  background: var(--raised);
+  font: 500 12px var(--sans);
+  cursor: pointer;
+}
+
+button.plain.danger { color: var(--bad-text); }
+
+button.primary {
+  border-color: var(--accent);
+  color: var(--on-accent);
+  background: var(--accent);
+  font-weight: 600;
+}
+
+button.primary.danger { border-color: var(--bad); background: var(--bad); }
+button.primary[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
+
+button.plain:focus-visible,
+button.primary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The rename and delete dialogs, centred over a dimmed page. */
+.dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  gap: 12px;
+  width: min(420px, calc(100vw - 32px));
+  height: fit-content;
+  margin: auto;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: 0 16px 48px oklch(0.2 0.01 150 / 0.25);
+}
+
+.dialog h2 { margin: 0; font-size: 15px; }
+.dialog-note { margin: 0; color: var(--text2); }
+.dialog-form { display: grid; gap: 12px; }
+
+.dialog-field input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text);
+  background: var(--bg);
+  font: 14px var(--sans);
+}
+
+.dialog-field input:focus-visible { border-color: var(--accent); outline: none; }
+
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .url-chip {
   padding: 5px 10px;
   border: 1px solid var(--line);
@@ -1153,6 +1239,7 @@ button.file:hover {
   .composer-area { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   /* iOS Safari zooms into a field whose text is under 16px, and the page stays shifted. */
   .composer textarea { font-size: 16px; }
+  .dialog-field input { font-size: 16px; }
   .commit input { font-size: 16px; }
   .composer { padding: 12px 14px; }
   .controls { flex-wrap: nowrap; }

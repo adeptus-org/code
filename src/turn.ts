@@ -32,9 +32,11 @@ export const TurnEvent = Schema.Union([
     cost: Schema.optional(Schema.Number),
   }),
   Schema.TaggedStruct("failed", { reason: Schema.String }),
+  // The thread's new name. It belongs to the thread, not a turn, so turns skip it.
+  Schema.TaggedStruct("title", { text: Schema.String }),
 ])
 export type TurnEvent = typeof TurnEvent.Type
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "done", "failed"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "done", "failed", "title"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -220,6 +222,9 @@ export class Turn extends Context.Service<
           }
           case "failed":
             return Effect.andThen(settle("failed", at), SubscriptionRef.set(status, { _tag: "Failed", reason: event.reason }))
+          // The page reads the thread's name from its query.
+          case "title":
+            return Effect.void
         }
       }
 

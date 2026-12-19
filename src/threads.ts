@@ -16,8 +16,10 @@ export type Model = typeof Model.Type
 
 export const ThreadSummary = Schema.Struct({
   id: Schema.String,
-  /** The first prompt, which names the thread. */
+  /** The first prompt. */
   prompt: Schema.String,
+  /** The thread's name: the one it was given, or else its first prompt. */
+  title: Schema.String,
   /** The latest prompt, which the newest turn answers. */
   latest: Schema.String,
   turns: Schema.Number,

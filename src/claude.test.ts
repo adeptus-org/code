@@ -466,3 +466,64 @@ it.live("commits from the Changes panel on any page, but not while a turn is run
     expect(made.headers.get("location")).toBe("/t/" + id)
   }),
 )
+
+it.live("renames a thread, keeping its name and place over a restart, and deletes one mid-turn", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
+      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    )
+    const quick = fake(`
+      process.stdin.resume().on("end", () => {
+        console.log(JSON.stringify({ type: "system", subtype: "init", model: "m", session_id: "s1" }))
+        console.log(JSON.stringify({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 }))
+      })`)
+    const [older, newer] = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const turns = yield* makeTurns({ command: quick, grace: 200, dir })
+        const older = yield* turns.start("First thread", plan)
+        yield* Stream.runDrain(Option.getOrThrow(turns.read(older, 0)))
+        yield* Effect.sleep("20 millis")
+        const newer = yield* turns.start("Second thread", plan)
+        yield* Stream.runDrain(Option.getOrThrow(turns.read(newer, 0)))
+        // Renaming the older thread names it without moving it up.
+        yield* Effect.sleep("20 millis")
+        expect(yield* turns.rename(older, "Renamed")).toBe("Renamed")
+        return [older, newer] as const
+      }),
+    )
+    const turns = yield* makeTurns({ command: quick, grace: 200, dir })
+    expect((yield* turns.list).map(({ id, title, prompt, state }) => ({ id, title, prompt, state }))).toEqual([
+      { id: newer, title: "Second thread", prompt: "Second thread", state: "done" },
+      { id: older, title: "Renamed", prompt: "First thread", state: "done" },
+    ])
+    // A rename after a turn isn't read as an open turn: nothing was appended on restart.
+    const lines = (yield* Effect.promise(() => readFile(join(dir, older + ".jsonl"), "utf8"))).trim().split("\n")
+    expect(JSON.parse(lines.at(-1)!).event).toEqual({ _tag: "title", text: "Renamed" })
+    // Deleting a thread deletes its file, so it stays gone after a restart.
+    yield* turns.remove(newer)
+    expect(yield* Effect.promise(() => stat(join(dir, newer + ".jsonl")).then(() => true, () => false))).toBe(false)
+    expect((yield* turns.list).map(({ id }) => id)).toEqual([older])
+  }),
+)
+
+it.live("renames and deletes from the thread page's forms", () =>
+  Effect.gen(function* () {
+    const entry = yield* serve(`
+      console.log(JSON.stringify({ type: "system", subtype: "init", model: "m", session_id: "s" }))
+      setInterval(() => {}, 1000)`)
+    const id = yield* startTurn(entry)
+    expect((yield* post(entry, "/t/" + id, "rename", { title: "  " })).status).toBe(422)
+    expect((yield* post(entry, "/t/" + id, "rename", { title: "x".repeat(121) })).status).toBe(422)
+    const renamed = yield* post(entry, "/t/" + id, "rename", { title: "  Better name  " })
+    expect(renamed.status).toBe(303)
+    expect(renamed.headers.get("location")).toBe("/t/" + id)
+    // Deleting the running thread stops its turn and moves on to a new thread.
+    const deleted = yield* post(entry, "/t/" + id, "remove")
+    expect(deleted.status).toBe(303)
+    expect(deleted.headers.get("location")).toBe("/")
+    expect((yield* get(entry, "/api/turns/" + id + "/events")).status).toBe(404)
+    // The slot is free again.
+    yield* startTurn(entry)
+  }),
+)

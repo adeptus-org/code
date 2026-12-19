@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect"
 import { ServerActions } from "@adeptus/core/server"
-import { app, newThread, shell, threadPage } from "./app"
+import { app, newThread, remove, rename, reply, shell, stop, threadPage } from "./app"
 import { WorkingTree } from "./tree.server"
 import { CommitRefused } from "./threads"
 import type { Choice } from "./turn"
@@ -13,14 +13,18 @@ const toThread = { start: { redirect: (id: string) => app.href(threadPage, { id 
 
 export default [
   ...ServerActions.forPage(newThread, { start }, toThread),
-  ...ServerActions.forPage(
-    threadPage,
-    {
-      reply: ({ input: { prompt, ...choice }, params }) => Effect.flatMap(Turns, (turns) => turns.reply(params.id, prompt, choice)),
-      stop: ({ params }) => Effect.flatMap(Turns, (turns) => turns.stop(params.id)),
-    },
-    { reply: toThread.start },
-  ),
+  // The thread page builds its actions in a callback, for the rename's optimistic title, so
+  // each is bound to its contract by name.
+  ServerActions.bind(threadPage, "reply", reply, ({ input: { prompt, ...choice }, params }) =>
+    Effect.flatMap(Turns, (turns) => turns.reply(params.id, prompt, choice)), toThread.start),
+  ServerActions.bind(threadPage, "stop", stop, ({ params }) => Effect.flatMap(Turns, (turns) => turns.stop(params.id))),
+  ServerActions.bind(threadPage, "rename", rename, ({ input, params }) => Effect.flatMap(Turns, (turns) => turns.rename(params.id, input.title)), {
+    fields: ["title"],
+  }),
+  // A deleted thread has no page, so the browser goes on to a new one.
+  ServerActions.bind(threadPage, "remove", remove, ({ params }) => Effect.flatMap(Turns, (turns) => turns.remove(params.id)), {
+    redirect: () => app.href(newThread),
+  }),
   ...ServerActions.forPage(shell.layout, {
     // A running turn may be halfway through its edits, so it isn't committed until it ends.
     commit: ({ input }) =>
