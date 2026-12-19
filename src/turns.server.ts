@@ -1,6 +1,6 @@
 import { appendFile, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { Clock, Context, Duration, Effect, Fiber, Layer, Option, Schema, Semaphore, Stream, SubscriptionRef } from "effect"
+import { Clock, Context, Duration, Effect, Fiber, Layer, Match, Option, Schema, Semaphore, Stream, SubscriptionRef } from "effect"
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { choiceArgs, claudeCommand, claudeTurn } from "./claude.server"
@@ -24,6 +24,22 @@ interface Run {
    * can't both start: the second sees it before either has yielded. */
   claimed?: boolean
 }
+
+/** The newest turn's reply, its parts in order, as the page draws it. */
+const lastReply = ({ entries }: Log) =>
+  entries
+    .slice(entries.findLastIndex(({ event }) => event._tag === "prompt") + 1)
+    .reduce<ReadonlyArray<string>>(
+      (parts, { event }) =>
+        Match.value(event).pipe(
+          Match.tag("text-start", () => [...parts, ""]),
+          Match.tag("text", ({ text }) => (parts.length ? [...parts.slice(0, -1), parts.at(-1) + text] : [text])),
+          Match.orElse(() => parts),
+        ),
+      [],
+    )
+    .join("\n\n")
+    .trim()
 
 /** The newest entry of a turn, past any rename. */
 const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title")
@@ -317,6 +333,28 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     const list = Effect.suspend(() => Effect.forEach([...runs].reverse(), ([id, run]) => summary(id, run)))
     const get = (id: string) => Option.map(find(id), (run) => summary(id, run))
 
+    /** Sends `text` from thread `from` to thread `to`, where it arrives as a follow-up, in the
+     * mode and on the model `to` last ran with. */
+    const send = Effect.fn("Turns.send")(function* (from: string, to: string, text: string) {
+      if (from === to) return yield* Effect.fail("A thread can't send a message to itself.")
+      const summaryOf = (id: string) =>
+        Option.match(get(id), { onNone: () => Effect.fail("That thread is not on the server any more."), onSome: (read) => read })
+      const sender = yield* summaryOf(from)
+      const receiver = yield* summaryOf(to)
+      const name = sender.title.split("\n")[0]!.trim()
+      const prompt = `A message from the thread "${name}", which is open beside this one:\n\n${text}`
+      return yield* reply(to, prompt, { mode: receiver.mode, model: receiver.model })
+    })
+
+    /** Sends the newest reply of thread `from` to thread `to`. */
+    const forward = Effect.fn("Turns.forward")(function* (from: string, to: string) {
+      const run = runs.get(from)
+      if (run === undefined) return yield* Effect.fail("That thread is not on the server any more.")
+      const text = lastReply(yield* SubscriptionRef.get(run.log))
+      if (text === "") return yield* Effect.fail("This thread has no reply to send yet.")
+      return yield* send(from, to, text)
+    })
+
     /** The list's version now, then each time a turn starts or ends. */
     const changes = SubscriptionRef.changes(version)
 
@@ -332,7 +370,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         }),
       )
 
-    return { start, reply, read, stop, rename, remove, list, get, changes, whileIdle }
+    return { start, reply, read, stop, rename, remove, send, forward, list, get, changes, whileIdle }
   })
 
 /** The turns this server is running or has run, built once for the server in `appLayer`. */

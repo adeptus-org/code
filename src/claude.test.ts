@@ -341,6 +341,39 @@ it.live("takes one of two follow-ups sent to a thread at the same moment", () =>
   }),
 )
 
+it.live("sends one thread's newest reply to the thread beside, as its next follow-up", () =>
+  Effect.gen(function* () {
+    // Each turn answers with what it was asked, reversed, so a forwarded reply is recognisable.
+    const entry = yield* serve(`
+      let prompt = ""
+      process.stdin.on("data", (c) => (prompt += c)).on("end", () => {
+        console.log(JSON.stringify({ type: "system", subtype: "init", model: "m", session_id: "s" }))
+        console.log(JSON.stringify({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "text", text: "" } } }))
+        console.log(JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: [...prompt].reverse().join("") } } }))
+        console.log(JSON.stringify({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 }))
+      })`)
+    const left = yield* startTurn(entry, "left")
+    const right = yield* startTurn(entry, "right")
+    for (const id of [left, right]) yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
+    const pair = "/t/" + left + "?with=" + right
+    // The newest reply of the left thread, "tfel", goes to the right one and comes back to the pair.
+    const sent = yield* post(entry, pair, "sendBeside", { from: left, to: right })
+    expect(sent.status).toBe(303)
+    expect(sent.headers.get("location")).toBe(pair)
+    const prompts = (yield* read(yield* get(entry, "/api/turns/" + right + "/events")))
+      .map(({ data }) => data)
+      .filter(({ _tag }) => _tag === "prompt")
+    expect(prompts.at(-1)).toEqual({
+      _tag: "prompt",
+      text: 'A message from the thread "left", which is open beside this one:\n\ntfel',
+      mode: "plan",
+      model: "default",
+    })
+    // A thread can't message itself.
+    expect((yield* post(entry, pair, "sendBack", { from: left, to: left })).status).toBe(422)
+  }),
+)
+
 it.live("stops a turn nobody is reading, but not while someone reads it", () =>
   Effect.gen(function* () {
     const entry = yield* serve(

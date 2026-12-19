@@ -1,4 +1,4 @@
-import { Effect, Layer, Option, Schema } from "effect"
+import { Effect, Layer, Match, Option, Schema } from "effect"
 import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { Button } from "@adeptus/ui/button"
@@ -50,6 +50,12 @@ export const replyBeside = FormAction.define({
   success: Schema.String,
   error: Schema.String,
 })
+
+/** Sends the newest reply of thread `from` to thread `to`, where it arrives as a follow-up.
+ * One contract for each direction, so each pane shows only its own sending and refusal. */
+const Forward = Schema.Struct({ from: Schema.String, to: Schema.String })
+export const sendBeside = FormAction.define({ input: Forward, success: Schema.String, error: Schema.String })
+export const sendBack = FormAction.define({ input: Forward, success: Schema.String, error: Schema.String })
 
 /** Stops the turn of the thread open beside the page's own. */
 export const stopBeside = FormAction.define({ input: Schema.Struct({ thread: Schema.String }), success: Schema.Void, error: Schema.String })
@@ -819,6 +825,60 @@ const ThreadActions = Page.component(
   },
 )
 
+/** Under a pane's finished reply: sends it to the thread in the other pane. */
+const sendOver = (pane: Pane) =>
+  Page.component(
+    {
+      uses: { ...panes, status: RouterStatus },
+      follows: (services) => ({
+        reply: services[pane].reply,
+        state: services[pane].status,
+        sent: services.status.form(pane === "main" ? sendBeside : sendBack),
+        other: services[pane === "main" ? "side" : "main"].status,
+      }),
+      state: () => ({ submit: Button.local({ id: pane + "-send-over", type: "submit" }) }),
+    },
+    (
+      props: { readonly from: string; readonly to: string; readonly intent: Intent<"sendBeside" | "sendBack"> },
+      _services,
+      ui,
+      { reply, state, sent, other },
+    ) => {
+      const { submit } = ui.state.value
+      // "Already running" stops being true once the other thread's turn ends, so it goes then.
+      const busy = other._tag === "Connecting" || other._tag === "Running"
+      const said = Match.value(sent).pipe(
+        Match.when({ _tag: "Refused", error: (error: string) => !busy && error.startsWith("This thread is already running") }, () => ""),
+        Match.tag("Refused", ({ error }) => "Not sent: " + error),
+        Match.tag("Failed", ({ message }) => "Not sent: " + message),
+        Match.orElse(() => ""),
+      )
+      const pending = sent._tag === "Pending"
+      return ui.el(
+        "form",
+        { method: "post", class: "send-over" },
+        ...(state._tag === "Done" && reply.join("").trim() !== ""
+          ? [
+              ui.el("input", { type: "hidden", name: "from", value: props.from }),
+              ui.el("input", { type: "hidden", name: "to", value: props.to }),
+              submit.render({ disabled: pending, focusableWhenDisabled: true }, () =>
+                Button.Root(
+                  ui,
+                  submit,
+                  { attrs: { class: "plain", ...props.intent } },
+                  pending ? "Sending…" : pane === "main" ? "Send this reply to the thread beside →" : "← Send this reply to the thread beside",
+                ),
+              ),
+            ]
+          : []),
+        ui.el("span", { class: "send-said", role: "status" }, said),
+      )
+    },
+  )
+
+const SendBeside = sendOver("main")
+const SendBack = sendOver("side")
+
 // ADEPTUS-WORKAROUND: as with the composer, each pane's Stop comes from this factory so its
 // button has an id of its own.
 const stopButton = (pane: Pane) =>
@@ -847,6 +907,32 @@ const SideStop = stopButton("side")
 // and reads it again once the server reports a new turn in it.
 const watch = Page.ref<HTMLElement, { readonly pane: Pane; readonly id: string; readonly turns: number }>()(
   (_element, { pane, id, turns }) => Effect.flatMap(turnIn(pane), (turn) => turn.watch(id, turns)),
+)
+
+/** Keeps a conversation at its newest message as it grows, such as a turn the thread beside
+ * started, while the reader is at the bottom. One who scrolled up to read stays where they are. */
+const followNewest = Page.ref<HTMLElement>()((element) =>
+  Effect.asVoid(
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        let atEnd = true
+        const onScroll = () => {
+          atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 80
+        }
+        const observer = new MutationObserver(() => {
+          if (atEnd) element.scrollTop = element.scrollHeight
+        })
+        element.addEventListener("scroll", onScroll, { passive: true })
+        observer.observe(element, { childList: true, subtree: true, characterData: true })
+        element.scrollTop = element.scrollHeight
+        return () => {
+          observer.disconnect()
+          element.removeEventListener("scroll", onScroll)
+        }
+      }),
+      (stop) => Effect.sync(stop),
+    ),
+  ),
 )
 
 // ---------------------------------------------------------------- Changes panel
@@ -1043,6 +1129,9 @@ const SidePane = (
     readonly open: string
     readonly reply: Intent<"replyBeside">
     readonly stop: Intent<"stopBeside">
+    /** The page's own thread, which this pane's reply can be sent to. */
+    readonly main: string
+    readonly sendBack: Intent<"sendBack">
   },
 ) => {
   const { thread } = props
@@ -1053,11 +1142,12 @@ const SidePane = (
     sideHead(ui, { title: titleOf(thread.title), close: props.close, open: props.open, stop: sideStop(ui, thread.id, props.stop) }),
     ui.el(
       "div",
-      { class: "conversation" },
+      { class: "conversation", ref: followNewest() },
       History(ui, props.links),
       Asked(ui, { pane: "side", latest: thread.latest }),
       ui.el("div", { class: "agent-message" }, Author(ui, { pane: "side", mode: thread.mode, model: thread.model }), Reply(ui, { pane: "side" })),
       Trace(ui, props.links),
+      SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack }),
     ),
     ui.el(
       "form",
@@ -1106,6 +1196,8 @@ export const threadPage = Page.define({
     stop: action({ ...stop }),
     replyBeside: action({ ...replyBeside }),
     stopBeside: action({ ...stopBeside }),
+    sendBeside: action({ ...sendBeside }),
+    sendBack: action({ ...sendBack }),
     rename: action({ ...rename, optimistic: ({ data, input }) => ({ ...data, title: input.title }) }),
     remove: action({ ...remove }),
   }),
@@ -1156,7 +1248,7 @@ export const threadPage = Page.define({
       ),
       ui.el(
         "div",
-        { class: "conversation" },
+        { class: "conversation", ref: followNewest() },
         History(ui, links("main")),
         Asked(ui, { pane: "main", latest: page.data.latest }),
         ui.el(
@@ -1166,6 +1258,7 @@ export const threadPage = Page.define({
           Reply(ui, { pane: "main" }),
         ),
         Trace(ui, links("main")),
+        ...(side === undefined ? [] : [SendBeside(ui, { from: page.params.id, to: side, intent: page.intent("sendBeside") })]),
       ),
       ui.el(
         "form",
@@ -1202,6 +1295,8 @@ export const threadPage = Page.define({
                   open: threadHref(page.data.beside.id),
                   reply: page.intent("replyBeside"),
                   stop: page.intent("stopBeside"),
+                  main: page.params.id,
+                  sendBack: page.intent("sendBack"),
                 }),
           ]),
       StepInspector(ui, { open: page.search.step, closed }),

@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect"
 import { ServerActions } from "@adeptus/core/server"
-import { app, newThread, remove, rename, reply, replyBeside, shell, stop, stopBeside, threadPage } from "./app"
+import { app, newThread, remove, rename, reply, replyBeside, sendBack, sendBeside, shell, stop, stopBeside, threadPage } from "./app"
 import { WorkingTree } from "./tree.server"
 import { CommitRefused } from "./threads"
 import type { Choice } from "./turn"
@@ -21,6 +21,9 @@ export default [
   ServerActions.bind(threadPage, "replyBeside", replyBeside, ({ input: { thread, prompt, ...choice } }) =>
     Effect.flatMap(Turns, (turns) => turns.reply(thread, prompt, choice))),
   ServerActions.bind(threadPage, "stopBeside", stopBeside, ({ input }) => Effect.flatMap(Turns, (turns) => turns.stop(input.thread))),
+  // Either pane's reply, sent to the other thread as its next follow-up.
+  ServerActions.bind(threadPage, "sendBeside", sendBeside, ({ input }) => Effect.flatMap(Turns, (turns) => turns.forward(input.from, input.to))),
+  ServerActions.bind(threadPage, "sendBack", sendBack, ({ input }) => Effect.flatMap(Turns, (turns) => turns.forward(input.from, input.to))),
   ServerActions.bind(threadPage, "stop", stop, ({ params }) => Effect.flatMap(Turns, (turns) => turns.stop(params.id))),
   ServerActions.bind(threadPage, "rename", rename, ({ input, params }) => Effect.flatMap(Turns, (turns) => turns.rename(params.id, input.title)), {
     fields: ["title"],

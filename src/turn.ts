@@ -1,5 +1,5 @@
-import { Context, Deferred, Effect, FiberHandle, Layer, Option, Queue, Schema, Scope, Stream, SubscriptionRef } from "effect"
-import { Mode, Model, Workspace } from "./threads"
+import { Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Schema, Scope, Stream, SubscriptionRef } from "effect"
+import { Mode, Model, Thread, Workspace } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -283,7 +283,18 @@ export class LiveFeed extends Context.Service<LiveFeed, { readonly watch: Effect
       yield* Deferred.await(started).pipe(
         Effect.andThen(
           // The shell reads threads, branch and changes in one query, so either feed reloads it.
-          Stream.runForEach(serverChanges, () => Effect.ignore(Workspace.invalidate({}))),
+          // A turn that starts or ends also reloads the thread page's read: a turn started from
+          // another tab, or by the thread beside, changes its count, and its pane reads it live.
+          Stream.runForEach(serverChanges, (feed) =>
+            Effect.andThen(
+              Effect.ignore(Workspace.invalidate({})),
+              Match.value(feed).pipe(
+                Match.when("threads", () => Thread.invalidateAll),
+                Match.when("tree", () => Effect.void),
+                Match.exhaustive,
+              ),
+            ),
+          ),
         ),
         Effect.forkScoped,
       )

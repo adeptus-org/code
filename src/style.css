@@ -1385,3 +1385,15 @@ button.file:hover {
   .step .bar { top: auto; height: 4px; border-radius: 2px; }
   .step[data-state="done"] .bar { opacity: 0.6; }
 }
+
+/* Under a pane's finished reply, when another thread is open beside it. */
+.send-over {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.send-over:not(:has(button)) .send-said:empty { display: none; }
+.send-over:not(:has(button)):not(:has(.send-said:not(:empty))) { display: none; }
+.send-said { color: var(--bad-text); font-size: 12px; }
