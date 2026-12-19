@@ -1,6 +1,8 @@
 import { Effect } from "effect"
 import { ServerActions } from "@adeptus/core/server"
-import { app, newThread, threadPage } from "./app"
+import { app, newThread, shell, threadPage } from "./app"
+import { WorkingTree } from "./tree.server"
+import { CommitRefused } from "./threads"
 import type { Choice } from "./turn"
 import { Turns } from "./turns.server"
 
@@ -19,4 +21,14 @@ export default [
     },
     { reply: toThread.start },
   ),
+  ...ServerActions.forPage(shell.layout, {
+    // A running turn may be halfway through its edits, so it isn't committed until it ends.
+    commit: ({ input }) =>
+      Effect.gen(function* () {
+        if (yield* Effect.flatMap(Turns, (turns) => turns.busy)) {
+          return yield* new CommitRefused({ reason: "A turn is running. Wait for it to end, or stop it, then commit." })
+        }
+        return yield* Effect.flatMap(WorkingTree, (tree) => tree.commit(input.message))
+      }),
+  }),
 ] as const

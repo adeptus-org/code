@@ -1,6 +1,7 @@
-import { spawn } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { watch } from "node:fs"
 import { Context, Effect, Layer, Stream, SubscriptionRef } from "effect"
+import { CommitRefused, NothingToCommit } from "./threads"
 
 /** The files under `.git` whose change also changes the Changes panel: staging, commits and
  * switching branches. Other files there, such as objects and logs, change along with them. */
@@ -68,8 +69,33 @@ export const makeWorkingTree = ({ cwd = process.cwd(), settle = 200 }: WorkingTr
           watcher.close()
         }),
     )
+    // Git's own answer, kept for the reader when it refuses. No shell runs, so a message is
+    // only ever an argument.
+    const git = (...args: ReadonlyArray<string>) =>
+      Effect.promise(
+        () =>
+          new Promise<{ readonly ok: boolean; readonly out: string; readonly err: string }>((resolve) =>
+            execFile("git", args, { cwd }, (error, out, err) => resolve({ ok: error === null, out, err })),
+          ),
+      )
+    const refuse = (answer: { readonly out: string; readonly err: string }) =>
+      new CommitRefused({ reason: (answer.err.trim() || answer.out.trim() || "git refused the commit.").slice(-600) })
+
+    /** Commits every change the Changes panel shows, untracked files included, and answers
+     * with the new commit's short hash. */
+    const commit = Effect.fn("WorkingTree.commit")(function* (message: string) {
+      const status = yield* git("status", "--porcelain")
+      if (!status.ok) return yield* refuse(status)
+      if (status.out.trim() === "") return yield* new NothingToCommit()
+      const added = yield* git("add", "-A")
+      if (!added.ok) return yield* refuse(added)
+      const made = yield* git("commit", "--quiet", "-m", message)
+      if (!made.ok) return yield* refuse(made)
+      return (yield* git("rev-parse", "--short", "HEAD")).out.trim()
+    })
+
     /** The count now, then each time the working tree changes. */
-    return { changes: SubscriptionRef.changes(version) satisfies Stream.Stream<number> }
+    return { changes: SubscriptionRef.changes(version) satisfies Stream.Stream<number>, commit }
   })
 
 /** The repository's working tree, watched for as long as the server runs, in `appLayer`. */

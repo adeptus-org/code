@@ -12,6 +12,7 @@ It also exists to prove that Adeptus holds up in a real product. Each feature be
 - **Live turns.** A thread page streams the turn over server-sent events: the reply as Markdown, and a trace of every tool call on the turn's clock. Reloading or coming back replays it; a dropped connection resumes after the last event.
 - **Follow-ups and stop.** A thread continues the same Claude session; a running turn can be stopped.
 - **Sidebar.** The thread list updates live from a server feed when any turn starts or ends.
+- **Commit.** The Changes panel's footer commits every change with a message, refuses while a turn runs, and shows git's own reason when it says no.
 - **Changes panel.** The working tree's diff against HEAD, untracked files included. It updates live as files change, whether Claude, you or a commit changed them.
 - **Phones.** The sidebar and Changes panel move into drawers on narrow screens.
 - **Mode and model.** The composer picks Plan or Build and the model for each turn; each turn shows its mode, and a follow-up starts from the thread's last choice.

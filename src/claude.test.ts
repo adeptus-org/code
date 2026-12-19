@@ -160,7 +160,7 @@ const serve = (
         routes,
         appLayer: Layer.mergeAll(
           Layer.effect(Turns, makeTurns({ command: fake(script), grace: 200, idleAfter })),
-          Layer.succeed(WorkingTree, { changes: tree }),
+          Layer.succeed(WorkingTree, { changes: tree, commit: () => Effect.succeed("abc1234") }),
         ),
         requestLayer: () => services,
         actions,
@@ -434,5 +434,26 @@ it.live("hands the threads over when new services build before the old ones are 
     expect(yield* Effect.flip(old.start("Another", plan))).toBe("The server restarted. Reload the page and try again.")
     yield* Effect.sleep("300 millis")
     expect((yield* file).trim().split("\n")).toEqual(written)
+  }),
+)
+
+it.live("commits from the Changes panel on any page, but not while a turn is running", () =>
+  Effect.gen(function* () {
+    // A CLI that keeps its turn running until it is stopped.
+    const entry = yield* serve(`
+      console.log(JSON.stringify({ type: "system", subtype: "init", model: "m", session_id: "s" }))
+      setInterval(() => {}, 1000)`)
+    // The shell owns the form, so it posts from whichever page is open.
+    expect((yield* post(entry, "/", "commit", { message: "   " })).status).toBe(422)
+    const id = yield* startTurn(entry)
+    yield* Effect.sleep("200 millis")
+    const refused = yield* post(entry, "/t/" + id, "commit", { message: "Save work" })
+    expect(refused.status).toBe(409)
+    expect(yield* Effect.promise(() => refused.text())).toContain("A turn is running")
+    yield* post(entry, "/t/" + id, "stop")
+    yield* Effect.sleep("300 millis")
+    const made = yield* post(entry, "/t/" + id, "commit", { message: "Save work" })
+    expect(made.status).toBe(303)
+    expect(made.headers.get("location")).toBe("/t/" + id)
   }),
 )

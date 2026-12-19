@@ -4,7 +4,7 @@ import { App, Form, Page, RouterStatus } from "@adeptus/core/web"
 import { Button } from "@adeptus/ui/button"
 import { Drawer } from "@adeptus/ui/drawer"
 import { Field } from "@adeptus/ui/field"
-import { Textarea } from "@adeptus/ui/input"
+import { Input, Textarea } from "@adeptus/ui/input"
 import { SegmentedControl } from "@adeptus/ui/segmented-control"
 import { Select } from "@adeptus/ui/select"
 import { markdown } from "./markdown"
@@ -12,6 +12,8 @@ import { Choice, LiveFeed, Turn, type Status, type Step } from "./turn"
 import {
   Changes,
   changesEndpoint,
+  CommitRefused,
+  NothingToCommit,
   Thread,
   threadEndpoint,
   Workspace,
@@ -39,6 +41,14 @@ export const start = FormAction.define({ input: TurnInput, success: Schema.Strin
 
 /** Asks a follow-up in the thread of the page it is posted from, in the same Claude session. */
 export const reply = FormAction.define({ input: TurnInput, success: Schema.String, error: Schema.String })
+
+/** Commits every change in the working tree with a message, from the Changes panel. It answers
+ * with the new commit's short hash. */
+export const commit = FormAction.define({
+  input: Schema.Struct({ message: Schema.Trim.check(Schema.isNonEmpty({ message: "Write a commit message." })) }),
+  success: Schema.String,
+  error: Schema.Union([NothingToCommit, CommitRefused]),
+})
 
 /** Stops the turn of the page it is posted from. */
 export const stop = FormAction.define({ input: Schema.Struct({}), success: Schema.Void, error: Schema.String })
@@ -304,9 +314,15 @@ const ThreadsDrawer = Page.component(
   },
 )
 
+interface ChangesProps {
+  readonly files: ReadonlyArray<FileChange>
+  readonly branch: string
+  readonly intent: Intent<"commit">
+}
+
 const ChangesDrawer = Page.component(
   { state: () => ({ open: false, drawer: Drawer.local({ id: "changes-drawer", side: "end" }) }) },
-  (props: { readonly files: ReadonlyArray<FileChange>; readonly branch: string }, _services, ui) => {
+  (props: ChangesProps, _services, ui) => {
     const { open, drawer } = ui.state.value
     return drawer.render({ open, onOpenChange: (next) => ui.state.update((s) => ({ ...s, open: next })) }, () =>
       ui.el(
@@ -334,7 +350,8 @@ const ChangesDrawer = Page.component(
               ui.el("span", { class: "spacer" }),
               Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close changes" } }, "✕"),
             ),
-            ChangesPanel(ui, props),
+            ChangesPanel(ui, { files: props.files }),
+            DrawerCommit(ui, { intent: props.intent, branch: props.branch, files: props.files.length }),
           ),
         ),
       ),
@@ -499,7 +516,7 @@ const watch = Page.ref<HTMLElement, { readonly id: string; readonly turns: numbe
 
 const ChangesPanel = Page.component(
   { state: () => ({ selected: "" }) },
-  (props: { readonly files: ReadonlyArray<FileChange>; readonly branch: string }, _services, ui) => {
+  (props: { readonly files: ReadonlyArray<FileChange> }, _services, ui) => {
     const { files } = props
     const shown = files.find((file) => file.path === ui.state.value.selected) ?? files[0]
     const added = files.reduce((sum, file) => sum + file.added, 0)
@@ -553,10 +570,73 @@ const ChangesPanel = Page.component(
             ),
           ]
         : []),
-      ui.el("p", { class: "branch" }, props.branch),
     )
   },
 )
+
+/** The Changes panel's footer: a message and a button that commit every change shown. It is
+ * drawn in the desktop panel and in the phone drawer, so each gets its own control ids. A
+ * refusal or a commit's hash shows below it; a commit clears the message. */
+const commitForm = (place: "panel" | "drawer") =>
+  Page.component(
+    {
+      uses: { status: RouterStatus },
+      follows: ({ status }) => ({ run: status.form(commit) }),
+      state: () => ({
+        field: Field.local({ id: `${place}-commit-field`, name: "message" }),
+        message: Input.local({ id: `${place}-commit-message` }),
+        send: Button.local({ id: `${place}-commit`, type: "submit" }),
+      }),
+    },
+    (
+      props: { readonly intent: Intent<"commit">; readonly branch: string; readonly files: number },
+      _services,
+      ui,
+      { run },
+    ) => {
+      const { field, message, send } = ui.state.value
+      const pending = run._tag === "Pending"
+      const issues = Form.field(run, { name: "message", id: `${place}-commit-message` })
+      const said =
+        run._tag === "Succeeded"
+          ? `Committed ${run.result} on ${props.branch}.`
+          : run._tag === "Refused"
+            ? run.error.message
+            : run._tag === "Failed"
+              ? run.message
+              : ""
+      return ui.el(
+        "form",
+        { method: "post", class: "commit" },
+        field.render({ invalid: issues.invalid || undefined }, () =>
+          Field.Root(
+            ui,
+            field,
+            { attrs: { class: "commit-field" } },
+            Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Commit message"),
+            message.render({}, () =>
+              Input.Root(ui, message, {
+                attrs: { name: "message", required: true, autocomplete: "off", placeholder: "Commit message" },
+              }),
+            ),
+            Field.Error(ui, field, { slotProps: { value: "issues" } }, issues.issues.map((issue) => issue.message).join(" ")),
+          ),
+        ),
+        // Only a clean tree has nothing to commit; the server still says so if another tab got there first.
+        send.render({ disabled: pending || props.files === 0, focusableWhenDisabled: true }, () =>
+          Button.Root(
+            ui,
+            send,
+            { attrs: { class: "commit-button", ref: Form.resetOnSuccess(), ...props.intent } },
+            pending ? "Committing…" : props.files === 0 ? "Nothing to commit" : `Commit ${props.files} ${props.files === 1 ? "file" : "files"}`,
+          ),
+        ),
+        ui.el("p", { class: "commit-said", role: "status", "data-tone": run._tag === "Succeeded" ? "ok" : "bad" }, said),
+      )
+    },
+  )
+const PanelCommit = commitForm("panel")
+const DrawerCommit = commitForm("drawer")
 
 // ---------------------------------------------------------------- Pages
 
@@ -646,11 +726,13 @@ export const threadPage = Page.define({
 const followServer = Page.ref<HTMLElement>()(() => Effect.flatMap(LiveFeed, (feed) => feed.watch))
 
 /** The shell from design/harness.pen: threads on the left, the thread, and its changes. */
-const shell = App.layout({
+export const shell = App.layout({
   path: "/",
   query: () => Route.query(Workspace, {}),
   resources: () => ({ changes: Route.query(Changes, {}) }),
   provides: LiveFeed.layer,
+  // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
+  actions: { commit },
   pages: [newThread, threadPage],
   view: (page, ui) => {
     const threads: ThreadsProps = {
@@ -671,7 +753,7 @@ const shell = App.layout({
         ui.el("span", { class: "spacer" }),
         ui.stream(page.resources.changes, {
           loading: () => ui.el("span", {}),
-          ready: (changes) => ChangesDrawer(ui, { files: changes.files, branch: page.data.branch }),
+          ready: (changes) => ChangesDrawer(ui, { files: changes.files, branch: page.data.branch, intent: page.intent("commit") }),
           error: () => ui.el("span", {}),
         }),
       ),
@@ -682,7 +764,14 @@ const shell = App.layout({
         ui.el("div", { class: "tabs" }, ui.el("h2", { class: "tab" }, "Changes")),
         ui.stream(page.resources.changes, {
           loading: () => ui.el("p", { class: "panel-note" }, "Reading the working tree…"),
-          ready: (changes) => ChangesPanel(ui, { files: changes.files, branch: page.data.branch }),
+          // The diff scrolls; the commit form stays below it.
+          ready: (changes) =>
+            ui.el(
+              "div",
+              { class: "panel" },
+              ChangesPanel(ui, { files: changes.files }),
+              PanelCommit(ui, { intent: page.intent("commit"), branch: page.data.branch, files: changes.files.length }),
+            ),
           error: () => ui.el("p", { class: "panel-note", role: "alert" }, "Couldn't read the working tree."),
         }),
       ),

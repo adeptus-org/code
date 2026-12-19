@@ -937,11 +937,89 @@ button.file:hover {
 .diff .line[data-sign="@"] { margin-top: 6px; color: var(--text3); }
 .diff .cut { color: var(--text3); }
 
-.branch {
-  margin-top: auto;
-  color: var(--text2);
-  font: 11px var(--mono);
+/* The diff scrolls above; the commit form keeps its place below it. */
+.panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
+
+.commit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--sunken);
+}
+
+.commit-field {
+  display: grid;
+  gap: 4px;
+}
+
+.commit input {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text);
+  background: var(--raised);
+  font: 13px var(--sans);
+  box-sizing: border-box;
+}
+
+.commit input:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.commit input[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+
+.commit [data-slot="field-error"] {
+  color: var(--bad-text);
+  font-size: 12px;
+}
+
+.commit-button {
+  align-self: start;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--on-accent);
+  background: var(--accent);
+  font: 600 12px var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.commit-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.commit-button[aria-disabled="true"] {
+  color: var(--text3);
+  background: var(--line);
+  cursor: default;
+}
+
+.commit-said {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12px;
+}
+
+.commit-said:empty {
+  display: none;
+}
+
+.commit-said[data-tone="ok"] { color: var(--ok-text); }
+.commit-said[data-tone="bad"] { color: var(--bad-text); }
 
 /* ---------------------------------------------------------------- Narrow screens */
 
@@ -1001,6 +1079,7 @@ button.file:hover {
   .composer-area { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   /* iOS Safari zooms into a field whose text is under 16px, and the page stays shifted. */
   .composer textarea { font-size: 16px; }
+  .commit input { font-size: 16px; }
   .composer { padding: 12px 14px; }
   .controls { flex-wrap: nowrap; }
   .url-chip { display: none; }

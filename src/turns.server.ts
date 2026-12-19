@@ -270,7 +270,10 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     /** The list's version now, then each time a turn starts or ends. */
     const changes = SubscriptionRef.changes(version)
 
-    return { start, reply, read, stop, list, get, changes }
+    /** Whether a turn is running, which may still be editing files. */
+    const busy = Effect.sync(() => [...runs.values()].some(({ fiber }) => fiber !== undefined && fiber.pollUnsafe() === undefined))
+
+    return { start, reply, read, stop, list, get, changes, busy }
   })
 
 /** The turns this server is running or has run, built once for the server in `appLayer`. */

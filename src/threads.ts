@@ -77,6 +77,24 @@ export class Changes extends Query.Service<Changes>()("harness/Changes", {
   error: Query.TransportError,
 }) {}
 
+/** Committing found no change against HEAD, say because another tab committed first. */
+export class NothingToCommit extends Schema.TaggedError<NothingToCommit>()("NothingToCommit", {}, { httpApiStatus: 409 }) {
+  get message() {
+    return "There is nothing to commit."
+  }
+}
+
+/** Committing was refused: a turn is still editing, or git itself said no, such as a hook. */
+export class CommitRefused extends Schema.TaggedError<CommitRefused>()(
+  "CommitRefused",
+  { reason: Schema.String },
+  { httpApiStatus: 409 },
+) {
+  get message() {
+    return this.reason
+  }
+}
+
 export const workspaceEndpoint = Query.endpoint(Workspace, { path: "/_data/workspace" })
 export const threadEndpoint = Query.endpoint(Thread, { path: "/_data/thread" })
 export const changesEndpoint = Query.endpoint(Changes, { path: "/_data/changes" })

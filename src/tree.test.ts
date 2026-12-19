@@ -45,3 +45,29 @@ it.live("counts edits, new files and commits, but not ignored files", () =>
     expect(yield* after(() => git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "second"))).toBeGreaterThanOrEqual(1)
   }),
 )
+
+it.live("commits every change, untracked files included, and refuses a clean tree or a failing hook", () =>
+  Effect.gen(function* () {
+    const { dir, git } = yield* repository
+    git("config", "user.name", "t")
+    git("config", "user.email", "t@t")
+    const tree = yield* makeWorkingTree({ cwd: dir, settle: 50 })
+    expect((yield* Effect.flip(tree.commit("Nothing"))).message).toBe("There is nothing to commit.")
+
+    yield* Effect.promise(() => Promise.all([writeFile(join(dir, "a.txt"), "two\n"), writeFile(join(dir, "new.txt"), "new\n")]))
+    // A message that looks like a flag stays a message.
+    const sha = yield* tree.commit("--amend the docs")
+    expect(git("rev-parse", "--short", "HEAD").toString().trim()).toBe(sha)
+    expect(git("log", "-1", "--format=%s").toString().trim()).toBe("--amend the docs")
+    expect(git("status", "--porcelain").toString()).toBe("")
+
+    // git's own reason reaches the reader.
+    yield* Effect.promise(async () => {
+      await writeFile(join(dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\necho 'lint failed: a.txt' >&2\nexit 1\n", { mode: 0o755 })
+      await writeFile(join(dir, "a.txt"), "three\n")
+    })
+    const refused = yield* Effect.flip(tree.commit("Blocked"))
+    expect(refused._tag).toBe("CommitRefused")
+    expect(refused.message).toContain("lint failed: a.txt")
+  }),
+)
