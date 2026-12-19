@@ -1,4 +1,4 @@
-import { Context, Effect, FiberHandle, Layer, Option, Queue, Schema, Stream, SubscriptionRef } from "effect"
+import { Context, Deferred, Effect, FiberHandle, Layer, Option, Queue, Schema, Stream, SubscriptionRef } from "effect"
 import { Workspace } from "./threads"
 
 /** What a turn reports, in order. The server builds them from Claude Code's output. */
@@ -79,10 +79,6 @@ const entries = (id: string): Stream.Stream<Entry> =>
     }),
   )
 
-// ADEPTUS-WORKAROUND: a page service can't mark a query stale through a public API; `Cache` and
-// `Loads` are exported only from `@adeptus/core/advanced`, so the type is derived from `invalidate`.
-type RouterCache = Effect.Services<ReturnType<typeof Workspace.invalidate>>
-
 /** The turn the page shows. Each part is its own ref, so a token redraws only the reply. */
 export class Turn extends Context.Service<
   Turn,
@@ -102,88 +98,113 @@ export class Turn extends Context.Service<
 >()("harness/Turn") {
   // Given with the page's `provides`: leaving the page closes the scope, which stops reading
   // and closes the connection. The turn itself runs on the server until it ends or is stopped.
-  // The thread list shows each turn's state, so it is read again once a turn ends.
   static readonly layer = Layer.effect(
     Turn,
-    Effect.flatMap(Effect.context<RouterCache>(), (router) =>
-      makeTurn(Effect.provideContext(Effect.ignore(Workspace.invalidate({})), router)),
-    ),
+    Effect.gen(function* () {
+      const status = yield* SubscriptionRef.make<Status>({ _tag: "Connecting" })
+      const steps = yield* SubscriptionRef.make<ReadonlyArray<Step>>([])
+      const reply = yield* SubscriptionRef.make<ReadonlyArray<string>>([])
+      const model = yield* SubscriptionRef.make("")
+      const elapsed = yield* SubscriptionRef.make(0)
+      const reading = yield* FiberHandle.make()
+
+      // A tool still running when the turn ends never reports back: it ends with the turn.
+      const settle = (state: Step["state"], at: number) =>
+        Effect.andThen(
+          SubscriptionRef.update(steps, (all) =>
+            all.map((step) => (step.state === "running" ? { ...step, state, ended: at } : step)),
+          ),
+          SubscriptionRef.set(elapsed, at),
+        )
+
+      const apply = ({ at, event }: Entry): Effect.Effect<void> => {
+        switch (event._tag) {
+          case "start":
+            return Effect.andThen(SubscriptionRef.set(model, event.model), SubscriptionRef.set(status, { _tag: "Running", model: event.model }))
+          case "text-start":
+            return SubscriptionRef.update(reply, (parts) => [...parts, ""])
+          case "text":
+            return SubscriptionRef.update(reply, (parts) =>
+              parts.length ? [...parts.slice(0, -1), parts[parts.length - 1] + event.text] : [event.text],
+            )
+          // Only steps move the trace's clock, so a token of the reply never redraws it.
+          case "tool":
+            return Effect.andThen(
+              SubscriptionRef.set(elapsed, at),
+              SubscriptionRef.update(steps, (all) => [
+                ...all,
+                { id: event.id, name: event.name, detail: event.detail, at, state: "running" as const },
+              ]),
+            )
+          case "tool-done":
+            return Effect.andThen(
+              SubscriptionRef.set(elapsed, at),
+              SubscriptionRef.update(steps, (all) =>
+                all.map((step) =>
+                  step.id === event.id ? { ...step, state: event.ok ? "done" : "failed", ended: at } : step,
+                ),
+              ),
+            )
+          case "done": {
+            const { _tag, ...result } = event
+            return Effect.andThen(settle(event.ok ? "done" : "failed", at), SubscriptionRef.set(status, { _tag: "Done", ...result }))
+          }
+          case "failed":
+            return Effect.andThen(settle("failed", at), SubscriptionRef.set(status, { _tag: "Failed", reason: event.reason }))
+        }
+      }
+
+      const watch = (id: string) =>
+        Effect.gen(function* () {
+          // Stop reading the previous turn first, so none of its events land in this one.
+          yield* FiberHandle.clear(reading)
+          yield* SubscriptionRef.set(status, { _tag: "Connecting" })
+          yield* SubscriptionRef.set(steps, [])
+          yield* SubscriptionRef.set(reply, [])
+          yield* SubscriptionRef.set(model, "")
+          yield* SubscriptionRef.set(elapsed, 0)
+          yield* FiberHandle.run(reading, Stream.runForEach(entries(id), apply))
+        })
+
+      return { status, steps, reply, model, elapsed, watch, apply }
+    }),
   )
 }
 
-/** Builds the service; `onEnd` runs once a turn's log is read to its end. */
-export const makeTurn = (onEnd: Effect.Effect<void>) =>
-  Effect.gen(function* () {
-    const status = yield* SubscriptionRef.make<Status>({ _tag: "Connecting" })
-    const steps = yield* SubscriptionRef.make<ReadonlyArray<Step>>([])
-    const reply = yield* SubscriptionRef.make<ReadonlyArray<string>>([])
-    const model = yield* SubscriptionRef.make("")
-    const elapsed = yield* SubscriptionRef.make(0)
-    const reading = yield* FiberHandle.make()
-
-    // A tool still running when the turn ends never reports back: it ends with the turn.
-    const settle = (state: Step["state"], at: number) =>
-      Effect.andThen(
-        SubscriptionRef.update(steps, (all) =>
-          all.map((step) => (step.state === "running" ? { ...step, state, ended: at } : step)),
-        ),
-        SubscriptionRef.set(elapsed, at),
-      )
-
-    const apply = ({ at, event }: Entry): Effect.Effect<void> => {
-      switch (event._tag) {
-        case "start":
-          return Effect.andThen(SubscriptionRef.set(model, event.model), SubscriptionRef.set(status, { _tag: "Running", model: event.model }))
-        case "text-start":
-          return SubscriptionRef.update(reply, (parts) => [...parts, ""])
-        case "text":
-          return SubscriptionRef.update(reply, (parts) =>
-            parts.length ? [...parts.slice(0, -1), parts[parts.length - 1] + event.text] : [event.text],
-          )
-        // Only steps move the trace's clock, so a token of the reply never redraws it.
-        case "tool":
-          return Effect.andThen(
-            SubscriptionRef.set(elapsed, at),
-            SubscriptionRef.update(steps, (all) => [
-              ...all,
-              { id: event.id, name: event.name, detail: event.detail, at, state: "running" as const },
-            ]),
-          )
-        case "tool-done":
-          return Effect.andThen(
-            SubscriptionRef.set(elapsed, at),
-            SubscriptionRef.update(steps, (all) =>
-              all.map((step) =>
-                step.id === event.id ? { ...step, state: event.ok ? "done" : "failed", ended: at } : step,
-              ),
-            ),
-          )
-        case "done": {
-          const { _tag, ...result } = event
-          return Effect.andThen(settle(event.ok ? "done" : "failed", at), SubscriptionRef.set(status, { _tag: "Done", ...result }))
-        }
-        case "failed":
-          return Effect.andThen(settle("failed", at), SubscriptionRef.set(status, { _tag: "Failed", reason: event.reason }))
-      }
+// Each time a turn starts or ends anywhere on the server, whichever page is open. The browser
+// reconnects on its own after a dropped connection; the server sends the current version
+// first, so a change missed while disconnected is still noticed.
+const threadChanges: Stream.Stream<void> = Stream.callback<void>(
+  Effect.fnUntraced(function* (queue) {
+    const source = yield* Effect.acquireRelease(
+      Effect.sync(() => new EventSource("/api/threads/events")),
+      (source) => Effect.sync(() => source.close()),
+    )
+    source.addEventListener("changed", () => Queue.offerUnsafe(queue, undefined))
+    // Closed means the server refused; nothing would change by asking again.
+    source.onerror = () => {
+      if (source.readyState === EventSource.CLOSED) Queue.endUnsafe(queue)
     }
+  }),
+)
 
-    const watch = (id: string) =>
-      Effect.gen(function* () {
-        // Stop reading the previous turn first, so none of its events land in this one.
-        yield* FiberHandle.clear(reading)
-        yield* SubscriptionRef.set(status, { _tag: "Connecting" })
-        yield* SubscriptionRef.set(steps, [])
-        yield* SubscriptionRef.set(reply, [])
-        yield* SubscriptionRef.set(model, "")
-        yield* SubscriptionRef.set(elapsed, 0)
-        yield* FiberHandle.run(
-          reading,
-          Stream.runForEach(entries(id), apply).pipe(
-            Effect.andThen(onEnd),
-          ),
-        )
-      })
-
-    return { status, steps, reply, model, elapsed, watch, apply }
-  })
+/** Keeps the thread list current, so a turn that ends after you left its page still shows it. */
+export class ThreadFeed extends Context.Service<ThreadFeed, { readonly watch: Effect.Effect<void> }>()(
+  "harness/ThreadFeed",
+) {
+  // Given with the layout's `provides`, so it lives as long as the shell. Built during server
+  // rendering too, where it only waits: the layout's ref starts it in the browser. The
+  // listener runs in this layer's scope, which can refresh the layout's queries.
+  static readonly layer = Layer.effect(
+    ThreadFeed,
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>()
+      yield* Deferred.await(started).pipe(
+        Effect.andThen(Stream.runForEach(threadChanges, () => Effect.ignore(Workspace.invalidate({})))),
+        Effect.forkScoped,
+      )
+      return { watch: Effect.asVoid(Deferred.succeed(started, undefined)) }
+    }),
+  )
+}
 

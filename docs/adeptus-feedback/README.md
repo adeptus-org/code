@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Three findings are open.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Two findings are open.
 
 ## Status
 
@@ -21,8 +21,8 @@ Adeptus `main` (through `ffa6b818`) addresses every finding from the first two r
 | `createServerEntry` inferred no app services from an inline `appLayer` | Fixed in `ffa6b818` |
 | `Page.ref` arity and `page.href(page, {})` errors pointed nowhere | Fixed in `ffa6b818`: both errors now name the fix |
 | Developing against a linked checkout needs three Vite settings | Open, item 1 |
-| `ui.outlet()` draws a wrapper the guides never mention | Open, item 2 |
-| A live feed can't refresh a query without reaching for router internals | Open, item 3 |
+| `ui.outlet()` draws a wrapper the guides never mention | Addressed: the core skill's `App.layout` entry names `[data-router-outlet]` |
+| A live feed can't refresh a query without reaching for router internals | No API needed; the guide still lacks the pattern, item 2 |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -38,23 +38,18 @@ Adeptus `main` (through `ffa6b818`) addresses every finding from the first two r
 
 **Suggested change:** have the `adeptus()` plugin detect linked `@adeptus/*` packages and apply those settings itself, or ship an `adeptus link <path>` command that links the packages and writes them. A sentence in the contributing docs about rebuilding `dist` would cover the rest.
 
-## 2. `ui.outlet()` draws a wrapper the guides never mention
+## 2. Refreshing a query from a live feed has no worked example
 
-**What went wrong:** the thread screen is a full-height grid of sidebar, page and panel, with the page drawn by `ui.outlet()`. The page's root didn't fill its column, because `ui.outlet()` draws the page inside a `<div data-router-outlet>`, and that `div` is the grid item. Finding it took measuring the DOM in a browser.
+**What the agent did first:** the sidebar's thread list is a layout query (`Workspace`). The page's `Turn` service, which reads one turn, called `Workspace.invalidate({})` when that turn ended. That needs `Cache | Loads`, which a `Page.ref` can't use and which are exported only from `@adeptus/core/advanced`, so the agent captured them with `Effect.context` and a derived type, and marked it `ADEPTUS-WORKAROUND`.
 
-**Suggested change:** one sentence where the core skill introduces `App.layout`: "`ui.outlet()` renders the active page inside `<div data-router-outlet>`; style it when the layout uses grid or flex."
+**What the intake thread found:** no framework change was needed; the design was wrong. Leaving or switching pages closes the page's reader, so a turn that ended afterwards never refreshed the list. The server must announce every start and end, and a listener at the layout's scope must refresh the query.
 
-## 3. A live feed can't refresh a query without reaching for router internals
+**What the app does now:**
 
-**What the agent did:** the sidebar's thread list is a layout query (`Workspace`). When a turn ends in the browser, the page's `Turn` service should mark that query stale so the sidebar shows "done". `Workspace.invalidate({})` needs `Cache | Loads`.
+- The server streams a version number on `GET /api/threads/events`, sending the current one first and a new one when any turn starts or ends.
+- The layout's `provides` has a `ThreadFeed` service. Its listener is forked in the layer's scope, so `Workspace.invalidate({})` needs no named types. It waits on a `Deferred` until a `Page.ref` on the shell starts it, so server rendering never opens an `EventSource`.
 
-**What went wrong:**
-
-- A `Page.ref`, which starts the feed, can't use those services. The client check reports "The browser has no layer for these services".
-- A page's `provides` layer can. The agent captured them there with `Effect.context<Effect.Services<ReturnType<typeof Workspace.invalidate>>>()`, because `Cache` and `Loads` are exported only from `@adeptus/core/advanced`, which is for adapter authors.
-- Taking them at layer build broke the service's unit test, which builds the layer without a router. The agent split out a `makeTurn(onEnd)` constructor to keep the test simple.
-
-**Suggested change:** add "refresh a query when the feed reports a change" to `live-events.md`, showing which context can call `invalidate`. Better, give page services a public handle for this, for example an `Invalidate` service from `@adeptus/core/web` that a service can depend on and a test can provide.
+**Suggested change:** add this case to `live-events.md`: a feed that refreshes a layout query, in the layout's `provides`, with the listener forked in the layer and started by a ref. The `Deferred` that keeps it closed during server rendering is the part an agent is least likely to find alone; if a layer can tell it runs in the browser, say how.
 
 ## What worked
 

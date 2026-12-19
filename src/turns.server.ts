@@ -43,6 +43,9 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     const scope = yield* Effect.scope
     const runs = new Map<string, Run>()
     const busy = yield* Ref.make(false)
+    // Counts every start and end, so a reader of the thread list knows when to read it again.
+    const version = yield* SubscriptionRef.make(0)
+    const changed = SubscriptionRef.update(version, (n) => n + 1)
 
     const start = Effect.fn("Turns.start")(function* (prompt: string) {
       // One turn at a time per server, so a second tab doesn't spend the subscription twice.
@@ -77,7 +80,9 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (reason) => append({ _tag: "failed", reason }) })),
         Effect.onInterrupt(() => append({ _tag: "failed", reason: "Stopped." })),
         Effect.ensuring(
-          Effect.andThen(SubscriptionRef.update(log, (was) => ({ ...was, over: true })), Ref.set(busy, false)),
+          Effect.andThen(SubscriptionRef.update(log, (was) => ({ ...was, over: true })), Ref.set(busy, false)).pipe(
+            Effect.andThen(changed),
+          ),
         ),
         Effect.forkIn(scope),
       )
@@ -86,6 +91,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         if (runs.size <= kept) break
         if (run.fiber.pollUnsafe() !== undefined) runs.delete(old)
       }
+      yield* changed
       return id
     })
 
@@ -123,7 +129,10 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     const list = Effect.suspend(() => Effect.forEach([...runs].reverse(), ([id, run]) => summary(id, run)))
     const get = (id: string) => Option.map(find(id), (run) => summary(id, run))
 
-    return { start, read, stop, list, get }
+    /** The list's version now, then each time a turn starts or ends. */
+    const changes = SubscriptionRef.changes(version)
+
+    return { start, read, stop, list, get, changes }
   })
 
 /** The turns this server is running or has run, built once for the server in `appLayer`. */
@@ -141,7 +150,14 @@ const events = HttpApiEndpoint.get("events", "/api/turns/:id/events", {
   }),
   error: HttpApiError.NotFound,
 })
-const api = HttpApi.make("harness").add(HttpApiGroup.make("turns").add(events))
+// Says only that the thread list changed; the browser reads the list itself.
+const changes = HttpApiEndpoint.get("changes", "/api/threads/events", {
+  success: HttpApiSchema.StreamSse({
+    events: Schema.Struct({ id: Schema.String, event: Schema.Literals(["changed"]), data: Schema.NumberFromString }),
+    keepAlive: "15 seconds",
+  }),
+})
+const api = HttpApi.make("harness").add(HttpApiGroup.make("turns").add(events).add(changes))
 
 // Turns comes from appLayer, read on each request, so every reader sees the same turns.
 const handlers = HttpApiBuilder.group(api, "turns", (group) =>
@@ -153,6 +169,11 @@ const handlers = HttpApiBuilder.group(api, "turns", (group) =>
       const log = turns.read(params.id, after)
       if (Option.isNone(log)) return yield* new HttpApiError.NotFound()
       return Stream.map(log.value, ({ id, entry }) => ({ id, event: entry.event._tag, data: entry }))
+    }),
+  ).handle("changes", () =>
+    Effect.gen(function* () {
+      const turns = yield* Turns
+      return Stream.map(turns.changes, (version) => ({ id: String(version), event: "changed" as const, data: version }))
     }),
   ),
 )
@@ -175,7 +196,8 @@ const sameApp = HttpRouter.middleware((app) =>
   }),
 ).layer
 
-/** GET /api/turns/:id/events: a turn's log as server-sent events, then what follows live. */
+/** GET /api/turns/:id/events: a turn's log as server-sent events, then what follows live.
+ * GET /api/threads/events: an event each time a turn starts or ends, for the thread list. */
 export const routes = HttpApiBuilder.layer(api).pipe(
   Layer.provide(handlers),
   Layer.provide(HttpServer.layerServices),

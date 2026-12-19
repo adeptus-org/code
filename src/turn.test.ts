@@ -1,7 +1,6 @@
 import { Effect, SubscriptionRef } from "effect"
 import { expect, it } from "@effect/vitest"
-import { Layer } from "effect"
-import { makeTurn, Turn, type TurnEvent } from "./turn"
+import { Turn, type TurnEvent } from "./turn"
 
 it.effect("draws a turn from its events", () =>
   Effect.gen(function* () {
@@ -37,5 +36,5 @@ it.effect("draws a turn from its events", () =>
       ["failed", 6],
     ])
     expect(yield* SubscriptionRef.get(turn.elapsed)).toBe(9)
-  }).pipe(Effect.provide(Layer.effect(Turn, makeTurn(Effect.void)))),
+  }).pipe(Effect.provide(Turn.layer)),
 )

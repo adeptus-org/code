@@ -4,7 +4,7 @@ import { App, Form, Page, RouterStatus } from "@adeptus/core/web"
 import { Button } from "@adeptus/ui/button"
 import { Field } from "@adeptus/ui/field"
 import { Textarea } from "@adeptus/ui/input"
-import { Turn, type Status, type Step } from "./turn"
+import { ThreadFeed, Turn, type Status, type Step } from "./turn"
 import {
   Changes,
   changesEndpoint,
@@ -386,16 +386,20 @@ export const threadPage = Page.define({
     ),
 })
 
+// Starts the layout's thread feed once the shell is in the browser.
+const followThreads = Page.ref<HTMLElement>()(() => Effect.flatMap(ThreadFeed, (feed) => feed.watch))
+
 /** The shell from design/harness.pen: threads on the left, the thread, and its changes. */
 const shell = App.layout({
   path: "/",
   query: () => Route.query(Workspace, {}),
   resources: () => ({ changes: Route.query(Changes, {}) }),
+  provides: ThreadFeed.layer,
   pages: [newThread, threadPage],
   view: (page, ui) =>
     ui.el(
       "div",
-      { class: "app" },
+      { class: "app", ref: followThreads() },
       ui.el(
         "nav",
         { class: "sidebar", "aria-label": "Threads" },

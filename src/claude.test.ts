@@ -288,3 +288,33 @@ it.live("stops a turn nobody is reading, but not while someone reads it", () =>
     expect(watched.last.at).toBeGreaterThan(1)
   }),
 )
+
+it.live("tells the thread list when a turn starts and when it ends", () =>
+  Effect.gen(function* () {
+    const entry = yield* serve(`setTimeout(() => process.exit(0), 300)`)
+    const response = yield* get(entry, "/api/threads/events")
+    // The feed never ends on its own: closing it also ends a read still waiting.
+    const body = yield* Effect.acquireRelease(
+      Effect.sync(() => response.body!.pipeThrough(new TextDecoderStream()).getReader()),
+      (body) => Effect.promise(() => body.cancel()),
+    )
+    let text = ""
+    // The versions sent so far, waiting for at least `count` of them.
+    const versions = (count: number) =>
+      Effect.promise(async () => {
+        const seen = () => [...text.matchAll(/^data: ?(\d+)$/gm)].map((match) => Number(match[1]))
+        while (seen().length < count) {
+          const { done, value } = await body.read()
+          if (done) break
+          text += value
+        }
+        return seen()
+      }).pipe(Effect.timeout("3 seconds"))
+    // A reader that connects first learns the current version.
+    expect(yield* versions(1)).toEqual([0])
+    yield* startTurn(entry)
+    expect(yield* versions(2)).toEqual([0, 1])
+    // The turn ended on the server, with no one reading it.
+    expect(yield* versions(3)).toEqual([0, 1, 2])
+  }),
+)
