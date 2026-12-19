@@ -23,7 +23,12 @@ It also exists to prove that Adeptus holds up in a real product. Each feature be
 
 ## Backlog, ranked
 
-Empty: every item has shipped and passed QA.
+1. **Side-by-side threads.** A thread page opens a second thread beside it, at `/t/:id?with=<other>`, from an "Open beside" link on each sidebar row. Both panes stream their turns live at the same time, each with its own header, trace and status. The second pane closes (drop `?with`) or becomes the main thread (go to `/t/<other>`). On phones the two panes become tabs. The server draws both panes, so the pair works without JavaScript. *Adeptus: two live streams owned by one page, page services with one instance per pane, components that follow a stream picked by their props, a search param that addresses a whole second view.*
+2. **Act in both panes.** Each pane has its own follow-up composer, Stop button and step inspector, and a follow-up in one pane leaves the other untouched while both run. *Adeptus: form actions posted for a thread other than the page's own, pending and refusal states kept per pane, the inspector's `?step=` resolved across two threads.*
+
+### Is Adeptus ready for this?
+
+Mostly, with one structural limit. What fits as it is: live state in `SubscriptionRef` services that a page `provides`, `follows` that receives the component's props (so a pane can follow the stream its props pick), search params for the second thread, and one page scope that closes both streams on leave. The limits: a layout has one outlet and there are no parallel routes, so the split is one page drawing two panes rather than two routed pages. Page services are per page, not per component, so the turn state becomes a two-instance service keyed by pane. And a page's actions take the page's params, so the second pane's forms post to the other thread's URL. None of this needs a framework change; if one turns out to, Felipe decides.
 
 Known issue, low priority: when the server process is killed with SIGKILL, the `claude -p` it started keeps running until its turn ends, though the thread already shows as stopped. SIGTERM and SIGINT stop it.
 
@@ -43,5 +48,7 @@ The app is in good shape, and exercises Adeptus well, when each of these has pas
 - [x] Changes can be committed from the panel, with validation and error states.
 - [x] A trace step opens in an inspector addressed by the URL, and Back closes it.
 - [x] Threads can be renamed (optimistically) and deleted.
+- [ ] Two threads run side by side on one screen, both live at once, addressed by the URL.
+- [ ] Each of the two panes takes its own follow-up, Stop and step inspector without disturbing the other.
 
-**Status: done.** Every item above passed QA on 2026-12-19, at desktop and phone widths, with typecheck and tests green.
+The first six items passed QA on 2026-12-19. The last two are the split view.
