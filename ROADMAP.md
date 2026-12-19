@@ -20,11 +20,11 @@ It also exists to prove that Adeptus holds up in a real product. Each feature be
 
 - **Step inspector.** A trace step opens its full input and result in a drawer addressed by `?step=`; Back closes it.
 - **Rename and delete.** The thread header renames a thread at once (kept over a restart) and deletes it, stopping a running turn, with or without JavaScript.
+- **Side by side.** A thread opens a second one beside it at `?with=`; both stream live and each takes its own follow-ups, Stop and steps. The server runs two turns at once, one per thread, and turns away a second follow-up to a thread that is busy.
 
 ## Backlog, ranked
 
-1. **Side-by-side threads.** A thread page opens a second thread beside it, at `/t/:id?with=<other>`, from an "Open beside" link on each sidebar row. Both panes stream their turns live at the same time, and each has its own header, trace, step inspector, follow-up composer and Stop, so you can talk to both conversations at once. The server runs two turns at once, one per thread. The second pane closes (drop `?with`) or becomes the main thread (go to `/t/<other>`). On phones the two panes become tabs. The server draws both panes, so the pair works without JavaScript. *Adeptus: two live streams owned by one page, page services with one instance per pane, components that follow a stream picked by their props, a streamed resource for the second thread, form actions for a thread other than the page's own, pending and refusal states kept per pane.*
-2. **Threads message each other.** Each pane can send a message to the thread beside it, which arrives there as a follow-up, in both directions. You can forward a reply with "Send to the thread beside", and the agents can do it themselves through a tool the server gives the Claude CLI, so one conversation can hand work to the other and hear back. *Adeptus: one action that changes the other pane's live state, both streams reacting to one write, and server services shared by the CLI's tool and the page.*
+1. **Threads message each other.** Each pane can send a message to the thread beside it, which arrives there as a follow-up, in both directions. You can forward a reply with "Send to the thread beside", and the agents can do it themselves through a tool the server gives the Claude CLI, so one conversation can hand work to the other and hear back. A turn started from anywhere else, another tab or the other thread, shows up live in every page open on that thread, which today needs a reload. *Adeptus: one action that changes the other pane's live state, both streams reacting to one write, and server services shared by the CLI's tool and the page.*
 
 ### Is Adeptus ready for this?
 
@@ -50,7 +50,7 @@ The app is in good shape, and exercises Adeptus well, when each of these has pas
 - [x] Changes can be committed from the panel, with validation and error states.
 - [x] A trace step opens in an inspector addressed by the URL, and Back closes it.
 - [x] Threads can be renamed (optimistically) and deleted.
-- [ ] Two threads run side by side on one screen, both live at once, addressed by the URL, each taking its own follow-up, Stop and step inspector.
+- [x] Two threads run side by side on one screen, both live at once, addressed by the URL, each taking its own follow-up, Stop and step inspector.
 - [ ] The two threads send each other messages, by the user's hand and by the agents' own tool.
 
-The first six items passed QA on 2026-12-19. The last two are the split view.
+The first seven items passed QA on 2026-12-19. The last one is threads messaging each other.
