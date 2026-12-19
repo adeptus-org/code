@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect"
+import { Effect, Layer, Option, Schema } from "effect"
 import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { Button } from "@adeptus/ui/button"
@@ -10,7 +10,7 @@ import { Input, Textarea } from "@adeptus/ui/input"
 import { SegmentedControl } from "@adeptus/ui/segmented-control"
 import { Select } from "@adeptus/ui/select"
 import { markdown } from "./markdown"
-import { Choice, LiveFeed, Turn, type Status, type Step } from "./turn"
+import { Choice, LiveFeed, SideTurn, Turn, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
   CommitRefused,
   NothingToCommit,
@@ -23,6 +23,7 @@ import {
   type Model,
   type ThreadState,
   type ThreadSummary,
+  type ThreadView,
 } from "./threads"
 
 /** The reads the browser fetches from the server; the generated entries wire them. */
@@ -41,6 +42,17 @@ export const start = FormAction.define({ input: TurnInput, success: Schema.Strin
 
 /** Asks a follow-up in the thread of the page it is posted from, in the same Claude session. */
 export const reply = FormAction.define({ input: TurnInput, success: Schema.String, error: Schema.String })
+
+/** Asks a follow-up in the thread open beside the page's own, named by its `thread` field. Its
+ * own contract, so each pane's composer shows only its own pending state and refusal. */
+export const replyBeside = FormAction.define({
+  input: Schema.Struct({ ...TurnInput.fields, thread: Schema.String }),
+  success: Schema.String,
+  error: Schema.String,
+})
+
+/** Stops the turn of the thread open beside the page's own. */
+export const stopBeside = FormAction.define({ input: Schema.Struct({ thread: Schema.String }), success: Schema.Void, error: Schema.String })
 
 /** Commits every change in the working tree with a message, from the Changes panel. It answers
  * with the new commit's short hash. */
@@ -112,113 +124,120 @@ const modeLabel = (mode: Mode) => (mode === "plan" ? "plan mode" : "build mode")
 // `local`. The field's error and the button's pending state come from the form's status.
 // The mode and model start from `choice`, the thread's last, until the user picks another;
 // each thread draws its own composer, so a pick never carries over to another thread.
-const Composer = Page.component(
-  {
-    uses: { status: RouterStatus },
-    follows: ({ status }) => ({ started: status.form(start), replied: status.form(reply) }),
-    state: () => ({
-      mode: null as Mode | null,
-      model: null as Model | null,
-      modelOpen: false,
-      field: Field.local({ id: "prompt-field", name: "prompt" }),
-      prompt: Textarea.local({ id: "prompt", autoResize: true, submitShortcut: "mod+enter" }),
-      modes: SegmentedControl.local<Mode>({ id: "mode", value: "plan" }),
-      models: Select.local({ id: "model", name: "model" }),
-      send: Button.local({ id: "send", type: "submit" }),
-    }),
-  },
-  (
-    props: { readonly intent: Intent<"start" | "reply">; readonly placeholder: string; readonly choice: Choice },
-    _services,
-    ui,
-    { started, replied },
-  ) => {
-    // The same composer starts a thread or answers in one; its form is the one it posts.
-    const run = props.intent.value === "start" ? started : replied
-    const { field, prompt, modes, models, send, modelOpen } = ui.state.value
-    const mode = ui.state.value.mode ?? props.choice.mode
-    const model = ui.state.value.model ?? props.choice.model
-    const pending = run._tag === "Pending"
-    const issues = Form.field(run, { name: "prompt", id: "prompt" })
-    const refused = run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message : ""
-    return ui.el(
-      "div",
-      { class: "composer" },
-      // invalid: undefined, not false, so the browser's own "required" message still shows.
-      field.render({ invalid: issues.invalid || undefined }, () =>
-        Field.Root(
-          ui,
-          field,
-          { attrs: { class: "field" } },
-          Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Prompt"),
-          prompt.render({}, () =>
-            Textarea.Root(ui, prompt, { attrs: { name: "prompt", rows: 2, required: true, placeholder: props.placeholder } }),
-          ),
-          Field.Error(ui, field, { slotProps: { value: "issues" } }, issues.issues.map((issue) => issue.message).join(" ")),
-        ),
-      ),
-      ui.el(
+// ADEPTUS-WORKAROUND: a component's `state` can't read its props, so its controls' ids are the
+// same in every copy. Two composers on one page (two threads side by side) each come from
+// this factory with their own id prefix.
+const composer = (at: string) =>
+  Page.component(
+    {
+      uses: { status: RouterStatus },
+      follows: ({ status }) => ({ start: status.form(start), reply: status.form(reply), replyBeside: status.form(replyBeside) }),
+      state: () => ({
+        mode: null as Mode | null,
+        model: null as Model | null,
+        modelOpen: false,
+        field: Field.local({ id: at + "prompt-field", name: "prompt" }),
+        prompt: Textarea.local({ id: at + "prompt", autoResize: true, submitShortcut: "mod+enter" }),
+        modes: SegmentedControl.local<Mode>({ id: at + "mode", value: "plan" }),
+        models: Select.local({ id: at + "model", name: "model" }),
+        send: Button.local({ id: at + "send", type: "submit" }),
+      }),
+    },
+    (
+      props: { readonly intent: Intent<"start" | "reply" | "replyBeside">; readonly placeholder: string; readonly choice: Choice },
+      _services,
+      ui,
+      forms,
+    ) => {
+      // The same composer starts a thread or answers in one; its form is the one it posts.
+      const run = forms[props.intent.value]
+      const { field, prompt, modes, models, send, modelOpen } = ui.state.value
+      const mode = ui.state.value.mode ?? props.choice.mode
+      const model = ui.state.value.model ?? props.choice.model
+      const pending = run._tag === "Pending"
+      const issues = Form.field(run, { name: "prompt", id: at + "prompt" })
+      const refused = run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message : ""
+      return ui.el(
         "div",
-        { class: "controls" },
-        modes.render(
-          { value: mode, onValueChange: (value) => ui.state.update((s) => ({ ...s, mode: value ?? s.mode })) },
-          () =>
-            SegmentedControl.Root(
-              ui,
-              modes,
-              { attrs: { class: "modes", "aria-label": "Mode" } },
-              ...modeOptions.map(({ value, label, about }) =>
-                SegmentedControl.Item(ui, modes, { slotProps: { value }, attrs: { class: "mode", "data-mode": value, title: about } }, label),
-              ),
+        { class: "composer" },
+        // invalid: undefined, not false, so the browser's own "required" message still shows.
+        field.render({ invalid: issues.invalid || undefined }, () =>
+          Field.Root(
+            ui,
+            field,
+            { attrs: { class: "field" } },
+            Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Prompt"),
+            prompt.render({}, () =>
+              Textarea.Root(ui, prompt, { attrs: { name: "prompt", rows: 2, required: true, placeholder: props.placeholder } }),
             ),
+            Field.Error(ui, field, { slotProps: { value: "issues" } }, issues.issues.map((issue) => issue.message).join(" ")),
+          ),
         ),
-        // ADEPTUS-WORKAROUND: on the server, SegmentedControl.Input checks the radio of the
-        // value given to `local`, not the one given to `render`, so a form posted before the
-        // page hydrates sent "plan" while Build showed as checked. A hidden input of our own
-        // always carries the value shown.
-        ui.el("input", { type: "hidden", name: "mode", value: mode }),
-        models.render(
-          {
-            value: model,
-            open: modelOpen,
-            onValueChange: (value) => ui.state.update((s) => ({ ...s, model: (value as Model | null) ?? s.model })),
-            onOpenChange: (open) => ui.state.update((s) => ({ ...s, modelOpen: open })),
-          },
-          () =>
-            Select.Root(
-              ui,
-              models,
-              { attrs: { class: "model" } },
-              Select.Label(ui, models, { attrs: { class: "visually-hidden" } }, "Model"),
-              // The options are drawn only while the list is open, so the value names its label itself.
-              Select.Trigger(
+        ui.el(
+          "div",
+          { class: "controls" },
+          modes.render(
+            { value: mode, onValueChange: (value) => ui.state.update((s) => ({ ...s, mode: value ?? s.mode })) },
+            () =>
+              SegmentedControl.Root(
                 ui,
-                models,
-                { attrs: { class: "model-trigger" } },
-                Select.Value(ui, models, {}, modelOptions.find((option) => option.value === model)!.label),
-              ),
-              Select.Content(
-                ui,
-                models,
-                { attrs: { class: "model-list" } },
-                ...modelOptions.map(({ value, label }) =>
-                  Select.Item(ui, models, { slotProps: { value }, attrs: { class: "model-option" } }, label),
+                modes,
+                { attrs: { class: "modes", "aria-label": "Mode" } },
+                ...modeOptions.map(({ value, label, about }) =>
+                  SegmentedControl.Item(ui, modes, { slotProps: { value }, attrs: { class: "mode", "data-mode": value, title: about } }, label),
                 ),
               ),
-              Select.FormInput(ui, models),
-            ),
+          ),
+          // ADEPTUS-WORKAROUND: on the server, SegmentedControl.Input checks the radio of the
+          // value given to `local`, not the one given to `render`, so a form posted before the
+          // page hydrates sent "plan" while Build showed as checked. A hidden input of our own
+          // always carries the value shown.
+          ui.el("input", { type: "hidden", name: "mode", value: mode }),
+          models.render(
+            {
+              value: model,
+              open: modelOpen,
+              onValueChange: (value) => ui.state.update((s) => ({ ...s, model: (value as Model | null) ?? s.model })),
+              onOpenChange: (open) => ui.state.update((s) => ({ ...s, modelOpen: open })),
+            },
+            () =>
+              Select.Root(
+                ui,
+                models,
+                { attrs: { class: "model" } },
+                Select.Label(ui, models, { attrs: { class: "visually-hidden" } }, "Model"),
+                // The options are drawn only while the list is open, so the value names its label itself.
+                Select.Trigger(
+                  ui,
+                  models,
+                  { attrs: { class: "model-trigger" } },
+                  Select.Value(ui, models, {}, modelOptions.find((option) => option.value === model)!.label),
+                ),
+                Select.Content(
+                  ui,
+                  models,
+                  { attrs: { class: "model-list" } },
+                  ...modelOptions.map(({ value, label }) =>
+                    Select.Item(ui, models, { slotProps: { value }, attrs: { class: "model-option" } }, label),
+                  ),
+                ),
+                Select.FormInput(ui, models),
+              ),
+          ),
+          ui.el("span", { class: "spacer" }),
+          ui.el("span", { class: "hint", "aria-hidden": "true" }, "⌘ ↵"),
+          // focusableWhenDisabled keeps focus on the button while the turn starts.
+          send.render({ disabled: pending, focusableWhenDisabled: true }, () =>
+            Button.Root(ui, send, { attrs: { class: "send", "aria-label": pending ? "Starting" : "Send", ...props.intent } }, "↑"),
+          ),
         ),
-        ui.el("span", { class: "spacer" }),
-        ui.el("span", { class: "hint", "aria-hidden": "true" }, "⌘ ↵"),
-        // focusableWhenDisabled keeps focus on the button while the turn starts.
-        send.render({ disabled: pending, focusableWhenDisabled: true }, () =>
-          Button.Root(ui, send, { attrs: { class: "send", "aria-label": pending ? "Starting" : "Send", ...props.intent } }, "↑"),
-        ),
-      ),
-      ui.el("p", { class: "refused", role: "status" }, refused),
-    )
-  },
-)
+        ui.el("p", { class: "refused", role: "status" }, refused),
+      )
+    },
+  )
+
+const Composer = composer("")
+const SideComposer = composer("side-")
 
 // ---------------------------------------------------------------- Sidebar
 
@@ -248,7 +267,8 @@ interface ThreadsProps {
   readonly project: string
   readonly branch: string
   readonly newHref: string
-  readonly threads: ReadonlyArray<{ readonly thread: ThreadSummary; readonly href: string }>
+  /** `beside` opens the thread next to the one on screen; there is none on the new-thread page. */
+  readonly threads: ReadonlyArray<{ readonly thread: ThreadSummary; readonly href: string; readonly beside?: string }>
 }
 
 const Brand = (ui: Page.TemplateUI) =>
@@ -272,7 +292,16 @@ const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps) => [
       ? ui.el(
           "ul",
           {},
-          ...props.threads.map(({ thread, href }) => ui.el("li", { key: thread.id }, ThreadLink(ui, { thread, href }))),
+          ...props.threads.map(({ thread, href, beside }) =>
+            ui.el(
+              "li",
+              { key: thread.id },
+              ThreadLink(ui, { thread, href }),
+              ...(beside === undefined
+                ? []
+                : [ui.el("a", { class: "beside", href: beside, title: "Open beside", "aria-label": "Open beside: " + titleOf(thread.title) }, ui.el("span", { class: "beside-icon" }))]),
+            ),
+          ),
         )
       : ui.el("p", { class: "empty" }, "No threads yet."),
   ),
@@ -411,30 +440,35 @@ const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, busy: bool
     ...reply.map((text, index) => ui.el("div", { key: index, class: "part" }, ...markdown(ui, text))),
   )
 
+/** A thread page's two turns: its own, and the one opened beside it. A component follows
+ * the one its `pane` prop names. */
+const panes = { main: Turn, side: SideTurn }
+const turnIn = (pane: Pane): Effect.Effect<TurnState, never, Turn | SideTurn> => panes[pane]
+
 /** Who answers the newest turn. Until its log arrives, such as on the server, it is the mode
  * and model the thread's newest turn was asked to run with. */
 const Author = Page.component(
-  { uses: { turn: Turn }, follows: ({ turn }) => ({ prompt: turn.prompt, model: turn.model, mode: turn.mode }) },
-  (asked: Choice, _services, ui, { prompt, model, mode }) =>
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, model: turns[pane].model, mode: turns[pane].mode }) },
+  (asked: Choice & { readonly pane: Pane }, _services, ui, { prompt, model, mode }) =>
     prompt ? drawAuthor(ui, model, mode) : drawAuthor(ui, asked.model === "default" ? "" : asked.model, asked.mode),
 )
 
 const Reply = Page.component(
-  { uses: { turn: Turn }, follows: ({ turn }) => ({ reply: turn.reply, status: turn.status }) },
-  (_: {}, _services, ui, { reply, status }) =>
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ reply: turns[pane].reply, status: turns[pane].status }) },
+  (_: { readonly pane: Pane }, _services, ui, { reply, status }) =>
     drawReply(ui, reply, status._tag === "Running" || status._tag === "Connecting"),
 )
 
 /** What the newest turn was asked: the server's answer first, then the log's. */
 const Asked = Page.component(
-  { uses: { turn: Turn }, follows: ({ turn }) => ({ prompt: turn.prompt }) },
-  (props: { readonly latest: string }, _services, ui, { prompt }) =>
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt }) },
+  (props: { readonly latest: string; readonly pane: Pane }, _services, ui, { prompt }) =>
     ui.el("div", { class: "user-message" }, prompt || props.latest),
 )
 
 /** The turns before the newest, drawn once each as they end. */
 const History = Page.component(
-  { uses: { turn: Turn }, follows: ({ turn }) => ({ history: turn.history }) },
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ history: turns[pane].history }) },
   (links: StepLinks, _services, ui, { history }) =>
     ui.el(
       "div",
@@ -453,6 +487,8 @@ const History = Page.component(
 
 /** Where each step's inspector is, and which step is open, from the page's URL. */
 interface StepLinks {
+  /** The pane whose turn the links belong to. */
+  readonly pane: Pane
   readonly href: (step: string) => string
   readonly open: string | undefined
 }
@@ -523,7 +559,7 @@ const drawTrace = (
 }
 
 const Trace = Page.component(
-  { uses: { turn: Turn }, follows: ({ turn }) => ({ steps: turn.steps, status: turn.status, elapsed: turn.elapsed }) },
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ steps: turns[pane].steps, status: turns[pane].status, elapsed: turns[pane].elapsed }) },
   (links: StepLinks, _services, ui, { steps, status, elapsed }) => drawTrace(ui, steps, status, elapsed, true, links),
 )
 
@@ -532,13 +568,29 @@ const Trace = Page.component(
  * replaces the URL otherwise, as after opening a shared link. */
 const StepInspector = Page.component(
   {
-    uses: { turn: Turn, nav: Navigator },
-    follows: ({ turn }) => ({ history: turn.history, steps: turn.steps, status: turn.status }),
+    uses: { turn: Turn, beside: SideTurn, nav: Navigator },
+    // A step may be either pane's: their ids come from separate turns, so they don't collide.
+    follows: ({ turn, beside }) => ({
+      history: turn.history,
+      steps: turn.steps,
+      status: turn.status,
+      sideHistory: beside.history,
+      sideSteps: beside.steps,
+      sideStatus: beside.status,
+    }),
     state: () => ({ drawer: Drawer.local({ id: "step-inspector", side: "end" }) }),
   },
-  (props: { readonly open: string | undefined; readonly closed: string }, { nav }, ui, { history, steps, status }) => {
+  (
+    props: { readonly open: string | undefined; readonly closed: string },
+    { nav },
+    ui,
+    { history, steps, status, sideHistory, sideSteps, sideStatus },
+  ) => {
     const { drawer } = ui.state.value
-    const step = [...history.flatMap((exchange) => exchange.steps), ...steps].find((s) => s.id === props.open)
+    const step = [...history, ...sideHistory]
+      .flatMap((exchange) => exchange.steps)
+      .concat(steps, sideSteps)
+      .find((s) => s.id === props.open)
     const close = Effect.suspend(() => {
       const before = nav.urlAt(-1)
       return Option.isSome(before) && before.value.pathname + before.value.search === props.closed
@@ -546,7 +598,7 @@ const StepInspector = Page.component(
         : nav.go(props.closed, { history: "replace" })
     })
     // The log arrives after the page, so a step not found yet may still be on its way.
-    const reading = status._tag === "Connecting" || status._tag === "Running"
+    const reading = [status, sideStatus].some(({ _tag }) => _tag === "Connecting" || _tag === "Running")
     return drawer.render({ open: props.open !== undefined, onOpenChange: (next) => (next ? Effect.void : close) }, () =>
       ui.el(
         "div",
@@ -767,13 +819,16 @@ const ThreadActions = Page.component(
   },
 )
 
-const StopTurn = Page.component(
-  {
-    uses: { turn: Turn },
-    follows: ({ turn }) => ({ status: turn.status }),
-    state: () => ({ submit: Button.local({ id: "stop-turn", type: "submit" }) }),
-  },
-  (intent: Intent<"stop">, _services, ui, { status }) => {
+// ADEPTUS-WORKAROUND: as with the composer, each pane's Stop comes from this factory so its
+// button has an id of its own.
+const stopButton = (pane: Pane) =>
+  Page.component(
+    {
+      uses: panes,
+      follows: (turns) => ({ status: turns[pane].status }),
+      state: () => ({ submit: Button.local({ id: pane === "main" ? "stop-turn" : "side-stop-turn", type: "submit" }) }),
+    },
+    (intent: Intent<"stop" | "stopBeside">, _services, ui, { status }) => {
     const { submit } = ui.state.value
     const running = status._tag === "Connecting" || status._tag === "Running"
     return ui.el(
@@ -782,13 +837,16 @@ const StopTurn = Page.component(
       ui.when(running, () => submit.render({}, () => Button.Root(ui, submit, { attrs: { class: "quiet", ...intent } }, "Stop"))),
     )
   },
-)
+  )
+
+const StopTurn = stopButton("main")
+const SideStop = stopButton("side")
 
 // Refs run only in the browser, in the element's scope, and again when what they capture
 // changes. This one draws nothing: it tells the page's Turn service which thread to read,
 // and reads it again once the server reports a new turn in it.
-const watch = Page.ref<HTMLElement, { readonly id: string; readonly turns: number }>()((_element, { id, turns }) =>
-  Effect.flatMap(Turn, (turn) => turn.watch(id, turns)),
+const watch = Page.ref<HTMLElement, { readonly pane: Pane; readonly id: string; readonly turns: number }>()(
+  (_element, { pane, id, turns }) => Effect.flatMap(turnIn(pane), (turn) => turn.watch(id, turns)),
 )
 
 // ---------------------------------------------------------------- Changes panel
@@ -947,6 +1005,84 @@ export const newThread = Page.define({
     ),
 })
 
+// ADEPTUS-WORKAROUND: `hrefSelf` changes only the search, and `page.href(threadPage, …)` inside
+// threadPage's own view makes its type refer to itself, so a link to another thread is built here.
+const threadHref = (id: string) => "/t/" + encodeURIComponent(id)
+
+/** Each of the side pane's forms names its thread, since the page's own is the other one. */
+const threadField = (ui: Page.TemplateUI, id: string) => ui.el("input", { type: "hidden", name: "thread", value: id })
+
+const sideStop = (ui: Page.TemplateUI, id: string, intent: Intent<"stopBeside">) =>
+  ui.el("form", { method: "post" }, threadField(ui, id), SideStop(ui, intent))
+
+/** The thread beside's header: its title, a link to open it on its own, and one to close it. */
+const sideHead = (
+  ui: Page.TemplateUI,
+  props: { readonly title: string; readonly close: string; readonly open?: string; readonly stop?: ReturnType<typeof sideStop> },
+) =>
+  ui.el(
+    "header",
+    { class: "thread-head" },
+    ui.el("h2", {}, props.title),
+    ui.el("span", { class: "spacer" }),
+    ...(props.stop === undefined ? [] : [props.stop]),
+    ...(props.open === undefined ? [] : [ui.el("a", { class: "plain", href: props.open }, "Open")]),
+    ui.el("a", { class: "plain", href: props.close, "aria-label": "Close the thread beside" }, "Close"),
+  )
+
+const sideAttrs = { class: "thread", "data-pane": "side", "aria-label": "Thread beside" } as const
+
+/** The thread opened beside the page's own, read live by its own `SideTurn`. */
+const SidePane = (
+  ui: Page.TemplateUI,
+  props: {
+    readonly key: string
+    readonly thread: ThreadSummary
+    readonly links: StepLinks
+    readonly close: string
+    readonly open: string
+    readonly reply: Intent<"replyBeside">
+    readonly stop: Intent<"stopBeside">
+  },
+) => {
+  const { thread } = props
+  const target = threadField(ui, thread.id)
+  return ui.el(
+    "section",
+    { ...sideAttrs, key: props.key, ref: watch({ pane: "side", id: thread.id, turns: thread.turns }) },
+    sideHead(ui, { title: titleOf(thread.title), close: props.close, open: props.open, stop: sideStop(ui, thread.id, props.stop) }),
+    ui.el(
+      "div",
+      { class: "conversation" },
+      History(ui, props.links),
+      Asked(ui, { pane: "side", latest: thread.latest }),
+      ui.el("div", { class: "agent-message" }, Author(ui, { pane: "side", mode: thread.mode, model: thread.model }), Reply(ui, { pane: "side" })),
+      Trace(ui, props.links),
+    ),
+    ui.el(
+      "form",
+      { method: "post", class: "composer-area" },
+      target,
+      SideComposer(ui, { key: thread.id + "/" + thread.turns, intent: props.reply, placeholder: "Ask a follow-up in this thread…", choice: { mode: thread.mode, model: thread.model } }),
+    ),
+  )
+}
+
+/** On a phone the two threads take turns on screen; these say which one shows. */
+const PaneTabs = Page.component({ state: (): Pane => "main" }, (_: {}, _services, ui) =>
+  ui.el(
+    "div",
+    { class: "pane-tabs", "data-shown": ui.state.value, role: "group", "aria-label": "Shown thread" },
+    ...(["main", "side"] as const).map((pane) =>
+      ui.el(
+        "button",
+        { type: "button", "aria-pressed": ui.state.value === pane ? "true" : "false", on: { click: () => ui.state.set(pane) } },
+        pane === "main" ? "This thread" : "Beside",
+      ),
+    ),
+  ),
+)
+
 // The page reads the turn while it is open. The turn runs on the server until it ends or
 // someone stops it, so leaving and coming back shows it again from the start.
 export const threadPage = Page.define({
@@ -954,20 +1090,28 @@ export const threadPage = Page.define({
   params: { id: Schema.String },
   // The step whose inspector is open, so it can be shared and Back closes it.
   // `manage` opens the rename or delete dialog from a link, so they work without JavaScript.
-  search: { step: Schema.optional(Schema.String), manage: Schema.optional(Schema.Literals(["rename", "delete"])) },
-  query: ({ params }: QueryContext<{ readonly id: string }>) => Route.query(Thread, params),
+  // `with` is a second thread, open beside this one.
+  search: {
+    step: Schema.optional(Schema.String),
+    manage: Schema.optional(Schema.Literals(["rename", "delete"])),
+    with: Schema.optional(Schema.String),
+  },
+  query: ({ params, search }: QueryContext<{ readonly id: string }, { readonly with?: string }>) =>
+    Route.query(Thread, { id: params.id, with: search.with }),
   onLoadError: "destination",
-  provides: Turn.layer,
+  provides: Layer.mergeAll(Turn.layer, SideTurn.layer),
   // A new name shows at once, and goes back if the server refuses it.
   actions: ({ action }) => ({
     reply: action({ ...reply }),
     stop: action({ ...stop }),
+    replyBeside: action({ ...replyBeside }),
+    stopBeside: action({ ...stopBeside }),
     rename: action({ ...rename, optimistic: ({ data, input }) => ({ ...data, title: input.title }) }),
     remove: action({ ...remove }),
   }),
   // ADEPTUS-WORKAROUND: with `actions` as a callback, an unannotated `head` parameter stops
   // Page.define from inferring the page, and every action fails to type-check.
-  head: (page: { readonly data: ThreadSummary }) => ({ title: titleOf(page.data.title) + " · Adeptus Code" }),
+  head: (page: { readonly data: ThreadView }) => ({ title: titleOf(page.data.title) + " · Adeptus Code" }),
   screens: {
     error: (_, ui) =>
       ui.el(
@@ -982,11 +1126,16 @@ export const threadPage = Page.define({
       ),
   },
   view: (page, ui) => {
-    const closed = page.hrefSelf({ search: {} })
-    const links: StepLinks = { href: (step) => page.hrefSelf({ search: { step } }), open: page.search.step }
-    return ui.el(
-      "div",
-      { class: "thread", ref: watch({ id: page.params.id, turns: page.data.turns }) },
+    // The thread beside stays open through this page's own links.
+    const side = page.search.with === page.params.id ? undefined : page.search.with
+    const keep = { with: side }
+    const closed = page.hrefSelf({ search: keep })
+    // Closing the thread beside also closes its step, if one is open.
+    const alone = page.hrefSelf({ search: {} })
+    const links = (pane: Pane): StepLinks => ({ pane, href: (step) => page.hrefSelf({ search: { ...keep, step } }), open: page.search.step })
+    const main = ui.el(
+      "section",
+      { class: "thread", "data-pane": "main", "aria-label": "Thread", ref: watch({ pane: "main", id: page.params.id, turns: page.data.turns }) },
       ui.el(
         "header",
         { class: "thread-head" },
@@ -996,8 +1145,8 @@ export const threadPage = Page.define({
           title: page.data.title,
           manage: page.search.manage,
           closed,
-          renaming: page.hrefSelf({ search: { manage: "rename" } }),
-          deleting: page.hrefSelf({ search: { manage: "delete" } }),
+          renaming: page.hrefSelf({ search: { ...keep, manage: "rename" } }),
+          deleting: page.hrefSelf({ search: { ...keep, manage: "delete" } }),
           rename: page.intent("rename"),
           remove: page.intent("remove"),
         }),
@@ -1008,21 +1157,53 @@ export const threadPage = Page.define({
       ui.el(
         "div",
         { class: "conversation" },
-        History(ui, links),
-        Asked(ui, { latest: page.data.latest }),
-        ui.el("div", { class: "agent-message" }, Author(ui, { mode: page.data.mode, model: page.data.model }), Reply(ui, {})),
-        Trace(ui, links),
+        History(ui, links("main")),
+        Asked(ui, { pane: "main", latest: page.data.latest }),
+        ui.el(
+          "div",
+          { class: "agent-message" },
+          Author(ui, { pane: "main", mode: page.data.mode, model: page.data.model }),
+          Reply(ui, { pane: "main" }),
+        ),
+        Trace(ui, links("main")),
       ),
       ui.el(
         "form",
         { method: "post", class: "composer-area" },
         Composer(ui, {
-          key: page.params.id,
+          // A follow-up the server takes adds a turn, which starts the composer empty again.
+          key: page.params.id + "/" + page.data.turns,
           intent: page.intent("reply"),
           placeholder: "Ask a follow-up in this thread…",
           choice: { mode: page.data.mode, model: page.data.model },
         }),
       ),
+    )
+    return ui.el(
+      "div",
+      { class: "panes", ...(side === undefined ? {} : { "data-split": "" }) },
+      ...(side === undefined
+        ? [main]
+        : [
+            PaneTabs(ui, { key: "tabs:" + side }),
+            main,
+            page.data.beside === null
+              ? ui.el(
+                  "section",
+                  sideAttrs,
+                  sideHead(ui, { title: "Thread not found", close: alone }),
+                  ui.el("p", { class: "empty" }, "It is not on the server any more."),
+                )
+              : SidePane(ui, {
+                  key: page.data.beside.id,
+                  thread: page.data.beside,
+                  links: links("side"),
+                  close: alone,
+                  open: threadHref(page.data.beside.id),
+                  reply: page.intent("replyBeside"),
+                  stop: page.intent("stopBeside"),
+                }),
+          ]),
       StepInspector(ui, { open: page.search.step, closed }),
     )
   },
@@ -1044,7 +1225,15 @@ export const shell = App.layout({
       project: page.data.project,
       branch: page.data.branch,
       newHref: page.href(newThread),
-      threads: page.data.threads.map((thread) => ({ thread, href: page.href(threadPage, { id: thread.id }) })),
+      threads: page.data.threads.map((thread) => ({
+        thread,
+        href: page.href(threadPage, { id: thread.id }),
+        // On a thread page, every other thread can open beside it.
+        ...Option.match(Page.paramsOf(page.under, threadPage), {
+          onNone: () => ({}),
+          onSome: ({ id }) => (id === thread.id ? {} : { beside: page.href(threadPage, { id }, { search: { with: thread.id } }) }),
+        }),
+      })),
     }
     return ui.el(
       "div",

@@ -244,6 +244,22 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
       { id: "5", event: "start", data: { _tag: "start", model: "again --permission-mode acceptEdits --model haiku", session: "s+" } },
       { id: "6", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
     ])
+
+    // From a page with another thread beside it, the side pane's follow-up goes to that thread,
+    // in its own session, and comes back to the pair.
+    const beside = yield* startTurn(entry, "other")
+    yield* read(yield* get(entry, "/api/turns/" + beside + "/events"))
+    const pair = "/t/" + id + "?with=" + beside
+    const sideways = yield* post(entry, pair, "replyBeside", { prompt: "next", mode: "plan", model: "default", thread: beside })
+    expect(sideways.status).toBe(303)
+    expect(sideways.headers.get("location")).toBe(pair)
+    expect((yield* read(yield* get(entry, "/api/turns/" + beside + "/events", { ...ours, "last-event-id": "3" }))).map((e) => e.data)).toEqual([
+      { _tag: "prompt", text: "next", mode: "plan", model: "default" },
+      { _tag: "start", model: "next --permission-mode plan", session: "s+" },
+      { _tag: "done", ok: true, ms: 1, turns: 1 },
+    ])
+    // The page's own thread has no new turn.
+    expect(yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "6" }))).toEqual([])
   }),
 )
 
@@ -269,13 +285,15 @@ it.live("refuses a blank prompt or an unknown mode, and reads only from this app
   }),
 )
 
-it.live("runs one turn at a time, and Stop ends it and its process", () =>
+it.live("runs two turns at a time, one per thread, and Stop ends one and its process", () =>
   Effect.gen(function* () {
     const entry = yield* serve(`
       console.log(JSON.stringify({ type: "system", subtype: "init", model: String(process.pid), session_id: "s" }))
       setInterval(() => {}, 1000)`)
     const id = yield* startTurn(entry)
+    const beside = yield* startTurn(entry, "beside")
     yield* Effect.sleep("300 millis")
+    // A third thread waits for a slot.
     expect((yield* post(entry, "/", "start", { prompt: "again" })).status).toBe(422)
     expect((yield* post(entry, "/t/" + id, "stop")).status).toBe(303)
     const events = yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
@@ -286,6 +304,8 @@ it.live("runs one turn at a time, and Stop ends it and its process", () =>
     ])
     yield* Effect.sleep("400 millis")
     expect(alive(Number(events[1]!.data.model))).toBe(false)
+    // With a slot free, a thread still running takes no second turn.
+    expect((yield* post(entry, "/t/" + beside, "reply", { prompt: "more" })).status).toBe(422)
     // The slot frees once the turn ends.
     yield* startTurn(entry)
   }),

@@ -342,7 +342,45 @@ button {
 }
 
 .project li {
+  position: relative;
   min-width: 0;
+}
+
+/* "Open beside" sits over the end of its row, shown when the row is hovered or focused. */
+.project li .beside {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  color: var(--text3);
+  background: var(--raised);
+  opacity: 0;
+  transform: translateY(-50%);
+}
+
+.project li:hover .beside,
+.project li .beside:focus-visible { opacity: 1; }
+.project li .beside:hover { color: var(--text); }
+.project li .beside:focus-visible { outline: 2px solid var(--accent); }
+
+/* Two columns, drawn: a box split down the middle. */
+.beside-icon {
+  width: 13px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+  background: linear-gradient(currentColor, currentColor) center / 1.5px 100% no-repeat;
+}
+
+/* Touch screens have no hover, so the link always shows there, after the state. */
+@media (hover: none) {
+  .project li { display: flex; align-items: center; gap: 4px; }
+  .project li .thread-link { flex: 1; min-width: 0; }
+  .project li .beside { position: static; flex: none; opacity: 1; transform: none; }
 }
 
 .project ul {
@@ -398,6 +436,74 @@ button {
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  /* Its trace fits the thread's own width, which two threads side by side halve. */
+  container: thread / inline-size;
+}
+
+/* A thread page holds its own thread and, at ?with=, a second one beside it. */
+.panes {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.panes > .thread { flex: 1 1 0; min-width: 0; }
+.panes > [data-pane="side"] { border-left: 1px solid var(--line); }
+/* The address bar already says which thread is on the left. */
+.panes[data-split] .url-chip { display: none; }
+
+.thread-head h2 {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Two threads need the room the Changes panel takes, so it moves into its drawer. */
+@media (min-width: 761px) {
+  .app:has(.panes[data-split]) {
+    grid-template:
+      "side top" auto
+      "side main" minmax(0, 1fr)
+      / 248px minmax(0, 1fr);
+  }
+  .app:has(.panes[data-split]) > .changes { display: none; }
+  .app:has(.panes[data-split]) .topbar { display: flex; }
+  .app:has(.panes[data-split]) .topbar .threads-host { display: none; }
+  .app:has(.panes[data-split]) .topbar .changes-host { display: block; }
+}
+
+/* The phone's tabs; wider screens show both threads. */
+.pane-tabs { display: none; }
+
+@media (max-width: 760px) {
+  .panes[data-split] { flex-direction: column; }
+  .panes > [data-pane="side"] { border-left: 0; border-top: 1px solid var(--line); }
+  .pane-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 8px 16px 0;
+  }
+  .pane-tabs button {
+    flex: 1;
+    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--text2);
+    background: var(--raised);
+    font: 500 13px var(--sans);
+  }
+  .pane-tabs button[aria-pressed="true"] { border-color: var(--accent); color: var(--text); font-weight: 600; }
+  .pane-tabs[data-shown="main"] ~ [data-pane="side"],
+  .pane-tabs[data-shown="side"] ~ [data-pane="main"] { display: none; }
+}
+
+/* Without JavaScript the tabs can't switch, so both threads stay, one above the other. */
+@media (max-width: 760px) and (scripting: none) {
+  .pane-tabs { display: none; }
+  .pane-tabs[data-shown="main"] ~ [data-pane="side"] { display: flex; }
 }
 
 .thread-head {
@@ -1237,24 +1343,6 @@ button.file:hover {
   }
   .app > .sidebar { display: none; }
   .threads-host { display: block; }
-  /* The trace: each label gets the row's full width, with the timeline as a thin track below it. */
-  .trace-head { flex-wrap: wrap; }
-  .trace-head .label { white-space: nowrap; }
-  .step { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
-  .step .kind { grid-column: 1; }
-  .step .dur { grid-column: 2; grid-row: 1; }
-  .step .lane {
-    grid-column: 1 / -1;
-    display: block;
-    height: auto;
-    padding-bottom: 8px;
-    /* The turn's clock as a faint 4px track, with each call's bar on it. */
-    background: linear-gradient(var(--line), var(--line)) bottom / 100% 4px no-repeat;
-    border-radius: 2px;
-  }
-  .step .label { margin-left: 0; padding: 0; }
-  .step .bar { top: auto; height: 4px; border-radius: 2px; }
-  .step[data-state="done"] .bar { opacity: 0.6; }
   /* A phone has no ⌘ key; the send button is the way to send. */
   .hint { display: none; }
   /* The model's name and the plan line each keep to one line. */
@@ -1273,4 +1361,26 @@ button.file:hover {
   .composer { padding: 12px 14px; }
   .controls { flex-wrap: nowrap; }
   .url-chip { display: none; }
+}
+
+/* A narrow thread, on a phone or beside another: each step's label gets the row's full width,
+ * with the timeline as a thin track below it. */
+@container thread (max-width: 600px) {
+  .trace-head { flex-wrap: wrap; }
+  .trace-head .label { white-space: nowrap; }
+  .step { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
+  .step .kind { grid-column: 1; }
+  .step .dur { grid-column: 2; grid-row: 1; }
+  .step .lane {
+    grid-column: 1 / -1;
+    display: block;
+    height: auto;
+    padding-bottom: 8px;
+    /* The turn's clock as a faint 4px track, with each call's bar on it. */
+    background: linear-gradient(var(--line), var(--line)) bottom / 100% 4px no-repeat;
+    border-radius: 2px;
+  }
+  .step .label { margin-left: 0; padding: 0; }
+  .step .bar { top: auto; height: 4px; border-radius: 2px; }
+  .step[data-state="done"] .bar { opacity: 0.6; }
 }

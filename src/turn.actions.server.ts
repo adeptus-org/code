@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect"
 import { ServerActions } from "@adeptus/core/server"
-import { app, newThread, remove, rename, reply, shell, stop, threadPage } from "./app"
+import { app, newThread, remove, rename, reply, replyBeside, shell, stop, stopBeside, threadPage } from "./app"
 import { WorkingTree } from "./tree.server"
 import { CommitRefused } from "./threads"
 import type { Choice } from "./turn"
@@ -15,8 +15,12 @@ export default [
   ...ServerActions.forPage(newThread, { start }, toThread),
   // The thread page builds its actions in a callback, for the rename's optimistic title, so
   // each is bound to its contract by name.
+  // A follow-up stays on the page it was sent from, so a thread open beside stays open.
   ServerActions.bind(threadPage, "reply", reply, ({ input: { prompt, ...choice }, params }) =>
-    Effect.flatMap(Turns, (turns) => turns.reply(params.id, prompt, choice)), toThread.start),
+    Effect.flatMap(Turns, (turns) => turns.reply(params.id, prompt, choice))),
+  ServerActions.bind(threadPage, "replyBeside", replyBeside, ({ input: { thread, prompt, ...choice } }) =>
+    Effect.flatMap(Turns, (turns) => turns.reply(thread, prompt, choice))),
+  ServerActions.bind(threadPage, "stopBeside", stopBeside, ({ input }) => Effect.flatMap(Turns, (turns) => turns.stop(input.thread))),
   ServerActions.bind(threadPage, "stop", stop, ({ params }) => Effect.flatMap(Turns, (turns) => turns.stop(params.id))),
   ServerActions.bind(threadPage, "rename", rename, ({ input, params }) => Effect.flatMap(Turns, (turns) => turns.rename(params.id, input.title)), {
     fields: ["title"],

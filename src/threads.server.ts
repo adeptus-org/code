@@ -81,11 +81,16 @@ export const threadServices = Layer.mergeAll(
       return { project: basename(process.cwd()), branch, threads: yield* turns.list, files }
     }),
   ),
-  Thread.toLayer(({ id }) =>
+  Thread.toLayer(({ id, with: other }) =>
     Effect.flatMap(Turns, (turns) =>
       Option.match(turns.get(id), {
         onNone: () => Effect.fail(new ThreadNotFound({ id })),
-        onSome: (summary) => summary,
+        onSome: (summary) =>
+          Effect.all({
+            thread: summary,
+            // A thread beside that is gone shows as such in its pane; the page's own still loads.
+            beside: other === undefined || other === id ? Effect.succeed(null) : Option.match(turns.get(other), { onNone: () => Effect.succeed(null), onSome: (beside) => beside }),
+          }).pipe(Effect.map(({ thread, beside }) => ({ ...thread, beside }))),
       }),
     ),
   ),

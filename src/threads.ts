@@ -41,9 +41,14 @@ export class ThreadNotFound extends Schema.TaggedError<ThreadNotFound>()(
 }
 
 /** One thread: what was asked and where it stands. */
+/** A thread page's read: its thread, and the one open beside it at `?with=`, if any. Both come in
+ * one read so the server draws both panes, which a page without JavaScript needs. */
+export const ThreadView = Schema.Struct({ ...ThreadSummary.fields, beside: Schema.NullOr(ThreadSummary) })
+export type ThreadView = typeof ThreadView.Type
+
 export class Thread extends Query.Service<Thread>()("harness/Thread", {
-  args: { id: Schema.String },
-  success: ThreadSummary,
+  args: { id: Schema.String, with: Schema.optional(Schema.String) },
+  success: ThreadView,
   error: Schema.Union([ThreadNotFound, Query.TransportError]),
 }) {}
 

@@ -52,6 +52,9 @@ export interface TurnsOptions {
 }
 
 const fileName = /^([\w-]+)\.jsonl$/
+/** How many turns may run at once, each in its own thread. */
+const parallel = 2
+
 /** Where the process keeps, for each threads directory, how to retire the services that own it. */
 const ownersKey = Symbol.for("adeptus-code/turns-owners")
 
@@ -60,8 +63,9 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     // The layer's scope owns every turn: releasing the app's services stops them.
     const scope = yield* Effect.scope
     const runs = new Map<string, Run>()
-    // One turn at a time per server, so a second tab doesn't spend the subscription twice.
-    const slot = yield* Semaphore.make(1)
+    // Two turns at once, one per thread: enough for two threads side by side, without letting
+    // more tabs spend the subscription many times over.
+    const slot = yield* Semaphore.make(parallel)
     // Counts every start and end, so a reader of the thread list knows when to read it again.
     const version = yield* SubscriptionRef.make(0)
     const changed = SubscriptionRef.update(version, (n) => n + 1)
@@ -141,7 +145,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       // The CLI exits a moment after it reports its result, so a follow-up sent the instant a
       // turn ends waits briefly for it instead of being refused.
       const free = yield* Semaphore.take(slot, 1).pipe(Effect.timeoutOption("2 seconds"))
-      if (Option.isNone(free)) return yield* Effect.fail("Another turn is running. Wait for it, or stop it.")
+      if (Option.isNone(free)) return yield* Effect.fail("Two turns are running. Wait for one, or stop it.")
       const { log, readers } = run
       const began = yield* Clock.currentTimeMillis
       // Entry times count from the start of their own turn.
@@ -217,7 +221,10 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     const reply = Effect.fn("Turns.reply")(function* (id: string, prompt: string, choice: Choice) {
       const run = runs.get(id)
       if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
-      const { entries } = yield* SubscriptionRef.get(run.log)
+      const current = yield* SubscriptionRef.get(run.log)
+      // One turn at a time in a thread; checked first, as a turn still starting has no session yet.
+      if (stateOf(current) === "running") return yield* Effect.fail("This thread is already running a turn. Wait for it, or stop it.")
+      const { entries } = current
       const session = Option.fromUndefinedOr(entries.flatMap(({ event }) => (event._tag === "start" ? [event.session] : [])).at(-1))
       if (Option.isNone(session)) return yield* Effect.fail("This thread never started a Claude session, so it can't continue.")
       yield* begin(id, run, prompt, choice, session)
@@ -303,15 +310,15 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     /** The list's version now, then each time a turn starts or ends. */
     const changes = SubscriptionRef.changes(version)
 
-    /** Runs `work` while no turn runs, holding the turn slot so none starts meanwhile. A turn
+    /** Runs `work` while no turn runs, holding every turn slot so none starts meanwhile. A turn
      * that just reported its result gets a moment for its CLI to exit, as a follow-up does.
      * Answers none when a turn is still running after that. */
     const whileIdle = <A, E, R>(work: Effect.Effect<A, E, R>) =>
       Effect.flatMap(
-        Semaphore.take(slot, 1).pipe(Effect.timeoutOption("2 seconds")),
+        Semaphore.take(slot, parallel).pipe(Effect.timeoutOption("2 seconds")),
         Option.match({
           onNone: () => Effect.succeed(Option.none<A>()),
-          onSome: () => work.pipe(Effect.map(Option.some), Effect.ensuring(Semaphore.release(slot, 1))),
+          onSome: () => work.pipe(Effect.map(Option.some), Effect.ensuring(Semaphore.release(slot, parallel))),
         }),
       )
 
