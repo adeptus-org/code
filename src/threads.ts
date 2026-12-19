@@ -7,6 +7,13 @@ import { Query } from "@adeptus/core"
 export const ThreadState = Schema.Literals(["running", "done", "failed", "stopped"])
 export type ThreadState = typeof ThreadState.Type
 
+/** How a turn may work: plan reads and runs read-only commands; build may also edit files. */
+export const Mode = Schema.Literals(["plan", "build"])
+export type Mode = typeof Mode.Type
+/** The model a turn runs on: Claude Code's own default, or one of its aliases. */
+export const Model = Schema.Literals(["default", "opus", "sonnet", "haiku"])
+export type Model = typeof Model.Type
+
 export const ThreadSummary = Schema.Struct({
   id: Schema.String,
   /** The first prompt, which names the thread. */
@@ -15,6 +22,9 @@ export const ThreadSummary = Schema.Struct({
   latest: Schema.String,
   turns: Schema.Number,
   state: ThreadState,
+  /** How the newest turn ran, which a follow-up starts from. */
+  mode: Mode,
+  model: Model,
 })
 export type ThreadSummary = typeof ThreadSummary.Type
 

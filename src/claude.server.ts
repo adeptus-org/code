@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process"
 import { createInterface } from "node:readline"
 import { Effect, Option, Queue, Schema, Stream } from "effect"
-import type { TurnEvent } from "./turn"
+import type { Choice, TurnEvent } from "./turn"
 
 // The lines of `claude -p --output-format stream-json` the page uses, trimmed to the fields it
 // reads. Any other line, or one whose fields don't match, decodes to nothing.
@@ -100,9 +100,15 @@ export const claudeCommand = [
   "stream-json",
   "--verbose",
   "--include-partial-messages",
-  "--permission-mode",
-  "plan",
 ] as const
+
+/** The CLI flags for a turn's mode and model. Build accepts file edits without asking; a
+ * command that would need approval is still refused, since nobody is there to approve it. */
+export const choiceArgs = ({ mode, model }: Choice): ReadonlyArray<string> => [
+  "--permission-mode",
+  mode === "plan" ? "plan" : "acceptEdits",
+  ...(model === "default" ? [] : ["--model", model]),
+]
 
 /** Stops a turn's process and everything it started: TERM to its process group, then KILL to
  * the whole group after `grace` milliseconds. It signals the group rather than checking the
@@ -125,8 +131,8 @@ const stop = (child: ChildProcess, grace: number) => {
 // "exit" when a signal ends it, as Vite's dev server does, so listen for those signals too.
 const shutdown = ["exit", "SIGINT", "SIGTERM", "SIGHUP"] as const
 
-/** One Claude Code turn on the signed-in subscription, in `cwd`, in plan mode: it can read
- * and run read-only commands but not edit. Closing the stream stops it.
+/** One Claude Code turn on the signed-in subscription, in `cwd`, run by `command` with the
+ * flags for its mode and model. Closing the stream stops it.
  * `command` and `grace` are for tests, which run a stand-in for the CLI. */
 export const claudeTurn = (
   prompt: string,

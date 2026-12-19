@@ -1,10 +1,21 @@
 import { Context, Deferred, Effect, FiberHandle, Layer, Option, Queue, Schema, Stream, SubscriptionRef } from "effect"
-import { Workspace } from "./threads"
+import { Mode, Model, Workspace } from "./threads"
+
+/** What a turn was asked to run with. A log written before turns had a choice reads as the
+ * plan mode and default model it ran with. */
+export const Choice = {
+  mode: Mode.pipe(Schema.withDecodingDefaultKey(Effect.succeed("plan" as const))),
+  model: Model.pipe(Schema.withDecodingDefaultKey(Effect.succeed("default" as const))),
+}
+export interface Choice {
+  readonly mode: Mode
+  readonly model: Model
+}
 
 /** What a turn reports, in order. The server builds them from Claude Code's output. */
 export const TurnEvent = Schema.Union([
-  // What the user asked; each turn of a thread starts with one.
-  Schema.TaggedStruct("prompt", { text: Schema.String }),
+  // What the user asked, and how; each turn of a thread starts with one.
+  Schema.TaggedStruct("prompt", { text: Schema.String, ...Choice }),
   Schema.TaggedStruct("start", { model: Schema.String, session: Schema.String }),
   Schema.TaggedStruct("text-start", {}),
   Schema.TaggedStruct("text", { text: Schema.String }),
@@ -85,6 +96,7 @@ const entries = (id: string, turns: number): Stream.Stream<Entry> =>
 /** A turn that has ended, kept as it was last drawn. */
 export interface Exchange {
   readonly prompt: string
+  readonly mode: Mode
   readonly status: Status
   readonly steps: ReadonlyArray<Step>
   readonly reply: ReadonlyArray<string>
@@ -100,6 +112,8 @@ export class Turn extends Context.Service<
     readonly history: SubscriptionRef.SubscriptionRef<ReadonlyArray<Exchange>>
     /** What the newest turn was asked, once its log says so. */
     readonly prompt: SubscriptionRef.SubscriptionRef<string>
+    /** The mode the newest turn runs in. */
+    readonly mode: SubscriptionRef.SubscriptionRef<Mode>
     readonly status: SubscriptionRef.SubscriptionRef<Status>
     readonly steps: SubscriptionRef.SubscriptionRef<ReadonlyArray<Step>>
     readonly reply: SubscriptionRef.SubscriptionRef<ReadonlyArray<string>>
@@ -120,6 +134,7 @@ export class Turn extends Context.Service<
     Effect.gen(function* () {
       const history = yield* SubscriptionRef.make<ReadonlyArray<Exchange>>([])
       const prompt = yield* SubscriptionRef.make("")
+      const mode = yield* SubscriptionRef.make<Mode>("plan")
       const status = yield* SubscriptionRef.make<Status>({ _tag: "Connecting" })
       const steps = yield* SubscriptionRef.make<ReadonlyArray<Step>>([])
       const reply = yield* SubscriptionRef.make<ReadonlyArray<string>>([])
@@ -137,12 +152,13 @@ export class Turn extends Context.Service<
         )
 
       // Clears the newest turn's parts, keeping them in history first when they hold a turn.
-      const next = (asked: string) =>
+      const next = (asked: string, asMode: Mode) =>
         Effect.gen(function* () {
           const was = yield* SubscriptionRef.get(prompt)
           if (was) {
             const exchange: Exchange = {
               prompt: was,
+              mode: yield* SubscriptionRef.get(mode),
               status: yield* SubscriptionRef.get(status),
               steps: yield* SubscriptionRef.get(steps),
               reply: yield* SubscriptionRef.get(reply),
@@ -152,6 +168,7 @@ export class Turn extends Context.Service<
             yield* SubscriptionRef.update(history, (all) => [...all, exchange])
           }
           yield* SubscriptionRef.set(prompt, asked)
+          yield* SubscriptionRef.set(mode, asMode)
           yield* SubscriptionRef.set(status, { _tag: "Connecting" })
           yield* SubscriptionRef.set(steps, [])
           yield* SubscriptionRef.set(reply, [])
@@ -162,7 +179,7 @@ export class Turn extends Context.Service<
       const apply = ({ at, event }: Entry): Effect.Effect<void> => {
         switch (event._tag) {
           case "prompt":
-            return next(event.text)
+            return next(event.text, event.mode)
           case "start":
             return Effect.andThen(SubscriptionRef.set(model, event.model), SubscriptionRef.set(status, { _tag: "Running", model: event.model }))
           case "text-start":
@@ -204,11 +221,11 @@ export class Turn extends Context.Service<
           yield* FiberHandle.clear(reading)
           yield* SubscriptionRef.set(prompt, "")
           yield* SubscriptionRef.set(history, [])
-          yield* next("")
+          yield* next("", "plan")
           yield* FiberHandle.run(reading, Stream.runForEach(entries(id, turns), apply))
         })
 
-      return { history, prompt, status, steps, reply, model, elapsed, watch, apply }
+      return { history, prompt, mode, status, steps, reply, model, elapsed, watch, apply }
     }),
   )
 }

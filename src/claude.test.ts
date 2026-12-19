@@ -45,6 +45,7 @@ it("turns Claude Code's stream into the page's events", () => {
 
 // A stand-in for the CLI: a Node script that reads the prompt and acts as told.
 // "--" hands the arguments the server adds, such as --resume, to the script instead of Node.
+const plan = { mode: "plan", model: "default" } as const
 const fake = (script: string) => [process.execPath, "-e", script, "--"]
 const turn = (script: string, grace?: number) => claudeTurn("hello", process.cwd(), fake(script), grace)
 const run = (script: string) => Stream.runCollect(turn(script))
@@ -192,22 +193,25 @@ const startTurn = (entry: Entry, prompt = "hello") =>
 
 it.live("starts a turn from the form and streams its log, resuming after Last-Event-ID", () =>
   Effect.gen(function* () {
-    // A resumed session reports itself as the one it resumed, plus "+".
+    // A resumed session reports itself as the one it resumed, plus "+". Its model says the
+    // prompt it read and the flags it was given for the turn's mode and model.
     const entry = yield* serve(`
       let prompt = ""
       const resumed = process.argv.indexOf("--resume")
       const session = resumed < 0 ? "s" : process.argv[resumed + 1] + "+"
+      const flags = process.argv.slice(1, resumed < 0 ? undefined : resumed).join(" ")
       process.stdin.on("data", (c) => (prompt += c)).on("end", () => {
-        console.log(JSON.stringify({ type: "system", subtype: "init", model: prompt, session_id: session }))
+        console.log(JSON.stringify({ type: "system", subtype: "init", model: prompt + " " + flags, session_id: session }))
         console.log(JSON.stringify({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 }))
       })`)
-    // The form trims the prompt before the CLI reads it on stdin.
+    // The form trims the prompt before the CLI reads it on stdin. A form without a mode or
+    // model, such as one posted by an older page, runs in plan mode on the default model.
     const id = yield* startTurn(entry, "  hello  ")
     const events = yield* get(entry, "/api/turns/" + id + "/events")
     expect(events.headers.get("content-type")).toContain("text/event-stream")
     expect(yield* read(events)).toEqual([
-      { id: "1", event: "prompt", data: { _tag: "prompt", text: "hello" } },
-      { id: "2", event: "start", data: { _tag: "start", model: "hello", session: "s" } },
+      { id: "1", event: "prompt", data: { _tag: "prompt", text: "hello", mode: "plan", model: "default" } },
+      { id: "2", event: "start", data: { _tag: "start", model: "hello --permission-mode plan", session: "s" } },
       { id: "3", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
     ])
     // A reconnecting browser gets only what it has not seen.
@@ -216,21 +220,23 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
     ])
 
     // A follow-up stays in the thread and continues the first turn's Claude session.
-    const answered = yield* post(entry, "/t/" + id, "reply", { prompt: "  again  " })
+    // It runs in the mode and on the model the composer posted.
+    const answered = yield* post(entry, "/t/" + id, "reply", { prompt: "  again  ", mode: "build", model: "haiku" })
     expect(answered.status).toBe(303)
     expect(answered.headers.get("location")).toBe("/t/" + id)
     expect(yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "3" }))).toEqual([
-      { id: "4", event: "prompt", data: { _tag: "prompt", text: "again" } },
-      { id: "5", event: "start", data: { _tag: "start", model: "again", session: "s+" } },
+      { id: "4", event: "prompt", data: { _tag: "prompt", text: "again", mode: "build", model: "haiku" } },
+      { id: "5", event: "start", data: { _tag: "start", model: "again --permission-mode acceptEdits --model haiku", session: "s+" } },
       { id: "6", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
     ])
   }),
 )
 
-it.live("refuses a blank prompt, and reads only from this app", () =>
+it.live("refuses a blank prompt or an unknown mode, and reads only from this app", () =>
   Effect.gen(function* () {
     const entry = yield* serve(`process.exit(0)`)
     expect((yield* post(entry, "/", "start", { prompt: "   " })).status).toBe(422)
+    expect((yield* post(entry, "/", "start", { prompt: "hi", mode: "yolo" })).status).toBe(422)
     const id = yield* startTurn(entry)
     const path = "/api/turns/" + id + "/events"
     // Another site, a script with no browser headers, a page on another name rebound to this
@@ -259,7 +265,7 @@ it.live("runs one turn at a time, and Stop ends it and its process", () =>
     expect((yield* post(entry, "/t/" + id, "stop")).status).toBe(303)
     const events = yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
     expect(events.map((e) => e.data)).toEqual([
-      { _tag: "prompt", text: "hello" },
+      { _tag: "prompt", text: "hello", mode: "plan", model: "default" },
       { _tag: "start", model: expect.any(String), session: "s" },
       { _tag: "failed", reason: "Stopped." },
     ])
@@ -353,7 +359,7 @@ it.live("keeps threads on disk, and ends a turn the server was running when it s
     const [ended, open] = yield* Effect.scoped(
       Effect.gen(function* () {
         const turns = yield* makeTurns({ command: fake(script), grace: 200, dir })
-        const id = yield* turns.start("First\nsecond line")
+        const id = yield* turns.start("First\nsecond line", plan)
         yield* Stream.runDrain(Option.getOrThrow(turns.read(id, 0)))
         return [id, crypto.randomUUID()] as const
       }),
@@ -371,7 +377,7 @@ it.live("keeps threads on disk, and ends a turn the server was running when it s
     const log = yield* Stream.runCollect(Option.getOrThrow(turns.read(ended, 0)))
     expect(log.map(({ entry }) => entry.event._tag)).toEqual(["prompt", "start", "done"])
     // A follow-up resumes the same Claude session after the restart.
-    yield* turns.reply(ended, "Again")
+    yield* turns.reply(ended, "Again", plan)
     yield* Stream.runDrain(Option.getOrThrow(turns.read(ended, 3)))
     expect((yield* Option.getOrThrow(turns.get(ended))).turns).toBe(2)
     // The stopped turn's end was written too, so the next restart reads the same.
@@ -394,7 +400,7 @@ it.live("hands the threads over when new services build before the old ones are 
         setInterval(() => console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t" + n++, name: "Read", input: {} }] } })), 50)
       })`)
     const old = yield* makeTurns({ command: busy, grace: 200, dir })
-    const id = yield* old.start("Keep going")
+    const id = yield* old.start("Keep going", plan)
     yield* Effect.sleep("300 millis")
     // The dev server builds the next services while the old ones still hold a request.
     const next = yield* makeTurns({ command: busy, grace: 200, dir })
@@ -403,7 +409,7 @@ it.live("hands the threads over when new services build before the old ones are 
     expect(JSON.parse(written.at(-1)!).event).toEqual({ _tag: "failed", reason: "Stopped." })
     expect((yield* Option.getOrThrow(next.get(id))).state).toBe("stopped")
     // The old services refuse new turns, and their stopped turn writes nothing more.
-    expect(yield* Effect.flip(old.start("Another"))).toBe("The server restarted. Reload the page and try again.")
+    expect(yield* Effect.flip(old.start("Another", plan))).toBe("The server restarted. Reload the page and try again.")
     yield* Effect.sleep("300 millis")
     expect((yield* file).trim().split("\n")).toEqual(written)
   }),

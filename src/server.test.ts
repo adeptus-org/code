@@ -17,6 +17,11 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(html).toContain("Keep it short.")
     expect(html).toContain("DEMO  ·  main")
     expect(html).toContain('aria-current="page"')
+    // A follow-up starts from the newest turn's mode and model, even before the page hydrates.
+    expect(html).toMatch(/name="mode" value="build"/)
+    expect(html).not.toMatch(/name="mode" value="plan"/)
+    expect(html).toMatch(/name="model" value="sonnet"/)
+    expect(html).toMatch(/data-slot="select-value"[^>]*>Sonnet</)
     expect((yield* server.fetch("/t/gone")).status).toBe(404)
   }),
 )

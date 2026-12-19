@@ -694,16 +694,98 @@ button.quiet {
   gap: 8px;
 }
 
-.chip {
+/* Plan or Build: two buttons in one track, the checked one raised. */
+.modes {
+  position: relative;
   display: inline-flex;
-  white-space: nowrap;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--sunken);
+}
+
+.mode {
+  position: relative;
+  z-index: 1;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--text2);
+  background: transparent;
+  font: 500 12px var(--sans);
+  cursor: pointer;
+}
+
+.mode[aria-checked="true"] {
+  color: var(--text);
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+/* Build may edit files, so it says so in the accent colour. */
+.mode[data-mode="build"][aria-checked="true"] {
+  color: var(--accent-text);
+}
+
+.mode:focus-visible,
+.model-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.model-trigger {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 7px;
   color: var(--text2);
-  font-size: 12px;
+  background: transparent;
+  font: 500 12px var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.model-trigger::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.model-list {
+  z-index: 20;
+  min-width: 160px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+
+.model-option {
+  padding: 6px 10px;
+  border-radius: 5px;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.model-option[data-highlighted] {
+  background: var(--sunken);
+}
+
+.model-option[aria-selected="true"] {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.mode-name[data-mode="build"] {
+  color: var(--accent-text);
 }
 
 .hint {
@@ -914,6 +996,5 @@ button.file:hover {
   .composer textarea { font-size: 16px; }
   .composer { padding: 12px 14px; }
   .controls { flex-wrap: nowrap; }
-  .chip .more { display: none; }
   .url-chip { display: none; }
 }

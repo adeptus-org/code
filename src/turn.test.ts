@@ -6,7 +6,7 @@ it.effect("draws a turn from its events", () =>
   Effect.gen(function* () {
     const turn = yield* Turn
     const events: Array<TurnEvent> = [
-      { _tag: "prompt", text: "Read it" },
+      { _tag: "prompt", text: "Read it", mode: "build", model: "sonnet" },
       { _tag: "start", model: "claude-opus-5-5", session: "s" },
       { _tag: "text-start" },
       { _tag: "text", text: "I'll read " },
@@ -39,12 +39,13 @@ it.effect("draws a turn from its events", () =>
     expect(yield* SubscriptionRef.get(turn.elapsed)).toBe(10)
 
     // A follow-up keeps the ended turn as it was and starts the newest one empty.
-    yield* turn.apply({ at: 0, event: { _tag: "prompt", text: "And the tests?" } })
+    yield* turn.apply({ at: 0, event: { _tag: "prompt", text: "And the tests?", mode: "plan", model: "default" } })
     const [first, ...more] = yield* SubscriptionRef.get(turn.history)
     expect(more).toEqual([])
-    expect(first).toMatchObject({ prompt: "Read it", status: { _tag: "Failed", reason: "boom" }, reply: ["I'll read the file.", "Done."], elapsed: 10 })
+    expect(first).toMatchObject({ prompt: "Read it", mode: "build", status: { _tag: "Failed", reason: "boom" }, reply: ["I'll read the file.", "Done."], elapsed: 10 })
     expect(first!.steps).toHaveLength(2)
     expect(yield* SubscriptionRef.get(turn.prompt)).toBe("And the tests?")
+    expect(yield* SubscriptionRef.get(turn.mode)).toBe("plan")
     expect(yield* SubscriptionRef.get(turn.reply)).toEqual([])
     expect(yield* SubscriptionRef.get(turn.steps)).toEqual([])
     expect(yield* SubscriptionRef.get(turn.status)).toEqual({ _tag: "Connecting" })

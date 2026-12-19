@@ -5,8 +5,10 @@ import { Button } from "@adeptus/ui/button"
 import { Drawer } from "@adeptus/ui/drawer"
 import { Field } from "@adeptus/ui/field"
 import { Textarea } from "@adeptus/ui/input"
+import { SegmentedControl } from "@adeptus/ui/segmented-control"
+import { Select } from "@adeptus/ui/select"
 import { markdown } from "./markdown"
-import { ThreadFeed, Turn, type Status, type Step } from "./turn"
+import { Choice, ThreadFeed, Turn, type Status, type Step } from "./turn"
 import {
   Changes,
   changesEndpoint,
@@ -15,6 +17,8 @@ import {
   Workspace,
   workspaceEndpoint,
   type FileChange,
+  type Mode,
+  type Model,
   type ThreadState,
   type ThreadSummary,
 } from "./threads"
@@ -26,20 +30,15 @@ export const queries = [workspaceEndpoint, threadEndpoint, changesEndpoint] as c
 // keyboard and screen reader users land on the new page instead of the body.
 const focusHere = { tabindex: "-1", "data-router-focus": "" }
 
+/** A prompt and how to run it: the composer's mode and model. */
+const TurnInput = Schema.Struct({ prompt: Schema.Trim.check(Schema.isNonEmpty({ message: "Write a prompt." })), ...Choice })
+
 /** Starts a turn on the server. The prompt travels in the POST body, never in a URL, and the
  * framework refuses submissions from other sites. It answers with the new turn's ID. */
-export const start = FormAction.define({
-  input: Schema.Struct({ prompt: Schema.Trim.check(Schema.isNonEmpty({ message: "Write a prompt." })) }),
-  success: Schema.String,
-  error: Schema.String,
-})
+export const start = FormAction.define({ input: TurnInput, success: Schema.String, error: Schema.String })
 
 /** Asks a follow-up in the thread of the page it is posted from, in the same Claude session. */
-export const reply = FormAction.define({
-  input: Schema.Struct({ prompt: Schema.Trim.check(Schema.isNonEmpty({ message: "Write a prompt." })) }),
-  success: Schema.String,
-  error: Schema.String,
-})
+export const reply = FormAction.define({ input: TurnInput, success: Schema.String, error: Schema.String })
 
 /** Stops the turn of the page it is posted from. */
 export const stop = FormAction.define({ input: Schema.Struct({}), success: Schema.Void, error: Schema.String })
@@ -72,22 +71,48 @@ const seconds = (value: number) => value.toFixed(1) + " s"
 
 // ---------------------------------------------------------------- Composer
 
+const modeOptions: ReadonlyArray<{ readonly value: Mode; readonly label: string; readonly about: string }> = [
+  { value: "plan", label: "Plan", about: "Reads files and runs read-only commands" },
+  { value: "build", label: "Build", about: "Also edits files" },
+]
+const modelOptions: ReadonlyArray<{ readonly value: Model; readonly label: string }> = [
+  { value: "default", label: "Default model" },
+  { value: "opus", label: "Opus" },
+  { value: "sonnet", label: "Sonnet" },
+  { value: "haiku", label: "Haiku" },
+]
+const modeLabel = (mode: Mode) => (mode === "plan" ? "plan mode" : "build mode")
+
 // Each control here belongs to one component, so it lives in that component's state with
 // `local`. The field's error and the button's pending state come from the form's status.
+// The mode and model start from `choice`, the thread's last, until the user picks another;
+// each thread draws its own composer, so a pick never carries over to another thread.
 const Composer = Page.component(
   {
     uses: { status: RouterStatus },
     follows: ({ status }) => ({ started: status.form(start), replied: status.form(reply) }),
     state: () => ({
+      mode: null as Mode | null,
+      model: null as Model | null,
+      modelOpen: false,
       field: Field.local({ id: "prompt-field", name: "prompt" }),
       prompt: Textarea.local({ id: "prompt", autoResize: true, submitShortcut: "mod+enter" }),
+      modes: SegmentedControl.local<Mode>({ id: "mode", value: "plan" }),
+      models: Select.local({ id: "model", name: "model" }),
       send: Button.local({ id: "send", type: "submit" }),
     }),
   },
-  (props: { readonly intent: Intent<"start" | "reply">; readonly placeholder: string }, _services, ui, { started, replied }) => {
+  (
+    props: { readonly intent: Intent<"start" | "reply">; readonly placeholder: string; readonly choice: Choice },
+    _services,
+    ui,
+    { started, replied },
+  ) => {
     // The same composer starts a thread or answers in one; its form is the one it posts.
     const run = props.intent.value === "start" ? started : replied
-    const { field, prompt, send } = ui.state.value
+    const { field, prompt, modes, models, send, modelOpen } = ui.state.value
+    const mode = ui.state.value.mode ?? props.choice.mode
+    const model = ui.state.value.model ?? props.choice.model
     const pending = run._tag === "Pending"
     const issues = Form.field(run, { name: "prompt", id: "prompt" })
     const refused = run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message : ""
@@ -110,18 +135,53 @@ const Composer = Page.component(
       ui.el(
         "div",
         { class: "controls" },
-        // A phone shows only each chip's first words, so both fit on one row beside Send.
-        ui.el(
-          "span",
-          { class: "chip" },
-          ui.el("span", { class: "dot", "data-tone": "accent" }),
-          ui.el("span", {}, "Claude Code", ui.el("span", { class: "more" }, " · your subscription")),
+        modes.render(
+          { value: mode, onValueChange: (value) => ui.state.update((s) => ({ ...s, mode: value ?? s.mode })) },
+          () =>
+            SegmentedControl.Root(
+              ui,
+              modes,
+              { attrs: { class: "modes", "aria-label": "Mode" } },
+              ...modeOptions.map(({ value, label, about }) =>
+                SegmentedControl.Item(ui, modes, { slotProps: { value }, attrs: { class: "mode", "data-mode": value, title: about } }, label),
+              ),
+            ),
         ),
-        ui.el(
-          "span",
-          { class: "chip" },
-          ui.el("span", { class: "dot" }),
-          ui.el("span", {}, "Plan mode", ui.el("span", { class: "more" }, " · read-only")),
+        // ADEPTUS-WORKAROUND: on the server, SegmentedControl.Input checks the radio of the
+        // value given to `local`, not the one given to `render`, so a form posted before the
+        // page hydrates sent "plan" while Build showed as checked. A hidden input of our own
+        // always carries the value shown.
+        ui.el("input", { type: "hidden", name: "mode", value: mode }),
+        models.render(
+          {
+            value: model,
+            open: modelOpen,
+            onValueChange: (value) => ui.state.update((s) => ({ ...s, model: (value as Model | null) ?? s.model })),
+            onOpenChange: (open) => ui.state.update((s) => ({ ...s, modelOpen: open })),
+          },
+          () =>
+            Select.Root(
+              ui,
+              models,
+              { attrs: { class: "model" } },
+              Select.Label(ui, models, { attrs: { class: "visually-hidden" } }, "Model"),
+              // The options are drawn only while the list is open, so the value names its label itself.
+              Select.Trigger(
+                ui,
+                models,
+                { attrs: { class: "model-trigger" } },
+                Select.Value(ui, models, {}, modelOptions.find((option) => option.value === model)!.label),
+              ),
+              Select.Content(
+                ui,
+                models,
+                { attrs: { class: "model-list" } },
+                ...modelOptions.map(({ value, label }) =>
+                  Select.Item(ui, models, { slotProps: { value }, attrs: { class: "model-option" } }, label),
+                ),
+              ),
+              Select.FormInput(ui, models),
+            ),
         ),
         ui.el("span", { class: "spacer" }),
         ui.el("span", { class: "hint", "aria-hidden": "true" }, "⌘ ↵"),
@@ -300,13 +360,13 @@ const statusText = (status: Status): string => {
   }
 }
 
-const drawAuthor = (ui: Page.TemplateUI, model: string) =>
+const drawAuthor = (ui: Page.TemplateUI, model: string, mode: Mode) =>
   ui.el(
     "p",
     { class: "author" },
     ui.el("span", { class: "dot", "data-tone": "accent" }),
     ui.el("strong", {}, model ? modelName(model) : "Claude Code"),
-    ui.el("span", { class: "via" }, "via your Claude subscription · plan mode"),
+    ui.el("span", { class: "via" }, "via your Claude subscription · ", ui.el("span", { class: "mode-name", "data-mode": mode }, modeLabel(mode))),
   )
 
 // No aria-live on a reply: it would re-announce it on every token. The trace's status
@@ -320,8 +380,8 @@ const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, busy: bool
   )
 
 const Author = Page.component(
-  { uses: { turn: Turn }, follows: ({ turn }) => ({ model: turn.model }) },
-  (_: {}, _services, ui, { model }) => drawAuthor(ui, model),
+  { uses: { turn: Turn }, follows: ({ turn }) => ({ model: turn.model, mode: turn.mode }) },
+  (_: {}, _services, ui, { model, mode }) => drawAuthor(ui, model, mode),
 )
 
 const Reply = Page.component(
@@ -349,7 +409,7 @@ const History = Page.component(
           "div",
           { key: index, class: "exchange" },
           ui.el("div", { class: "user-message" }, exchange.prompt),
-          ui.el("div", { class: "agent-message" }, drawAuthor(ui, exchange.model), drawReply(ui, exchange.reply, false)),
+          ui.el("div", { class: "agent-message" }, drawAuthor(ui, exchange.model, exchange.mode), drawReply(ui, exchange.reply, false)),
           drawTrace(ui, exchange.steps, exchange.status, exchange.elapsed, false),
         ),
       ),
@@ -512,13 +572,13 @@ export const newThread = Page.define({
         ui.el(
           "p",
           {},
-          "Claude Code runs in this repository on your signed-in subscription, in plan mode: it reads files and runs read-only commands, but doesn't edit.",
+          "Claude Code runs in this repository on your signed-in subscription. In Plan mode it reads files and runs read-only commands; in Build mode it also edits files. Commands that would need your approval are refused.",
         ),
       ),
       ui.el(
         "form",
         { method: "post", class: "composer-area" },
-        Composer(ui, { intent: page.intent("start"), placeholder: "What does src/app.ts do?" }),
+        Composer(ui, { intent: page.intent("start"), placeholder: "What does src/app.ts do?", choice: { mode: "plan", model: "default" } }),
       ),
     ),
 })
@@ -569,7 +629,12 @@ export const threadPage = Page.define({
       ui.el(
         "form",
         { method: "post", class: "composer-area" },
-        Composer(ui, { intent: page.intent("reply"), placeholder: "Ask a follow-up in this thread…" }),
+        Composer(ui, {
+          key: page.params.id,
+          intent: page.intent("reply"),
+          placeholder: "Ask a follow-up in this thread…",
+          choice: { mode: page.data.mode, model: page.data.model },
+        }),
       ),
     ),
 })
