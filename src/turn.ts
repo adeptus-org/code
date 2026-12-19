@@ -1,4 +1,4 @@
-import { Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Schema, Scope, Stream, SubscriptionRef } from "effect"
+import { Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schema, Scope, Stream, SubscriptionRef } from "effect"
 import { Mode, Model, Thread, Workspace } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
@@ -44,7 +44,8 @@ export const Entry = Schema.Struct({ at: Schema.Number, event: TurnEvent })
 export type Entry = typeof Entry.Type
 export const wire = Schema.fromJsonString(Entry)
 
-export const eventsPath = (id: string) => "/api/turns/" + encodeURIComponent(id) + "/events"
+export const eventsPath = (id: string, after = 0) =>
+  "/api/turns/" + encodeURIComponent(id) + "/events" + (after > 0 ? "?after=" + after : "")
 
 export interface Step {
   readonly id: string
@@ -74,11 +75,12 @@ const terminal = (entry: Entry) => entry.event._tag === "done" || entry.event._t
 // A thread's log as the browser's EventSource reads it, from the first event. On a dropped
 // connection the browser reconnects with Last-Event-ID and the server sends only what follows.
 // It ends once `turns` turns have ended, so the browser doesn't reconnect to a finished thread.
-const entries = (id: string, turns: number): Stream.Stream<Entry> =>
+/** Thread `id`'s log after its first `after` entries, until `turns` more turns have ended. */
+const entries = (id: string, turns: number, after = 0): Stream.Stream<Entry> =>
   Stream.callback<Entry>(
     Effect.fnUntraced(function* (queue) {
       const source = yield* Effect.acquireRelease(
-        Effect.sync(() => new EventSource(eventsPath(id))),
+        Effect.sync(() => new EventSource(eventsPath(id, after))),
         (source) => Effect.sync(() => source.close()),
       )
       let ended = 0
@@ -224,14 +226,30 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
     }
   }
 
+  // Where the reader is: the thread, how many of its entries it applied, and how many turns ended.
+  const position = yield* Ref.make({ id: "", seen: 0, ended: 0 })
+  const read = (entry: Entry) =>
+    Effect.andThen(
+      Ref.update(position, (at) => ({ ...at, seen: at.seen + 1, ended: at.ended + (terminal(entry) ? 1 : 0) })),
+      apply(entry),
+    )
+
   const watch = (id: string, turns: number) =>
     Effect.gen(function* () {
-      // Stop reading the previous thread first, so none of its events land in this one.
+      const at = yield* Ref.get(position)
+      // The same thread with a new turn, started here, in another tab or by the thread beside:
+      // read on from the entries already drawn, so nothing on screen is drawn again.
+      if (at.id === id) {
+        if (at.ended >= turns) return
+        return yield* FiberHandle.run(reading, Stream.runForEach(entries(id, turns - at.ended, at.seen), read))
+      }
+      // Another thread: stop reading the previous one first, so none of its events land in this one.
       yield* FiberHandle.clear(reading)
+      yield* Ref.set(position, { id, seen: 0, ended: 0 })
       yield* SubscriptionRef.set(prompt, "")
       yield* SubscriptionRef.set(history, [])
       yield* next("", "plan")
-      yield* FiberHandle.run(reading, Stream.runForEach(entries(id, turns), apply))
+      yield* FiberHandle.run(reading, Stream.runForEach(entries(id, turns), read))
     })
 
   return { history, prompt, mode, status, steps, reply, model, elapsed, watch, apply }

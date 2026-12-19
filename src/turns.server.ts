@@ -391,6 +391,8 @@ const cursor = Schema.decodeUnknownOption(Schema.NumberFromString.check(Schema.i
 
 const events = HttpApiEndpoint.get("events", "/api/turns/:id/events", {
   params: { id: Schema.String },
+  // A page that already drew the first entries asks for the rest: `?after=12`.
+  query: { after: Schema.optional(Schema.String) },
   success: HttpApiSchema.StreamSse({
     events: Schema.Struct({ id: Schema.String, event: Schema.Literals(tags), data: wire }),
     keepAlive: "15 seconds",
@@ -409,11 +411,15 @@ const api = HttpApi.make("harness").add(HttpApiGroup.make("turns").add(events).a
 
 // Turns comes from appLayer, read on each request, so every reader sees the same turns.
 const handlers = HttpApiBuilder.group(api, "turns", (group) =>
-  group.handle("events", ({ params, request }) =>
+  group.handle("events", ({ params, query, request }) =>
     Effect.gen(function* () {
       const turns = yield* Turns
-      // A browser that lost the connection resumes after the last event it saw.
-      const after = Option.getOrElse(cursor(request.headers["last-event-id"]), () => 0)
+      // A browser that lost the connection resumes after the last event it saw, which is never
+      // before where it asked to start.
+      const after = cursor(request.headers["last-event-id"]).pipe(
+        Option.orElse(() => cursor(query.after)),
+        Option.getOrElse(() => 0),
+      )
       const log = turns.read(params.id, after)
       if (Option.isNone(log)) return yield* new HttpApiError.NotFound()
       return Stream.map(log.value, ({ id, entry }) => ({ id, event: entry.event._tag, data: entry }))

@@ -234,6 +234,12 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
     expect(yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "2" }))).toEqual([
       { id: "3", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
     ])
+    // So does a page that asks to start after what it already drew; a reconnect's own
+    // Last-Event-ID, being newer, wins over where it asked to start.
+    expect(yield* read(yield* get(entry, "/api/turns/" + id + "/events?after=2"))).toEqual([
+      { id: "3", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
+    ])
+    expect(yield* read(yield* get(entry, "/api/turns/" + id + "/events?after=1", { ...ours, "last-event-id": "3" }))).toEqual([])
 
     // A follow-up stays in the thread and continues the first turn's Claude session.
     // It runs in the mode and on the model the composer posted.
