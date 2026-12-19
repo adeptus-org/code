@@ -18,16 +18,18 @@ It also exists to prove that Adeptus holds up in a real product. Each feature be
 - **Mode and model.** The composer picks Plan or Build and the model for each turn; each turn shows its mode, and a follow-up starts from the thread's last choice.
 - **Threads survive a restart.** Each thread's log is kept in `.adeptus-code/threads/`; a turn the server was running when it stopped shows as stopped.
 
-What's missing: there is no way to inspect a tool call or tidy the thread list.
+- **Step inspector.** A trace step opens its full input and result in a drawer addressed by `?step=`; Back closes it.
+- **Rename and delete.** The thread header renames a thread at once (kept over a restart) and deletes it, stopping a running turn, with or without JavaScript.
 
 ## Backlog, ranked
 
-1. **Step inspector.** Clicking a trace step opens its full input and result. The open step lives in the URL (`/t/:id?step=<id>`), so it can be shared, and Back closes it. *Adeptus: search schemas, typed links, history and focus.*
-2. **Rename and delete threads.** From the thread header: rename shows the new title at once (optimistic) and keeps it on the server; delete removes the thread and, when it was the open one, moves to New thread. *Adeptus: optimistic actions, redirects after a write, error rollback.*
+Empty: every item has shipped and passed QA.
 
 Known issue, low priority: when the server process is killed with SIGKILL, the `claude -p` it started keeps running until its turn ends, though the thread already shows as stopped. SIGTERM and SIGINT stop it.
 
 Known issue, low priority: a second tab left open on a thread deleted elsewhere keeps showing it with no notice. A follow-up there is refused with "This thread is not on the server any more."
+
+Known issue, low priority: without JavaScript, a finished thread's header still shows Stop and its trace says "Starting…", because the server draws the turn before its log streams.
 
 Later, not needed for "Done when": filtering the sidebar by text (`?q=`), and keyboard shortcuts for New thread and switching threads.
 
@@ -39,5 +41,7 @@ The app is in good shape, and exercises Adeptus well, when each of these has pas
 - [x] Each turn runs in the mode and model chosen in the composer, and shows them.
 - [x] The Changes panel updates live while a turn edits files.
 - [x] Changes can be committed from the panel, with validation and error states.
-- [ ] A trace step opens in an inspector addressed by the URL, and Back closes it.
-- [ ] Threads can be renamed (optimistically) and deleted.
+- [x] A trace step opens in an inspector addressed by the URL, and Back closes it.
+- [x] Threads can be renamed (optimistically) and deleted.
+
+**Status: done.** Every item above passed QA on 2026-12-19, at desktop and phone widths, with typecheck and tests green.
