@@ -6,6 +6,32 @@ Adeptus Code is a local coding workspace. Start with Claude, ask GPT to review t
 
 It also exists to prove that Adeptus holds up in a real product. Each feature below is chosen because a coding-agent UI needs it and because it pushes on a different part of the framework: server services, form actions, live updates, search params, optimistic changes and navigation.
 
+## Next milestone: delegate across projects
+
+Start a project from a brief, give it a team of persistent threads, and follow one request across repositories until the original project verifies the result. A project owns its repository and threads. A delegation is a specific assignment between threads, with its own status and a way back. Opening two panes is optional.
+
+### The first workflow to prove
+
+Use Adeptus Code itself to coordinate work between this repository and the Adeptus framework repository. When the Adeptus Code builder finds a framework bug, it sends a reproduction to the framework's intake thread. That thread starts work in the Adeptus checkout, investigates, and asks its own QA thread to verify a fix.
+
+QA sends evidence back to intake, which returns the verified revision and upgrade instructions to Adeptus Code. The builder updates the dependency and reruns the original reproduction before closing the issue. While waiting for the fix, the builder can keep working with a tracked workaround.
+
+### Build in this order
+
+1. **Create or open a project.** New Project creates a fresh directory and initializes Git without overwriting files. Open Project registers an existing repository. A brief starts the first build in that directory. Support a repository without a first commit. Keep existing `/t/:id` links and logs working. Scope Claude, Codex, file search, Changes, commits, watchers and caches to the owning project. Show the target repository before a write, including in split view.
+2. **Give each project standing roles.** Offer Builder, QA (functional checks), Chaos QA (failures and recovery in an isolated copy), and Manual QA (browser and visual review, with a person asked when needed). Create only the roles the user enables. Each keeps its own history, model and permissions. Creating a role costs no turn. Allow delegation to a new one-off helper or an existing role, even outside the 50 recent threads.
+3. **Link projects explicitly.** A project owner chooses a destination thread such as `Adeptus / Framework intake`. Agents can discover and address only allowed destinations. Send a focused request with provenance, reproduction, expected result and selected evidence. Never inherit another project's session, credentials or write access. Opening a project or a split view grants no messaging rights.
+4. **Track the work to completion.** Persist each assignment and its parent, sender, destination and outcome before dispatch. An idle recipient starts automatically; a busy one queues. Waiting releases the agent slot. A result returns once to the requester without spending another delegation hop. Bound new work by depth and total turns, reject cycles, and let the user stop a chain. Recover queued work on restart and surface interrupted runs for review rather than silently rerunning writes.
+5. **Show who is waiting on whom.** Use the sidebar and thread timeline to show queued, running, waiting, needs you, completed, failed and cancelled work. Open either end beside the other, including across projects. Link to the evidence and revision from the original request. A failed check returns to the owner with a reason; it cannot silently mark upstream work complete.
+
+### Done when
+
+- [ ] From an empty directory, create a project, run its first build and commit, then reopen it after restart. Existing projects, logs and bookmarks are unchanged.
+- [ ] Run two repositories side by side with identically named files. Each agent, diff, file picker and commit targets only the intended repository. An unlinked project cannot be addressed.
+- [ ] Delegate functional, chaos and manual checks independently. Each role resumes its own history, and repeated requests do not create duplicate workers. Chaos tests cannot interrupt the active workspace.
+- [ ] Complete Adeptus Code → Adeptus intake → framework QA → Adeptus intake → Adeptus Code, including a failing check, a fix, and a successful retest in this app. Verify that no one has to relay a message manually.
+- [ ] Exercise a busy recipient, duplicated delivery, restart, cancellation, permission refusal and a cycle. No lost queued requests, duplicate results, runaway turns or automatic replay of interrupted writes.
+
 ## What works today
 
 - **Threads.** The home page starts a thread with a prompt (a form action that redirects to `/t/:id`, with or without JavaScript).
@@ -28,9 +54,9 @@ It also exists to prove that Adeptus holds up in a real product. Each feature be
 
 - **Workspace recovery.** Swap reverses a pair, and Home reopens the last valid pair. Drafts, modes and models follow their threads in the current tab across reload and Back. Incoming turns preserve focus and the caret.
 
-## Milestone complete
+## First milestone complete
 
-All 13 “Done when” items passed independent QA by 2026-12-20. No milestone work remains.
+All 13 original “Done when” items passed independent QA by 2026-12-20.
 
 ### Keep the official agents and use Effect AI for shared tools and history
 
