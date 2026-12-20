@@ -17,7 +17,8 @@ export const describeStep = (step: Step) => {
     ? ` · lines ${offset}–${offset + input.limit - 1}` : offset > 1 ? ` · from line ${offset}` : ""
   const selected = step.name === "ToolSearch" && subject.startsWith("select:")
     ? subject.slice(7).split(",").map(s => readable(s.trim().split("__").at(-1)!)).filter(Boolean) : []
-  const detail = selected.length ? selected.join(", ") : friendly(subject).replace(/\s+/g, " ").slice(0, 120) + range
+  const command = name === "Bash" ? subject.replace(/^\/(?:usr\/)?bin\/(?:ba|z)?sh -lc (['"])(.*)\1$/s, "$2") : subject
+  const detail = selected.length ? selected.join(", ") : friendly(command).replace(/\s+/g, " ").slice(0, 120) + range
   const target = tool === "send_message" && typeof input.thread === "string" ? `to ${input.thread.slice(0, 8)}` : detail
   const title = name === "Read" || name === "Bash" ? `${name === "Bash" ? "Run" : name} ${detail}`.trim()
     : target ? `${name} · ${target}` : name

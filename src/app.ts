@@ -600,7 +600,7 @@ const drawTrace = (
         metric("Duration", done ? seconds(done.ms / 1000) : undefined),
         metric(done?.tokens === undefined ? "Tokens" : `${done.tokens.toLocaleString("en-US")} tokens`, done?.tokens === undefined ? undefined
           : `${done.tokens < 1000 ? done.tokens : Math.round(done.tokens / 1000) + "k"} tok`),
-        metric("Cost at API rates", done?.cost === undefined ? undefined : `$${done.cost.toFixed(2)}`),
+        metric("Turn cost at API rates", done?.cost === undefined ? undefined : done.cost > 0 && done.cost < 0.01 ? "<$0.01" : `$${done.cost.toFixed(2)}`),
       ] : []),
     )
     if (!steps.length) return ui.el("div", { class: "turn-meta", "data-status": status._tag }, meta)

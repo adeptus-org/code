@@ -578,6 +578,19 @@ it.live("tells the shell when a turn starts or ends, and when the working tree c
   }),
 )
 
+it.live("accepts a reply as soon as the client receives done even if the CLI exits late", () =>
+  Effect.gen(function* () {
+    const turns = yield* makeTurns({ command: fake(`
+      process.stdin.resume().on('end', () => {
+        console.log(JSON.stringify({ type: 'result', duration_ms: 2 }))
+        setTimeout(() => process.exit(0), 300)
+      })`) })
+    const id = yield* turns.start("first", plan)
+    yield* Option.getOrThrow(turns.read(id, 0)).pipe(Stream.takeUntil(({ entry }) => entry.event._tag === "done"), Stream.runDrain)
+    expect(yield* turns.reply(id, "second", plan)).toBe(id)
+  }),
+)
+
 it.live("keeps threads on disk, and ends a turn the server was running when it stopped", () =>
   Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(

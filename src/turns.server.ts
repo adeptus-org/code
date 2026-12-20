@@ -290,8 +290,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       }).pipe(
         Effect.ensuring(Effect.gen(function* () {
           run.inbox = undefined
-          yield* SubscriptionRef.update(yield* run.log, (was) => ({ ...was, over: true }))
-          yield* unclaim
+          yield* SubscriptionRef.updateEffect(yield* run.log, (was) => Effect.as(unclaim, { ...was, over: true }))
           yield* Semaphore.release(slot, 1)
           yield* changed
         })),
@@ -335,6 +334,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         )
         const entries = Stream.unwrap(Effect.map(log, SubscriptionRef.changes)).pipe(
           Stream.takeUntil((state) => state.over),
+          // The CLI can still be flushing its session after reporting a result. Publish
+          // that result once the slot is closing or the next queued prompt is recorded.
+          Stream.filter(state => state.over || stateOf(state) === "running"),
           Stream.flatMap((state) => {
             const fresh = state.entries.slice(sent).map((entry, i) => ({ id: String(sent + i + 1), entry }))
             sent = Math.max(sent, state.entries.length)

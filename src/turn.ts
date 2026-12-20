@@ -151,6 +151,8 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
   const history = yield* SubscriptionRef.make<ReadonlyArray<Exchange>>([])
   const began = yield* SubscriptionRef.make<number | undefined>(undefined)
   let partsAtTool = 0
+  const sessionCosts = new Map<string, number>()
+  let session: string | undefined
   const prompt = yield* SubscriptionRef.make("")
   const mode = yield* SubscriptionRef.make<Mode>("plan")
   const status = yield* SubscriptionRef.make<Status>({ _tag: "Connecting" })
@@ -187,6 +189,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
         yield* SubscriptionRef.update(history, (all) => [...all, exchange])
       }
       partsAtTool = 0
+      session = undefined
       yield* SubscriptionRef.set(began, start)
       yield* SubscriptionRef.set(prompt, asked)
       yield* SubscriptionRef.set(mode, asMode)
@@ -202,6 +205,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       case "prompt":
         return next(event.text, event.mode, event.model, start)
       case "start":
+        session = event.provider === "claude" ? event.session : undefined
         return Effect.andThen(SubscriptionRef.set(model, event.model), SubscriptionRef.set(status, { _tag: "Running", model: event.model }))
       case "text-start":
         return SubscriptionRef.update(reply, (parts) => [...parts, ""])
@@ -233,8 +237,12 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
           ),
         )
       case "done": {
-        const { _tag, ...result } = event
-        return Effect.andThen(settle(event.ok ? "done" : "failed", at), SubscriptionRef.set(status, { _tag: "Done", ...result }))
+        const { _tag, cost: total, ...result } = event
+        // Claude reports cumulative API-equivalent cost, including on replay of old logs.
+        const previous = session ? sessionCosts.get(session) ?? 0 : 0
+        const cost = total === undefined || total < previous ? total : total - previous
+        if (session && total !== undefined) sessionCosts.set(session, total)
+        return Effect.andThen(settle(event.ok ? "done" : "failed", at), SubscriptionRef.set(status, { _tag: "Done", ...result, cost }))
       }
       case "failed":
         return Effect.andThen(settle("failed", at), SubscriptionRef.set(status, { _tag: "Failed", reason: event.reason }))
@@ -263,6 +271,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       }
       // Another thread: stop reading the previous one first, so none of its events land in this one.
       yield* FiberHandle.clear(reading)
+      sessionCosts.clear()
       yield* Ref.set(position, { id, seen: 0, ended: 0 })
       yield* SubscriptionRef.set(prompt, "")
       yield* SubscriptionRef.set(history, [])
