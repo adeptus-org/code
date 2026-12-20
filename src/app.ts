@@ -1313,7 +1313,7 @@ export const threadPage = Page.define({
           Reply(ui, { pane: "main" }),
         ),
         Trace(ui, links("main")),
-        ...(side === undefined ? [] : [SendBeside(ui, { from: page.params.id, to: side, intent: page.intent("sendBeside"), finished: page.data.state === "done" })]),
+        ...(page.data.beside === null ? [] : [SendBeside(ui, { from: page.params.id, to: page.data.beside.id, intent: page.intent("sendBeside"), finished: page.data.state === "done" })]),
       ),
       ui.el(
         "form",

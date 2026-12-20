@@ -22,15 +22,16 @@ It also exists to prove that Adeptus holds up in a real product. Each feature be
 - **Rename and delete.** The thread header renames a thread at once (kept over a restart) and deletes it, stopping a running turn, with or without JavaScript.
 - **Side by side.** A thread opens a second one beside it at `?with=`; both stream live and each takes its own follow-ups, Stop and steps. The server runs two turns at once, one per thread, and turns away a second follow-up to a thread that is busy.
 
+- **Agent inbox.** Build agents can exchange messages up to three hops. Busy agents receive a batch in order on their next turn. Stop and delete cancel queued work. Claude Code blocks outbound tools that start work in Plan mode. Use manual forwarding or switch to Build to reply.
+- **Bookmarks.** The sidebar lists 50 recent threads. Older logs still open by URL in either pane. Legacy sessions resume as Claude without rewriting the log.
+
 ## Backlog, ranked
 
-1. **Finish the agent inbox.** Manual forwarding and live pickup passed QA. A busy recipient currently holds the tool call open until the CLI times out. Accept messages immediately, batch them for the next turn and preserve the three-hop limit. Test simultaneous sends, a recipient busy for over a minute, cancellation and deletion. Keep permission checks in the server: a message starts work and cannot count as a read-only lookup.
-2. **Separate threads from provider sessions.** Keep the existing event log as the record of each thread. Read old logs as Claude sessions. Record each turn's provider, requested and actual model, session and history position. Keep older logs on disk when they drop out of the recent list.
-3. **Make history portable.** Project visible prompts, replies and relevant tool outcomes into `effect/ai` `Prompt` parts. Resume each provider with only the intervening context it missed. Treat imported results as context, never executable calls. Exclude private reasoning and credentials. Test cold starts, interruption and repeated switches without duplicating turns.
-4. **Recover the workspace.** Keep `/t/:id?with=:other` canonical. Key panel state and drafts by thread ID. Restore both on reload, swap and Back, and offer the last pair from home. An explicit deep link wins. A missing sibling must leave the other pane usable. Check independent streams and cleanup on mobile and desktop.
-5. **Add Codex alongside Claude Code.** Adapt Codex app-server events to the same turn stream. Let each composer select a signed-in agent and model. Test stop, resume, missing login and usage limits. Never silently switch to API billing.
-6. **Switch providers per turn.** Ask Claude, review with GPT, then resume Claude in the same thread. Verify context after restart. Run a mixed pair concurrently, exchange messages both ways and verify that stopping one leaves the other live.
-7. **Evaluate an Effect-native agent.** Separately test `Chat.streamText` with bounded steps, typed tools, approvals, interruption and persisted history. Try the official ChatGPT plan authorization flow only with consent. Verify streaming and a tool round against the plan's request restrictions before offering it. Keep Claude subscription access inside Claude Code. Record the go/no-go decision rather than shipping an unverified provider.
+1. **Make history portable.** Project visible prompts, replies and relevant tool outcomes into `effect/ai` `Prompt` parts. Resume each provider with only the intervening context it missed. Treat imported results as context, never executable calls. Exclude private reasoning and credentials. Test cold starts, interruption and repeated switches without duplicating turns.
+2. **Recover the workspace.** Keep `/t/:id?with=:other` canonical. Key panel state and drafts by thread ID. Restore both on reload, swap and Back, and offer the last pair from home. An explicit deep link wins. A missing sibling must leave the other pane usable. Check independent streams and cleanup on mobile and desktop.
+3. **Add Codex alongside Claude Code.** Adapt Codex app-server events to the same turn stream. Let each composer select a signed-in agent and model. Test stop, resume, missing login and usage limits. Never silently switch to API billing.
+4. **Switch providers per turn.** Ask Claude, review with GPT, then resume Claude in the same thread. Verify context after restart. Run a mixed pair concurrently, exchange messages both ways and verify that stopping one leaves the other live.
+5. **Evaluate an Effect-native agent.** Separately test `Chat.streamText` with bounded steps, typed tools, approvals, interruption and persisted history. Try the official ChatGPT plan authorization flow only with consent. Verify streaming and a tool round against the plan's request restrictions before offering it. Keep Claude subscription access inside Claude Code. Record the go/no-go decision rather than shipping an unverified provider.
 
 Claude Code and Codex each own their tool loop. Share Effect `Toolkit` handlers through MCP with them and directly with a native `Chat`. `needsApproval` pauses native generation but does not enforce policy on direct MCP calls. Keep the server responsible for authorization and delivery. Do not run a second model loop around a CLI.
 
@@ -59,9 +60,8 @@ The app is in good shape, and exercises Adeptus well, when each of these has pas
 - [x] A trace step opens in an inspector addressed by the URL, and Back closes it.
 - [x] Threads can be renamed (optimistically) and deleted.
 - [x] Two threads run side by side on one screen, both live at once, addressed by the URL, each taking its own follow-up, Stop and step inspector.
-- [ ] The two threads send each other messages, by the user's hand and by the agents' own tool.
-
-- [ ] Older bookmarks still load after more than 50 conversations. Existing Claude threads resume without migration by hand.
+- [x] The two threads send each other messages, by the user's hand and by the agents' own tool in Build mode.
+- [x] Older bookmarks still load after more than 50 conversations. Existing Claude threads resume without migration by hand.
 - [ ] A split link restores both conversations and their independent drafts, including after pane reversal. Home can reopen the last pair.
 - [ ] Both official agents stream, stop and resume on the user's own plan. Sign-in and limit failures leave the thread intact.
 - [ ] Claude → GPT → Claude preserves visible context exactly once across restarts. A mixed pair can work and message concurrently without granting extra permissions.

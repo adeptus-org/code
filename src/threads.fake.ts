@@ -13,5 +13,7 @@ export const fakeThreads = Layer.mergeAll(
       files: [{ path: "src/app.ts", added: 1, removed: 1, cut: false, lines: [{ sign: "+" as const, code: "const added = 1" }] }],
     }),
   ),
-  Thread.toLayer(({ id }) => (id === thread.id ? Effect.succeed({ ...thread, beside: null }) : Effect.fail(new ThreadNotFound({ id })))),
+  Thread.toLayer(({ id, with: side }) => (id === thread.id
+    ? Effect.succeed({ ...thread, beside: side === "b2" ? { ...thread, id: side } : null })
+    : Effect.fail(new ThreadNotFound({ id })))),
 )
