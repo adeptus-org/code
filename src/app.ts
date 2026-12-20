@@ -1219,10 +1219,11 @@ const PaneTabs = Page.component({ state: (): Pane => "main" }, (_: {}, _services
   ),
 )
 
-const missingThreadHelp = "Check the link or choose another conversation in Threads."
-// ADEPTUS-WORKAROUND: screens.error cannot set the document title through head.
+const missingThreadHelp = "Check the link or open another thread from the thread list."
+// ADEPTUS-WORKAROUND: screens.error has no head. Wait until the outlet restores the previous title.
 const missingThreadTitle = Page.ref<HTMLHeadingElement>()((heading) =>
-  Effect.sync(() => {
+  Effect.gen(function* () {
+    yield* Effect.sleep(0)
     heading.ownerDocument.title = "Thread not found · Adeptus Code"
   }),
 )
