@@ -9,6 +9,7 @@ export const fakeThreads = Layer.mergeAll(
   Workspace.toLayer(() =>
     Effect.succeed({
       ...repository,
+      versions: { threads: 0, tree: 0 },
       branch: "main",
       threads: [thread],
       paths: ["src/app.ts"],

@@ -101,11 +101,13 @@ export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: 
       if (!added.ok) return yield* Effect.andThen(restore, Effect.fail(refuse(added)))
       const made = yield* git("commit", "--quiet", "-m", message)
       if (!made.ok) return yield* Effect.andThen(restore, Effect.fail(refuse(made)))
+      // The action's immediate reread can beat the debounced filesystem notification.
+      yield* SubscriptionRef.update(version, (n) => n + 1)
       return (yield* git("rev-parse", "--short", "HEAD")).out.trim()
     })
 
     /** The count now, then each time the working tree changes. */
-    return { changes: SubscriptionRef.changes(version) satisfies Stream.Stream<number>, commit }
+    return { version: SubscriptionRef.get(version), changes: SubscriptionRef.changes(version) satisfies Stream.Stream<number>, commit }
   })
 
 /** The repository's working tree, watched for as long as the server runs, in `appLayer`. */

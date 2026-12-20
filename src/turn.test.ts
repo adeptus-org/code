@@ -1,6 +1,46 @@
 import { Effect, SubscriptionRef } from "effect"
+import { TestClock } from "effect/testing"
 import { expect, it } from "@effect/vitest"
+import { vi } from "vitest"
 import { Turn, type TurnEvent } from "./turn"
+
+it.effect("resumes after a refused reconnect without counting the failure as a log entry", () =>
+  Effect.gen(function* () {
+    const opened: Source[] = []
+    class Source extends EventTarget {
+      static readonly CLOSED = 2
+      readyState = 1
+      onerror?: () => void
+      constructor(readonly url: string) { super(); opened.push(this) }
+      close() { this.readyState = Source.CLOSED }
+      emit(event: TurnEvent) {
+        this.dispatchEvent(new MessageEvent(event._tag, { data: JSON.stringify({ at: 0, event }) }))
+      }
+    }
+    yield* Effect.acquireRelease(Effect.sync(() => vi.stubGlobal("EventSource", Source)), () => Effect.sync(() => vi.unstubAllGlobals()))
+    const turn = yield* Turn
+    yield* turn.watch("a", 1)
+    yield* TestClock.adjust(0)
+    const first = opened[0]!
+    first.emit({ _tag: "prompt", text: "Hello", mode: "plan", model: "default" })
+    first.emit({ _tag: "text", text: "one" })
+    first.close()
+    first.onerror!()
+    yield* TestClock.adjust("499 millis")
+    expect(opened).toHaveLength(1)
+    yield* TestClock.adjust("1 milli")
+    const resumed = opened[1]!
+    expect(resumed.url).toBe("/api/turns/a/events?after=2")
+    resumed.emit({ _tag: "text", text: " two" })
+    resumed.emit({ _tag: "done", ok: true, ms: 100 })
+    yield* TestClock.adjust(0)
+    expect(yield* SubscriptionRef.get(turn.reply)).toEqual(["one two"])
+    expect(yield* SubscriptionRef.get(turn.status)).toMatchObject({ _tag: "Done" })
+    yield* turn.watch("a", 2)
+    yield* TestClock.adjust(0)
+    expect(opened[2]!.url).toBe("/api/turns/a/events?after=4")
+  }).pipe(Effect.provide(Turn.layer)),
+)
 
 it.effect("moves only short inter-tool narration into the next step", () =>
   Effect.gen(function* () {

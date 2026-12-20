@@ -27,6 +27,7 @@ import {
   type Providers,
   type ThreadSummary,
   type ThreadView,
+  type Versions,
 } from "./threads"
 
 /** The reads the browser fetches from the server; the generated entries wire them. */
@@ -1566,7 +1567,7 @@ export const threadPage = Page.define({
 })
 
 // Starts the layout's change feed once the shell is in the browser.
-const followServer = Page.ref<HTMLElement>()(() => Effect.flatMap(LiveFeed, (feed) => feed.watch))
+const followServer = Page.ref<HTMLElement, Versions>()((_, versions) => Effect.flatMap(LiveFeed, (feed) => feed.watch(versions)))
 
 /** The shell from design/harness.pen: threads on the left, the thread, and its changes. */
 export const shell = App.layout({
@@ -1593,7 +1594,7 @@ export const shell = App.layout({
     }
     return ui.el(
       "div",
-      { class: "app", ref: followServer() },
+      { class: "app", ref: followServer(page.data.versions) },
       Palette(ui, { ...threads, paths: page.data.paths }),
       ui.el("nav", { class: "sidebar", "aria-label": "Threads" }, Brand(ui, threads), ...ThreadList(ui, threads)),
       // Narrow screens hide the sidebar or the Changes panel; this bar opens each in a drawer.

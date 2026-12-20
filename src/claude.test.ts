@@ -8,6 +8,7 @@ import { app } from "./app"
 import { claudeTurn, toEvents } from "./claude.server"
 import actions from "./turn.actions.server"
 import { services } from "./app.server"
+import { threadServices } from "./threads.server"
 import { WorkingTree } from "./tree.server"
 import { makeTurns, routes, Turns } from "./turns.server"
 import { messagingRoutes } from "./messages.server"
@@ -167,10 +168,10 @@ const serve = (
     Effect.sync(() =>
       createServerEntry(app, {
         routes: Layer.mergeAll(routes, messagingRoutes),
-        appLayer: Layer.mergeAll(
+        appLayer: threadServices.pipe(Layer.provideMerge(Layer.mergeAll(
           Layer.effect(Turns, makeTurns({ command: fake(script), grace: 200, idleAfter, dir, messages })),
-          Layer.succeed(WorkingTree, { changes: tree, commit: () => Effect.succeed("abc1234") }),
-        ),
+          Layer.succeed(WorkingTree, { version: Stream.runHead(tree).pipe(Effect.map(Option.getOrThrow)), changes: tree, commit: () => Effect.succeed("abc1234") }),
+        ))),
         requestLayer: services,
         actions,
       }),

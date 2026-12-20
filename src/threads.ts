@@ -74,12 +74,17 @@ export const FileChange = Schema.Struct({
 })
 export type FileChange = typeof FileChange.Type
 
+export const Versions = Schema.Struct({ threads: Schema.Number, tree: Schema.Number })
+export type Versions = typeof Versions.Type
+
 /** The repository the server runs in: its branch, its threads, newest first, and the working
  * tree's changes against HEAD, untracked files included. The shell reads it all at once, so the
  * server draws the Changes panel and its commit form in the first HTML, with or without JavaScript. */
 export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
+  staleTime: "1 minute",
   success: Schema.Struct({
     ...repository,
+    versions: Versions,
     branch: Schema.String,
     threads: Schema.Array(ThreadSummary),
     paths: Schema.Array(Schema.String),

@@ -59,7 +59,9 @@ it.live("commits every change, untracked files included, and refuses a clean tre
 
     yield* Effect.promise(() => Promise.all([writeFile(join(dir, "a.txt"), "two\n"), writeFile(join(dir, "new.txt"), "new\n")]))
     // A message that looks like a flag stays a message.
+    const before = yield* tree.version
     const sha = yield* tree.commit("--amend the docs")
+    expect(yield* tree.version).toBeGreaterThan(before)
     expect(git("rev-parse", "--short", "HEAD").toString().trim()).toBe(sha)
     expect(git("log", "-1", "--format=%s").toString().trim()).toBe("--amend the docs")
     expect(git("status", "--porcelain").toString()).toBe("")

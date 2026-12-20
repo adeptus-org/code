@@ -507,7 +507,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         }),
       )
 
-    return { start, reply, read, stop, rename, remove, send, forward, message, others, list, get, changes, whileIdle }
+    return { start, reply, read, stop, rename, remove, send, forward, message, others, list, get, version: SubscriptionRef.get(version), changes, whileIdle }
   })
 
 /** The turns this server is running or has run, built once for the server in `appLayer`. */

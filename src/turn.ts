@@ -1,5 +1,5 @@
-import { Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schema, Scope, Stream, SubscriptionRef } from "effect"
-import { Mode, Model, Thread, Workspace } from "./threads"
+import { Cause, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
+import { Mode, Model, Thread, Workspace, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -75,39 +75,38 @@ export type Status =
   | { readonly _tag: "Failed"; readonly reason: string }
 
 const decode = Schema.decodeUnknownOption(wire)
-const failed = (reason: string): Entry => ({ at: 0, event: { _tag: "failed", reason } })
 const terminal = (entry: Entry) => entry.event._tag === "done" || entry.event._tag === "failed"
 
-// A thread's log as the browser's EventSource reads it, from the first event. On a dropped
-// connection the browser reconnects with Last-Event-ID and the server sends only what follows.
-// It ends once `turns` turns have ended, so the browser doesn't reconnect to a finished thread.
+// EventSource resumes a dropped connection itself, but stops permanently on an HTTP error.
+const backoff = Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("15 seconds")])
+const connect = (path: string, closed: () => void) => Effect.acquireRelease(
+  Effect.sync(() => {
+    const source = new EventSource(path)
+    source.onerror = () => {
+      if (source.readyState === EventSource.CLOSED) closed()
+    }
+    return source
+  }),
+  (source) => Effect.sync(() => source.close()),
+)
+
 /** Thread `id`'s log after its first `after` entries, until `turns` more turns have ended. */
-const entries = (id: string, turns: number, after = 0): Stream.Stream<Entry> =>
-  Stream.callback<Entry>(
+const entries = (id: string, turns: number, after: number) =>
+  Stream.callback<Entry, string>(
     Effect.fnUntraced(function* (queue) {
-      const source = yield* Effect.acquireRelease(
-        Effect.sync(() => new EventSource(eventsPath(id, after))),
-        (source) => Effect.sync(() => source.close()),
-      )
+      const fail = (reason: string) => Queue.failCauseUnsafe(queue, Cause.fail(reason))
+      const source = yield* connect(eventsPath(id, after), () => fail("closed"))
       let ended = 0
-      const end = (entry: Entry) => {
-        Queue.offerUnsafe(queue, entry)
-        Queue.endUnsafe(queue)
-      }
       const receive = (message: Event) => {
         const entry = message instanceof MessageEvent ? decode(message.data) : Option.none()
         if (Option.isNone(entry) || entry.value.event._tag !== message.type) {
-          return end(failed("The server sent an unreadable event."))
+          return fail("The server sent an unreadable event.")
         }
-        if (terminal(entry.value) && ++ended >= turns) return end(entry.value)
         Queue.offerUnsafe(queue, entry.value)
+        if (terminal(entry.value) && ++ended >= turns) Queue.endUnsafe(queue)
       }
       for (const tag of tags) source.addEventListener(tag, receive)
-      source.addEventListener("effect/http-api/stream/failure", () => end(failed("The server could not read this turn.")))
-      source.onerror = () => {
-        // Closed means the server refused or the turn is gone; otherwise the browser retries.
-        if (source.readyState === EventSource.CLOSED) end(failed("This turn is not on the server any more."))
-      }
+      source.addEventListener("effect/http-api/stream/failure", () => fail("The server could not read this turn."))
     }),
   )
 
@@ -260,6 +259,17 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       apply(entry),
     )
 
+  // Only log entries advance the cursor. A failed connection never counts as a completed turn.
+  const resume = (id: string, turns: number) => FiberHandle.run(reading,
+    Ref.get(position).pipe(
+      Effect.flatMap(({ seen, ended }) => Stream.runForEach(entries(id, turns - ended, seen), read)),
+      Effect.retry({ schedule: backoff, times: 5, while: (reason) => reason === "closed" }),
+      Effect.catch((reason) => SubscriptionRef.set(status, {
+        _tag: "Failed", reason: reason === "closed" ? "Could not reconnect to this turn. Reload to try again." : reason,
+      })),
+    ),
+  )
+
   const watch = (id: string, turns: number) =>
     Effect.gen(function* () {
       const at = yield* Ref.get(position)
@@ -267,7 +277,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       // read on from the entries already drawn, so nothing on screen is drawn again.
       if (at.id === id) {
         if (at.ended >= turns) return
-        return yield* FiberHandle.run(reading, Stream.runForEach(entries(id, turns - at.ended, at.seen), read))
+        return yield* resume(id, turns)
       }
       // Another thread: stop reading the previous one first, so none of its events land in this one.
       yield* FiberHandle.clear(reading)
@@ -276,7 +286,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       yield* SubscriptionRef.set(prompt, "")
       yield* SubscriptionRef.set(history, [])
       yield* next("", "plan")
-      yield* FiberHandle.run(reading, Stream.runForEach(entries(id, turns), read))
+      yield* resume(id, turns)
     })
 
   return { history, began, prompt, mode, status, steps, reply, model, elapsed, watch, apply }
@@ -301,36 +311,36 @@ type Feed = (typeof feeds)[number]
 // Each time a turn starts or ends, or the working tree changes, whichever page is open. The
 // browser reconnects on its own after a dropped connection; the server sends each count first,
 // so a change missed while disconnected is still noticed.
-const serverChanges: Stream.Stream<Feed> = Stream.callback<Feed>(
-  Effect.fnUntraced(function* (queue) {
-    const source = yield* Effect.acquireRelease(
-      Effect.sync(() => new EventSource("/api/events")),
-      (source) => Effect.sync(() => source.close()),
-    )
-    for (const feed of feeds) source.addEventListener(feed, () => Queue.offerUnsafe(queue, feed))
-    // Closed means the server refused; nothing would change by asking again.
-    source.onerror = () => {
-      if (source.readyState === EventSource.CLOSED) Queue.endUnsafe(queue)
-    }
-  }),
-)
+const serverChanges = (initial: Versions) => {
+  // Only skip the first matching counts. A restart can reset both counters to zero.
+  const pending = new Set(feeds)
+  return Stream.callback<Feed, "closed">(
+    Effect.fnUntraced(function* (queue) {
+      const source = yield* connect("/api/events", () => Queue.failCauseUnsafe(queue, Cause.fail("closed" as const)))
+      for (const feed of feeds) source.addEventListener(feed, (message) => {
+        if (pending.delete(feed) && message instanceof MessageEvent && message.data === String(initial[feed])) return
+        Queue.offerUnsafe(queue, feed)
+      })
+    }),
+  ).pipe(Stream.retry(backoff))
+}
 
 /** Keeps the shell's reads current: the thread list, so a turn that ends after you left its page
  * still shows it, and the Changes panel, which follows edits as Claude Code makes them. */
-export class LiveFeed extends Context.Service<LiveFeed, { readonly watch: Effect.Effect<void> }>()("harness/LiveFeed") {
+export class LiveFeed extends Context.Service<LiveFeed, { readonly watch: (versions: Versions) => Effect.Effect<void> }>()("harness/LiveFeed") {
   // Given with the layout's `provides`, so it lives as long as the shell. Built during server
   // rendering too, where it only waits: the layout's ref starts it in the browser. The
   // listener runs in this layer's scope, which can refresh the layout's queries.
   static readonly layer = Layer.effect(
     LiveFeed,
     Effect.gen(function* () {
-      const started = yield* Deferred.make<void>()
+      const started = yield* Deferred.make<Versions>()
       yield* Deferred.await(started).pipe(
-        Effect.andThen(
+        Effect.flatMap((versions) =>
           // The shell reads threads, branch and changes in one query, so either feed reloads it.
           // A turn that starts or ends also reloads the thread page's read: a turn started from
           // another tab, or by the thread beside, changes its count, and its pane reads it live.
-          Stream.runForEach(serverChanges, (feed) =>
+          Stream.runForEach(serverChanges(versions), (feed) =>
             Effect.andThen(
               Effect.ignore(Workspace.invalidate({})),
               Match.value(feed).pipe(
@@ -343,7 +353,7 @@ export class LiveFeed extends Context.Service<LiveFeed, { readonly watch: Effect
         ),
         Effect.forkScoped,
       )
-      return { watch: Effect.asVoid(Deferred.succeed(started, undefined)) }
+      return { watch: (versions: Versions) => Effect.asVoid(Deferred.succeed(started, versions)) }
     }),
   )
 }

@@ -2,7 +2,8 @@ import { execFile } from "node:child_process"
 import { readFile } from "node:fs/promises"
 import { accessSync, constants } from "node:fs"
 import { basename, delimiter, join } from "node:path"
-import { Effect, Layer, Option } from "effect"
+import { Cache, Effect, Exit, Layer, Option } from "effect"
+import { WorkingTree } from "./tree.server"
 import { Turns } from "./turns.server"
 import { Thread, ThreadNotFound, Workspace, type DiffLine, type FileChange } from "./threads"
 
@@ -81,18 +82,34 @@ const installed = (name: string) => process.env.PATH?.split(delimiter).some(dir 
 }) ?? false
 const repository = { project: basename(process.cwd()), providers: { claude: installed("claude"), codex: installed("codex") } }
 
-/** The thread screen's reads on the server, over the `Turns` of `appLayer`. */
+const snapshot = Effect.gen(function* () {
+  const [head, changed, added, trackedPaths] = yield* Effect.all([
+    git("rev-parse", "--abbrev-ref", "HEAD"), tracked, untracked, git("ls-files", "-z"),
+  ], { concurrency: 4 })
+  const files = [...changed, ...added].sort((a, b) => a.path.localeCompare(b.path))
+  const paths = trackedPaths.split("\0").filter(Boolean).concat(added.map(file => file.path))
+  return { branch: head.trim(), files, paths }
+})
+
+// Keep one Git snapshot per server, shared by concurrent readers. Thread-only changes
+// reuse it; the TTL bounds reuse if the filesystem watcher misses an edit.
+const workspace = Layer.unwrap(Effect.gen(function* () {
+  const turns = yield* Turns
+  const tree = yield* WorkingTree
+  const snapshots = yield* Cache.makeWith((_version: number) => snapshot, {
+    capacity: 1,
+    timeToLive: (exit) => Exit.isSuccess(exit) ? "1 minute" : 0,
+  })
+  return Workspace.toLayer(() => Effect.gen(function* () {
+    // Read the counts first so changes during the read are replayed on connection.
+    const versions = { threads: yield* turns.version, tree: yield* tree.version }
+    const gitState = yield* Cache.get(snapshots, versions.tree)
+    return { ...repository, versions, ...gitState, threads: yield* turns.list }
+  }))
+}))
+
 export const threadServices = Layer.mergeAll(
-  Workspace.toLayer(() =>
-    Effect.gen(function* () {
-      const turns = yield* Turns
-      const branch = (yield* git("rev-parse", "--abbrev-ref", "HEAD")).trim()
-      const [changed, added, trackedPaths] = yield* Effect.all([tracked, untracked, git("ls-files", "-z")])
-      const files = [...changed, ...added].sort((a, b) => a.path.localeCompare(b.path))
-      const paths = trackedPaths.split("\0").filter(Boolean).concat(added.map(file => file.path))
-      return { ...repository, branch, threads: yield* turns.list, files, paths }
-    }),
-  ),
+  workspace,
   Thread.toLayer(({ id, with: other }) =>
     Effect.flatMap(Turns, (turns) =>
       Option.match(turns.get(id), {
