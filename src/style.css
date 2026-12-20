@@ -526,6 +526,10 @@ button {
 
 /* Rename and Delete sit beside the title; the title gives way first. */
 .thread-head h1 { min-width: 0; }
+/* A wrapping row sizes the title at its full width and pushes the buttons onto a second line,
+ * which makes this header taller than the one beside it. Starting from 0 keeps one row; the
+ * large grow lets the title, not the spacer, take the free room, up to its own width. */
+.thread-head h1 { flex: 1000 1 0; max-width: max-content; }
 
 /* Its buttons sit in the header's row; a refusal wraps onto a line of its own below it. */
 .thread-actions { display: contents; }
@@ -906,6 +910,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--bad-soft); 
   position: relative;
   display: block;
   margin-left: var(--at, 0);
+  margin-right: var(--after, 0);
   overflow: hidden;
   padding: 0 6px;
   line-height: 22px;
@@ -1381,7 +1386,7 @@ button.file:hover {
     background: linear-gradient(var(--line), var(--line)) bottom / 100% 4px no-repeat;
     border-radius: 2px;
   }
-  .step .label { margin-left: 0; padding: 0; }
+  .step .label { margin: 0; padding: 0; }
   .step .bar { top: auto; height: 4px; border-radius: 2px; }
   .step[data-state="done"] .bar { opacity: 0.6; }
 }

@@ -506,6 +506,12 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLin
   // A bar keeps a sliver of width, so one that just started still shows at the clock's end.
   const width = total > 0 ? Math.max(((end - step.at) / total) * 100, 1.5) : 100
   const left = total > 0 ? Math.min((step.at / total) * 100, 100 - width) : 0
+  const start = `min(${left}%, 100% - 24px)`
+  const label = Match.value(width).pipe(
+    Match.when((size) => left > 70 || (size < 8 && left + size > 70), () => `--at: auto; --after: calc(100% - ${start} + 4px)`),
+    Match.when((size) => size < 8, () => `--at: calc(${left}% + max(${width}%, ${step.state === "running" ? 24 : 4}px) + 4px)`),
+    Match.orElse(() => `--at: ${left}%`),
+  )
   return ui.el(
     "li",
     { key: step.id },
@@ -523,12 +529,11 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLin
       "span",
       { class: "lane" },
       // The left edge leaves room for a running bar's 24px minimum.
-      ui.el("span", { class: "bar", style: `left: min(${left}%, 100% - 24px); width: ${width}%` }),
-      // A label starts inside a long bar, and just past a short one so the bar can't cover it.
+      ui.el("span", { class: "bar", style: `left: ${start}; width: ${width}%` }),
       ui.el(
         "code",
         // The offset is a variable so a phone, with too little width for a timeline, can drop it.
-        { class: "label", style: width < 8 ? `--at: calc(${Math.min(left + width, 70)}% + 4px)` : `--at: ${Math.min(left, 70)}%` },
+        { class: "label", style: label },
         step.detail,
       ),
     ),
