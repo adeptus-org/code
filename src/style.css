@@ -454,15 +454,6 @@ button {
 /* The address bar already says which thread is on the left. */
 .panes[data-split] .url-chip { display: none; }
 
-.thread-head h2 {
-  min-width: 0;
-  overflow: hidden;
-  font-size: 15px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Two threads need the room the Changes panel takes, so it moves into its drawer. The drawer
  * needs JavaScript, so without it the panel stays where it is. */
 @media (min-width: 761px) and (scripting: enabled) {
@@ -518,20 +509,17 @@ button {
   border-bottom: 1px solid var(--line);
 }
 
-.thread-head h1 {
+/* Start both titles at zero so long names give way before the controls wrap. */
+.thread-head :is(h1, h2) {
+  min-width: 0;
+  flex: 1000 1 0;
+  max-width: max-content;
   overflow: hidden;
   font-size: 15px;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-/* Rename and Delete sit beside the title; the title gives way first. */
-.thread-head h1 { min-width: 0; }
-/* A wrapping row sizes the title at its full width and pushes the buttons onto a second line,
- * which makes this header taller than the one beside it. Starting from 0 keeps one row; the
- * large grow lets the title, not the spacer, take the free room, up to its own width. */
-.thread-head h1 { flex: 1000 1 0; max-width: max-content; }
 
 /* Its buttons sit in the header's row; a refusal wraps onto a line of its own below it. */
 .thread-actions { display: contents; }
