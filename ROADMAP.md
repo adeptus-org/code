@@ -22,22 +22,27 @@ It also exists to prove that Adeptus holds up in a real product. Each feature be
 - **Rename and delete.** The thread header renames a thread at once (kept over a restart) and deletes it, stopping a running turn, with or without JavaScript.
 - **Side by side.** A thread opens a second one beside it at `?with=`; both stream live and each takes its own follow-ups, Stop and steps. The server runs two turns at once, one per thread, and turns away a second follow-up to a thread that is busy.
 
-- **Agent inbox.** Build agents can exchange messages up to three hops. Busy agents receive a batch in order on their next turn. Stop and delete cancel queued work. Claude Code blocks outbound tools that start work in Plan mode. Use manual forwarding or switch to Build to reply.
+- **Agent inbox.** Build agents can exchange messages up to three hops. QA verified Claude and Codex initiating and answering, a queued reply, and a no-reply control. Stop and delete cancel queued work. Plan stays read-only. New logs distinguish pasted user text from forwarded messages; older logs use the original message headers.
 - **Bookmarks.** The sidebar lists 50 recent threads. Older logs still open by URL in either pane. Legacy sessions resume as Claude without rewriting the log.
-- **Portable history.** QA verified a real Claude session picked up a newer user decision from a simulated Codex turn, ignored a conflicting agent message, and resumed after restart without repeating the handoff. Effect AI messages include visible text and tool status only. Redaction covers common credential formats, not arbitrary secrets.
+- **Portable history.** QA restarted the server between Claude → GPT → Claude → GPT turns and checked the actual inputs. Each agent resumed its own session and received only the turns it missed. Effect AI messages include visible text and tool status only. Redaction covers common credential formats, not arbitrary secrets.
 
 - **Workspace recovery.** Swap reverses a pair, and Home reopens the last valid pair. Drafts, modes and models follow their threads in the current tab across reload and Back. Incoming turns preserve focus and the caret.
 
 ## Backlog, ranked
 
-1. **Switch providers per turn.** Ask Claude, review with GPT, then resume Claude in the same thread. Verify context after restart. Run a mixed pair concurrently, exchange messages both ways and verify that stopping one leaves the other live.
-2. **Evaluate an Effect-native agent.** Separately test `Chat.streamText` with bounded steps, typed tools, approvals, interruption and persisted history. Try the official ChatGPT plan authorization flow only with consent. Verify streaming and a tool round against the plan's request restrictions before offering it. Keep Claude subscription access inside Claude Code. Record the go/no-go decision rather than shipping an unverified provider.
+1. Verify the Effect AI decision below against the installed library and the plan requirements.
 
-Claude Code and Codex each own their tool loop. Share Effect `Toolkit` handlers through MCP with them and directly with a native `Chat`. `needsApproval` pauses native generation but does not enforce policy on direct MCP calls. Keep the server responsible for authorization and delivery. Do not run a second model loop around a CLI.
+### Keep the official agents and use Effect AI for shared tools and history
+
+**Decision: keep Claude Code and Codex as the two execution engines.** Each already handles its own plan login, model calls, tool loop and session recovery. Wrapping either in another agent loop would give two systems responsibility for retries, approvals and history. Adeptus owns the two live panes; Effect scopes own cancellation. `effect/ai` supplies `Prompt` for cross-provider history and `Tool`, `Toolkit` and `McpServer` for messaging. The server checks turn identity, delivery mode and hop limits because native tool approvals do not govern direct MCP calls.
+
+**A native agent is feasible.** With Effect 4.2.1 and a deterministic `LanguageModel`, `Chat.streamText` called a typed doubling tool once, passed 42 to the second model round and streamed the answer. `maxSteps: 1` stopped after the tool result. `needsApproval: true` emitted an approval request and ran no handler. `exportJson` → `Chat.fromJson` preserved history. With two independent chats, interrupting one kept its partial output while the other finished without mixing histories. These checks exercised the library locally, not a paid provider.
+
+**Do not offer a third engine yet.** Direct [ChatGPT plan access](https://developers.openai.com/siwc/token-sharing-open-source) requires separate app registration and user consent. No such grant was requested or tested. Before offering it, verify a real stream and tool round under the [preview restrictions](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations): `store: false`, `stream: true`, history in the input array, developer instructions and supported tool namespaces. Keep Claude subscription access in Claude Code. Never reuse CLI credentials or silently fall back to API billing.
 
 ### Is Adeptus ready for this?
 
-Mostly, with one structural limit. What fits as it is: live state in `SubscriptionRef` services that a page `provides`, `follows` that receives the component's props (so a pane can follow the stream its props pick), search params for the second thread, and one page scope that closes both streams on leave. The limits: a layout has one outlet and there are no parallel routes, so the split is one page drawing two panes rather than two routed pages. Page services are per page, not per component, so the turn state becomes a two-instance service keyed by pane. And a page's actions take the page's params, so the second pane's forms post to the other thread's URL. None of this needs a framework change; if one turns out to, Felipe decides.
+Yes. One Adeptus page owns both panes at `/t/:id?with=:other`. A layout has one outlet, so the page provides two independent `SubscriptionRef` services instead of mounting parallel routes. Each pane follows its own stream, and leaving the page closes both subscriptions. Separate `replyBeside` and `stopBeside` actions take the second thread ID without navigating away from the pair. QA stopped each provider while the other finished its turn. No framework architecture change was needed.
 
 Known issue, low priority: when the server process is killed with SIGKILL, the `claude -p` it started keeps running until its turn ends, though the thread already shows as stopped. SIGTERM and SIGINT stop it.
 
@@ -64,7 +69,7 @@ The app is in good shape, and exercises Adeptus well, when each of these has pas
 - [x] Older bookmarks still load after more than 50 conversations. Existing Claude threads resume without migration by hand.
 - [x] A split link restores both conversations and their independent drafts, including after pane reversal. Home can reopen the last pair.
 - [x] Both official agents stream, stop and resume on the user's own plan. Sign-in and limit failures leave the thread intact.
-- [ ] Claude → GPT → Claude preserves visible context exactly once across restarts. A mixed pair can work and message concurrently without granting extra permissions.
+- [x] Claude → GPT → Claude preserves visible context exactly once across restarts. A mixed pair can work and message concurrently without granting extra permissions.
 - [ ] The native Effect AI experiment has a documented decision with tested capabilities and remaining restrictions.
 
 The first seven items passed QA on 2026-12-19. Each new item goes through typecheck, tests, self-review and QA before the next one. Report framework gaps to Adeptus intake with a minimal reproduction.
