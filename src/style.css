@@ -628,13 +628,13 @@ button.primary:focus-visible {
 @media (max-width: 760px) {
   .search-host { grid-area: top; margin: auto; justify-self: center; }
 }
-.dialog.palette { width: min(620px, 94vw); margin: 8dvh auto auto; padding: 0; overflow: hidden; }
+.dialog.palette { grid-template-columns: minmax(0, 1fr); width: min(620px, 94vw); margin: 8dvh auto auto; padding: 0; overflow: hidden; }
 .palette input { width: 100%; padding: 16px; font: 15px var(--sans); color: var(--text); background: transparent; border: 0; border-bottom: 1px solid var(--line); outline: none; }
 .palette [role="listbox"] { padding: 8px; overflow-y: auto; max-height: 58dvh; }
 .palette .group-label { padding: 10px 12px 4px; font-size: 11px; color: var(--text3); text-transform: uppercase; letter-spacing: .06em; }
 .palette .no-results { padding: 12px; }
 .palette .no-results:not(:only-child) { display: none; }
-.palette [role="option"] { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; cursor: pointer; color: var(--text2); }
+.palette [role="option"] { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; cursor: pointer; color: var(--text2); }
 .palette [role="option"] span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .palette small { margin-left: auto; color: var(--text3); }
 .palette [role="option"]:is([data-highlighted], [aria-selected="true"], :hover) { background: var(--accent-soft); color: var(--accent-text); }
@@ -829,7 +829,7 @@ button.quiet {
 .reply th,
 .reply td { padding: 4px 10px; border: 1px solid var(--line); text-align: left; }
 
-/* The turn trace: one bar per tool call, on the turn's own clock. */
+/* The turn trace */
 .trace {
   flex: none;
   min-width: 0;
@@ -888,7 +888,7 @@ button.quiet {
 .step {
   --kind: var(--k-check);
   display: grid;
-  grid-template-columns: 76px minmax(0, 1fr) 60px;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
   font: 11px var(--mono);
@@ -920,40 +920,11 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--bad-soft); 
   white-space: nowrap;
 }
 
-.step .lane {
-  position: relative;
-  display: flex;
-  align-items: center;
-  height: 22px;
-}
-
-.step .bar {
-  position: absolute;
-  height: 2px;
-  bottom: 0;
-  min-width: 4px;
-  border-radius: 4px;
-  background: var(--kind);
-  opacity: 0.35;
-}
-
-.step[data-state="running"] .bar {
-  min-width: 24px;
-  border: 1.5px solid var(--kind);
-  background: color-mix(in oklch, var(--kind) 18%, transparent);
-  opacity: 1;
-}
-
-.step[data-state="failed"] .bar {
-  background: var(--bad);
-}
-
 .step .label {
-  position: relative;
   display: block;
   overflow: hidden;
-  line-height: 22px;
   font: inherit;
+  line-height: 22px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1422,8 +1393,7 @@ button.file:hover {
   .controls { flex-wrap: nowrap; }
 }
 
-/* A narrow thread, on a phone or beside another: each step's label gets the row's full width,
- * with the timeline as a thin track below it. */
+/* A narrow thread, on a phone or beside another: each step's label gets the row's full width. */
 @container thread (max-width: 600px) {
   .thread-head { gap: 6px; padding-inline: 14px; }
   .mode { padding-inline: 6px; }
@@ -1438,17 +1408,7 @@ button.file:hover {
   .step { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
   .step .kind { grid-column: 1; }
   .step .dur { grid-column: 2; grid-row: 1; }
-  .step .lane {
-    grid-column: 1 / -1;
-    display: block;
-    height: auto;
-    padding-bottom: 8px;
-    /* The turn's clock as a faint 4px track, with each call's bar on it. */
-    background: linear-gradient(var(--line), var(--line)) bottom / 100% 4px no-repeat;
-    border-radius: 2px;
-  }
-  .step .bar { height: 4px; border-radius: 2px; }
-  .step[data-state="done"] .bar { opacity: 0.6; }
+  .step .label { grid-column: 1 / -1; }
 }
 
 /* Under a pane's finished reply, when another thread is open beside it. */

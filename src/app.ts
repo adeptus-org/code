@@ -575,15 +575,11 @@ interface StepLinks {
   readonly open: string | undefined
 }
 
-/** One tool call as a bar on the turn's clock: where it starts and how long it took. It links
- * to its inspector, so a step can be shared and Back closes it. */
+/** Each call links to its inspector, so a step can be shared and Back closes it. */
 const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLinks) => {
   const info = describeStep(step)
   const end = step.ended ?? total
-  // A bar keeps a sliver of width, so one that just started still shows at the clock's end.
-  const width = total > 0 ? Math.max(((end - step.at) / total) * 100, 1.5) : 100
-  const left = total > 0 ? Math.min((step.at / total) * 100, 100 - width) : 0
-  const start = `min(${left}%, 100% - 24px)`
+  const lines = step.name === "Read" && step.state === "done" ? info.output?.match(/^\s*\d+\t/gm)?.length : undefined
   return ui.el(
     "li",
     { key: step.id },
@@ -597,16 +593,11 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLin
         "data-state": step.state,
         ...(links.open === step.id ? { "aria-current": "true" } : {}),
       },
-    ui.el("span", { class: "kind" }, info.name, ...(info.server ? [ui.el("small", {}, info.server)] : [])),
-    ui.el(
-      "span",
-      { class: "lane" },
-      // The left edge leaves room for a running bar's 24px minimum.
-      ui.el("span", { class: "bar", style: `left: ${start}; width: ${width}%` }),
+      ui.el("span", { class: "kind" }, info.name, ...(info.server ? [ui.el("small", {}, info.server)] : [])),
       ui.el("code", { class: "label" }, info.detail),
-    ),
-    // The state is said in words too, not only by the bar's colour.
-    ui.el("span", { class: "dur" }, step.state === "running" ? "running" : step.state === "failed" ? "failed" : seconds(end - step.at)),
+      ui.el("span", { class: "dur", title: seconds(end - step.at) }, lines
+        ? `${lines}${info.output?.endsWith("… cut short") ? "+" : ""} ${lines === 1 ? "line" : "lines"}`
+        : step.state === "done" ? seconds(end - step.at) : step.state),
     ),
   )
 }

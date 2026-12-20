@@ -52,7 +52,9 @@ export const Palette = Page.component({
     const row = props.threads.find(row => row.href === value)
     yield* nav.go(beside && row?.beside ? row.beside : value)
   })
-  return dialog.render({ open, onOpenChange: change }, () => ui.el("div", { class: "search-host" },
+  return dialog.render({ open, onOpenChange: (next, details) =>
+    open && details.reason === "shortcut" ? Effect.void : change(next),
+  }, () => ui.el("div", { class: "search-host" },
     Dialog.Trigger(ui, dialog, { slotProps: { shortcut: "mod+k" }, attrs: { title: "Search (⌘K)", "aria-label": "Search" } },
       ui.svg("svg", { width: "16", height: "16", viewBox: "0 0 14 14", fill: "none", stroke: "currentColor", "stroke-width": "1.4" },
         ui.svg("circle", { cx: "6", cy: "6", r: "4.5" }), ui.svg("path", { d: "M9.5 9.5 13 13" }))),
@@ -60,7 +62,7 @@ export const Palette = Page.component({
     Dialog.Content(ui, dialog, { attrs: { class: "dialog palette" } },
       Dialog.Title(ui, dialog, { attrs: { class: "visually-hidden" } }, "Command palette"),
       command.render({ query, onAction: run,
-        onQueryChange: next => ui.state.update(s => ({ ...s, query: next })),
+        onQueryChange: (next, details) => details.reason === "escape-key" ? change(false) : ui.state.update(s => ({ ...s, query: next })),
       }, () => Command.Root(ui, command, {},
         Command.Input(ui, command, { attrs: { "aria-label": "Search workspace", placeholder: "Search threads, files and commands" } }),
         Command.List(ui, command, {},
@@ -74,7 +76,7 @@ export const Palette = Page.component({
           ].filter(item => matches(item.label))),
           ui.el("p", { role: "status", class: "no-results" }, "No matches"),
         ),
-        ui.el("footer", {}, "↑↓ Move · ↵ Open · ⌘↵ Open beside · > Commands · @ Files"),
+        ui.el("footer", {}, "↑↓ Move · ↵ Open · ⌘↵ Open beside · > Commands · @ Files · Esc Close"),
       )),
     ),
   ))
