@@ -1361,6 +1361,8 @@ button.file:hover {
 /* A narrow thread, on a phone or beside another: each step's label gets the row's full width,
  * with the timeline as a thin track below it. */
 @container thread (max-width: 600px) {
+  /* The ⌘ ↵ hint gives up its room so a long model name never pushes Send onto a second line. */
+  .hint { display: none; }
   .trace-head { flex-wrap: wrap; }
   .trace-head .label { white-space: nowrap; }
   .step { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
