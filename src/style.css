@@ -72,6 +72,29 @@
   box-sizing: border-box;
 }
 
+@media (pointer: fine) and (forced-colors: none) {
+  :root {
+    --scroll-thumb: color-mix(in srgb, var(--text) 25%, transparent);
+  }
+
+  @supports selector(::-webkit-scrollbar) {
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-corner { background: transparent; }
+    ::-webkit-scrollbar-thumb {
+      border: 2px solid transparent;
+      border-radius: 10px;
+      background: var(--scroll-thumb) padding-box;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background-color: color-mix(in srgb, var(--text) 48%, transparent);
+    }
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+  }
+}
+
 body {
   margin: 0;
   color: var(--text);
@@ -137,11 +160,12 @@ button {
 /* ---------------------------------------------------------------- Shell */
 
 .app {
+  --sidebar-width: 255px;
   display: grid;
   grid-template:
     "side top changes" auto
     "side main changes" minmax(0, 1fr)
-    / 280px minmax(0, 1fr) 360px;
+    / var(--sidebar-width) minmax(0, 1fr) 360px;
   height: 100vh;
   height: 100dvh;
 }
@@ -280,7 +304,7 @@ button {
   gap: 8px;
 }
 
-.drawer-head .brand { flex: 1; padding: 0; }
+.drawer-head .brand { flex: 1; }
 .drawer-head .bar-button { width: 28px; height: 28px; padding: 0; }
 
 .drawer.changes .tabs { align-items: center; padding-top: 10px; }
@@ -299,17 +323,21 @@ button {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 16px 12px;
-  overflow-y: auto;
+  padding-top: 16px;
+  overflow: hidden;
   background: var(--sunken);
   border-right: 1px solid var(--line);
+}
+
+.sidebar > :is(.brand, .drawer-head) {
+  flex: none;
+  margin: 0 14px 10px;
 }
 
 .brand {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 2px 10px;
   font-size: 13px;
 }
 
@@ -338,7 +366,14 @@ button {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
-  padding-bottom: 8px;
+  overflow-y: auto;
+  padding: 0 12px 24px;
+}
+
+/* Keep the same row width whether the scrollbar occupies its 10px gutter or overlays it. */
+nav.sidebar .project {
+  grid-template-columns: minmax(0, 228px);
+  padding-right: 4px;
 }
 
 .project h2, .project summary {
@@ -383,6 +418,11 @@ button {
 .project li .beside:hover { color: var(--text); }
 .project li .beside:focus-visible { outline: 2px solid var(--accent); }
 
+@media (hover: hover) {
+  .project li:hover:has(.beside) .thread-link,
+  .project li:has(.beside:focus-visible) .thread-link { padding-right: 36px; }
+}
+
 /* Two columns, drawn: a box split down the middle. */
 .beside-icon {
   width: 13px;
@@ -415,7 +455,7 @@ button {
 .thread-link {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);
-  gap: 0 10px;
+  column-gap: 6px;
   padding: 7px 8px;
   border-radius: 8px;
   color: var(--text);
@@ -439,9 +479,18 @@ button {
 .thread-link[data-state="failed"] .title { font-weight: 500; }
 .thread-link .meta { color: var(--text3); font-size: 11px; }
 .thread-link[data-state="failed"] .meta { color: var(--warn-text); }
-.glyph { position: relative; grid-row: 1 / 3; height: 20px; color: var(--accent); }
+.glyph {
+  position: relative;
+  grid-row: 1 / 3;
+  justify-self: center;
+  margin-top: 3px;
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
 .glyph[data-provider="codex"] { color: var(--k-nav); }
 .gear { display: flex; transform: rotateY(17deg) rotateX(35deg) rotate(11deg); }
+.gear svg { width: 14px; height: 14px; }
 [data-state="done"] .gear, [data-state="stopped"] .gear { opacity: .6; }
 [data-state="failed"] .glyph::after { position: absolute; top: 0; right: -2px; box-shadow: 0 0 0 2px var(--sunken); }
 .thread-link[data-navigation="pending"] { opacity: 0.6; }
@@ -476,7 +525,7 @@ button {
     grid-template:
       "side top" auto
       "side main" minmax(0, 1fr)
-      / 248px minmax(0, 1fr);
+      / var(--sidebar-width) minmax(0, 1fr);
   }
   .app:has(.panes[data-split]) > .changes { display: none; }
   .app:has(.panes[data-split]) .topbar { display: flex; }
@@ -632,7 +681,14 @@ button.primary:focus-visible {
 .dialog-note { margin: 0; color: var(--text2); }
 .dialog-form { display: grid; gap: 12px; }
 
-.search-host { grid-area: side; align-self: start; justify-self: end; margin: 16px 49px 0 0; z-index: 1; }
+/* Search shares the header with New thread, then moves to the phone top bar. */
+.search-host {
+  grid-area: side;
+  align-self: start;
+  justify-self: end;
+  margin: 16px calc(1px + 14px + 28px + 8px) 0 0;
+  z-index: 1;
+}
 .search-host > button { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--text3); cursor: pointer; }
 .search-host > button:hover { background: var(--raised); color: var(--text); }
 @media (max-width: 760px) {
@@ -1363,7 +1419,7 @@ button.file:hover {
     grid-template:
       "side top" auto
       "side main" minmax(0, 1fr)
-      / 248px minmax(0, 1fr);
+      / var(--sidebar-width) minmax(0, 1fr);
   }
   .app > .changes { display: none; }
   .topbar { display: flex; }
