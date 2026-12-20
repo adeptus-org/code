@@ -414,8 +414,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         Match.when(
           "agent",
           () =>
-            `A message from the agent of the thread "${name}" (id ${from}), sent with the send_message tool. ` +
-            `If it asks for an answer, send one with send_message and that id; otherwise there is no need to reply:\n\n${text}`,
+            `A message from the agent of the thread "${from}". ` +
+            `If the message asks for an answer, use send_message with thread set to the sender ID above.\n\n${text}`,
         ),
         Match.exhaustive,
       )

@@ -450,7 +450,7 @@ it.live("lets a running turn's agent list and message other threads, a few hops 
       })
     const text = (result: any): string => result.content.map((part: any) => part.text).join("")
 
-    const a = yield* startTurn(entry, "a")
+    const a = yield* startTurn(entry, "Send an earlier request to another thread")
     const ta = yield* nextToken("")
     const b = yield* startTurn(entry, "b")
     const tb = yield* nextToken(ta)
@@ -476,6 +476,9 @@ it.live("lets a running turn's agent list and message other threads, a few hops 
     const promptOf = (token: string) => Effect.promise(() => readFile(tokens + token, "utf8"))
     yield* finish(ta)
     const fromA = yield* nextToken(fromB)
+    const delivered = yield* promptOf(fromB)
+    expect(delivered).toContain(a)
+    expect(delivered).not.toContain("Send an earlier request")
     expect(yield* promptOf(fromA)).toMatch(/two[\s\S]*second note/)
     yield* finish(fromB)
     const crossing = yield* nextToken(fromA)
