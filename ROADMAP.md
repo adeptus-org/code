@@ -28,9 +28,9 @@ It also exists to prove that Adeptus holds up in a real product. Each feature be
 
 - **Workspace recovery.** Swap reverses a pair, and Home reopens the last valid pair. Drafts, modes and models follow their threads in the current tab across reload and Back. Incoming turns preserve focus and the caret.
 
-## Backlog, ranked
+## Milestone complete
 
-1. Verify the Effect AI decision below against the installed library and the plan requirements.
+All 13 “Done when” items passed independent QA by 2026-12-20. No milestone work remains.
 
 ### Keep the official agents and use Effect AI for shared tools and history
 
@@ -38,7 +38,11 @@ It also exists to prove that Adeptus holds up in a real product. Each feature be
 
 **A native agent is feasible.** With Effect 4.2.1 and a deterministic `LanguageModel`, `Chat.streamText` called a typed doubling tool once, passed 42 to the second model round and streamed the answer. `maxSteps: 1` stopped after the tool result. `needsApproval: true` emitted an approval request and ran no handler. `exportJson` → `Chat.fromJson` preserved history. With two independent chats, interrupting one kept its partial output while the other finished without mixing histories. These checks exercised the library locally, not a paid provider.
 
-**Do not offer a third engine yet.** Direct [ChatGPT plan access](https://developers.openai.com/siwc/token-sharing-open-source) requires separate app registration and user consent. No such grant was requested or tested. Before offering it, verify a real stream and tool round under the [preview restrictions](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations): `store: false`, `stream: true`, history in the input array, developer instructions and supported tool namespaces. Keep Claude subscription access in Claude Code. Never reuse CLI credentials or silently fall back to API billing.
+QA reproduced these results independently. A custom adapter must emit `text-start` before deltas and `text-end` on completion. Bare deltas reach the stream consumer but disappear from chat history.
+
+**Do not offer a third engine yet.** Direct [ChatGPT plan access](https://developers.openai.com/siwc/token-sharing-open-source) requires separate app registration and user consent. No such grant was requested or tested. The documented flow covers open-source or locally hosted apps. Paid or remotely hosted products need to contact OpenAI. Keep Claude subscription access in Claude Code. Never reuse CLI credentials or silently fall back to API billing.
+
+Before offering a native adapter, verify a real stream and tool round under the [preview restrictions](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). HTTP requires `store: false`, `stream: true`, history in `input` and instructions or developer messages. Omit unsupported fields such as `previous_response_id`, `temperature`, `max_output_tokens` and `metadata`. Hosted MCP and connectors are unavailable. Expose messaging as local function tools in namespaces or `additional_tools`.
 
 ### Is Adeptus ready for this?
 
@@ -70,6 +74,4 @@ The app is in good shape, and exercises Adeptus well, when each of these has pas
 - [x] A split link restores both conversations and their independent drafts, including after pane reversal. Home can reopen the last pair.
 - [x] Both official agents stream, stop and resume on the user's own plan. Sign-in and limit failures leave the thread intact.
 - [x] Claude → GPT → Claude preserves visible context exactly once across restarts. A mixed pair can work and message concurrently without granting extra permissions.
-- [ ] The native Effect AI experiment has a documented decision with tested capabilities and remaining restrictions.
-
-The first seven items passed QA on 2026-12-19. Each new item goes through typecheck, tests, self-review and QA before the next one. Report framework gaps to Adeptus intake with a minimal reproduction.
+- [x] The native Effect AI experiment has a documented decision with tested capabilities and remaining restrictions.
