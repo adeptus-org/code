@@ -14,6 +14,7 @@ import { Choice, LiveFeed, SideTurn, Turn, type Pane, type Status, type Step, ty
 import {
   CommitRefused,
   NothingToCommit,
+  providerOf,
   Thread,
   threadEndpoint,
   Workspace,
@@ -40,7 +41,7 @@ const TurnInput = Schema.Struct({ prompt: Schema.Trim.check(Schema.isNonEmpty({ 
  * framework refuses submissions from other sites. It answers with the new turn's ID. */
 export const start = FormAction.define({ input: TurnInput, success: Schema.String, error: Schema.String })
 
-/** Asks a follow-up in the thread of the page it is posted from, in the same Claude session. */
+/** Asks a follow-up in the thread of the page it is posted from. */
 export const reply = FormAction.define({ input: TurnInput, success: Schema.String, error: Schema.String })
 
 /** Asks a follow-up in the thread open beside the page's own, named by its `thread` field. Its
@@ -95,6 +96,7 @@ const titleOf = (prompt: string) => {
 
 /** "claude-opus-5-5" reads "Claude Opus 5.5"; a trailing date stamp is dropped. */
 const modelName = (id: string) => {
+  if (providerOf(id) === "codex") return id.replace(/^gpt-/, "GPT-").replace(/-(astra|sol)$/, (_, name: string) => " " + name[0]!.toUpperCase() + name.slice(1))
   const parts = id.split("-").filter((part) => !/^\d{8}$/.test(part))
   const words = parts.filter((part) => !/^\d+$/.test(part)).map((word) => word[0]!.toUpperCase() + word.slice(1))
   const version = parts.filter((part) => /^\d+$/.test(part)).join(".")
@@ -119,10 +121,12 @@ const modeOptions: ReadonlyArray<{ readonly value: Mode; readonly label: string;
   { value: "build", label: "Build", about: "Also edits files" },
 ]
 const modelOptions: ReadonlyArray<{ readonly value: Model; readonly label: string }> = [
-  { value: "default", label: "Default model" },
+  { value: "default", label: "Claude default" },
   { value: "opus", label: "Opus" },
   { value: "sonnet", label: "Sonnet" },
   { value: "haiku", label: "Haiku" },
+  { value: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
+  { value: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
 ]
 const modeLabel = (mode: Mode) => (mode === "plan" ? "plan mode" : "build mode")
 
@@ -425,7 +429,8 @@ const statusText = (status: Status): string => {
       return "Running…"
     case "Done":
       return (
-        `${status.ok ? "" : "Ended with an error · "}${seconds(status.ms / 1000)} · ${status.turns} model ${status.turns === 1 ? "call" : "calls"}` +
+        `${status.ok ? "" : "Ended with an error · "}${seconds(status.ms / 1000)}` +
+        (status.turns === undefined ? "" : ` · ${status.turns} model ${status.turns === 1 ? "call" : "calls"}`) +
         (status.cost === undefined ? "" : ` · $${status.cost.toFixed(2)} at API rates`)
       )
     case "Failed":
@@ -439,7 +444,7 @@ const drawAuthor = (ui: Page.TemplateUI, model: string, mode: Mode) =>
     { class: "author" },
     ui.el("span", { class: "dot", "data-tone": "accent" }),
     ui.el("strong", {}, model ? modelName(model) : "Claude Code"),
-    ui.el("span", { class: "via" }, "via your Claude subscription · ", ui.el("span", { class: "mode-name", "data-mode": mode }, modeLabel(mode))),
+    ui.el("span", { class: "via" }, providerOf(model) === "codex" ? "via Codex · ChatGPT plan · " : "via your Claude subscription · ", ui.el("span", { class: "mode-name", "data-mode": mode }, modeLabel(mode))),
   )
 
 // No aria-live on a reply: it would re-announce it on every token. The trace's status
@@ -796,7 +801,7 @@ const ThreadActions = Page.component(
               ui,
               confirm,
               { attrs: { class: "dialog-note" } },
-              "Its turns and their traces are deleted from this machine. A running turn is stopped first. Files Claude changed stay as they are.",
+              "Its turns and their traces are deleted from this machine. A running turn is stopped first. Files the agent changed stay as they are.",
             ),
             ui.el(
               "form",
@@ -825,7 +830,7 @@ const ThreadActions = Page.component(
                     ui.el("button", { class: "primary", type: "submit", ...props.rename }, "Save"),
                   ]
                 : [
-                    ui.el("p", {}, "Delete this thread? A running turn is stopped first. Files Claude changed stay as they are."),
+                    ui.el("p", {}, "Delete this thread? A running turn is stopped first. Files the agent changed stay as they are."),
                     ui.el("a", { class: "plain", href: props.closed }, "Cancel"),
                     ui.el("button", { class: "primary danger", type: "submit", ...props.remove }, "Delete"),
                   ]),
@@ -1202,7 +1207,7 @@ export const newThread = Page.define({
         ui.el(
           "p",
           {},
-          "Claude Code runs in this repository on your signed-in subscription. In Plan mode it reads files and runs read-only commands; in Build mode it also edits files. Commands that would need your approval are refused.",
+          "Choose a Claude model for Claude Code or a GPT model for Codex on your ChatGPT plan. Plan is read-only. Build can edit this repository. Commands that need approval are refused.",
         ),
         ReopenPair(ui, {}),
       ),

@@ -1,0 +1,54 @@
+import { expect, it } from "@effect/vitest"
+import { Effect, Option, Stream } from "effect"
+import { codexTurn } from "./codex.server"
+
+// Exercise the stdio boundary, including the order of login, permission checks and prompt delivery.
+const run = (scenario: string) => codexTurn(
+  "review", { mode: "plan", model: "gpt-6.2-sol" }, Option.some("saved"), { url: "http://localhost/api/mcp", token: "fixture" },
+  [process.execPath, "-e", `
+    const scenario = process.argv[1]
+    const send = v => console.log(JSON.stringify(v))
+    require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+      const {id, method, params} = JSON.parse(line)
+      const result = result => send({id, result})
+      if (method === 'initialize') return result({})
+      if (method === 'initialized') return
+      if (method === 'account/read') return result({account: scenario === 'missing' ? null : {type: scenario === 'apiKey' ? 'apiKey' : 'chatgpt'}})
+      if (method === 'thread/resume' && params.threadId === 'saved' && params.sandbox === 'read-only' &&
+          params.config.mcp_servers['adeptus-code'].enabled_tools.join() === 'list_threads') {
+        return result({thread:{id:'saved'}, model:params.model, modelProvider:params.modelProvider,
+          approvalPolicy:params.approvalPolicy, sandbox:{type:scenario === 'unsafe' ? 'workspaceWrite' : 'readOnly'}})
+      }
+      if (method !== 'turn/start' || params.input[0].text !== 'review') process.exit(1)
+      result({})
+      const notify = (method, data) => send({method,params:{threadId:'saved', ...data}})
+      if (scenario === 'limit') return notify('turn/completed',{turn:{status:'failed',error:{message:'Usage limit reached'}}})
+      const item = {type:'commandExecution',id:'a',command:'pwd'}
+      notify('item/started',{item})
+      notify('item/completed',{item:{...item,status:'completed',aggregatedOutput:'home'}})
+      notify('item/agentMessage/delta',{itemId:'b',delta:'yes'})
+      notify('item/completed',{item:{type:'agentMessage',id:'b',text:'yes'}})
+      notify('turn/completed',{turn:{status:'completed', durationMs:450}})
+    })`, scenario], 0,
+).pipe(Stream.runCollect)
+
+it.live("resumes a ChatGPT session with read-only tools and emits streamed text once", () =>
+  Effect.gen(function* () {
+    expect(yield* run("ok")).toEqual([
+      { _tag: "start", session: "saved", provider: "codex", model: "gpt-6.2-sol" },
+      expect.objectContaining({ _tag: "tool", name: "Bash", detail: "pwd" }),
+      { _tag: "tool-done", id: "a", ok: true, output: "home" },
+      { _tag: "text-start" }, { _tag: "text", text: "yes" }, { _tag: "done", ok: true, ms: 450 },
+    ])
+  }),
+)
+
+it.live("refuses non-plan accounts and sandbox changes, and preserves usage errors", () =>
+  Effect.gen(function* () {
+    for (const scenario of ["missing", "apiKey"]) {
+      expect(yield* run(scenario)).toEqual([{ _tag: "failed", reason: expect.stringContaining("codex login") }])
+    }
+    expect(yield* run("unsafe")).toEqual([{ _tag: "failed", reason: expect.stringContaining("permissions") }])
+    expect((yield* run("limit")).at(-1)).toEqual({ _tag: "failed", reason: "Usage limit reached" })
+  }),
+)

@@ -1,0 +1,121 @@
+import { createInterface } from "node:readline"
+import { Effect, Option, Queue, Schema, Stream } from "effect"
+import { agentProcess, clip } from "./agent.server"
+import type { Choice, TurnEvent } from "./turn"
+
+const optionalText = Schema.optional(Schema.NullOr(Schema.String))
+const Item = Schema.Struct({
+  id: Schema.String, type: Schema.String, text: optionalText, command: optionalText, status: optionalText,
+  aggregatedOutput: optionalText, server: optionalText, tool: optionalText, arguments: Schema.optional(Schema.Unknown),
+  result: Schema.optional(Schema.Unknown), changes: Schema.optional(Schema.Unknown), error: Schema.optional(Schema.Unknown),
+})
+const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
+  id: Schema.optional(Schema.Union([Schema.Number, Schema.String])),
+  method: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.Struct({ message: Schema.String })),
+  result: Schema.optional(Schema.Struct({
+    account: Schema.optional(Schema.NullOr(Schema.Struct({ type: Schema.String }))),
+    thread: Schema.optional(Schema.Struct({ id: Schema.String })), model: optionalText, modelProvider: optionalText,
+    sandbox: Schema.optional(Schema.Struct({ type: Schema.String })), approvalPolicy: optionalText,
+  })),
+  params: Schema.optional(Schema.Struct({
+    threadId: optionalText, itemId: optionalText, delta: optionalText, item: Schema.optional(Item),
+    turn: Schema.optional(Schema.Struct({
+      status: Schema.String, durationMs: Schema.optional(Schema.NullOr(Schema.Number)),
+      error: Schema.optional(Schema.NullOr(Schema.Struct({ message: Schema.String }))),
+    })),
+  })),
+})))
+
+const toolEvent = (item: typeof Item.Type, completed: boolean): TurnEvent | undefined => {
+  const { type, id, command, changes } = item
+  if (type !== "commandExecution" && type !== "fileChange" && type !== "mcpToolCall") return
+  if (completed) return {
+    _tag: "tool-done", id, ok: item.status === "completed",
+    output: clip(item.aggregatedOutput ?? JSON.stringify(item.error ?? item.result ?? changes ?? "", null, 2)),
+  }
+  const name = type === "commandExecution" ? "Bash" : type === "fileChange" ? "Edit" : `mcp__${item.server}__${item.tool}`
+  const input = clip(JSON.stringify(command ? { command } : changes ?? item.arguments ?? {}, null, 2))
+  return { _tag: "tool", id, name, detail: (command ?? input).slice(0, 120), input }
+}
+
+/** One app-server per turn. A new process must check its login before receiving any history. */
+export const codexTurn = (
+  prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string } | undefined,
+  command: ReadonlyArray<string> = ["codex", "app-server", "--listen", "stdio://"], grace?: number,
+): Stream.Stream<TurnEvent> => Stream.callback<TurnEvent>(Effect.fnUntraced(function* (queue) {
+  const cwd = process.cwd()
+  const env = { ...process.env }
+  delete env.OPENAI_API_KEY
+  delete env.CODEX_API_KEY
+  const child = yield* agentProcess(command, cwd, grace, env)
+  const send = (method: string, id?: number, params?: object) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n")
+  let finished = false
+  let accepted = false
+  let threadId: string | undefined
+  let messageId: string | undefined
+  const emit = (event: TurnEvent) => {
+    if (finished) return
+    Queue.offerUnsafe(queue, event)
+    if (event._tag === "failed" || event._tag === "done") {
+      finished = true
+      child.stdin.end()
+      Queue.endUnsafe(queue)
+    }
+  }
+  const fail = (reason: string) => emit({ _tag: "failed", reason: messaging ? reason.replaceAll(messaging.token, "[redacted]") : reason })
+  yield* Effect.forkScoped(Effect.delay(Effect.sync(() => {
+    if (!accepted) fail("Codex did not start the turn within 45 seconds. Check your CLI version and login.")
+  }), "45 seconds"))
+  child.stderr.resume()
+  child.on("error", () => fail("Could not start Codex. Install the Codex CLI and sign in with ChatGPT."))
+  child.on("close", () => fail("Codex closed before the turn finished. Check your Codex installation and login."))
+  const plan = choice.mode === "plan"
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    const rpc = Option.getOrUndefined(decode(line))
+    if (!rpc || finished) return
+    const { id, method, result, params, error } = rpc
+    if (method && id !== undefined) return fail("Codex requested approval. This workspace cannot approve that action.")
+    if (error) return fail(clip(error.message))
+    if (id === 1) {
+      send("initialized")
+      send("account/read", 2, {})
+    } else if (id === 2) {
+      if (result?.account?.type !== "chatgpt") return fail("Run codex login and sign in with ChatGPT. API billing is disabled.")
+      const config = messaging && { mcp_servers: { "adeptus-code": {
+        url: messaging.url, http_headers: { Authorization: "Bearer " + messaging.token },
+        enabled_tools: plan ? ["list_threads"] : ["list_threads", "send_message"],
+      } } }
+      send(Option.isSome(session) ? "thread/resume" : "thread/start", 3, {
+        threadId: Option.getOrUndefined(session), cwd, model: choice.model, modelProvider: "openai",
+        approvalPolicy: "never", sandbox: plan ? "read-only" : "workspace-write", config,
+      })
+    } else if (id === 3) {
+      if (!result?.thread || result.model !== choice.model || result.modelProvider !== "openai" || result.approvalPolicy !== "never" ||
+        result.sandbox?.type !== (plan ? "readOnly" : "workspaceWrite")) return fail("Codex did not confirm the requested provider or workspace permissions.")
+      threadId = result.thread.id
+      emit({ _tag: "start", provider: "codex", session: threadId, model: result.model })
+      send("turn/start", 4, { threadId, input: [{ type: "text", text: prompt, text_elements: [] }] })
+    } else if (id === 4) {
+      accepted = true
+    } else if (threadId && params?.threadId === threadId) {
+      const { item, turn } = params
+      if (method === "item/agentMessage/delta" && params.delta) {
+        if (messageId !== params.itemId) emit({ _tag: "text-start" })
+        messageId = params.itemId ?? undefined
+        emit({ _tag: "text", text: params.delta })
+      } else if (item && (method === "item/started" || method === "item/completed")) {
+        const event = toolEvent(item, method === "item/completed")
+        if (event) emit(event)
+        if (method === "item/completed" && item.type === "agentMessage" && item.text && messageId !== item.id) {
+          emit({ _tag: "text-start" })
+          emit({ _tag: "text", text: item.text })
+        }
+      } else if (method === "turn/completed" && turn) {
+        if (turn.status !== "completed") return fail(clip(turn.error?.message ?? "Codex interrupted the turn."))
+        emit({ _tag: "done", ok: true, ms: turn.durationMs ?? 0 })
+      }
+    }
+  })
+  send("initialize", 1, { clientInfo: { name: "adeptus_code", version: "1" } })
+}))

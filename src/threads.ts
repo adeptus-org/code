@@ -10,9 +10,10 @@ export type ThreadState = typeof ThreadState.Type
 /** How a turn may work: plan reads and runs read-only commands; build may also edit files. */
 export const Mode = Schema.Literals(["plan", "build"])
 export type Mode = typeof Mode.Type
-/** The model a turn runs on: Claude Code's own default, or one of its aliases. */
-export const Model = Schema.Literals(["default", "opus", "sonnet", "haiku"])
+/** The existing default always refers to Claude Code, including in legacy logs. */
+export const Model = Schema.Literals(["default", "opus", "sonnet", "haiku", "gpt-6.3-astra", "gpt-6.2-sol"])
 export type Model = typeof Model.Type
+export const providerOf = (model: string) => model.startsWith("gpt-") ? "codex" : "claude"
 
 export const ThreadSummary = Schema.Struct({
   id: Schema.String,

@@ -1,6 +1,7 @@
-import { spawn, type ChildProcess } from "node:child_process"
+import { execFile } from "node:child_process"
 import { createInterface } from "node:readline"
 import { Effect, Option, Queue, Schema, Stream } from "effect"
+import { agentProcess, clip } from "./agent.server"
 import type { Choice, TurnEvent } from "./turn"
 
 // The lines of `claude -p --output-format stream-json` the page uses, trimmed to the fields it
@@ -47,10 +48,6 @@ const ToolResult = Schema.Struct({
 })
 const TextBlock = Schema.Struct({ type: Schema.Literal("text"), text: Schema.String })
 const textBlock = Schema.decodeUnknownOption(TextBlock)
-
-/** How much of a tool's input or result a log keeps; a long file read is cut there. */
-const keptChars = 20_000
-const clip = (text: string) => (text.length > keptChars ? text.slice(0, keptChars) + "\n… cut short" : text)
 
 /** A tool result's text: its string, or its text blocks, with other blocks such as images named. */
 const resultText = (content: string | ReadonlyArray<unknown> | undefined) =>
@@ -125,26 +122,9 @@ export const choiceArgs = ({ mode, model }: Choice): ReadonlyArray<string> => [
   ...(model === "default" ? [] : ["--model", model]),
 ]
 
-/** Stops a turn's process and everything it started: TERM to its process group, then KILL to
- * the whole group after `grace` milliseconds. It signals the group rather than checking the
- * CLI alone, since a tool it started can outlive it and ignore TERM. */
-const stop = (child: ChildProcess, grace: number) => {
-  const signal = (name: NodeJS.Signals) => {
-    try {
-      process.kill(-child.pid!, name)
-    } catch {
-      // The group is already gone.
-    }
-  }
-  if (child.pid === undefined) return
-  signal("SIGTERM")
-  if (grace === 0) return signal("SIGKILL")
-  setTimeout(() => signal("SIGKILL"), grace).unref()
-}
-
-// The child has its own process group, so the terminal's Ctrl+C never reaches it. Node skips
-// "exit" when a signal ends it, as Vite's dev server does, so listen for those signals too.
-const shutdown = ["exit", "SIGINT", "SIGTERM", "SIGHUP"] as const
+const subscription = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
+  loggedIn: Schema.Literal(true), authMethod: Schema.Literal("claude.ai"), apiProvider: Schema.Literal("firstParty"),
+})))
 
 /** One Claude Code turn on the signed-in subscription, in `cwd`, run by `command` with the
  * flags for its mode and model. Closing the stream stops it.
@@ -157,22 +137,22 @@ export const claudeTurn = (
 ): Stream.Stream<TurnEvent> =>
   Stream.callback<TurnEvent>(
     Effect.fnUntraced(function* (queue) {
-      const [file, ...args] = command
-      // Its own process group, so stopping it also stops the commands it runs.
-      const child = yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const child = spawn(file!, args, { cwd, detached: true, stdio: ["pipe", "pipe", "pipe"] })
-          const onExit = (signal: unknown) => {
-            stop(child, 0)
-            // Listening for a signal replaces Node's default of exiting on it, so exit as it would.
-            if (typeof signal === "string" && process.listenerCount(signal) === 0) process.kill(process.pid, signal)
-          }
-          for (const name of shutdown) process.once(name, onExit)
-          child.once("close", () => shutdown.forEach((name) => process.off(name, onExit)))
-          return child
-        }),
-        (child) => Effect.sync(() => stop(child, grace)),
-      )
+      const [file] = command
+      const env = { ...process.env }
+      delete env.ANTHROPIC_API_KEY
+      delete env.ANTHROPIC_AUTH_TOKEN
+      if (file === "claude") {
+        const signedIn = yield* Effect.callback<boolean>((resume) => {
+          const check = execFile(file, ["auth", "status", "--json"], { cwd, env, timeout: 15000 }, (error, stdout) =>
+            resume(Effect.succeed(!error && Option.isSome(subscription(stdout)))))
+          return Effect.sync(() => { check.kill() })
+        })
+        if (!signedIn) {
+          Queue.offerUnsafe(queue, { _tag: "failed", reason: "Install Claude Code and run claude auth login with your Claude plan. API billing is disabled." })
+          return void Queue.endUnsafe(queue)
+        }
+      }
+      const child = yield* agentProcess(command, cwd, grace, env)
       let finished = false
       let stderr = ""
       const fail = (reason: string) => {
@@ -183,8 +163,6 @@ export const claudeTurn = (
       }
       child.stderr.on("data", (chunk) => (stderr = (stderr + chunk).slice(-2000)))
       child.on("error", (error) => fail("Could not start " + file + ": " + error.message))
-      // A process that exits before reading its prompt breaks the pipe; "close" reports it.
-      child.stdin.on("error", () => {})
       createInterface({ input: child.stdout }).on("line", (line) => {
         for (const e of toEvents(line)) {
           Queue.offerUnsafe(queue, e)

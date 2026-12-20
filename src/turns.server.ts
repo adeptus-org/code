@@ -4,10 +4,11 @@ import { Clock, Context, Duration, Effect, Fiber, Layer, Match, Option, Schema, 
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { choiceArgs, claudeCommand, claudeTurn } from "./claude.server"
+import { codexTurn } from "./codex.server"
 import { continuation } from "./history.server"
 import { WorkingTree } from "./tree.server"
 import { feeds, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
-import type { ThreadState, ThreadSummary } from "./threads"
+import { providerOf, type ThreadState, type ThreadSummary } from "./threads"
 
 interface Log {
   readonly entries: ReadonlyArray<Entry>
@@ -100,7 +101,7 @@ const parallel = 2
 /** Where the process keeps, for each threads directory, how to retire the services that own it. */
 const ownersKey = Symbol.for("adeptus-code/turns-owners")
 
-export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minutes", dir, messages = false }: TurnsOptions = {}) =>
+export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messages = false }: TurnsOptions = {}) =>
   Effect.gen(function* () {
     // The layer's scope owns every turn: releasing the app's services stops them.
     const scope = yield* Effect.scope
@@ -187,7 +188,8 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     ) {
       const { readers } = run
       const log = yield* run.log
-      const { session, input } = continuation((yield* SubscriptionRef.get(log)).entries, "claude", prompt)
+      const provider = providerOf(choice.model)
+      const { session, input } = continuation((yield* SubscriptionRef.get(log)).entries, provider, prompt)
       const began = yield* Clock.currentTimeMillis
       // Entry times count from the start of their own turn.
       const append = (event: TurnEvent) =>
@@ -211,11 +213,18 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
           if (idle) return
         }
       })
-      // A follow-up continues the CLI's own session, so Claude remembers the earlier turns.
       const token = crypto.randomUUID()
-      const tools = messages ? messagingArgs(yield* ServerOrigin, token) : []
-      const args = [...command, ...choiceArgs(choice), ...tools, ...Option.match(session, { onNone: () => [], onSome: (id) => ["--resume", id] })]
-      const work = Stream.runForEach(claudeTurn(input, process.cwd(), args, grace), append)
+      const origin = yield* ServerOrigin
+      const stream = Match.value(provider).pipe(
+        Match.when("codex", () => codexTurn(input, choice, session, messages ? { url: origin + "/api/mcp", token } : undefined, command, grace)),
+        Match.when("claude", () => {
+          const tools = messages ? messagingArgs(origin, token) : []
+          const resume = Option.match(session, { onNone: () => [], onSome: (id) => ["--resume", id] })
+          return claudeTurn(input, process.cwd(), [...(command ?? claudeCommand), ...choiceArgs(choice), ...tools, ...resume], grace)
+        }),
+        Match.exhaustive,
+      )
+      const work = Stream.runForEach(stream, append)
       // A turn that starts just as these services are retired ends at once, as stopped.
       return Effect.suspend(() => {
         tokens.set(token, id)

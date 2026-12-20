@@ -14,7 +14,7 @@ export interface Choice {
 
 const kept = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("")))
 
-/** What a turn reports, in order. The server builds them from Claude Code's output. */
+/** What a turn reports, in order, from either agent's output. */
 export const TurnEvent = Schema.Union([
   // What the user asked, and how; each turn of a thread starts with one.
   Schema.TaggedStruct("prompt", { text: Schema.String, ...Choice }),
@@ -32,7 +32,7 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("done", {
     ok: Schema.Boolean,
     ms: Schema.Number,
-    turns: Schema.Number,
+    turns: Schema.optional(Schema.Number),
     cost: Schema.optional(Schema.Number),
   }),
   Schema.TaggedStruct("failed", { reason: Schema.String }),
@@ -69,7 +69,7 @@ export interface Step {
 export type Status =
   | { readonly _tag: "Connecting" }
   | { readonly _tag: "Running"; readonly model: string }
-  | { readonly _tag: "Done"; readonly ok: boolean; readonly ms: number; readonly turns: number; readonly cost?: number }
+  | { readonly _tag: "Done"; readonly ok: boolean; readonly ms: number; readonly turns?: number; readonly cost?: number }
   | { readonly _tag: "Failed"; readonly reason: string }
 
 const decode = Schema.decodeUnknownOption(wire)
@@ -164,7 +164,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
     )
 
   // Clears the newest turn's parts, keeping them in history first when they hold a turn.
-  const next = (asked: string, asMode: Mode) =>
+  const next = (asked: string, asMode: Mode, requested: Model = "default") =>
     Effect.gen(function* () {
       const was = yield* SubscriptionRef.get(prompt)
       if (was) {
@@ -184,14 +184,14 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       yield* SubscriptionRef.set(status, { _tag: "Connecting" })
       yield* SubscriptionRef.set(steps, [])
       yield* SubscriptionRef.set(reply, [])
-      yield* SubscriptionRef.set(model, "")
+      yield* SubscriptionRef.set(model, requested === "default" ? "" : requested)
       yield* SubscriptionRef.set(elapsed, 0)
     })
 
   const apply = ({ at, event }: Entry): Effect.Effect<void> => {
     switch (event._tag) {
       case "prompt":
-        return next(event.text, event.mode)
+        return next(event.text, event.mode, event.model)
       case "start":
         return Effect.andThen(SubscriptionRef.set(model, event.model), SubscriptionRef.set(status, { _tag: "Running", model: event.model }))
       case "text-start":
