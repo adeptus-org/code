@@ -4,6 +4,7 @@ import { Clock, Context, Duration, Effect, Fiber, Layer, Match, Option, Schema, 
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { choiceArgs, claudeCommand, claudeTurn } from "./claude.server"
+import { continuation } from "./history.server"
 import { WorkingTree } from "./tree.server"
 import { feeds, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
 import type { ThreadState, ThreadSummary } from "./threads"
@@ -176,22 +177,17 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       }
     }
 
-    const sessionOf = (log: Log) => {
-      const start = log.entries.findLast(({ event }) => event._tag === "start" && event.provider === "claude")?.event
-      return start?._tag === "start" ? Option.some(start.session) : Option.none<string>()
-    }
-
     /** Write the prompt before acknowledging a start. The returned work owns the CLI, not the request. */
     const prepare = Effect.fn("Turns.prepare")(function* (
       id: string,
       run: Run,
       prompt: string,
       choice: Choice,
-      session: Option.Option<string>,
       hops = 0,
     ) {
       const { readers } = run
       const log = yield* run.log
+      const { session, input } = continuation((yield* SubscriptionRef.get(log)).entries, "claude", prompt)
       const began = yield* Clock.currentTimeMillis
       // Entry times count from the start of their own turn.
       const append = (event: TurnEvent) =>
@@ -219,7 +215,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       const token = crypto.randomUUID()
       const tools = messages ? messagingArgs(yield* ServerOrigin, token) : []
       const args = [...command, ...choiceArgs(choice), ...tools, ...Option.match(session, { onNone: () => [], onSome: (id) => ["--resume", id] })]
-      const work = Stream.runForEach(claudeTurn(prompt, process.cwd(), args, grace), append)
+      const work = Stream.runForEach(claudeTurn(input, process.cwd(), args, grace), append)
       // A turn that starts just as these services are retired ends at once, as stopped.
       return Effect.suspend(() => {
         tokens.set(token, id)
@@ -241,7 +237,6 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       run: Run,
       prompt: string,
       choice: Choice,
-      session: Option.Option<string>,
       hops = 0,
     ) {
       if (retired) return yield* Effect.fail("The server restarted. Reload the page and try again.")
@@ -254,7 +249,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       if (Option.isNone(free)) return yield* Effect.andThen(unclaim, Effect.fail("Two turns are running. Wait for one, or stop it."))
       const inbox: NonNullable<Run["inbox"]> = []
       run.inbox = inbox
-      const first = yield* prepare(id, run, prompt, choice, session, hops)
+      const first = yield* prepare(id, run, prompt, choice, hops)
       // Drain in the same fiber and slot. Two agents can send at once without waiting on each other.
       run.fiber = yield* Effect.gen(function* () {
         yield* first
@@ -269,7 +264,6 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
               run,
               batch.map(({ prompt }) => prompt).join("\n\n"),
               { model: choice.model, mode: batch.some((m) => m.mode === "plan") ? "plan" : choice.mode },
-              sessionOf(log),
               Math.max(...batch.map(({ hops }) => hops)),
             )
             yield* changed
@@ -300,20 +294,17 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         log: Effect.succeed(yield* SubscriptionRef.make<Log>({ entries: [], over: true })),
         readers: yield* SubscriptionRef.make(0),
       }
-      yield* begin(id, run, prompt, choice, Option.none())
+      yield* begin(id, run, prompt, choice)
       return id
     })
 
-    /** Asks a follow-up in thread `id`, in the same Claude Code session. */
+    /** A follow-up can recover even when the first CLI never established a session. */
     const reply = Effect.fn("Turns.reply")(function* (id: string, prompt: string, choice: Choice, hops = 0) {
       const run = runs.get(id)
       if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
       const current = yield* SubscriptionRef.get(yield* run.log)
-      // One turn at a time in a thread; checked first, as a turn still starting has no session yet.
       if (stateOf(current) === "running") return yield* Effect.fail("This thread is already running a turn. Wait for it, or stop it.")
-      const session = sessionOf(current)
-      if (Option.isNone(session)) return yield* Effect.fail("This thread never started a Claude session, so it can't continue.")
-      yield* begin(id, run, prompt, choice, session, hops)
+      yield* begin(id, run, prompt, choice, hops)
       return id
     })
 

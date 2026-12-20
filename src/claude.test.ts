@@ -624,6 +624,41 @@ it.live("keeps threads on disk, and ends a turn the server was running when it s
   }),
 )
 
+it.live("imports a missed provider turn once without writing the handoff into the log", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
+      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    )
+    const file = join(dir, "mixed.jsonl")
+    const done = { _tag: "done", ok: true, ms: 2, turns: 1 }
+    const history = [
+      { _tag: "prompt", text: "first" }, { _tag: "start", model: "legacy", session: "original" }, done,
+      { _tag: "prompt", text: "second" }, { _tag: "start", provider: "codex", model: "gpt", session: "other" },
+      { _tag: "text", text: "PEAR37" }, done,
+    ].map((event) => JSON.stringify({ at: 0, event }) + "\n").join("")
+    yield* Effect.promise(() => writeFile(file, history))
+    const command = fake(`
+      const input = require("node:fs").readFileSync(0, "utf8")
+      const session_id = process.argv[process.argv.indexOf("--resume") + 1]
+      console.log(JSON.stringify({ type: "system", subtype: "init", model: input, session_id }))
+      console.log(JSON.stringify({ type: "result", is_error: false, duration_ms: 2, num_turns: 1 }))`)
+    const follow = (prompt: string) => Effect.scoped(Effect.gen(function* () {
+      const turns = yield* makeTurns({ dir, command })
+      yield* turns.reply("mixed", prompt, plan)
+      const events = yield* Stream.runCollect(Option.getOrThrow(turns.read("mixed", 0)))
+      return events.map(({ entry }) => entry.event).slice(-3)
+    }))
+    expect(yield* follow("third")).toMatchObject([
+      { _tag: "prompt", text: "third" },
+      { _tag: "start", session: "original", model: expect.stringMatching(/second.*PEAR37.*third$/s) }, done,
+    ])
+    expect(yield* follow("fourth")).toMatchObject([
+      { _tag: "prompt", text: "fourth" }, { _tag: "start", session: "original", model: "fourth" }, done,
+    ])
+  }),
+)
+
 it.live("reopens a Claude bookmark outside the recent 50 and resumes its original session", () =>
   Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
