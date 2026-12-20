@@ -11,6 +11,28 @@ const codex = { _tag: "start", provider: "codex", session: "g1", model: "gpt" } 
 const done = { _tag: "done", ok: true, ms: 25, turns: 1 } as const
 const first = log(ask("alpha"), claude, { _tag: "text", text: "one" }, done)
 
+it("keeps forwarded replies and agent messages separate from user decisions", () => {
+  const events = log(ask('A message from the thread "Review", which is open beside this one:\n\nDraft'),
+    codex, done, ask('A message from the agent of the thread "Build" (id abc), sent with the send_message tool. Check this.'),
+    codex, done, ask("Use the second draft"), codex, done)
+  const { input } = continuation(events, "claude", "Which draft did I choose?")
+  const history = Schema.decodeSync(Schema.fromJsonString(Prompt.Prompt))(input.split("\n")[1]!)
+  expect(history.content.map((message) => message.role)).toEqual(["assistant", "assistant", "user"])
+})
+
+it("redacts common credentials in both roles without dropping nearby decisions", () => {
+  const examples = ["sk_live_FAKE123", "AKIAFAKE123456789012", "xoxb-123-456-FAKE", "AIzaFAKE1234567890",
+    "eyJfake.eyJpayload.signature", "Authorization: Basic ZmFrZTpmYWtl", "postgres://qa:FAKE%21@host/db"]
+  for (const example of examples) {
+    const text = `keep ${example} ORCHID57`
+    const entries = log(ask(text), codex, { _tag: "text", text: text.slice(0, 9) },
+      { _tag: "text", text: text.slice(9) }, done)
+    const { input } = continuation(entries, "claude", "next")
+    expect(input).not.toMatch(/FAKE|signature|ZmFrZTpmYWtl/)
+    expect(input.match(/keep|\[redacted\]|ORCHID57/g)).toEqual(["keep", "[redacted]", "ORCHID57", "keep", "[redacted]", "ORCHID57"])
+  }
+})
+
 it("hands each session only the turns since its latest successful reply", () => {
   expect(continuation([], "claude", "alpha")).toEqual({ session: Option.none(), input: "alpha" })
   const cold = continuation(first, "codex", "beta")
