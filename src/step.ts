@@ -7,7 +7,7 @@ const friendly = (text: string) => text.replace(/mcp__([\w-]+?)__([\w-]+)/g, (_,
 
 export const describeStep = (step: Step) => {
   const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(step.name) ?? []
-  const name = tool ? readable(tool) : step.name
+  const name = tool ? readable(tool) : step.name === "ToolSearch" ? "Load tools" : step.name
   const input = Option.getOrElse(fields(step.input), (): Record<string, unknown> => ({}))
   const raw = /^\s*[[{]/.test(step.detail) ? "" : step.detail
   const subject = raw || [input.description, input.text, input.query, input.path, input.command, input.url, input.pattern, input.file_path]
@@ -15,8 +15,14 @@ export const describeStep = (step: Step) => {
   const offset = typeof input.offset === "number" ? Math.max(1, input.offset) : 1
   const range = name !== "Read" ? "" : typeof input.limit === "number"
     ? ` · lines ${offset}–${offset + input.limit - 1}` : offset > 1 ? ` · from line ${offset}` : ""
-  const detail = friendly(subject).replace(/\s+/g, " ").slice(0, 120) + range
+  const selected = step.name === "ToolSearch" && subject.startsWith("select:")
+    ? subject.slice(7).split(",").map(s => readable(s.trim().split("__").at(-1)!)).filter(Boolean) : []
+  const detail = selected.length ? selected.join(", ") : friendly(subject).replace(/\s+/g, " ").slice(0, 120) + range
+  const target = tool === "send_message" && typeof input.thread === "string" ? `to ${input.thread.slice(0, 8)}` : detail
+  const title = name === "Read" || name === "Bash" ? `${name === "Bash" ? "Run" : name} ${detail}`.trim()
+    : target ? `${name} · ${target}` : name
   const output = step.output?.replaceAll("[non-text content]", "Attachment · details not recorded")
-  return { name, server, detail, title: `${name === "Bash" ? "Run" : name} ${detail}`.trim(),
-    output: output?.startsWith("Loaded ") ? friendly(output) : output }
+  const legacy = step.state === "done" && selected.length && step.output?.trim().split("\n").every(line => line === "[non-text content]")
+  return { name, server, detail, title, output: legacy ? `Loaded ${selected.length} tool${selected.length === 1 ? "" : "s"} · ${detail}`
+    : output?.startsWith("Loaded ") ? friendly(output) : output }
 }

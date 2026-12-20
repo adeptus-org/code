@@ -18,6 +18,7 @@ interface Log {
 type Delivery = { hops: number; senders: string[] }
 /** A thread: its turns share one log, each starting with a `prompt` entry. */
 interface Run {
+  readonly modified?: number
   readonly log: Effect.Effect<SubscriptionRef.SubscriptionRef<Log>>
   /** How many connections are reading the log now. */
   readonly readers: SubscriptionRef.SubscriptionRef<number>
@@ -173,6 +174,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           return entries
         })
         runs.set(id, {
+          modified: mtime.getTime(),
           log: yield* Effect.cached(Effect.flatMap(load, (entries) => SubscriptionRef.make<Log>({ entries, over: true }))),
           readers: yield* SubscriptionRef.make(0),
         })
@@ -389,7 +391,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           prompt: prompts[0]?.text ?? "",
           title: named ?? prompts[0]?.text ?? "",
           latest: latest?.text ?? "",
-          began: log.entries.findLast(({ event }) => event._tag === "prompt")?.began,
+          began: log.entries.findLast(({ event }) => event._tag === "prompt")?.began ?? run.modified,
           turns: prompts.length,
           state: stateOf(log),
           mode: latest?.mode ?? "plan",

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process"
 import { readFile } from "node:fs/promises"
-import { basename } from "node:path"
+import { accessSync, constants } from "node:fs"
+import { basename, delimiter, join } from "node:path"
 import { Effect, Layer, Option } from "effect"
 import { Turns } from "./turns.server"
 import { Thread, ThreadNotFound, Workspace, type DiffLine, type FileChange } from "./threads"
@@ -70,6 +71,16 @@ const untracked = Effect.gen(function* () {
   )
 })
 
+const installed = (name: string) => process.env.PATH?.split(delimiter).some(dir => {
+  try {
+    accessSync(join(dir, name), constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}) ?? false
+const repository = { project: basename(process.cwd()), providers: { claude: installed("claude"), codex: installed("codex") } }
+
 /** The thread screen's reads on the server, over the `Turns` of `appLayer`. */
 export const threadServices = Layer.mergeAll(
   Workspace.toLayer(() =>
@@ -78,7 +89,7 @@ export const threadServices = Layer.mergeAll(
       const branch = (yield* git("rev-parse", "--abbrev-ref", "HEAD")).trim()
       const [changed, added] = yield* Effect.all([tracked, untracked])
       const files = [...changed, ...added].sort((a, b) => a.path.localeCompare(b.path))
-      return { project: basename(process.cwd()), branch, threads: yield* turns.list, files }
+      return { ...repository, branch, threads: yield* turns.list, files }
     }),
   ),
   Thread.toLayer(({ id, with: other }) =>
@@ -90,7 +101,7 @@ export const threadServices = Layer.mergeAll(
             thread: summary,
             // A thread beside that is gone shows as such in its pane; the page's own still loads.
             beside: other === undefined || other === id ? Effect.succeed(null) : Option.match(turns.get(other), { onNone: () => Effect.succeed(null), onSome: (beside) => beside }),
-          }).pipe(Effect.map(({ thread, beside }) => ({ ...thread, beside }))),
+          }).pipe(Effect.map(({ thread, beside }) => ({ ...repository, ...thread, beside }))),
       }),
     ),
   ),

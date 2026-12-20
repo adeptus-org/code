@@ -42,10 +42,12 @@ export class ThreadNotFound extends Schema.TaggedError<ThreadNotFound>()(
   }
 }
 
-/** One thread: what was asked and where it stands. */
+const Providers = Schema.Struct({ claude: Schema.Boolean, codex: Schema.Boolean })
+export type Providers = typeof Providers.Type
+const repository = { project: Schema.String, providers: Providers }
 /** A thread page's read: its thread, and the one open beside it at `?with=`, if any. Both come in
  * one read so the server draws both panes, which a page without JavaScript needs. */
-export const ThreadView = Schema.Struct({ ...ThreadSummary.fields, beside: Schema.NullOr(ThreadSummary) })
+export const ThreadView = Schema.Struct({ ...repository, ...ThreadSummary.fields, beside: Schema.NullOr(ThreadSummary) })
 export type ThreadView = typeof ThreadView.Type
 
 export class Thread extends Query.Service<Thread>()("harness/Thread", {
@@ -75,7 +77,7 @@ export type FileChange = typeof FileChange.Type
  * server draws the Changes panel and its commit form in the first HTML, with or without JavaScript. */
 export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
   success: Schema.Struct({
-    project: Schema.String,
+    ...repository,
     branch: Schema.String,
     threads: Schema.Array(ThreadSummary),
     files: Schema.Array(FileChange),

@@ -23,7 +23,7 @@ import {
   type FileChange,
   type Mode,
   type Model,
-  type ThreadState,
+  type Providers,
   type ThreadSummary,
   type ThreadView,
 } from "./threads"
@@ -122,10 +122,9 @@ const modeOptions: ReadonlyArray<{ readonly value: Mode; readonly label: string;
   { value: "build", label: "Build", about: "Also edits files" },
 ]
 const modelOptions: ReadonlyArray<{ readonly value: Model; readonly label: string }> = [
-  { value: "default", label: "Claude default" },
-  { value: "opus", label: "Opus" },
-  { value: "sonnet", label: "Sonnet" },
-  { value: "haiku", label: "Haiku" },
+  { value: "opus", label: "Opus 5.5" },
+  { value: "sonnet", label: "Sonnet 5.5" },
+  { value: "haiku", label: "Haiku 5.5" },
   { value: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
   { value: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
 ]
@@ -147,6 +146,7 @@ const composer = (at: string) =>
         mode: null as Mode | null,
         model: null as Model | null,
         modelOpen: false,
+        setup: "",
         field: Field.local({ id: at + "prompt-field", name: "prompt" }),
         prompt: Textarea.local({ id: at + "prompt", autoResize: true, submitShortcut: "mod+enter" }),
         modes: SegmentedControl.local<Mode>({ id: at + "mode", value: "plan" }),
@@ -155,7 +155,7 @@ const composer = (at: string) =>
       }),
     },
     (
-      props: { readonly intent: Intent<"start" | "reply" | "replyBeside">; readonly placeholder: string; readonly choice: Choice; readonly thread?: ThreadSummary },
+      props: { readonly intent: Intent<"start" | "reply" | "replyBeside">; readonly placeholder: string; readonly choice: Choice; readonly thread?: ThreadSummary; readonly providers: Providers },
       _services,
       ui,
       forms,
@@ -164,7 +164,10 @@ const composer = (at: string) =>
       const run = forms[props.intent.value]
       const { field, prompt, modes, models, send, modelOpen } = ui.state.value
       const mode = ui.state.value.mode ?? props.choice.mode
-      const model = ui.state.value.model ?? props.choice.model
+      const chosen = ui.state.value.model ?? props.choice.model
+      const model = chosen === "default" ? "opus" : chosen
+      const provider = providerOf(model)
+      const setup = (id: string) => id === "claude" ? "Install Claude Code, run claude auth login and restart the server." : "Install Codex, run codex login and restart the server."
       const pending = run._tag === "Pending"
       const issues = Form.field(run, { name: "prompt", id: at + "prompt" })
       const refused = run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message : ""
@@ -214,7 +217,8 @@ const composer = (at: string) =>
             {
               value: model,
               open: modelOpen,
-              onValueChange: (value) => ui.state.update((s) => ({ ...s, model: (value as Model | null) ?? s.model })),
+              onValueChange: (value) => ui.state.update((s) => value === "claude" || value === "codex"
+                ? { ...s, setup: setup(value) } : { ...s, setup: "", model: (value as Model | null) ?? s.model }),
               onOpenChange: (open) => ui.state.update((s) => ({ ...s, modelOpen: open })),
             },
             () =>
@@ -228,15 +232,22 @@ const composer = (at: string) =>
                   ui,
                   models,
                   { attrs: { class: "model-trigger" } },
-                  Select.Value(ui, models, {}, modelOptions.find((option) => option.value === model)!.label),
+                  Select.Value(ui, models, {}, (provider === "claude" ? "Claude · " : "Codex · ") + modelOptions.find((option) => option.value === model)!.label),
                 ),
                 Select.Content(
                   ui,
                   models,
                   { attrs: { class: "model-list" } },
-                  ...modelOptions.map(({ value, label }) =>
-                    Select.Item(ui, models, { slotProps: { value }, attrs: { class: "model-option" } }, label),
-                  ),
+                  ...(["claude", "codex"] as const).map(id => {
+                    const name = id === "claude" ? "Claude Code" : "Codex"
+                    return ui.el("div", { role: "group", "aria-label": name, class: "model-group" },
+                      ui.el("div", { class: "model-provider" }, name),
+                      ...(props.providers[id] ? modelOptions.filter(o => providerOf(o.value) === id).map(({ value, label }) =>
+                        Select.Item(ui, models, { slotProps: { value }, attrs: { class: "model-option" } }, label,
+                          ...(value === "opus" ? [ui.el("small", {}, "Default")] : [])),
+                      ) : [Select.Item(ui, models, { slotProps: { value: id }, attrs: { class: "model-option" } }, "Set up " + name)]),
+                    )
+                  }),
                 ),
                 Select.FormInput(ui, models),
               ),
@@ -244,11 +255,11 @@ const composer = (at: string) =>
           ui.el("span", { class: "spacer" }),
           ui.el("span", { class: "hint", "aria-hidden": "true" }, "⌘ ↵"),
           // focusableWhenDisabled keeps focus on the button while the turn starts.
-          send.render({ disabled: pending, focusableWhenDisabled: true }, () =>
+          send.render({ disabled: pending || !props.providers[provider], focusableWhenDisabled: true }, () =>
             Button.Root(ui, send, { attrs: { class: "send", "aria-label": pending ? "Starting" : "Send", ...props.intent } }, "↑"),
           ),
         ),
-        ui.el("p", { class: "refused", role: "status" }, refused),
+        ui.el("p", { class: "refused", role: "status" }, refused || ui.state.value.setup || (props.providers[provider] ? "" : setup(provider))),
       )
     },
   )
@@ -258,14 +269,22 @@ const SideComposer = composer("side-")
 
 // ---------------------------------------------------------------- Sidebar
 
-const stateLabel: Record<ThreadState, string> = { running: "running", done: "done", failed: "failed", stopped: "stopped" }
+const distinction = (thread: ThreadSummary, rows: ThreadsProps["threads"]) => {
+  const title = titleOf(thread.title).slice(0, 22)
+  const peers = rows.filter(row => row.thread.id !== thread.id && titleOf(row.thread.title).slice(0, 22) === title)
+  if (!peers.length) return ""
+  const words = thread.prompt.split(/\s+/)
+  const others = peers.map(row => row.thread.prompt.split(/\s+/))
+  const index = words.findIndex((word, i) => others.some(other => other[i] !== word))
+  return index < 0 ? "" : (index ? "…" : "") + words.slice(index, index + 6).join(" ")
+}
 
 const ThreadLink = Page.component(
   {
     uses: { status: RouterStatus },
     follows: ({ status }) => ({ shown: status.page }),
   },
-  (props: { readonly thread: ThreadSummary; readonly href: string }, _services, ui, { shown }) =>
+  (props: { readonly thread: ThreadSummary; readonly href: string; readonly hint: string }, _services, ui, { shown }) =>
     ui.el(
       "a",
       {
@@ -274,9 +293,10 @@ const ThreadLink = Page.component(
         "data-state": props.thread.state,
         ...(shown.href === props.href ? { "aria-current": "page" } : {}),
       },
-      ui.el("span", { class: "dot" }),
+      ui.el("span", { class: "dot", title: props.thread.state }, ui.el("span", { class: "visually-hidden" }, props.thread.state)),
       ui.el("span", { class: "title" }, titleOf(props.thread.title)),
-      ui.el("span", { class: "meta" }, stateLabel[props.thread.state]),
+      ui.el("span", { class: "meta" }, `${providerOf(props.thread.model) === "claude" ? "Claude" : "Codex"} · ${clockTime(props.thread.began)}`),
+      ...(props.hint ? [ui.el("span", { class: "distinction" }, props.hint)] : []),
     ),
 )
 
@@ -313,7 +333,7 @@ const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps) => [
             ui.el(
               "li",
               { key: thread.id },
-              ThreadLink(ui, { thread, href }),
+              ThreadLink(ui, { thread, href, hint: distinction(thread, props.threads) }),
               ...(beside === undefined
                 ? []
                 : [ui.el("a", { class: "beside", href: beside, title: "Open beside", "aria-label": "Open beside: " + titleOf(thread.title) }, ui.el("span", { class: "beside-icon" }))]),
@@ -482,7 +502,7 @@ const Asked = Page.component(
 
 const clockTime = (began?: number) => began === undefined ? "—" : new Date(began).toTimeString().slice(0, 5)
 const divider = (ui: Page.TemplateUI, index: number, began?: number) =>
-  ui.el("div", { class: "turn-divider" }, `Turn ${index + 1} · ${clockTime(began)}`)
+  ui.el("div", { class: "turn-divider" }, `Turn ${index + 1}` + (began === undefined ? "" : ` · ${clockTime(began)}`))
 
 /** The turns before the newest, drawn once each as they end. */
 const History = Page.component(
@@ -578,7 +598,8 @@ const drawTrace = (
       ...(steps.length ? [metric("Model calls", done?.turns === undefined ? undefined : `${done.turns} ${done.turns === 1 ? "call" : "calls"}`)] : []),
       ...(steps.length || done ? [
         metric("Duration", done ? seconds(done.ms / 1000) : undefined),
-        metric("Tokens", done?.tokens === undefined ? undefined : `${done.tokens.toLocaleString("en-US")} tok`),
+        metric(done?.tokens === undefined ? "Tokens" : `${done.tokens.toLocaleString("en-US")} tokens`, done?.tokens === undefined ? undefined
+          : `${done.tokens < 1000 ? done.tokens : Math.round(done.tokens / 1000) + "k"} tok`),
         metric("Cost at API rates", done?.cost === undefined ? undefined : `$${done.cost.toFixed(2)}`),
       ] : []),
     )
@@ -657,7 +678,7 @@ const StepInspector = Page.component(
             ui.el(
               "div",
               { class: "inspector-head" },
-              Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "inspector-title" } }, info?.title ?? "Step"),
+              Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "inspector-title", title: info?.title ?? "Step" } }, info?.title ?? "Step"),
               ui.el("span", { class: "spacer" }),
               Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close step" } }, "✕"),
             ),
@@ -735,8 +756,6 @@ const ThreadActions = Page.component(
       /** The dialog the URL opens, and the hrefs that open and close it. */
       readonly manage: "rename" | "delete" | undefined
       readonly closed: string
-      readonly renaming: string
-      readonly deleting: string
       readonly rename: Intent<"rename">
       readonly remove: Intent<"remove">
     },
@@ -769,8 +788,7 @@ const ThreadActions = Page.component(
         ui.el(
           "div",
           {},
-          Dialog.Trigger(ui, naming, { attrs: { class: "plain js-only" } }, "Rename"),
-          ui.el("a", { class: "plain no-js-only", href: props.renaming }, "Rename"),
+          Dialog.Trigger(ui, naming, { attrs: { hidden: true } }, "Rename"),
           Dialog.Backdrop(ui, naming, { attrs: { class: "drawer-backdrop" } }),
           Dialog.Content(
             ui,
@@ -805,8 +823,7 @@ const ThreadActions = Page.component(
         ui.el(
           "div",
           {},
-          AlertDialog.Trigger(ui, confirm, { attrs: { class: "plain danger js-only" } }, "Delete"),
-          ui.el("a", { class: "plain danger no-js-only", href: props.deleting }, "Delete"),
+          AlertDialog.Trigger(ui, confirm, { attrs: { hidden: true } }, "Delete"),
           AlertDialog.Backdrop(ui, confirm, { attrs: { class: "drawer-backdrop" } }),
           AlertDialog.Content(
             ui,
@@ -1210,6 +1227,7 @@ const ReopenPair = Page.component({ state: () => "" }, (_: {}, _services, ui) =>
 
 export const newThread = Page.define({
   path: "/",
+  query: () => Route.query(Workspace, {}),
   actions: { start },
   head: () => ({ title: "New thread · Adeptus Code" }),
   view: (page, ui) =>
@@ -1230,7 +1248,8 @@ export const newThread = Page.define({
       ui.el(
         "form",
         { method: "post", class: "composer-area" },
-        Composer(ui, { intent: page.intent("start"), placeholder: "What does src/app.ts do?", choice: { mode: "plan", model: "default" } }),
+        Composer(ui, { providers: page.data.providers, intent: page.intent("start"), placeholder: "What does src/app.ts do?",
+          choice: { mode: "plan", model: page.data.providers.claude ? "opus" : "gpt-6.3-astra" } }),
       ),
     ),
 })
@@ -1245,7 +1264,38 @@ const threadField = (ui: Page.TemplateUI, id: string) => ui.el("input", { type: 
 const sideStop = (ui: Page.TemplateUI, id: string, intent: Intent<"stopBeside">) =>
   ui.el("form", { method: "post" }, threadField(ui, id), SideStop(ui, intent))
 
-/** The thread beside's header: its title, a link to open it on its own, and one to close it. */
+const CopyLink = Page.component(
+  { state: () => ({ button: Button.local({ id: "copy-thread" }), label: "Copy link" }) },
+  (_: {}, _services, ui) => {
+    const { button, label } = ui.state.value
+    const copy = () => Effect.tryPromise(() => navigator.clipboard.writeText(location.href)).pipe(
+      Effect.match({ onSuccess: () => "Copied", onFailure: () => "Copy failed" }),
+      Effect.flatMap(label => ui.state.update(s => ({ ...s, label }))),
+      Effect.andThen(Effect.sleep("2 seconds")),
+      Effect.andThen(ui.state.update(s => ({ ...s, label: "Copy link" }))),
+    )
+    return button.render({}, () => Button.Root(ui, button, { attrs: { class: "plain copy-link js-only", "aria-live": "polite", on: { click: copy } } }, label))
+  },
+)
+
+// Native disclosure keeps links and management forms available before hydration.
+const dismissActions = Page.ref<HTMLDetailsElement>()((menu, _, signal) => Effect.sync(() => {
+  menu.ownerDocument.addEventListener("click", event => {
+    if (event.target instanceof Element && !menu.querySelector("summary")?.contains(event.target)) menu.open = false
+  }, { signal })
+  menu.addEventListener("keydown", event => {
+    if (event.key === "Escape" && menu.open) {
+      menu.open = false
+      menu.querySelector("summary")?.focus()
+    }
+  }, { signal })
+}))
+const paneActions = (ui: Page.TemplateUI, pane: Pane, ...items: Page.TemplateElement[]) =>
+  ui.el("details", { class: "pane-actions", ref: dismissActions() },
+    ui.el("summary", { class: "plain", "aria-label": pane === "main" ? "Thread actions" : "Beside actions" }, "⋯"),
+    ui.el("div", { class: "action-list" }, ...items),
+  )
+
 const sideHead = (
   ui: Page.TemplateUI,
   props: { readonly title: string; readonly close: string; readonly open?: string; readonly swap?: string; readonly stop?: ReturnType<typeof sideStop> },
@@ -1256,9 +1306,11 @@ const sideHead = (
     ui.el("h2", {}, props.title),
     ui.el("span", { class: "spacer" }),
     ...(props.stop === undefined ? [] : [props.stop]),
-    ...(props.swap === undefined ? [] : [ui.el("a", { class: "plain", href: props.swap, "aria-label": "Swap threads" }, "Swap")]),
-    ...(props.open === undefined ? [] : [ui.el("a", { class: "plain", href: props.open }, "Open")]),
-    ui.el("a", { class: "plain", href: props.close, "aria-label": "Close the thread beside" }, "Close"),
+    paneActions(ui, "side",
+      ...(props.swap === undefined ? [] : [ui.el("a", { class: "plain", href: props.swap }, "Swap sides")]),
+      ...(props.open === undefined ? [] : [ui.el("a", { class: "plain", href: props.open }, "Open full")]),
+      ui.el("a", { class: "plain", href: props.close, "aria-label": "Close the thread beside" }, "Close"),
+    ),
   )
 
 const sideAttrs = { class: "thread", "data-pane": "side", "aria-label": "Thread beside" } as const
@@ -1270,6 +1322,7 @@ const SidePane = (
     readonly key: string
     readonly thread: ThreadSummary
     readonly links: StepLinks
+    readonly providers: Providers
     readonly close: string
     readonly open: string
     readonly reply: Intent<"replyBeside">
@@ -1298,7 +1351,7 @@ const SidePane = (
       "form",
       { method: "post", class: "composer-area" },
       target,
-      SideComposer(ui, { key: thread.id, thread, intent: props.reply, placeholder: "Ask a follow-up in this thread…", choice: thread }),
+      SideComposer(ui, { providers: props.providers, key: thread.id, thread, intent: props.reply, placeholder: "Ask a follow-up in this thread…", choice: thread }),
     ),
   )
 }
@@ -1385,20 +1438,26 @@ export const threadPage = Page.define({
       ui.el(
         "header",
         { class: "thread-head" },
-        ui.el("h1", focusHere, titleOf(page.data.title)),
+        ui.el("h1", focusHere, ui.el("span", { class: "crumb" }, page.data.project + " / "), titleOf(page.data.title)),
+        ui.el("span", { class: "spacer" }),
+        ui.el("form", { method: "post" }, StopTurn(ui, page.intent("stop"))),
+        CopyLink(ui, { key: closed }),
+        paneActions(ui, "main", ...(page.data.beside ? [
+          ui.el("a", { class: "plain", href: pairHref(page.data.beside.id, page.data.id) }, "Swap sides"),
+          ui.el("a", { class: "plain", href: alone }, "Open full"),
+          ui.el("a", { class: "plain", href: threadHref(page.data.beside.id) }, "Close"),
+        ] : []),
+          ui.el("a", { class: "plain", href: page.hrefSelf({ search: { ...keep, manage: "rename" } }) }, "Rename"),
+          ui.el("a", { class: "plain danger", href: page.hrefSelf({ search: { ...keep, manage: "delete" } }) }, "Delete"),
+        ),
         ThreadActions(ui, {
           key: page.params.id,
           title: page.data.title,
           manage: page.search.manage,
           closed,
-          renaming: page.hrefSelf({ search: { ...keep, manage: "rename" } }),
-          deleting: page.hrefSelf({ search: { ...keep, manage: "delete" } }),
           rename: page.intent("rename"),
           remove: page.intent("remove"),
         }),
-        ui.el("span", { class: "spacer" }),
-        ui.el("form", { method: "post" }, StopTurn(ui, page.intent("stop"))),
-        ui.el("code", { class: "url-chip" }, page.hrefSelf({ search: {} })),
       ),
       ui.el(
         "div",
@@ -1418,6 +1477,7 @@ export const threadPage = Page.define({
         "form",
         { method: "post", class: "composer-area" },
         Composer(ui, {
+          providers: page.data.providers,
           // A new turn may arrive mid-keystroke. Keep the same textarea until the thread changes.
           key: page.params.id,
           thread: page.data,
@@ -1444,6 +1504,7 @@ export const threadPage = Page.define({
                   ui.el("p", { class: "empty" }, missingThreadHelp),
                 )
               : SidePane(ui, {
+                  providers: page.data.providers,
                   key: page.data.beside.id,
                   thread: page.data.beside,
                   links: links("side"),

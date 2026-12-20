@@ -219,6 +219,9 @@ button {
 }
 
 .inspector-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   margin: 0;
   font: 600 14px var(--mono);
 }
@@ -393,9 +396,10 @@ button {
 }
 
 .thread-link {
-  display: flex;
+  display: grid;
+  grid-template-columns: 7px minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
+  gap: 3px 8px;
   padding: 7px 8px;
   border-radius: 6px;
   color: var(--text2);
@@ -408,17 +412,19 @@ button {
   background: var(--raised);
 }
 
-.thread-link .title {
-  flex: 1;
+.thread-link :is(.title, .distinction) {
+  grid-column: 2;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.thread-link .meta {
+.thread-link :is(.meta, .distinction) {
+  grid-column: 2;
   color: var(--text3);
   font: 11px var(--mono);
 }
+.thread-link .distinction { grid-row: 2; color: var(--text2); }
 
 .thread-link[data-state="running"] .dot { background: var(--warn-text); }
 .thread-link[data-state="done"] .dot { background: var(--ok-text); }
@@ -447,8 +453,6 @@ button {
 .panes > [data-pane="side"] { border-left: 1px solid var(--line); }
 /* The note in place of a thread beside that no longer exists lines up with its header's title. */
 .panes > [data-pane="side"] > .empty { padding: 24px; color: var(--text2); }
-/* The address bar already says which thread is on the left. */
-.panes[data-split] .url-chip { display: none; }
 
 /* Two threads need the room the Changes panel takes, so it moves into its drawer. The drawer
  * needs JavaScript, so without it the panel stays where it is. */
@@ -505,9 +509,9 @@ button {
   border-bottom: 1px solid var(--line);
 }
 
-/* Start both titles at zero so long names give way before the controls wrap. */
-.thread-head :is(h1, h2) {
-  min-width: 0;
+/* Reserve half of either pane for the title. */
+.thread-head > :is(h1, h2) {
+  min-width: 50%;
   flex: 1000 1 0;
   max-width: max-content;
   overflow: hidden;
@@ -519,6 +523,7 @@ button {
 
 /* Its buttons sit in the header's row; a refusal wraps onto a line of its own below it. */
 .thread-actions { display: contents; }
+.thread-actions > div { display: contents; }
 .thread-head { flex-wrap: wrap; row-gap: 4px; }
 .thread-actions button,
 .thread-actions a { flex: none; }
@@ -631,14 +636,26 @@ button.primary:focus-visible {
   gap: 8px;
 }
 
-.url-chip {
-  padding: 5px 10px;
+.crumb { color: var(--text3); font-weight: 400; }
+.thread-head:has(.quiet) .copy-link, .thread-head form:has(.stop:empty) { display: none; }
+.pane-actions { position: relative; }
+.pane-actions summary { list-style: none; cursor: pointer; font-size: 16px; padding: 4px 8px; border-radius: 6px; }
+.pane-actions summary:hover, .pane-actions[open] summary { background: var(--sunken); }
+.pane-actions summary::-webkit-details-marker { display: none; }
+.action-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 12;
+  width: 150px;
+  padding: 5px;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  color: var(--text2);
-  font: 11px var(--mono);
-  white-space: nowrap;
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
 }
+.action-list .plain { width: 100%; text-align: left; display: block; border: none; padding: 8px 10px; }
+.action-list .plain:hover { background: var(--sunken); }
 
 button.quiet {
   color: var(--bad-text);
@@ -664,7 +681,7 @@ button.quiet {
 .history:empty { display: none; }
 .history { gap: 40px; }
 .turn-divider { display: flex; align-items: center; gap: 12px; color: var(--text3); font: 11px var(--mono); }
-.turn-divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.turn-divider::before, .turn-divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 
 .user-message {
   max-width: 560px;
@@ -810,11 +827,11 @@ button.quiet {
 
 .trace-head .total {
   display: grid;
-  grid-template-columns: 8ch 8ch 13ch 8ch;
-  gap: 4px;
+  grid-template-columns: 8ch 9ch 11ch 9ch;
+  row-gap: 4px;
   color: var(--text2);
-  text-align: right;
 }
+.trace-head span[title] + span[title]::before { content: "· "; color: var(--text3); }
 .outcome { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .turn-meta { color: var(--text3); font: 11px/1.5 var(--mono); overflow-wrap: anywhere; }
 .turn-meta span + span::before { content: " · "; }
@@ -1070,6 +1087,9 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--bad-soft); 
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
 }
 
+.model-group + .model-group { margin-top: 4px; border-top: 1px solid var(--line); }
+.model-provider { padding: 9px 10px 4px; text-transform: uppercase; font: 600 10px var(--mono); color: var(--text3); }
+.model-option small { margin-left: 12px; color: var(--text3); font-weight: 400; }
 .model-option {
   padding: 6px 10px;
   border-radius: 5px;
@@ -1358,12 +1378,15 @@ button.file:hover {
   .commit input { font-size: 16px; }
   .composer { padding: 12px 14px; }
   .controls { flex-wrap: nowrap; }
-  .url-chip { display: none; }
 }
 
 /* A narrow thread, on a phone or beside another: each step's label gets the row's full width,
  * with the timeline as a thin track below it. */
 @container thread (max-width: 600px) {
+  .thread-head { gap: 6px; padding-inline: 14px; }
+  .mode { padding-inline: 6px; }
+  .controls { gap: 4px; }
+  .model-trigger { padding-inline: 6px; font-size: 11px; }
   /* The ⌘ ↵ hint gives up its room so a long model name never pushes Send onto a second line. */
   .hint { display: none; }
   .trace-head { flex-wrap: wrap; }
