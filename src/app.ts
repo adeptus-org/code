@@ -1219,6 +1219,14 @@ const PaneTabs = Page.component({ state: (): Pane => "main" }, (_: {}, _services
   ),
 )
 
+const missingThreadHelp = "Check the link or choose another conversation in Threads."
+// ADEPTUS-WORKAROUND: screens.error cannot set the document title through head.
+const missingThreadTitle = Page.ref<HTMLHeadingElement>()((heading) =>
+  Effect.sync(() => {
+    heading.ownerDocument.title = "Thread not found · Adeptus Code"
+  }),
+)
+
 // The page reads the turn while it is open. The turn runs on the server until it ends or
 // someone stops it, so leaving and coming back shows it again from the start.
 export const threadPage = Page.define({
@@ -1258,8 +1266,8 @@ export const threadPage = Page.define({
         ui.el(
           "div",
           { class: "welcome" },
-          ui.el("h1", focusHere, "Thread not found"),
-          ui.el("p", {}, "Check the link or open another thread from the sidebar."),
+          ui.el("h1", { ...focusHere, ref: missingThreadTitle() }, "Thread not found"),
+          ui.el("p", {}, missingThreadHelp),
         ),
       ),
   },
@@ -1331,7 +1339,7 @@ export const threadPage = Page.define({
                   "section",
                   sideAttrs,
                   sideHead(ui, { title: "Thread not found", close: alone }),
-                  ui.el("p", { class: "empty" }, "It is not on the server any more."),
+                  ui.el("p", { class: "empty" }, missingThreadHelp),
                 )
               : SidePane(ui, {
                   key: page.data.beside.id,

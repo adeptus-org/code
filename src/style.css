@@ -449,6 +449,8 @@ button {
 
 .panes > .thread { flex: 1 1 0; min-width: 0; }
 .panes > [data-pane="side"] { border-left: 1px solid var(--line); }
+/* The note in place of a thread beside that no longer exists lines up with its header's title. */
+.panes > [data-pane="side"] > .empty { padding: 24px; color: var(--text2); }
 /* The address bar already says which thread is on the left. */
 .panes[data-split] .url-chip { display: none; }
 
@@ -1355,6 +1357,7 @@ button.file:hover {
   .author .via { flex-basis: 100%; padding-left: 16px; }
   /* One 16px edge for the title, the messages and the composer. */
   .thread-head { padding-inline: 16px; }
+  .panes > [data-pane="side"] > .empty { padding-inline: 16px; }
   .conversation, .composer-area { padding-inline: 16px; }
   .conversation { padding-block: 16px; }
   .welcome { padding-inline: 16px; }
