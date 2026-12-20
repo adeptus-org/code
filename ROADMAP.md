@@ -2,7 +2,7 @@
 
 ## Vision
 
-Adeptus Code is a local web app for working with Claude Code in a repository, in the spirit of T3 Code: start a thread, watch the agent think and call tools live, follow up, review what it changed, and commit. It runs on your machine against your signed-in Claude subscription, and works from a phone on the same network.
+Adeptus Code is a local coding workspace. Start with Claude, ask GPT to review the work in the same conversation, or open a second conversation alongside it. Each thread keeps its history when you change models, move it to another panel or restart the server. Use the official agents with your own plans and review changes before committing.
 
 It also exists to prove that Adeptus holds up in a real product. Each feature below is chosen because a coding-agent UI needs it and because it pushes on a different part of the framework: server services, form actions, live updates, search params, optimistic changes and navigation.
 
@@ -24,7 +24,15 @@ It also exists to prove that Adeptus holds up in a real product. Each feature be
 
 ## Backlog, ranked
 
-1. **Threads message each other.** Each pane can send a message to the thread beside it, which arrives there as a follow-up, in both directions. You can forward a reply with "Send to the thread beside", and the agents can do it themselves through a tool the server gives the Claude CLI, so one conversation can hand work to the other and hear back. A turn started from anywhere else, another tab or the other thread, shows up live in every page open on that thread, which today needs a reload. *Adeptus: one action that changes the other pane's live state, both streams reacting to one write, and server services shared by the CLI's tool and the page.*
+1. **Finish the agent inbox.** Manual forwarding and live pickup passed QA. A busy recipient currently holds the tool call open until the CLI times out. Accept messages immediately, batch them for the next turn and preserve the three-hop limit. Test simultaneous sends, a recipient busy for over a minute, cancellation and deletion. Keep permission checks in the server: a message starts work and cannot count as a read-only lookup.
+2. **Separate threads from provider sessions.** Keep the existing event log as the record of each thread. Read old logs as Claude sessions. Record each turn's provider, requested and actual model, session and history position. Keep older logs on disk when they drop out of the recent list.
+3. **Make history portable.** Project visible prompts, replies and relevant tool outcomes into `effect/ai` `Prompt` parts. Resume each provider with only the intervening context it missed. Treat imported results as context, never executable calls. Exclude private reasoning and credentials. Test cold starts, interruption and repeated switches without duplicating turns.
+4. **Recover the workspace.** Keep `/t/:id?with=:other` canonical. Key panel state and drafts by thread ID. Restore both on reload, swap and Back, and offer the last pair from home. An explicit deep link wins. A missing sibling must leave the other pane usable. Check independent streams and cleanup on mobile and desktop.
+5. **Add Codex alongside Claude Code.** Adapt Codex app-server events to the same turn stream. Let each composer select a signed-in agent and model. Test stop, resume, missing login and usage limits. Never silently switch to API billing.
+6. **Switch providers per turn.** Ask Claude, review with GPT, then resume Claude in the same thread. Verify context after restart. Run a mixed pair concurrently, exchange messages both ways and verify that stopping one leaves the other live.
+7. **Evaluate an Effect-native agent.** Separately test `Chat.streamText` with bounded steps, typed tools, approvals, interruption and persisted history. Try the official ChatGPT plan authorization flow only with consent. Verify streaming and a tool round against the plan's request restrictions before offering it. Keep Claude subscription access inside Claude Code. Record the go/no-go decision rather than shipping an unverified provider.
+
+Claude Code and Codex each own their tool loop. Share Effect `Toolkit` handlers through MCP with them and directly with a native `Chat`. `needsApproval` pauses native generation but does not enforce policy on direct MCP calls. Keep the server responsible for authorization and delivery. Do not run a second model loop around a CLI.
 
 ### Is Adeptus ready for this?
 
@@ -53,4 +61,10 @@ The app is in good shape, and exercises Adeptus well, when each of these has pas
 - [x] Two threads run side by side on one screen, both live at once, addressed by the URL, each taking its own follow-up, Stop and step inspector.
 - [ ] The two threads send each other messages, by the user's hand and by the agents' own tool.
 
-The first seven items passed QA on 2026-12-19. The last one is threads messaging each other.
+- [ ] Older bookmarks still load after more than 50 conversations. Existing Claude threads resume without migration by hand.
+- [ ] A split link restores both conversations and their independent drafts, including after pane reversal. Home can reopen the last pair.
+- [ ] Both official agents stream, stop and resume on the user's own plan. Sign-in and limit failures leave the thread intact.
+- [ ] Claude → GPT → Claude preserves visible context exactly once across restarts. A mixed pair can work and message concurrently without granting extra permissions.
+- [ ] The native Effect AI experiment has a documented decision with tested capabilities and remaining restrictions.
+
+The first seven items passed QA on 2026-12-19. Each new item goes through typecheck, tests, self-review and QA before the next one. Report framework gaps to Adeptus intake with a minimal reproduction.
