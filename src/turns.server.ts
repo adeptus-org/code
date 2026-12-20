@@ -384,18 +384,30 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     })
 
     const summary = (id: string, run: Run) =>
-      Effect.map(Effect.flatMap(run.log, SubscriptionRef.get), (log): ThreadSummary => {
+      Effect.gen(function* (): Effect.fn.Return<ThreadSummary> {
+        const log = yield* Effect.flatMap(run.log, SubscriptionRef.get)
         const prompts = log.entries.flatMap(({ event }) => (event._tag === "prompt" ? [event] : []))
         const latest = prompts.at(-1)
         const named = log.entries.flatMap(({ event }) => (event._tag === "title" ? [event.text] : [])).at(-1)
+        const index = log.entries.findLastIndex(({ event }) => event._tag === "prompt")
+        const began = log.entries[index]?.began ?? run.modified
+        const state = stateOf(log)
+        const last = lastTurnEntry(log.entries)
+        const updated = began === undefined ? undefined : began + (last?.at ?? 0) * 1000
+        const now = yield* Clock.currentTimeMillis
+        const reply = log.entries.slice(index + 1).map(({ event }) =>
+          event._tag === "text" ? event.text : event._tag === "text-start" ? "\n" : "",
+        ).join("").trim().split("\n").at(-1)?.trim()
         return {
           id,
           prompt: prompts[0]?.text ?? "",
           title: named ?? prompts[0]?.text ?? "",
           latest: latest?.text ?? "",
-          began: log.entries.findLast(({ event }) => event._tag === "prompt")?.began ?? run.modified,
+          preview: reply?.slice(0, 160),
+          inactive: state !== "running" && updated !== undefined && now - updated >= 72 * 3600_000,
+          began,
           turns: prompts.length,
-          state: stateOf(log),
+          state,
           mode: latest?.mode ?? "plan",
           model: latest?.model ?? "default",
         }

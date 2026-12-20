@@ -132,7 +132,7 @@ button {
   grid-template:
     "side top changes" auto
     "side main changes" minmax(0, 1fr)
-    / 248px minmax(0, 1fr) 400px;
+    / 280px minmax(0, 1fr) 360px;
   height: 100vh;
   height: 100dvh;
 }
@@ -299,46 +299,53 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px 16px;
-  font-size: 15px;
+  padding: 0 2px 10px;
+  font-size: 13px;
 }
 
 .brand .mark {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
   background: var(--accent);
 }
 
-.brand .host {
-  color: var(--text3);
-  font: 11px var(--mono);
-}
-
 .new-thread {
-  padding: 7px 8px;
-  border-radius: 6px;
-  color: var(--accent-text);
-  font-weight: 600;
-  text-decoration: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--bg);
+  background: var(--text);
 }
 
 .new-thread:hover {
-  background: var(--raised);
+  background: var(--accent);
 }
 
 .project {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
-  padding: 12px 0 8px;
+  padding-bottom: 8px;
 }
 
-.project h2 {
-  padding: 0 8px 6px;
+.project h2, .project summary {
+  padding: 8px;
   color: var(--text3);
-  font: 400 10px var(--mono);
-  white-space: pre;
+  font: 500 12px var(--sans);
+  overflow-wrap: anywhere;
 }
+.project h2, .attention { display: flex; align-items: center; gap: 10px; }
+.project .rule { flex: 1; border-top: 1px solid var(--line); }
+.project h2 a { font-size: 16px; text-decoration: none; }
+.project summary { cursor: pointer; }
+.attention { padding: 6px 8px; text-decoration: none; }
+.attention::before, [data-state="failed"] .glyph::after {
+  content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--k-shell);
+}
+.attention:hover, .project summary:hover { color: var(--accent-text); }
 
 .project li {
   position: relative;
@@ -397,12 +404,11 @@ button {
 
 .thread-link {
   display: grid;
-  grid-template-columns: 7px minmax(0, 1fr);
-  align-items: center;
-  gap: 3px 8px;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 0 10px;
   padding: 7px 8px;
-  border-radius: 6px;
-  color: var(--text2);
+  border-radius: 8px;
+  color: var(--text);
   text-decoration: none;
 }
 
@@ -412,23 +418,21 @@ button {
   background: var(--raised);
 }
 
-.thread-link :is(.title, .distinction) {
+.thread-link :is(.title, .meta) {
   grid-column: 2;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.thread-link :is(.meta, .distinction) {
-  grid-column: 2;
-  color: var(--text3);
-  font: 11px var(--mono);
-}
-.thread-link .distinction { grid-row: 2; color: var(--text2); }
-
-.thread-link[data-state="running"] .dot { background: var(--warn-text); }
-.thread-link[data-state="done"] .dot { background: var(--ok-text); }
-.thread-link[data-state="failed"] .dot { background: var(--bad); }
+.thread-link .title { font-size: 14px; font-weight: 500; }
+.thread-link .meta { color: var(--text3); font-size: 12.5px; }
+.thread-link[data-state="failed"] .meta { color: var(--warn-text); }
+.glyph { position: relative; grid-row: 1 / 3; height: 20px; color: var(--accent); }
+.glyph[data-provider="codex"] { color: var(--k-nav); }
+.gear { display: flex; transform: rotateY(17deg) rotateX(35deg) rotate(11deg); }
+[data-state="done"] .gear, [data-state="stopped"] .gear { opacity: .6; }
+[data-state="failed"] .glyph::after { position: absolute; top: 0; right: -2px; box-shadow: 0 0 0 2px var(--sunken); }
 .thread-link[data-navigation="pending"] { opacity: 0.6; }
 
 /* ---------------------------------------------------------------- Thread */
@@ -666,8 +670,9 @@ button.quiet {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 10px;
-  padding: 24px 32px;
+  gap: 18px;
+  font-size: 14px;
+  padding: 24px max(20px, (100% - 780px) / 2);
   overflow-y: auto;
 }
 
@@ -684,11 +689,12 @@ button.quiet {
 .turn-divider::before, .turn-divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 
 .user-message {
-  max-width: 560px;
-  padding: 12px 16px;
+  align-self: flex-end;
+  max-width: 78%;
+  padding: 10px 14px;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--sunken);
+  border-radius: 12px;
+  background: var(--raised);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -806,23 +812,33 @@ button.quiet {
 
 /* The turn trace: one bar per tool call, on the turn's own clock. */
 .trace {
-  display: grid;
-  gap: 10px;
-  padding: 16px;
+  flex: none;
+  min-width: 0;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: var(--raised);
+  background: var(--sunken);
 }
 
 .trace-head {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 8px 12px;
+  cursor: pointer;
+  gap: 8px;
   font: 11px var(--mono);
 }
+.trace-head::-webkit-details-marker { display: none; }
+.trace-head::before { content: ""; width: 6px; height: 6px; border: solid var(--text2); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.trace[open] .trace-head::before { transform: rotate(45deg); }
+.tool-count { padding: 2px 6px; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; color: var(--k-nav); overflow-wrap: anywhere; }
+.tool-count[data-kind="read"] { color: var(--k-read); }
+.tool-count[data-kind="edit"] { color: var(--k-edit); }
+.tool-count[data-kind="shell"] { color: var(--k-shell); }
 
 .trace-head .label {
-  color: var(--accent-text);
+  color: var(--text2);
+  font: 500 13px var(--sans);
 }
 
 .trace-head .total {
@@ -845,7 +861,8 @@ button.quiet {
   display: grid;
   gap: 8px;
   margin: 0;
-  padding: 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
   list-style: none;
 }
 
@@ -959,7 +976,9 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--bad-soft); 
 .welcome .reopen { justify-self: start; margin-top: 8px; }
 
 .composer-area {
-  padding: 0 32px 24px;
+  width: min(860px, 100%);
+  margin-inline: auto;
+  padding: 0 20px 18px;
 }
 
 .fresh .composer-area {

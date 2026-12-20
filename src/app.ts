@@ -279,6 +279,40 @@ const distinction = (thread: ThreadSummary, rows: ThreadsProps["threads"]) => {
   return index < 0 ? "" : (index ? "…" : "") + words.slice(index, index + 6).join(" ")
 }
 
+const gear = Array.from({ length: 7 }, (_, tooth) =>
+  [6, 8.6, 8.6, 6].map((r, i) => {
+    const angle = (tooth + [0, .14, .46, .6][i]!) * 2 * Math.PI / 7
+    return `${(r * Math.cos(angle)).toFixed(2)},${(r * Math.sin(angle)).toFixed(2)}`
+  }).join(" "),
+).join(" ")
+
+const spin = Page.ref<HTMLElement>()((element, _, signal) => Effect.sync(() => {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)")
+  let frame = 0
+  const draw = (time: number) => {
+    element.style.transform = `rotateY(${18 * Math.sin(time * .0007)}deg) rotateX(35deg) rotate(${time * .075}deg)`
+    frame = requestAnimationFrame(draw)
+  }
+  const sync = () => {
+    cancelAnimationFrame(frame)
+    element.style.removeProperty("transform")
+    if (!reduced.matches) frame = requestAnimationFrame(draw)
+  }
+  reduced.addEventListener("change", sync, { signal })
+  signal.addEventListener("abort", () => cancelAnimationFrame(frame))
+  sync()
+}))
+
+const glyph = (ui: Page.TemplateUI, thread: ThreadSummary) => {
+  const provider = providerOf(thread.model)
+  const label = `${provider === "claude" ? "Claude" : "Codex"}, local checkout, ${thread.state}`
+  return ui.el("span", { class: "glyph", role: "img", title: label, "aria-label": label, "data-provider": provider },
+    ui.el("span", { class: "gear", key: thread.state, ...(thread.state === "running" && { ref: spin() }) },
+      ui.svg("svg", { viewBox: "-10 -10 20 20", width: "20", height: "20", fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linejoin": "round" },
+        ui.svg("polygon", { points: gear }), ui.svg("circle", { r: "2.8" }))),
+  )
+}
+
 const ThreadLink = Page.component(
   {
     uses: { status: RouterStatus },
@@ -291,12 +325,14 @@ const ThreadLink = Page.component(
         class: "thread-link",
         href: props.href,
         "data-state": props.thread.state,
-        ...(shown.href === props.href ? { "aria-current": "page" } : {}),
+        title: `${titleOf(props.thread.title)} · ${clockTime(props.thread.began)}`,
+        ...(shown.href.split("?")[0] === props.href ? { "aria-current": "page" } : {}),
       },
-      ui.el("span", { class: "dot", title: props.thread.state }, ui.el("span", { class: "visually-hidden" }, props.thread.state)),
+      glyph(ui, props.thread),
       ui.el("span", { class: "title" }, titleOf(props.thread.title)),
-      ui.el("span", { class: "meta" }, `${providerOf(props.thread.model) === "claude" ? "Claude" : "Codex"} · ${clockTime(props.thread.began)}`),
-      ...(props.hint ? [ui.el("span", { class: "distinction" }, props.hint)] : []),
+      ui.el("span", { class: "meta" }, props.hint || props.thread.preview || {
+        running: "Working…", stopped: "Stopped", failed: "Turn failed", done: "Finished",
+      }[props.thread.state]),
     ),
 )
 
@@ -308,28 +344,27 @@ interface ThreadsProps {
   readonly threads: ReadonlyArray<{ readonly thread: ThreadSummary; readonly href: string; readonly beside?: string }>
 }
 
-const Brand = (ui: Page.TemplateUI) =>
+const Brand = (ui: Page.TemplateUI, props: ThreadsProps) =>
   ui.el(
     "p",
     { class: "brand" },
     ui.el("span", { class: "mark" }),
     ui.el("strong", {}, "Adeptus Code"),
     ui.el("span", { class: "spacer" }),
-    ui.el("span", { class: "host" }, "local"),
+    ui.el("a", { class: "new-thread", href: props.newHref, title: "New thread", "aria-label": "New thread" },
+      ui.svg("svg", { viewBox: "0 0 14 14", width: "15", height: "15", fill: "none", stroke: "currentColor", "stroke-width": "1.5" },
+        ui.svg("path", { d: "M8.5 2.5h-6v9h9v-6M6 8l6.5-6.5" }))),
   )
 
 /** The sidebar's links, drawn in the sidebar and, on a phone, in the threads drawer. */
-const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps) => [
-  ui.el("a", { class: "new-thread", href: props.newHref }, "+ New thread"),
-  ui.el(
-    "section",
-    { class: "project" },
-    ui.el("h2", {}, `${props.project.toUpperCase()}  ·  ${props.branch}`),
-    props.threads.length
-      ? ui.el(
+const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps) => {
+  const recent = props.threads.filter(({ thread }) => !thread.inactive)
+  const older = props.threads.filter(({ thread }) => thread.inactive)
+  const failed = recent.filter(({ thread }) => thread.state === "failed")
+  const rows = (items: ThreadsProps["threads"]) => ui.el(
           "ul",
           {},
-          ...props.threads.map(({ thread, href, beside }) =>
+          ...items.map(({ thread, href, beside }) =>
             ui.el(
               "li",
               { key: thread.id },
@@ -340,9 +375,15 @@ const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps) => [
             ),
           ),
         )
-      : ui.el("p", { class: "empty" }, "No threads yet."),
-  ),
-]
+  return [ui.el("section", { class: "project" },
+    ...(failed.length ? [ui.el("a", { href: failed[0]!.href, class: "attention" },
+      `${failed.length} ${failed.length === 1 ? "needs" : "need"} you`)] : []),
+    ui.el("h2", { title: props.branch }, props.project, ui.el("span", { class: "rule" }), String(recent.length),
+      ui.el("a", { href: props.newHref, "aria-label": "New thread in " + props.project }, "+")),
+    props.threads.length ? rows(recent) : ui.el("p", { class: "empty" }, "No threads yet."),
+    ...(older.length ? [ui.el("details", {}, ui.el("summary", {}, `Inactive last 72h · ${older.length}`), rows(older))] : []),
+  )]
+}
 
 // The shell stays mounted while its pages change, so the drawer remembers the page it was
 // opened on and shows closed once a link in it has gone somewhere else.
@@ -384,7 +425,7 @@ const ThreadsDrawer = Page.component(
               "div",
               { class: "drawer-head" },
               Drawer.Title(ui, drawer, { attrs: { class: "visually-hidden" } }, "Threads"),
-              Brand(ui),
+              Brand(ui, props),
               Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close threads" } }, "✕"),
             ),
             ...ThreadList(ui, props),
@@ -604,13 +645,17 @@ const drawTrace = (
       ] : []),
     )
     if (!steps.length) return ui.el("div", { class: "turn-meta", "data-status": status._tag }, meta)
+    const counts = new Map<string, number>()
+    for (const step of steps) counts.set(step.name, (counts.get(step.name) ?? 0) + 1)
     return ui.el(
-      "section",
-      { class: "trace", "aria-label": "Turn trace", "data-status": status._tag },
+      "details",
+      { class: "trace", key: steps[0]!.id, "aria-label": "Turn trace", "data-status": status._tag },
       ui.el(
-        "div",
+        "summary",
         { class: "trace-head" },
-        ui.el("span", { class: "label" }, "TRACE · " + steps.length + (steps.length === 1 ? " STEP" : " STEPS")),
+        ui.el("span", { class: "label" }, `${steps.length} ${steps.length === 1 ? "step" : "steps"}`),
+        ...Array.from(counts).slice(0, 3).map(([name, count]) =>
+          ui.el("span", { class: "tool-count", "data-kind": kindOf(name) }, `${name.startsWith("mcp__") ? "MCP" : name} ${count}`)),
         ui.el("span", { class: "spacer" }),
         meta,
       ),
@@ -1550,7 +1595,7 @@ export const shell = App.layout({
     return ui.el(
       "div",
       { class: "app", ref: followServer() },
-      ui.el("nav", { class: "sidebar", "aria-label": "Threads" }, Brand(ui), ...ThreadList(ui, threads)),
+      ui.el("nav", { class: "sidebar", "aria-label": "Threads" }, Brand(ui, threads), ...ThreadList(ui, threads)),
       // Narrow screens hide the sidebar or the Changes panel; this bar opens each in a drawer.
       ui.el(
         "div",

@@ -15,7 +15,8 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(html).toContain("<h1")
     expect(html).toContain("What does src/app.ts do?</h1>")
     expect(html).toContain("Keep it short.")
-    expect(html).toContain("DEMO  ·  main")
+    expect(html).toContain('title="main">demo')
+    expect(html).toContain('aria-label="Claude, local checkout, done"')
     // The Changes panel and its commit form are in the first HTML, not a template only
     // JavaScript moves into place, so they work without it.
     expect(html).not.toContain("<template")
