@@ -40,7 +40,7 @@ const lines = [
 
 it("turns Claude Code's stream into the page's events", () => {
   expect([...lines, "not json", "null"].flatMap(toEvents)).toEqual([
-    { _tag: "start", model: "claude-opus-5-5", session: "s1" },
+    { _tag: "start", provider: "claude", model: "claude-opus-5-5", session: "s1" },
     { _tag: "text-start" },
     { _tag: "text", text: "Line one\nline two" },
     { _tag: "tool", id: "t1", name: "Bash", detail: "ls -la", input: '{\n  "command": "ls -la"\n}' },
@@ -68,7 +68,7 @@ it.live("ends with done when the CLI reports a result, after reading the prompt"
       })`)
     // A result without a cost leaves it out rather than inventing one.
     expect(events).toEqual([
-      { _tag: "start", model: "hello", session: "s" },
+      { _tag: "start", provider: "claude", model: "hello", session: "s" },
       { _tag: "done", ok: true, ms: 1, turns: 1 },
     ])
   }),
@@ -229,7 +229,7 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
     expect(events.headers.get("content-type")).toContain("text/event-stream")
     expect(yield* read(events)).toEqual([
       { id: "1", event: "prompt", data: { _tag: "prompt", text: "hello", mode: "plan", model: "default" } },
-      { id: "2", event: "start", data: { _tag: "start", model: "hello --permission-mode plan", session: "s" } },
+      { id: "2", event: "start", data: { _tag: "start", provider: "claude", model: "hello --permission-mode plan", session: "s" } },
       { id: "3", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
     ])
     // A reconnecting browser gets only what it has not seen.
@@ -250,7 +250,7 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
     expect(answered.headers.get("location")).toBe("/t/" + id)
     expect(yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "3" }))).toEqual([
       { id: "4", event: "prompt", data: { _tag: "prompt", text: "again", mode: "build", model: "haiku" } },
-      { id: "5", event: "start", data: { _tag: "start", model: "again --permission-mode acceptEdits --model haiku", session: "s+" } },
+      { id: "5", event: "start", data: { _tag: "start", provider: "claude", model: "again --permission-mode acceptEdits --model haiku", session: "s+" } },
       { id: "6", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
     ])
 
@@ -264,7 +264,7 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
     expect(sideways.headers.get("location")).toBe(pair)
     expect((yield* read(yield* get(entry, "/api/turns/" + beside + "/events", { ...ours, "last-event-id": "3" }))).map((e) => e.data)).toEqual([
       { _tag: "prompt", text: "next", mode: "plan", model: "default" },
-      { _tag: "start", model: "next --permission-mode plan", session: "s+" },
+      { _tag: "start", provider: "claude", model: "next --permission-mode plan", session: "s+" },
       { _tag: "done", ok: true, ms: 1, turns: 1 },
     ])
     // The page's own thread has no new turn.
@@ -312,7 +312,7 @@ it.live("runs two turns at a time, one per thread, and Stop ends one and its pro
     const events = yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
     expect(events.map((e) => e.data)).toEqual([
       { _tag: "prompt", text: "hello", mode: "plan", model: "default" },
-      { _tag: "start", model: expect.any(String), session: "s" },
+      { _tag: "start", provider: "claude", model: expect.any(String), session: "s" },
       { _tag: "failed", reason: "Stopped." },
     ])
     yield* Effect.sleep("400 millis")
@@ -621,6 +621,45 @@ it.live("keeps threads on disk, and ends a turn the server was running when it s
     // The stopped turn's end was written too, so the next restart reads the same.
     const lines = (yield* Effect.promise(() => readFile(join(dir, open + ".jsonl"), "utf8"))).trim().split("\n")
     expect(JSON.parse(lines.at(-1)!).event).toEqual({ _tag: "failed", reason: "Stopped when the server restarted." })
+  }),
+)
+
+it.live("reopens a Claude bookmark outside the recent 50 and resumes its original session", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
+      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    )
+    const old = join(dir, "old.jsonl")
+    const history = [
+      { _tag: "prompt", text: "original" },
+      { _tag: "start", model: "old-model", session: "old-session" },
+      { _tag: "done", ok: true, ms: 2, turns: 1 },
+    ].map((event) => JSON.stringify({ at: 0, event }) + "\n").join("")
+    yield* Effect.promise(async () => {
+      await writeFile(old, history)
+      await utimes(old, 1, 1)
+      await Promise.all(Array.from({ length: 50 }, (_, n) => writeFile(join(dir, `${n}.jsonl`), history)))
+    })
+    const command = fake(`
+      const resumed = process.argv[process.argv.indexOf("--resume") + 1]
+      console.log(JSON.stringify({ type: "system", subtype: "init", model: "new-model", session_id: resumed }))
+      console.log(JSON.stringify({ type: "result", is_error: false, duration_ms: 2, num_turns: 1 }))`)
+    const turns = yield* makeTurns({ dir, command })
+    const recent = yield* turns.list
+    expect(recent).toHaveLength(50)
+    expect(recent.some(({ id }) => id === "old")).toBe(false)
+    expect((yield* Option.getOrThrow(turns.get("old"))).prompt).toBe("original")
+    yield* turns.reply("old", "continue", { ...plan, model: "haiku" })
+    const log = yield* Stream.runCollect(Option.getOrThrow(turns.read("old", 0)))
+    expect(log.map(({ entry }) => entry.event).filter((event) => event._tag === "start")).toEqual([
+      { _tag: "start", provider: "claude", model: "old-model", session: "old-session" },
+      { _tag: "start", provider: "claude", model: "new-model", session: "old-session" },
+    ])
+    expect((yield* turns.list)[0]).toMatchObject({ id: "old", model: "haiku", turns: 2 })
+    const restarted = yield* makeTurns({ dir, command })
+    expect((yield* Option.getOrThrow(restarted.get(recent.at(-1)!.id))).prompt).toBe("original")
+    expect((yield* Option.getOrThrow(restarted.get("old"))).turns).toBe(2)
   }),
 )
 

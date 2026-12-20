@@ -18,7 +18,11 @@ const kept = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("")
 export const TurnEvent = Schema.Union([
   // What the user asked, and how; each turn of a thread starts with one.
   Schema.TaggedStruct("prompt", { text: Schema.String, ...Choice }),
-  Schema.TaggedStruct("start", { model: Schema.String, session: Schema.String }),
+  Schema.TaggedStruct("start", {
+    provider: Schema.Literals(["claude", "codex"]).pipe(Schema.withDecodingDefaultKey(Effect.succeed("claude" as const))),
+    model: Schema.String,
+    session: Schema.String,
+  }),
   Schema.TaggedStruct("text-start", {}),
   Schema.TaggedStruct("text", { text: Schema.String }),
   // A tool call's full input and result, which the step inspector shows. Logs written before

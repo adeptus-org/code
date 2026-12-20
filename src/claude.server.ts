@@ -82,7 +82,7 @@ export const toEvents = (line: string): ReadonlyArray<TurnEvent> => {
   const message = decoded.value
   switch (message.type) {
     case "system":
-      return [{ _tag: "start", model: message.model, session: message.session_id }]
+      return [{ _tag: "start", provider: "claude", model: message.model, session: message.session_id }]
     case "stream_event":
       return message.event.type === "content_block_start"
         ? [{ _tag: "text-start" }]

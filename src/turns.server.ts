@@ -15,7 +15,7 @@ interface Log {
 }
 /** A thread: its turns share one log, each starting with a `prompt` entry. */
 interface Run {
-  readonly log: SubscriptionRef.SubscriptionRef<Log>
+  readonly log: Effect.Effect<SubscriptionRef.SubscriptionRef<Log>>
   /** How many connections are reading the log now. */
   readonly readers: SubscriptionRef.SubscriptionRef<number>
   /** The latest turn, running or ended. */
@@ -56,8 +56,8 @@ const stateOf = ({ entries, over }: Log): ThreadState => {
   return over ? "failed" : "running"
 }
 
-/** How many threads the server keeps; older ones are forgotten, and deleted from disk. */
-const kept = 50
+/** Limit the sidebar, never the lifetime of a bookmarked conversation. */
+const recent = 50
 
 const encodeEntry = Schema.encodeSync(wire)
 const decodeEntry = Schema.decodeUnknownOption(wire)
@@ -147,43 +147,37 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       const found = yield* Effect.promise(async () => {
         await mkdir(dir, { recursive: true })
         const names = (await readdir(dir)).filter((name) => fileName.test(name))
-        const files = await Promise.all(
-          names.map(async (name) => {
-            // When it was last written orders the list, so a rewrite below puts it back.
-            const { atime, mtime, mtimeMs: modified } = await stat(join(dir, name))
-            const text = await readFile(join(dir, name), "utf8")
-            // A line cut short by a crash, or one this version can't read, is skipped.
-            const read = text.split("\n").flatMap((line) => Option.toArray(decodeEntry(line)))
-            // A turn the previous server was running when it stopped ends here, as stopped.
-            const last = lastTurnEntry(read)
-            const open = last !== undefined && last.event._tag !== "done" && last.event._tag !== "failed"
-            const entries: ReadonlyArray<Entry> = open
-              ? [...read, { at: last.at, event: { _tag: "failed", reason: "Stopped when the server restarted." } }]
-              : read
-            // A file with a skipped line, a new ending or an older encoding is written again
-            // whole, so the next append starts on a line of its own. It keeps its time, which
-            // says when the thread was last active.
-            const clean = entries.map((entry) => encodeEntry(entry) + "\n").join("")
-            if (clean !== text) {
-              await writeFile(join(dir, name), clean)
-              await utimes(join(dir, name), atime, mtime)
-            }
-            return { id: name.match(fileName)![1]!, modified, entries }
-          }),
-        )
-        return files.sort((a, b) => a.modified - b.modified)
+        const files = await Promise.all(names.map(async (name) => {
+          const file = join(dir, name)
+          const { atime, mtime, mtimeMs } = await stat(file)
+          return { id: name.match(fileName)![1]!, file, atime, mtime, mtimeMs }
+        }))
+        return files.sort((a, b) => a.mtimeMs - b.mtimeMs)
       })
-      for (const { id, entries } of found.slice(-kept)) {
+      for (const { id, file, atime, mtime } of found) {
+        // A deep link and its event stream share one load, even outside the recent list.
+        const load = Effect.promise(async () => {
+          const text = await readFile(file, "utf8")
+          const entries = text.split("\n").flatMap((line) => Option.toArray(decodeEntry(line)))
+          const last = lastTurnEntry(entries)
+          const open = last !== undefined && last.event._tag !== "done" && last.event._tag !== "failed"
+          if (open) entries.push({ at: last.at, event: { _tag: "failed", reason: "Stopped when the server restarted." } })
+          // Repair an interrupted append without rewriting intact legacy logs on every read.
+          if (open || !text.endsWith("\n")) {
+            await writeFile(file, entries.map((entry) => encodeEntry(entry) + "\n").join(""))
+            await utimes(file, atime, mtime)
+          }
+          return entries
+        })
         runs.set(id, {
-          log: yield* SubscriptionRef.make<Log>({ entries, over: true }),
+          log: yield* Effect.cached(Effect.flatMap(load, (entries) => SubscriptionRef.make<Log>({ entries, over: true }))),
           readers: yield* SubscriptionRef.make(0),
         })
       }
-      for (const { id } of found.slice(0, -kept)) yield* forget(id)
     }
 
     const sessionOf = (log: Log) => {
-      const start = log.entries.findLast(({ event }) => event._tag === "start")?.event
+      const start = log.entries.findLast(({ event }) => event._tag === "start" && event.provider === "claude")?.event
       return start?._tag === "start" ? Option.some(start.session) : Option.none<string>()
     }
 
@@ -196,7 +190,8 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       session: Option.Option<string>,
       hops = 0,
     ) {
-      const { log, readers } = run
+      const { readers } = run
+      const log = yield* run.log
       const began = yield* Clock.currentTimeMillis
       // Entry times count from the start of their own turn.
       const append = (event: TurnEvent) =>
@@ -264,7 +259,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       run.fiber = yield* Effect.gen(function* () {
         yield* first
         while (inbox.length > 0) {
-          const log = yield* SubscriptionRef.get(run.log)
+          const log = yield* SubscriptionRef.get(yield* run.log)
           if (stateOf(log) === "stopped") return
           const batch = inbox.splice(0)
           // Finish recording the next prompt before Stop can interrupt its CLI.
@@ -285,7 +280,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       }).pipe(
         Effect.ensuring(Effect.gen(function* () {
           run.inbox = undefined
-          yield* SubscriptionRef.update(run.log, (was) => ({ ...was, over: true }))
+          yield* SubscriptionRef.update(yield* run.log, (was) => ({ ...was, over: true }))
           yield* unclaim
           yield* Semaphore.release(slot, 1)
           yield* changed
@@ -295,14 +290,6 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       // The thread with the latest turn goes to the top of the list.
       runs.delete(id)
       runs.set(id, run)
-      for (const [old, other] of runs) {
-        if (runs.size <= kept) break
-        // A thread loaded from disk has no fiber, and has ended.
-        if (other.fiber === undefined || other.fiber.pollUnsafe() !== undefined) {
-          runs.delete(old)
-          yield* forget(old)
-        }
-      }
       yield* changed
     })
 
@@ -310,7 +297,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     const start = Effect.fn("Turns.start")(function* (prompt: string, choice: Choice) {
       const id = crypto.randomUUID()
       const run: Run = {
-        log: yield* SubscriptionRef.make<Log>({ entries: [], over: true }),
+        log: Effect.succeed(yield* SubscriptionRef.make<Log>({ entries: [], over: true })),
         readers: yield* SubscriptionRef.make(0),
       }
       yield* begin(id, run, prompt, choice, Option.none())
@@ -321,7 +308,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     const reply = Effect.fn("Turns.reply")(function* (id: string, prompt: string, choice: Choice, hops = 0) {
       const run = runs.get(id)
       if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
-      const current = yield* SubscriptionRef.get(run.log)
+      const current = yield* SubscriptionRef.get(yield* run.log)
       // One turn at a time in a thread; checked first, as a turn still starting has no session yet.
       if (stateOf(current) === "running") return yield* Effect.fail("This thread is already running a turn. Wait for it, or stop it.")
       const session = sessionOf(current)
@@ -339,7 +326,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         const counted = Effect.acquireRelease(SubscriptionRef.update(readers, (n) => n + 1), () =>
           SubscriptionRef.update(readers, (n) => n - 1),
         )
-        const entries = SubscriptionRef.changes(log).pipe(
+        const entries = Stream.unwrap(Effect.map(log, SubscriptionRef.changes)).pipe(
           Stream.takeUntil((state) => state.over),
           Stream.flatMap((state) => {
             const fresh = state.entries.slice(sent).map((entry, i) => ({ id: String(sent + i + 1), entry }))
@@ -362,6 +349,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       const run = runs.get(id)
       if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
       const entry: Entry = { at: 0, event: { _tag: "title", text: title } }
+      const log = yield* run.log
       // A rename isn't activity: the file keeps its time, so the thread keeps its place after a restart.
       yield* disk("rename thread " + id, async (dir) => {
         const file = join(dir, id + ".jsonl")
@@ -369,7 +357,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         await appendFile(file, encodeEntry(entry) + "\n")
         await utimes(file, atime, mtime)
       })
-      yield* SubscriptionRef.update(run.log, (was) => ({ ...was, entries: [...was.entries, entry] }))
+      yield* SubscriptionRef.update(log, (was) => ({ ...was, entries: [...was.entries, entry] }))
       yield* changed
       return title
     })
@@ -378,7 +366,8 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     const remove = Effect.fn("Turns.remove")(function* (id: string) {
       const run = runs.get(id)
       if (run === undefined) return
-      // Waits for the turn to write its last entry, so the file is gone for good afterwards.
+      // Finish any log repair and the turn's last write before removing its file.
+      yield* run.log
       if (run.fiber) yield* Fiber.interrupt(run.fiber)
       runs.delete(id)
       yield* forget(id)
@@ -386,7 +375,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     })
 
     const summary = (id: string, run: Run) =>
-      Effect.map(SubscriptionRef.get(run.log), (log): ThreadSummary => {
+      Effect.map(Effect.flatMap(run.log, SubscriptionRef.get), (log): ThreadSummary => {
         const prompts = log.entries.flatMap(({ event }) => (event._tag === "prompt" ? [event] : []))
         const latest = prompts.at(-1)
         const named = log.entries.flatMap(({ event }) => (event._tag === "title" ? [event.text] : [])).at(-1)
@@ -402,8 +391,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         }
       })
 
-    /** Every turn the server still keeps, newest first. */
-    const list = Effect.suspend(() => Effect.forEach([...runs].reverse(), ([id, run]) => summary(id, run)))
+    const list = Effect.suspend(() => Effect.forEach([...runs].slice(-recent).reverse(), ([id, run]) => summary(id, run)))
     const get = (id: string) => Option.map(find(id), (run) => summary(id, run))
 
     /** Sends `text` from thread `from` to thread `to`, where it arrives as a follow-up, in the
@@ -469,7 +457,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
     const forward = Effect.fn("Turns.forward")(function* (from: string, to: string) {
       const run = runs.get(from)
       if (run === undefined) return yield* Effect.fail("That thread is not on the server any more.")
-      const log = yield* SubscriptionRef.get(run.log)
+      const log = yield* SubscriptionRef.get(yield* run.log)
       // Only a finished reply: one still being written, or cut short by Stop, is half a message.
       const refusal = Match.value(stateOf(log)).pipe(
         Match.when("running", () => Option.some("This thread is still writing its reply.")),

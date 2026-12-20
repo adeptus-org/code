@@ -1259,7 +1259,7 @@ export const threadPage = Page.define({
           "div",
           { class: "welcome" },
           ui.el("h1", focusHere, "Thread not found"),
-          ui.el("p", {}, "The server keeps the 50 most recent threads, and this is not one of them."),
+          ui.el("p", {}, "Check the link or open another thread from the sidebar."),
         ),
       ),
   },

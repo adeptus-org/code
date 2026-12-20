@@ -7,7 +7,7 @@ it.effect("draws a turn from its events", () =>
     const turn = yield* Turn
     const events: Array<TurnEvent> = [
       { _tag: "prompt", text: "Read it", mode: "build", model: "sonnet" },
-      { _tag: "start", model: "claude-opus-5-5", session: "s" },
+      { _tag: "start", provider: "claude", model: "claude-opus-5-5", session: "s" },
       { _tag: "text-start" },
       { _tag: "text", text: "I'll read " },
       { _tag: "text", text: "the file." },
