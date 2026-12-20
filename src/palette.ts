@@ -76,7 +76,8 @@ export const Palette = Page.component({
           ].filter(item => matches(item.label))),
           ui.el("p", { role: "status", class: "no-results" }, "No matches"),
         ),
-        ui.el("footer", {}, "↑↓ Move · ↵ Open · ⌘↵ Open beside · > Commands · @ Files · Esc Close"),
+        ui.el("footer", {}, ...["↑↓ Move", "↵ Open", "⌘↵ Open beside", "> Commands", "@ Files", "Esc Close"]
+          .map(hint => ui.el("span", {}, hint))),
       )),
     ),
   ))
