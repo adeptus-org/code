@@ -4,7 +4,7 @@ import { codexTurn } from "./codex.server"
 
 // Exercise the stdio boundary, including the order of login, permission checks and prompt delivery.
 const run = (scenario: string) => codexTurn(
-  "review", { mode: "plan", model: "gpt-6.2-sol" }, Option.some("saved"), { url: "http://localhost/api/mcp", token: "fixture" },
+  "review", { mode: scenario === "build" ? "build" : "plan", model: "gpt-6.2-sol" }, Option.some("saved"), { url: "http://localhost/api/mcp", token: "fixture" },
   [process.execPath, "-e", `
     const scenario = process.argv[1]
     const send = v => console.log(JSON.stringify(v))
@@ -14,10 +14,14 @@ const run = (scenario: string) => codexTurn(
       if (method === 'initialize') return result({})
       if (method === 'initialized') return
       if (method === 'account/read') return result({account: scenario === 'missing' ? null : {type: scenario === 'apiKey' ? 'apiKey' : 'chatgpt'}})
-      if (method === 'thread/resume' && params.threadId === 'saved' && params.sandbox === 'read-only' &&
-          params.config.mcp_servers['adeptus-code'].enabled_tools.join() === 'list_threads') {
+      if (method === 'thread/resume' && params.threadId === 'saved') {
+        const build = scenario === 'build'
+        const server = params.config.mcp_servers['adeptus-code']
+        if (params.approvalPolicy !== 'never' || params.sandbox !== (build ? 'workspace-write' : 'read-only') ||
+            server.default_tools_approval_mode || server.enabled_tools.join() !== (build ? 'list_threads,send_message' : 'list_threads') ||
+            JSON.stringify(server.tools) !== JSON.stringify(build ? {send_message:{approval_mode:'approve'}} : undefined)) process.exit(1)
         return result({thread:{id:'saved'}, model:params.model, modelProvider:params.modelProvider,
-          approvalPolicy:params.approvalPolicy, sandbox:{type:scenario === 'unsafe' ? 'workspaceWrite' : 'readOnly'}})
+          approvalPolicy:params.approvalPolicy, sandbox:{type:build || scenario === 'unsafe' ? 'workspaceWrite' : 'readOnly'}})
       }
       if (method !== 'turn/start' || params.input[0].text !== 'review') process.exit(1)
       result({})
@@ -40,6 +44,12 @@ it.live("resumes a ChatGPT session with read-only tools and emits streamed text 
       { _tag: "tool-done", id: "a", ok: true, output: "home" },
       { _tag: "text-start" }, { _tag: "text", text: "yes" }, { _tag: "done", ok: true, ms: 450 },
     ])
+  }),
+)
+
+it.live("preapproves only the workspace send_message tool in Build", () =>
+  Effect.gen(function* () {
+    expect((yield* run("build")).at(-1)?._tag).toBe("done")
   }),
 )
 

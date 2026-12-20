@@ -85,6 +85,7 @@ export const codexTurn = (
       const config = messaging && { mcp_servers: { "adeptus-code": {
         url: messaging.url, http_headers: { Authorization: "Bearer " + messaging.token },
         enabled_tools: plan ? ["list_threads"] : ["list_threads", "send_message"],
+        tools: plan ? undefined : { send_message: { approval_mode: "approve" } },
       } } }
       send(Option.isSome(session) ? "thread/resume" : "thread/start", 3, {
         threadId: Option.getOrUndefined(session), cwd, model: choice.model, modelProvider: "openai",
