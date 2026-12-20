@@ -1,6 +1,15 @@
 /* The UI controls' base layer comes first, so these app styles always win. */
 @import "@adeptus/ui/layer.css";
 
+@font-face {
+  font-family: Allo;
+  src: url("/fonts/allo/AlloVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  /* Allo 1.2.5 includes Cyrillic. Keep it on the system face alongside Japanese. */
+  unicode-range: U+0000-03FF, U+0530-1C7F, U+1C90-2DDF, U+2E00-A63F, U+A6A0-1E02F, U+1E090-10FFFF;
+}
+
 /* Tokens from design/harness.pen. Light is the default; dark follows the system. */
 :root {
   color-scheme: light dark;
@@ -27,7 +36,7 @@
   --bad: #c25d58;
   --bad-text: #8e3e3a;
   --bad-soft: #ffe9e6;
-  --sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --sans: Allo, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
