@@ -6,6 +6,7 @@ import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, H
 import { choiceArgs, claudeCommand, claudeTurn } from "./claude.server"
 import { codexTurn } from "./codex.server"
 import { agentHeader, continuation } from "./history.server"
+import { previewLine } from "./markdown"
 import { WorkingTree } from "./tree.server"
 import { feeds, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
 import { providerOf, type ThreadState, type ThreadSummary } from "./threads"
@@ -397,13 +398,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const now = yield* Clock.currentTimeMillis
         const reply = log.entries.slice(index + 1).map(({ event }) =>
           event._tag === "text" ? event.text : event._tag === "text-start" ? "\n" : "",
-        ).join("").trim().split("\n").at(-1)?.trim()
+        ).join("")
         return {
           id,
           prompt: prompts[0]?.text ?? "",
           title: named ?? prompts[0]?.text ?? "",
           latest: latest?.text ?? "",
-          preview: reply?.slice(0, 160),
+          preview: previewLine(reply),
           inactive: state !== "running" && updated !== undefined && now - updated >= 72 * 3600_000,
           began,
           turns: prompts.length,

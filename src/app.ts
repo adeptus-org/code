@@ -11,7 +11,7 @@ import { SegmentedControl } from "@adeptus/ui/segmented-control"
 import { Select } from "@adeptus/ui/select"
 import { markdown } from "./markdown"
 import { Palette } from "./palette"
-import { describeStep } from "./step"
+import { describeStep, editPreviews } from "./step"
 import { Choice, LiveFeed, SideTurn, Turn, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
   CommitRefused,
@@ -584,11 +584,6 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLin
   const width = total > 0 ? Math.max(((end - step.at) / total) * 100, 1.5) : 100
   const left = total > 0 ? Math.min((step.at / total) * 100, 100 - width) : 0
   const start = `min(${left}%, 100% - 24px)`
-  const label = Match.value(width).pipe(
-    Match.when((size) => left > 70 || (size < 8 && left + size > 70), () => `--at: auto; --after: calc(100% - ${start} + 4px)`),
-    Match.when((size) => size < 8, () => `--at: calc(${left}% + max(${width}%, ${step.state === "running" ? 24 : 4}px) + 4px)`),
-    Match.orElse(() => `--at: ${left}%`),
-  )
   return ui.el(
     "li",
     { key: step.id },
@@ -608,12 +603,7 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLin
       { class: "lane" },
       // The left edge leaves room for a running bar's 24px minimum.
       ui.el("span", { class: "bar", style: `left: ${start}; width: ${width}%` }),
-      ui.el(
-        "code",
-        // The offset is a variable so a phone, with too little width for a timeline, can drop it.
-        { class: "label", style: label },
-        info.detail,
-      ),
+      ui.el("code", { class: "label" }, info.detail),
     ),
     // The state is said in words too, not only by the bar's colour.
     ui.el("span", { class: "dur" }, step.state === "running" ? "running" : step.state === "failed" ? "failed" : seconds(end - step.at)),
@@ -647,20 +637,35 @@ const drawTrace = (
     )
     if (!steps.length) return ui.el("div", { class: "turn-meta", "data-status": status._tag }, meta)
     const counts = new Map<string, number>()
-    for (const step of steps) counts.set(step.name, (counts.get(step.name) ?? 0) + 1)
-    return ui.el(
+    for (const step of steps) {
+      const name = step.name.startsWith("mcp__") ? "MCP" : step.name
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+    const trace = ui.el(
       "details",
       { class: "trace", key: steps[0]!.id, "aria-label": "Turn trace", "data-status": status._tag },
       ui.el(
         "summary",
         { class: "trace-head" },
         ui.el("span", { class: "label" }, `${steps.length} ${steps.length === 1 ? "step" : "steps"}`),
-        ...Array.from(counts).slice(0, 3).map(([name, count]) =>
-          ui.el("span", { class: "tool-count", "data-kind": kindOf(name) }, `${name.startsWith("mcp__") ? "MCP" : name} ${count}`)),
-        ui.el("span", { class: "spacer" }),
         meta,
+        ui.el("span", { class: "spacer" }),
+        ...Array.from(counts).slice(0, 3).map(([name, count]) =>
+          ui.el("span", { class: "tool-count", "data-kind": kindOf(name) }, `${name} ${count}`)),
       ),
       ui.el("ol", { class: "steps" }, ...steps.map((step) => traceRow(ui, step, total, links))),
+    )
+    return ui.el("div", { class: "turn-tools" }, trace,
+      ...steps.flatMap(step => editPreviews(step).map(({ path, lines }) => {
+        const removed = lines.filter(line => line.startsWith("-")).length
+        return ui.el("a", { class: "diff edit-preview", href: links.href(step.id) },
+          ui.el("span", { class: "edit-heading" }, ui.el("strong", {}, "Edit"), ui.el("span", {}, path),
+            ui.el("span", { class: "add" }, `+${lines.length - removed}`), ui.el("span", { class: "del" }, `−${removed}`)),
+          ...lines.slice(0, 6).map(line => ui.el("span", { class: "line", "data-sign": line[0]! },
+            ui.el("span", { class: "sign" }, line[0]!), line.slice(1, 241))),
+          ...(lines.length > 6 || lines.some(line => line.length > 241) ? [ui.el("span", { class: "line cut" }, "… Open full step")] : []),
+        )
+      })),
     )
 }
 

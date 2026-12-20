@@ -112,7 +112,26 @@ const decoration: TokenizerExtension = {
   },
 }
 
-/** Draws Markdown text as elements. */
-export const markdown = (ui: Page.TemplateUI, text: string): Array<Node> => blocks(ui, Lexer.lex(text, {
+const lex = (text: string) => Lexer.lex(text, {
   gfm: true, extensions: { block: [decoration.tokenizer], startBlock: [decoration.start!], renderers: {}, childTokens: {} },
-}))
+})
+
+const plain = (token: Token): string => {
+  switch (token.type) {
+    case "code": case "html": case "hr": case "space": return ""
+    case "br": return "\n"
+    case "list": return (token as Tokens.List).items.map(plain).join("\n")
+    default: return "tokens" in token && token.tokens ? token.tokens.map(plain).join("") : "text" in token ? String(token.text) : ""
+  }
+}
+
+export const previewLine = (text: string) => {
+  for (const block of lex(text)) {
+    const line = plain(block).trim().split("\n", 1)[0]
+    if (line) return line.slice(0, 160)
+  }
+  return undefined
+}
+
+/** Draws Markdown text as elements. */
+export const markdown = (ui: Page.TemplateUI, text: string): Array<Node> => blocks(ui, lex(text))

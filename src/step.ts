@@ -2,6 +2,21 @@ import { Option, Schema } from "effect"
 import type { Step } from "./turn"
 
 const fields = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
+const patches = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Struct({ path: Schema.String, diff: Schema.String }))))
+
+/** Only show edits recorded in this turn. The current working tree may already have changed. */
+export const editPreviews = (step: Step) => {
+  if (step.name !== "Edit" || step.state !== "done") return []
+  const input = Option.getOrUndefined(fields(step.input))
+  if (typeof input?.old_string === "string" && typeof input.new_string === "string" && typeof input.file_path === "string") {
+    const lines = (text: string, sign: string) => text ? text.replace(/\n$/, "").split("\n").map(line => sign + line) : []
+    return [{ path: step.detail || input.file_path, lines: [...lines(input.old_string, "-"), ...lines(input.new_string, "+")] }]
+  }
+  return Option.getOrElse(patches(step.output ?? step.input), () => []).map(({ path, diff }) => ({
+    path, lines: diff.split("\n").filter(line => /^[+-]/.test(line) && !/^(---|\+\+\+) /.test(line)),
+  })).filter(({ lines }) => lines.length > 0)
+}
+
 const readable = (name: string) => name.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ").toLowerCase().replace(/^./, c => c.toUpperCase())
 const friendly = (text: string) => text.replace(/mcp__([\w-]+?)__([\w-]+)/g, (_, server, name) => `${readable(name)} (${server})`)
 
