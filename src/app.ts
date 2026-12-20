@@ -1130,7 +1130,7 @@ const decodeDraft = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Stru
   ...Choice,
   text: Schema.String,
   turns: Schema.optional(Schema.Number),
-  submitted: Schema.optional(Schema.Number),
+  submitted: Schema.optional(Schema.String),
 })))
 
 const keepDraft = Page.ref<HTMLElement, Pick<ThreadSummary, "id" | "turns" | "latest"> & Choice & {
@@ -1140,14 +1140,21 @@ const keepDraft = Page.ref<HTMLElement, Pick<ThreadSummary, "id" | "turns" | "la
     const key = "adeptus-code:draft:" + id
     const field = composer.querySelector<HTMLTextAreaElement>('textarea[name="prompt"]')!
     const saved = Option.getOrUndefined(Option.flatMap(readStored(key), decodeDraft))
-    const write = (submitted?: number) => saveStored(key, field.value && JSON.stringify({ text: field.value, mode, model, turns, submitted }))
-    // An incoming agent message also increments the turn count. Clear only our accepted submission.
-    if (saved?.submitted !== undefined && turns > saved.submitted && latest === saved.text.trim()) {
-      saveStored(key, "")
-      field.value = ""
+    let submitted = saved?.submitted
+    const write = () => {
+      if (submitted && !field.value.startsWith(submitted)) submitted = undefined
+      saveStored(key, field.value && JSON.stringify({ text: field.value, mode, model, turns, submitted }))
+    }
+    // The user can keep typing while the server accepts the prefix sent with Cmd+Enter.
+    if (submitted && saved?.turns !== undefined && turns > saved.turns && latest === submitted.trim()) {
+      if (!field.value) field.value = saved.text
+      if (field.value.startsWith(submitted)) field.setRangeText("", 0, submitted.length, "preserve")
+      submitted = undefined
+      write()
       field.dispatchEvent(new Event("input", { bubbles: true }))
     } else if (saved && (!field.value || saved.turns !== turns)) {
-      saveStored(key, JSON.stringify({ ...saved, turns, submitted: undefined }))
+      if (saved.turns !== turns) submitted = undefined
+      saveStored(key, JSON.stringify({ ...saved, turns, submitted }))
       if (!field.value) {
         field.value = saved.text
         field.dispatchEvent(new Event("input", { bubbles: true }))
@@ -1156,8 +1163,11 @@ const keepDraft = Page.ref<HTMLElement, Pick<ThreadSummary, "id" | "turns" | "la
     } else if (saved && (mode !== saved.mode || model !== saved.model)) {
       write()
     }
-    field.addEventListener("input", () => write(), { signal })
-    field.form!.addEventListener("submit", () => write(turns), { capture: true, signal })
+    field.addEventListener("input", write, { signal })
+    field.form!.addEventListener("submit", () => {
+      submitted = field.value
+      write()
+    }, { capture: true, signal })
   }),
 )
 
