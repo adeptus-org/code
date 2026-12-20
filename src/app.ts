@@ -10,6 +10,7 @@ import { Input, Textarea } from "@adeptus/ui/input"
 import { SegmentedControl } from "@adeptus/ui/segmented-control"
 import { Select } from "@adeptus/ui/select"
 import { markdown } from "./markdown"
+import { Palette } from "./palette"
 import { describeStep } from "./step"
 import { Choice, LiveFeed, SideTurn, Turn, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
@@ -1595,6 +1596,7 @@ export const shell = App.layout({
     return ui.el(
       "div",
       { class: "app", ref: followServer() },
+      Palette(ui, { ...threads, paths: page.data.paths }),
       ui.el("nav", { class: "sidebar", "aria-label": "Threads" }, Brand(ui, threads), ...ThreadList(ui, threads)),
       // Narrow screens hide the sidebar or the Changes panel; this bar opens each in a drawer.
       ui.el(

@@ -82,6 +82,7 @@ export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
     ...repository,
     branch: Schema.String,
     threads: Schema.Array(ThreadSummary),
+    paths: Schema.Array(Schema.String),
     files: Schema.Array(FileChange),
   }),
   error: Query.TransportError,

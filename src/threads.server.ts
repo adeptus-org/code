@@ -87,9 +87,10 @@ export const threadServices = Layer.mergeAll(
     Effect.gen(function* () {
       const turns = yield* Turns
       const branch = (yield* git("rev-parse", "--abbrev-ref", "HEAD")).trim()
-      const [changed, added] = yield* Effect.all([tracked, untracked])
+      const [changed, added, trackedPaths] = yield* Effect.all([tracked, untracked, git("ls-files", "-z")])
       const files = [...changed, ...added].sort((a, b) => a.path.localeCompare(b.path))
-      return { ...repository, branch, threads: yield* turns.list, files }
+      const paths = trackedPaths.split("\0").filter(Boolean).concat(added.map(file => file.path))
+      return { ...repository, branch, threads: yield* turns.list, files, paths }
     }),
   ),
   Thread.toLayer(({ id, with: other }) =>
