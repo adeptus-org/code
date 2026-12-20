@@ -826,13 +826,13 @@ button.quiet {
 }
 
 .trace-head .total {
-  display: grid;
-  grid-template-columns: 8ch 9ch 11ch 9ch;
-  row-gap: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 1ch;
   color: var(--text2);
 }
 .trace-head span[title] + span[title]::before { content: "· "; color: var(--text3); }
-.outcome { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.outcome { flex-basis: 100%; overflow-wrap: anywhere; }
 .turn-meta { color: var(--text3); font: 11px/1.5 var(--mono); overflow-wrap: anywhere; }
 .turn-meta span + span::before { content: " · "; }
 .caption { font-size: 12px; font-style: italic; color: var(--text3); margin: 4px 0; overflow-wrap: anywhere; }
