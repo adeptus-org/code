@@ -48,6 +48,14 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(split).not.toContain('value="sendBeside"')
     expect(split).not.toContain("Swap threads")
     const pair = yield* text("/t/a1?with=b2")
+    // Chromium inspects the server HTML before Field can wire up its nested controls.
+    const labels = [...pair.matchAll(/<label\b[^>]*>/g)]
+    expect(labels).toHaveLength(5)
+    for (const [label] of labels) {
+      const target = label.match(/\bfor="([^"]+)"/)?.[1]
+      expect(target).toBeDefined()
+      expect(pair.match(new RegExp(`<(?:textarea|button|input)\\b[^>]* id="${target}"`, "g"))).toHaveLength(1)
+    }
     expect(pair).toContain('href="/t/b2?with=a1"')
     expect(pair).toContain('value="sendBeside"')
     expect(pair).toContain('value="sendBack"')

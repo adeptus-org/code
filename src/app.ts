@@ -188,8 +188,9 @@ const composer = (at: string) =>
             field,
             { attrs: { class: "field" } },
             Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Prompt"),
+            // ADEPTUS-WORKAROUND: Field assigns nested input ids only after hydration. Match its control id in SSR too.
             prompt.render({}, () =>
-              Textarea.Root(ui, prompt, { attrs: { name: "prompt", rows: 2, required: true, placeholder: props.placeholder } }),
+              Textarea.Root(ui, prompt, { attrs: { id: at + "prompt-field-control", name: "prompt", rows: 2, required: true, placeholder: props.placeholder } }),
             ),
             Field.Error(ui, field, { slotProps: { value: "issues" } }, issues.issues.map((issue) => issue.message).join(" ")),
           ),
@@ -227,7 +228,8 @@ const composer = (at: string) =>
                 ui,
                 models,
                 { attrs: { class: "model" } },
-                Select.Label(ui, models, { attrs: { class: "visually-hidden" } }, "Model"),
+                // ADEPTUS-WORKAROUND: Select.Label omits the native association with the trigger button.
+                Select.Label(ui, models, { attrs: { class: "visually-hidden", for: at + "model-trigger" } }, "Model"),
                 // The options are drawn only while the list is open, so the value names its label itself.
                 Select.Trigger(
                   ui,
@@ -847,7 +849,7 @@ const ThreadActions = Page.component(
                   { attrs: { class: "dialog-field" } },
                   Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Name"),
                   name.render({}, () =>
-                    Input.Root(ui, name, { attrs: { name: "title", value: prefill, required: true, maxlength: 120, autocomplete: "off" } }),
+                    Input.Root(ui, name, { attrs: { id: "rename-field-control", name: "title", value: prefill, required: true, maxlength: 120, autocomplete: "off" } }),
                   ),
                 ),
               ),
@@ -1173,7 +1175,7 @@ const commitForm = (place: "panel" | "drawer") =>
             Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Commit message"),
             message.render({}, () =>
               Input.Root(ui, message, {
-                attrs: { name: "message", value: typed, required: true, autocomplete: "off", placeholder: "Commit message" },
+                attrs: { id: `${place}-commit-field-control`, name: "message", value: typed, required: true, autocomplete: "off", placeholder: "Commit message" },
               }),
             ),
             Field.Error(ui, field, { slotProps: { value: "issues" } }, issues.issues.map((issue) => issue.message).join(" ")),
