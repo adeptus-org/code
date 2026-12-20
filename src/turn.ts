@@ -17,7 +17,7 @@ const kept = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("")
 /** What a turn reports, in order, from either agent's output. */
 export const TurnEvent = Schema.Union([
   // What the user asked, and how; each turn of a thread starts with one.
-  Schema.TaggedStruct("prompt", { text: Schema.String, ...Choice }),
+  Schema.TaggedStruct("prompt", { text: Schema.String, forwarded: Schema.optional(Schema.Boolean), ...Choice }),
   Schema.TaggedStruct("start", {
     provider: Schema.Literals(["claude", "codex"]).pipe(Schema.withDecodingDefaultKey(Effect.succeed("claude" as const))),
     model: Schema.String,

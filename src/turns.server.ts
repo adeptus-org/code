@@ -15,6 +15,7 @@ interface Log {
   /** True once the last entry, `done` or `failed`, is in. */
   readonly over: boolean
 }
+type Delivery = { hops: number; senders: string[] }
 /** A thread: its turns share one log, each starting with a `prompt` entry. */
 interface Run {
   readonly log: Effect.Effect<SubscriptionRef.SubscriptionRef<Log>>
@@ -25,7 +26,7 @@ interface Run {
   /** How many messages between threads led to the newest turn: 0 when a person asked for it. */
   hops?: number
   /** Exists only while this thread owns a turn slot. Stop and shutdown cancel pending work. */
-  inbox?: Array<{ prompt: string; hops: number; mode: Choice["mode"] }>
+  inbox?: Array<{ prompt: string; from: string; hops: number; mode: Choice["mode"] }>
   /** Set from the moment a turn is asked for until it ends, so two follow-ups sent at once
    * can't both start: the second sees it before either has yielded. */
   claimed?: boolean
@@ -184,9 +185,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       run: Run,
       prompt: string,
       choice: Choice,
-      hops = 0,
+      delivery?: Delivery,
     ) {
       const { readers } = run
+      const hops = delivery?.hops ?? 0
       const log = yield* run.log
       const provider = providerOf(choice.model)
       const { session, input } = continuation((yield* SubscriptionRef.get(log)).entries, provider, prompt)
@@ -197,7 +199,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           const entry: Entry = { at: (now - began) / 1000, event }
           return Effect.andThen(save(id, entry), SubscriptionRef.update(log, (was) => ({ ...was, entries: [...was.entries, entry] })))
         })
-      const asked: Entry = { at: 0, event: { _tag: "prompt", text: prompt, ...choice } }
+      const asked: Entry = { at: 0, event: { _tag: "prompt", text: prompt, forwarded: !!delivery, ...choice } }
       yield* save(id, asked)
       yield* SubscriptionRef.update(log, (was) => ({ entries: [...was.entries, asked], over: false }))
       const until = (ready: (count: number) => boolean) =>
@@ -216,7 +218,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const token = crypto.randomUUID()
       const origin = yield* ServerOrigin
       const stream = Match.value(provider).pipe(
-        Match.when("codex", () => codexTurn(input, choice, session, messages ? { url: origin + "/api/mcp", token } : undefined, command, grace)),
+        Match.when("codex", () => {
+          const replyTo = hops > 0 && hops < maxHops ? delivery?.senders : undefined
+          return codexTurn(input, choice, session, messages ? { url: origin + "/api/mcp", token, replyTo } : undefined, command, grace)
+        }),
         Match.when("claude", () => {
           const tools = messages ? messagingArgs(origin, token) : []
           const resume = Option.match(session, { onNone: () => [], onSome: (id) => ["--resume", id] })
@@ -246,7 +251,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       run: Run,
       prompt: string,
       choice: Choice,
-      hops = 0,
+      delivery?: Delivery,
     ) {
       if (retired) return yield* Effect.fail("The server restarted. Reload the page and try again.")
       const claim = yield* Effect.sync(() => (run.claimed ? false : (run.claimed = true)))
@@ -258,7 +263,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       if (Option.isNone(free)) return yield* Effect.andThen(unclaim, Effect.fail("Two turns are running. Wait for one, or stop it."))
       const inbox: NonNullable<Run["inbox"]> = []
       run.inbox = inbox
-      const first = yield* prepare(id, run, prompt, choice, hops)
+      const first = yield* prepare(id, run, prompt, choice, delivery)
       // Drain in the same fiber and slot. Two agents can send at once without waiting on each other.
       run.fiber = yield* Effect.gen(function* () {
         yield* first
@@ -273,7 +278,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
               run,
               batch.map(({ prompt }) => prompt).join("\n\n"),
               { model: choice.model, mode: batch.some((m) => m.mode === "plan") ? "plan" : choice.mode },
-              Math.max(...batch.map(({ hops }) => hops)),
+              { hops: Math.max(...batch.map(({ hops }) => hops)), senders: [...new Set(batch.map(({ from }) => from))] },
             )
             yield* changed
             yield* restore(next)
@@ -308,12 +313,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     })
 
     /** A follow-up can recover even when the first CLI never established a session. */
-    const reply = Effect.fn("Turns.reply")(function* (id: string, prompt: string, choice: Choice, hops = 0) {
+    const reply = Effect.fn("Turns.reply")(function* (id: string, prompt: string, choice: Choice, delivery?: Delivery) {
       const run = runs.get(id)
       if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
       const current = yield* SubscriptionRef.get(yield* run.log)
       if (stateOf(current) === "running") return yield* Effect.fail("This thread is already running a turn. Wait for it, or stop it.")
-      yield* begin(id, run, prompt, choice, hops)
+      yield* begin(id, run, prompt, choice, delivery)
       return id
     })
 
@@ -421,10 +426,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const mode = by === "agent" && sender.mode === "plan" ? "plan" : receiver.mode
       const inbox = runs.get(to)?.inbox
       if (by === "agent" && inbox) {
-        inbox.push({ prompt, hops, mode })
+        inbox.push({ prompt, from, hops, mode })
         return "Queued for the next turn. Stop or server restart cancels queued messages."
       }
-      const id = yield* reply(to, prompt, { mode, model: receiver.model }, hops)
+      const id = yield* reply(to, prompt, { mode, model: receiver.model }, { hops, senders: [from] })
       return by === "person" ? id : "Sent. The thread answers it in a turn of its own."
     })
 

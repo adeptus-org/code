@@ -32,11 +32,11 @@ export const continuation = (entries: ReadonlyArray<Entry>, provider: Provider, 
     reply = ""
   }
   const collect = Match.type<TurnEvent>().pipe(
-    Match.tag("prompt", ({ text }) => {
+    Match.tag("prompt", ({ text, forwarded }) => {
       flush()
-      // Forwarding and queued agent deliveries also start turns in the event log.
-      const forwarded = text.startsWith(agentHeader) || /^A message from (?:the agent of )?the thread "/.test(text)
-      messages.push({ role: forwarded ? "assistant" : "user", content: visible(text) })
+      // Only legacy logs need to infer authorship from the delivery header.
+      const fromAgent = forwarded ?? (text.startsWith(agentHeader) || /^A message from (?:the agent of )?the thread "/.test(text))
+      messages.push({ role: fromAgent ? "assistant" : "user", content: visible(text) })
     }),
     Match.tag("text-start", () => { reply += "\n\n" }),
     Match.tag("text", ({ text }) => { reply += text }),

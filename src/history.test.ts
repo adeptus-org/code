@@ -15,10 +15,11 @@ it("keeps forwarded replies and agent messages separate from user decisions", ()
   const events = log(ask('A message from the thread "Review", which is open beside this one:\n\nDraft'),
     codex, done, ask('A message from the agent of the thread "Build" (id abc), sent with the send_message tool. Check this.'),
     codex, done, ask("Message from another agent. Sender ID:\nabc\nCheck this too."),
+    codex, done, { _tag: "prompt", text: "Message from another agent. Sender ID:\nabc\nCheck this too.", forwarded: false, mode: "plan", model: "default" },
     codex, done, ask("Use the second draft"), codex, done)
   const { input } = continuation(events, "claude", "Which draft did I choose?")
   const history = Schema.decodeSync(Schema.fromJsonString(Prompt.Prompt))(input.split("\n")[1]!)
-  expect(history.content.map((message) => message.role)).toEqual(["assistant", "assistant", "assistant", "user"])
+  expect(history.content.map((message) => message.role)).toEqual(["assistant", "assistant", "assistant", "user", "user"])
 })
 
 it("redacts common credentials in both roles without dropping nearby decisions", () => {

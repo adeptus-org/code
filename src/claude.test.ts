@@ -228,7 +228,7 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
     const events = yield* get(entry, "/api/turns/" + id + "/events")
     expect(events.headers.get("content-type")).toContain("text/event-stream")
     expect(yield* read(events)).toEqual([
-      { id: "1", event: "prompt", data: { _tag: "prompt", text: "hello", mode: "plan", model: "default" } },
+      { id: "1", event: "prompt", data: { _tag: "prompt", text: "hello", forwarded: false, mode: "plan", model: "default" } },
       { id: "2", event: "start", data: { _tag: "start", provider: "claude", model: "hello --permission-mode plan", session: "s" } },
       { id: "3", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
     ])
@@ -249,7 +249,7 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
     expect(answered.status).toBe(303)
     expect(answered.headers.get("location")).toBe("/t/" + id)
     expect(yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "3" }))).toEqual([
-      { id: "4", event: "prompt", data: { _tag: "prompt", text: "again", mode: "build", model: "haiku" } },
+      { id: "4", event: "prompt", data: { _tag: "prompt", text: "again", forwarded: false, mode: "build", model: "haiku" } },
       { id: "5", event: "start", data: { _tag: "start", provider: "claude", model: "again --permission-mode acceptEdits --model haiku", session: "s+" } },
       { id: "6", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
     ])
@@ -263,7 +263,7 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
     expect(sideways.status).toBe(303)
     expect(sideways.headers.get("location")).toBe(pair)
     expect((yield* read(yield* get(entry, "/api/turns/" + beside + "/events", { ...ours, "last-event-id": "3" }))).map((e) => e.data)).toEqual([
-      { _tag: "prompt", text: "next", mode: "plan", model: "default" },
+      { _tag: "prompt", text: "next", forwarded: false, mode: "plan", model: "default" },
       { _tag: "start", provider: "claude", model: "next --permission-mode plan", session: "s+" },
       { _tag: "done", ok: true, ms: 1, turns: 1 },
     ])
@@ -311,7 +311,7 @@ it.live("runs two turns at a time, one per thread, and Stop ends one and its pro
     expect((yield* post(entry, "/t/" + id, "stop")).status).toBe(303)
     const events = yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
     expect(events.map((e) => e.data)).toEqual([
-      { _tag: "prompt", text: "hello", mode: "plan", model: "default" },
+      { _tag: "prompt", text: "hello", forwarded: false, mode: "plan", model: "default" },
       { _tag: "start", provider: "claude", model: expect.any(String), session: "s" },
       { _tag: "failed", reason: "Stopped." },
     ])
@@ -377,6 +377,7 @@ it.live("sends one thread's newest reply to the thread beside, as its next follo
       .filter(({ _tag }) => _tag === "prompt")
     expect(prompts.at(-1)).toEqual({
       _tag: "prompt",
+      forwarded: true,
       text: 'A message from the thread "left", which is open beside this one:\n\ntfel',
       mode: "plan",
       model: "default",
