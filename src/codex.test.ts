@@ -40,6 +40,8 @@ const run = (scenario: string) => codexTurn(
       notify('item/completed',{item:{...item,status:'completed',aggregatedOutput:'home'}})
       notify('item/agentMessage/delta',{itemId:'b',delta:'yes'})
       notify('item/completed',{item:{type:'agentMessage',id:'b',text:'yes'}})
+      notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens:1050},last:{totalTokens:50}}})
+      notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens:1130},last:{totalTokens:80}}})
       notify('turn/completed',{turn:{status:'completed', durationMs:450}})
     })`, scenario], 0,
 ).pipe(Stream.runCollect)
@@ -50,7 +52,7 @@ it.live("resumes a ChatGPT session with read-only tools and emits streamed text 
       { _tag: "start", session: "saved", provider: "codex", model: "gpt-6.2-sol" },
       expect.objectContaining({ _tag: "tool", name: "Bash", detail: "pwd" }),
       { _tag: "tool-done", id: "a", ok: true, output: "home" },
-      { _tag: "text-start" }, { _tag: "text", text: "yes" }, { _tag: "done", ok: true, ms: 450 },
+      { _tag: "text-start" }, { _tag: "text", text: "yes" }, { _tag: "done", ok: true, ms: 450, tokens: 130 },
     ])
   }),
 )

@@ -46,7 +46,7 @@ it("turns Claude Code's stream into the page's events", () => {
     { _tag: "tool", id: "t1", name: "Bash", detail: "ls -la", input: '{\n  "command": "ls -la"\n}' },
     { _tag: "tool-done", id: "t1", ok: false, output: "boom" },
     { _tag: "tool", id: "t2", name: "Odd", detail: "{}", input: "null" },
-    { _tag: "tool-done", id: "t2", ok: true, output: "a\n[non-text content]\nb" },
+    { _tag: "tool-done", id: "t2", ok: true, output: "a\nImage · 16 B\nb" },
     { _tag: "done", ok: true, ms: 5111, turns: 2, cost: 0.22 },
   ])
 })

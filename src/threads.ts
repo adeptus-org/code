@@ -23,6 +23,7 @@ export const ThreadSummary = Schema.Struct({
   title: Schema.String,
   /** The latest prompt, which the newest turn answers. */
   latest: Schema.String,
+  began: Schema.optional(Schema.Number),
   turns: Schema.Number,
   state: ThreadState,
   /** How the newest turn ran, which a follow-up starts from. */

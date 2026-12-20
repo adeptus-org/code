@@ -237,11 +237,7 @@ button {
   text-transform: uppercase;
 }
 
-.inspector-detail {
-  margin: 0;
-  font: 12px var(--mono);
-  overflow-wrap: anywhere;
-}
+.inspector-title, .inspector-meta { overflow-wrap: anywhere; }
 
 .inspector-meta {
   margin: 0;
@@ -653,22 +649,22 @@ button.quiet {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 20px;
+  gap: 10px;
   padding: 24px 32px;
   overflow-y: auto;
 }
 
-/* Earlier turns of the thread, spaced like the newest one. */
 .history,
 .exchange {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 10px;
 }
 
 .history:empty { display: none; }
-
-.history .exchange:not(:last-child) { padding-bottom: 4px; }
+.history { gap: 40px; }
+.turn-divider { display: flex; align-items: center; gap: 12px; color: var(--text3); font: 11px var(--mono); }
+.turn-divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 
 .user-message {
   max-width: 560px;
@@ -783,6 +779,10 @@ button.quiet {
 .reply a { color: var(--accent-text); }
 
 .reply .table { overflow-x: auto; }
+.reply hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+.insight { margin-block: 12px; padding: 12px 16px; background: var(--ok-soft); border-left: 2px solid var(--ok-text); }
+.insight > strong { display: block; margin-bottom: 6px; text-transform: uppercase; color: var(--ok-text); font: 600 11px var(--mono); }
+.insight > :last-child { margin-bottom: 0; }
 .reply table { border-collapse: collapse; font-size: 13px; }
 .reply th,
 .reply td { padding: 4px 10px; border: 1px solid var(--line); text-align: left; }
@@ -809,16 +809,19 @@ button.quiet {
 }
 
 .trace-head .total {
+  display: grid;
+  grid-template-columns: 8ch 8ch 13ch 8ch;
+  gap: 4px;
   color: var(--text2);
   text-align: right;
 }
-
-.trace[data-status="Failed"] .total {
+.outcome { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.turn-meta { color: var(--text3); font: 11px/1.5 var(--mono); overflow-wrap: anywhere; }
+.turn-meta span + span::before { content: " · "; }
+.caption { font-size: 12px; font-style: italic; color: var(--text3); margin: 4px 0; overflow-wrap: anywhere; }
+.step .kind small { display: block; color: var(--k-nav); overflow: hidden; text-overflow: ellipsis; }
+[data-status="Failed"] .total {
   color: var(--bad-text);
-}
-
-.trace .empty {
-  color: var(--text3);
 }
 
 .steps {
@@ -832,7 +835,7 @@ button.quiet {
 .step {
   --kind: var(--k-check);
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) 60px;
+  grid-template-columns: 94px minmax(0, 1fr) 60px;
   gap: 12px;
   align-items: center;
   font: 11px var(--mono);

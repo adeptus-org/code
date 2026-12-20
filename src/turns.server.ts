@@ -199,7 +199,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           const entry: Entry = { at: (now - began) / 1000, event }
           return Effect.andThen(save(id, entry), SubscriptionRef.update(log, (was) => ({ ...was, entries: [...was.entries, entry] })))
         })
-      const asked: Entry = { at: 0, event: { _tag: "prompt", text: prompt, forwarded: !!delivery, ...choice } }
+      const asked: Entry = { at: 0, began, event: { _tag: "prompt", text: prompt, forwarded: !!delivery, ...choice } }
       yield* save(id, asked)
       yield* SubscriptionRef.update(log, (was) => ({ entries: [...was.entries, asked], over: false }))
       const until = (ready: (count: number) => boolean) =>
@@ -389,6 +389,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           prompt: prompts[0]?.text ?? "",
           title: named ?? prompts[0]?.text ?? "",
           latest: latest?.text ?? "",
+          began: log.entries.findLast(({ event }) => event._tag === "prompt")?.began,
           turns: prompts.length,
           state: stateOf(log),
           mode: latest?.mode ?? "plan",

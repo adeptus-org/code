@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process"
 import { createInterface } from "node:readline"
 import { Effect, Option, Queue, Schema, Stream } from "effect"
-import { agentProcess, clip } from "./agent.server"
+import { agentProcess, clip, resultBlocks } from "./agent.server"
 import type { Choice, TurnEvent } from "./turn"
 
 // The lines of `claude -p --output-format stream-json` the page uses, trimmed to the fields it
@@ -34,6 +34,7 @@ const Line = Schema.fromJsonString(
       is_error: Schema.optional(Schema.Boolean),
       duration_ms: Schema.optional(Schema.Number),
       num_turns: Schema.optional(Schema.Number),
+      usage: Schema.optional(Schema.Unknown),
       total_cost_usd: Schema.optional(Schema.Number),
     }),
   ]),
@@ -46,15 +47,17 @@ const ToolResult = Schema.Struct({
   is_error: Schema.optional(Schema.Boolean),
   content: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.Unknown)])),
 })
-const TextBlock = Schema.Struct({ type: Schema.Literal("text"), text: Schema.String })
-const textBlock = Schema.decodeUnknownOption(TextBlock)
+const usage = Schema.decodeUnknownOption(Schema.Struct({
+  input_tokens: Schema.Number, output_tokens: Schema.Number,
+  cache_creation_input_tokens: Schema.optional(Schema.Number), cache_read_input_tokens: Schema.optional(Schema.Number),
+}))
 
 /** A tool result's text: its string, or its text blocks, with other blocks such as images named. */
 const resultText = (content: string | ReadonlyArray<unknown> | undefined) =>
   clip(
     typeof content === "string"
       ? content
-      : (content ?? []).map((block) => Option.match(textBlock(block), { onNone: () => "[non-text content]", onSome: (b) => b.text })).join("\n"),
+      : resultBlocks(content ?? []),
   )
 const decodeLine = Schema.decodeUnknownOption(Line)
 const blocksOf = <A>(decode: (block: unknown) => Option.Option<A>, content: ReadonlyArray<unknown>) =>
@@ -98,7 +101,9 @@ export const toEvents = (line: string): ReadonlyArray<TurnEvent> => {
           _tag: "done",
           ok: !message.is_error,
           ms: message.duration_ms ?? 0,
-          turns: message.num_turns ?? 0,
+          turns: message.num_turns,
+          tokens: Option.getOrUndefined(Option.map(usage(message.usage), (u) =>
+            u.input_tokens + u.output_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0))),
           ...(message.total_cost_usd === undefined ? {} : { cost: message.total_cost_usd }),
         },
       ]

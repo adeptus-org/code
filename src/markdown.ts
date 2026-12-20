@@ -1,4 +1,4 @@
-import { Lexer, type Token, type Tokens } from "marked"
+import { Lexer, type Token, type Tokens, type TokenizerExtension } from "marked"
 import type { Page } from "@adeptus/core/web"
 
 // Claude's replies are Markdown. They are parsed into tokens and drawn as elements, never as
@@ -46,6 +46,8 @@ const inline = (ui: Page.TemplateUI, tokens: ReadonlyArray<Token> = []): Array<N
 
 const block = (ui: Page.TemplateUI, token: Token): Node | undefined => {
   switch (token.type) {
+    case "insight":
+      return ui.el("aside", { class: "insight" }, ui.el("strong", {}, String(token.label)), ...blocks(ui, token.tokens ?? []))
     case "space":
       return undefined
     case "paragraph":
@@ -94,5 +96,23 @@ const block = (ui: Page.TemplateUI, token: Token): Node | undefined => {
 const blocks = (ui: Page.TemplateUI, tokens: ReadonlyArray<Token>): Array<Node> =>
   tokens.flatMap((token) => block(ui, token) ?? [])
 
+// A block tokenizer leaves fenced examples alone, even when a rule is wrapped in backticks.
+const rule = /^ {0,3}`?[─-╿]+`?[ \t]*(?:\n|$)/
+const decoration: TokenizerExtension = {
+  name: "insight", level: "block",
+  start: source => source.search(/^ {0,3}`?(?:[─-╿]|★)/m),
+  tokenizer(source) {
+    const line = rule.exec(source)
+    if (line) return { type: "hr", raw: line[0] }
+    if (!/^ {0,3}`?★/.test(source)) return
+    const aside = /^ {0,3}`?★[ \t]+([^\n]+)\n([\s\S]*?)^ {0,3}`?[─-╿]+`?[ \t]*(?:\n|$)/m.exec(source)
+    if (aside?.index === 0) return {
+      type: "insight", raw: aside[0], label: aside[1]!.replace(/[`─-╿\s]+$/, ""), tokens: this.lexer.blockTokens(aside[2]!, []),
+    }
+  },
+}
+
 /** Draws Markdown text as elements. */
-export const markdown = (ui: Page.TemplateUI, text: string): Array<Node> => blocks(ui, Lexer.lex(text))
+export const markdown = (ui: Page.TemplateUI, text: string): Array<Node> => blocks(ui, Lexer.lex(text, {
+  gfm: true, extensions: { block: [decoration.tokenizer], startBlock: [decoration.start!], renderers: {}, childTokens: {} },
+}))

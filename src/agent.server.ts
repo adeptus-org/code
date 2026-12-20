@@ -4,6 +4,26 @@ import { Effect } from "effect"
 /** Limit the trace kept for any one tool input or result. */
 export const clip = (text: string) => text.length > 20_000 ? text.slice(0, 20_000) + "\n… cut short" : text
 
+/** Keep text, but don't store binary attachments in the thread log. */
+export const resultBlocks = (blocks: ReadonlyArray<unknown>) => {
+  const tools: string[] = []
+  const lines: string[] = []
+  for (const block of blocks) {
+    const value = typeof block === "object" && block !== null ? block as Record<string, unknown> : {}
+    const type = String(value.type ?? "attachment").replaceAll("_", " ")
+    if (typeof value.text === "string") lines.push(value.text)
+    else if (typeof value.tool_name === "string") tools.push(value.tool_name)
+    else {
+      const source = value.source as { data?: unknown } | undefined
+      const data = source?.data ?? value.data
+      const bytes = typeof data === "string" ? Buffer.byteLength(data, "base64") : Buffer.byteLength(JSON.stringify(block))
+      lines.push(type.charAt(0).toUpperCase() + type.slice(1) + " · " + (bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KB`))
+    }
+  }
+  if (tools.length) lines.unshift(`Loaded ${tools.length} tool${tools.length === 1 ? "" : "s"}: ${tools.join(", ")}`)
+  return lines.join("\n")
+}
+
 // A tool can outlive the CLI. Stop the entire process group when the turn's scope closes.
 const stop = (child: ChildProcess, grace: number) => {
   const signal = (name: NodeJS.Signals) => {

@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline"
 import { Effect, Option, Queue, Schema, Stream } from "effect"
-import { agentProcess, clip } from "./agent.server"
+import { agentProcess, clip, resultBlocks } from "./agent.server"
 import type { Choice, TurnEvent } from "./turn"
 
 const optionalText = Schema.optional(Schema.NullOr(Schema.String))
@@ -20,6 +20,9 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   })),
   params: Schema.optional(Schema.Struct({
     threadId: optionalText, itemId: optionalText, delta: optionalText, item: Schema.optional(Item),
+    tokenUsage: Schema.optional(Schema.Struct({
+      total: Schema.Struct({ totalTokens: Schema.Number }), last: Schema.Struct({ totalTokens: Schema.Number }),
+    })),
     turn: Schema.optional(Schema.Struct({
       status: Schema.String, durationMs: Schema.optional(Schema.NullOr(Schema.Number)),
       error: Schema.optional(Schema.NullOr(Schema.Struct({ message: Schema.String }))),
@@ -30,9 +33,11 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
 const toolEvent = (item: typeof Item.Type, completed: boolean): TurnEvent | undefined => {
   const { type, id, command, changes } = item
   if (type !== "commandExecution" && type !== "fileChange" && type !== "mcpToolCall") return
+  const content = (item.result as { content?: unknown } | null)?.content
   if (completed) return {
     _tag: "tool-done", id, ok: item.status === "completed",
-    output: clip(item.aggregatedOutput ?? JSON.stringify(item.error ?? item.result ?? changes ?? "", null, 2)),
+    output: clip(item.aggregatedOutput ?? (!item.error && Array.isArray(content) && content.length
+      ? resultBlocks(content) : JSON.stringify(item.error ?? item.result ?? changes ?? "", null, 2))),
   }
   const name = type === "commandExecution" ? "Bash" : type === "fileChange" ? "Edit" : `mcp__${item.server}__${item.tool}`
   const input = clip(JSON.stringify(command ? { command } : changes ?? item.arguments ?? {}, null, 2))
@@ -54,6 +59,8 @@ export const codexTurn = (
   let accepted = false
   let threadId: string | undefined
   let messageId: string | undefined
+  let priorTokens: number | undefined
+  let tokens: number | undefined
   const emit = (event: TurnEvent) => {
     if (finished) return
     Queue.offerUnsafe(queue, event)
@@ -111,7 +118,11 @@ export const codexTurn = (
       accepted = true
     } else if (threadId && params?.threadId === threadId) {
       const { item, turn } = params
-      if (method === "item/agentMessage/delta" && params.delta) {
+      if (method === "thread/tokenUsage/updated" && params.tokenUsage && accepted) {
+        const { total, last } = params.tokenUsage
+        priorTokens ??= total.totalTokens - last.totalTokens
+        tokens = total.totalTokens - priorTokens
+      } else if (method === "item/agentMessage/delta" && params.delta) {
         if (messageId !== params.itemId) emit({ _tag: "text-start" })
         messageId = params.itemId ?? undefined
         emit({ _tag: "text", text: params.delta })
@@ -124,7 +135,7 @@ export const codexTurn = (
         }
       } else if (method === "turn/completed" && turn) {
         if (turn.status !== "completed") return fail(clip(turn.error?.message ?? "Codex interrupted the turn."))
-        emit({ _tag: "done", ok: true, ms: turn.durationMs ?? 0 })
+        emit({ _tag: "done", ok: true, ms: turn.durationMs ?? 0, tokens })
       }
     }
   })

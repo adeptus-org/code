@@ -1,0 +1,22 @@
+import { Option, Schema } from "effect"
+import type { Step } from "./turn"
+
+const fields = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
+const readable = (name: string) => name.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ").toLowerCase().replace(/^./, c => c.toUpperCase())
+const friendly = (text: string) => text.replace(/mcp__([\w-]+?)__([\w-]+)/g, (_, server, name) => `${readable(name)} (${server})`)
+
+export const describeStep = (step: Step) => {
+  const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(step.name) ?? []
+  const name = tool ? readable(tool) : step.name
+  const input = Option.getOrElse(fields(step.input), (): Record<string, unknown> => ({}))
+  const raw = /^\s*[[{]/.test(step.detail) ? "" : step.detail
+  const subject = raw || [input.description, input.text, input.query, input.path, input.command, input.url, input.pattern, input.file_path]
+    .find((s): s is string => typeof s === "string") || ""
+  const offset = typeof input.offset === "number" ? Math.max(1, input.offset) : 1
+  const range = name !== "Read" ? "" : typeof input.limit === "number"
+    ? ` · lines ${offset}–${offset + input.limit - 1}` : offset > 1 ? ` · from line ${offset}` : ""
+  const detail = friendly(subject).replace(/\s+/g, " ").slice(0, 120) + range
+  const output = step.output?.replaceAll("[non-text content]", "Attachment · details not recorded")
+  return { name, server, detail, title: `${name === "Bash" ? "Run" : name} ${detail}`.trim(),
+    output: output?.startsWith("Loaded ") ? friendly(output) : output }
+}

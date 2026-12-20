@@ -33,6 +33,7 @@ export const TurnEvent = Schema.Union([
     ok: Schema.Boolean,
     ms: Schema.Number,
     turns: Schema.optional(Schema.Number),
+    tokens: Schema.optional(Schema.Number),
     cost: Schema.optional(Schema.Number),
   }),
   Schema.TaggedStruct("failed", { reason: Schema.String }),
@@ -44,7 +45,7 @@ export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
-export const Entry = Schema.Struct({ at: Schema.Number, event: TurnEvent })
+export const Entry = Schema.Struct({ at: Schema.Number, began: Schema.optional(Schema.Number), event: TurnEvent })
 export type Entry = typeof Entry.Type
 export const wire = Schema.fromJsonString(Entry)
 
@@ -52,6 +53,7 @@ export const eventsPath = (id: string, after = 0) =>
   "/api/turns/" + encodeURIComponent(id) + "/events" + (after > 0 ? "?after=" + after : "")
 
 export interface Step {
+  readonly caption?: string
   readonly id: string
   readonly name: string
   readonly detail: string
@@ -69,7 +71,7 @@ export interface Step {
 export type Status =
   | { readonly _tag: "Connecting" }
   | { readonly _tag: "Running"; readonly model: string }
-  | { readonly _tag: "Done"; readonly ok: boolean; readonly ms: number; readonly turns?: number; readonly cost?: number }
+  | { readonly _tag: "Done"; readonly ok: boolean; readonly ms: number; readonly turns?: number; readonly tokens?: number; readonly cost?: number }
   | { readonly _tag: "Failed"; readonly reason: string }
 
 const decode = Schema.decodeUnknownOption(wire)
@@ -111,6 +113,7 @@ const entries = (id: string, turns: number, after = 0): Stream.Stream<Entry> =>
 
 /** A turn that has ended, kept as it was last drawn. */
 export interface Exchange {
+  readonly began?: number
   readonly prompt: string
   readonly mode: Mode
   readonly status: Status
@@ -123,6 +126,7 @@ export interface Exchange {
 /** The thread the page shows. The newest turn's parts are each their own ref, so a token
  * redraws only the reply; earlier turns sit in `history` and are drawn once. */
 export interface TurnState {
+  readonly began: SubscriptionRef.SubscriptionRef<number | undefined>
   readonly history: SubscriptionRef.SubscriptionRef<ReadonlyArray<Exchange>>
   /** What the newest turn was asked, once its log says so. */
   readonly prompt: SubscriptionRef.SubscriptionRef<string>
@@ -145,6 +149,8 @@ export interface TurnState {
 // and closes the connection. The turn itself runs on the server until it ends or is stopped.
 const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(function* () {
   const history = yield* SubscriptionRef.make<ReadonlyArray<Exchange>>([])
+  const began = yield* SubscriptionRef.make<number | undefined>(undefined)
+  let partsAtTool = 0
   const prompt = yield* SubscriptionRef.make("")
   const mode = yield* SubscriptionRef.make<Mode>("plan")
   const status = yield* SubscriptionRef.make<Status>({ _tag: "Connecting" })
@@ -164,11 +170,12 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
     )
 
   // Clears the newest turn's parts, keeping them in history first when they hold a turn.
-  const next = (asked: string, asMode: Mode, requested: Model = "default") =>
+  const next = (asked: string, asMode: Mode, requested: Model = "default", start?: number) =>
     Effect.gen(function* () {
       const was = yield* SubscriptionRef.get(prompt)
       if (was) {
         const exchange: Exchange = {
+          began: yield* SubscriptionRef.get(began),
           prompt: was,
           mode: yield* SubscriptionRef.get(mode),
           status: yield* SubscriptionRef.get(status),
@@ -179,6 +186,8 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
         }
         yield* SubscriptionRef.update(history, (all) => [...all, exchange])
       }
+      partsAtTool = 0
+      yield* SubscriptionRef.set(began, start)
       yield* SubscriptionRef.set(prompt, asked)
       yield* SubscriptionRef.set(mode, asMode)
       yield* SubscriptionRef.set(status, { _tag: "Connecting" })
@@ -188,10 +197,10 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       yield* SubscriptionRef.set(elapsed, 0)
     })
 
-  const apply = ({ at, event }: Entry): Effect.Effect<void> => {
+  const apply = ({ at, event, began: start }: Entry): Effect.Effect<void> => {
     switch (event._tag) {
       case "prompt":
-        return next(event.text, event.mode, event.model)
+        return next(event.text, event.mode, event.model, start)
       case "start":
         return Effect.andThen(SubscriptionRef.set(model, event.model), SubscriptionRef.set(status, { _tag: "Running", model: event.model }))
       case "text-start":
@@ -202,13 +211,18 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
         )
       // Only steps move the trace's clock, so a token of the reply never redraws it.
       case "tool":
-        return Effect.andThen(
-          SubscriptionRef.set(elapsed, at),
-          SubscriptionRef.update(steps, (all) => [
-            ...all,
-            { id: event.id, name: event.name, detail: event.detail, input: event.input, at, state: "running" as const },
-          ]),
-        )
+        return Effect.gen(function* () {
+          const all = yield* SubscriptionRef.get(steps)
+          const parts = yield* SubscriptionRef.get(reply)
+          const narration = parts.slice(partsAtTool).join(" ").trim()
+          const caption = all.length && narration.length < 80 && narration ? narration : undefined
+          if (caption) yield* SubscriptionRef.set(reply, parts.slice(0, partsAtTool))
+          else partsAtTool = parts.length
+          yield* SubscriptionRef.set(elapsed, at)
+          yield* SubscriptionRef.set(steps, [...all, {
+            id: event.id, name: event.name, detail: event.detail, input: event.input, at, state: "running", caption,
+          }])
+        })
       case "tool-done":
         return Effect.andThen(
           SubscriptionRef.set(elapsed, at),
@@ -256,7 +270,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       yield* FiberHandle.run(reading, Stream.runForEach(entries(id, turns), read))
     })
 
-  return { history, prompt, mode, status, steps, reply, model, elapsed, watch, apply }
+  return { history, began, prompt, mode, status, steps, reply, model, elapsed, watch, apply }
 })
 
 export class Turn extends Context.Service<Turn, TurnState>()("harness/Turn") {

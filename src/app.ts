@@ -10,6 +10,7 @@ import { Input, Textarea } from "@adeptus/ui/input"
 import { SegmentedControl } from "@adeptus/ui/segmented-control"
 import { Select } from "@adeptus/ui/select"
 import { markdown } from "./markdown"
+import { describeStep } from "./step"
 import { Choice, LiveFeed, SideTurn, Turn, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
   CommitRefused,
@@ -428,11 +429,7 @@ const statusText = (status: Status): string => {
     case "Running":
       return "Running…"
     case "Done":
-      return (
-        `${status.ok ? "" : "Ended with an error · "}${seconds(status.ms / 1000)}` +
-        (status.turns === undefined ? "" : ` · ${status.turns} model ${status.turns === 1 ? "call" : "calls"}`) +
-        (status.cost === undefined ? "" : ` · $${status.cost.toFixed(2)} at API rates`)
-      )
+      return status.ok ? "" : "Ended with an error"
     case "Failed":
       return status.reason
   }
@@ -483,10 +480,14 @@ const Asked = Page.component(
     ui.el("div", { class: "user-message" }, prompt || props.latest),
 )
 
+const clockTime = (began?: number) => began === undefined ? "—" : new Date(began).toTimeString().slice(0, 5)
+const divider = (ui: Page.TemplateUI, index: number, began?: number) =>
+  ui.el("div", { class: "turn-divider" }, `Turn ${index + 1} · ${clockTime(began)}`)
+
 /** The turns before the newest, drawn once each as they end. */
 const History = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ history: turns[pane].history }) },
-  (links: StepLinks, _services, ui, { history }) =>
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ history: turns[pane].history, began: turns[pane].began }) },
+  (links: StepLinks, _services, ui, { history, began }) =>
     ui.el(
       "div",
       { class: "history" },
@@ -494,11 +495,13 @@ const History = Page.component(
         ui.el(
           "div",
           { key: index, class: "exchange" },
+          divider(ui, index, exchange.began),
           ui.el("div", { class: "user-message" }, exchange.prompt),
           ui.el("div", { class: "agent-message" }, drawAuthor(ui, exchange.model, exchange.mode), drawReply(ui, exchange.reply, false)),
           drawTrace(ui, exchange.steps, exchange.status, exchange.elapsed, false, links),
         ),
       ),
+      ...(history.length ? [divider(ui, history.length, began)] : []),
     ),
 )
 
@@ -513,6 +516,7 @@ interface StepLinks {
 /** One tool call as a bar on the turn's clock: where it starts and how long it took. It links
  * to its inspector, so a step can be shared and Back closes it. */
 const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLinks) => {
+  const info = describeStep(step)
   const end = step.ended ?? total
   // A bar keeps a sliver of width, so one that just started still shows at the clock's end.
   const width = total > 0 ? Math.max(((end - step.at) / total) * 100, 1.5) : 100
@@ -526,6 +530,7 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLin
   return ui.el(
     "li",
     { key: step.id },
+    ...(step.caption ? [ui.el("p", { class: "caption" }, step.caption)] : []),
     ui.el(
       "a",
       {
@@ -535,7 +540,7 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLin
         "data-state": step.state,
         ...(links.open === step.id ? { "aria-current": "true" } : {}),
       },
-    ui.el("span", { class: "kind" }, step.name),
+    ui.el("span", { class: "kind" }, info.name, ...(info.server ? [ui.el("small", {}, info.server)] : [])),
     ui.el(
       "span",
       { class: "lane" },
@@ -545,7 +550,7 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLin
         "code",
         // The offset is a variable so a phone, with too little width for a timeline, can drop it.
         { class: "label", style: label },
-        step.detail,
+        info.detail,
       ),
     ),
     // The state is said in words too, not only by the bar's colour.
@@ -564,6 +569,20 @@ const drawTrace = (
   links: StepLinks,
 ) => {
     const total = Math.max(elapsed, ...steps.map((step) => step.ended ?? step.at))
+    const done = status._tag === "Done" ? status : undefined
+    const metric = (label: string, value?: string) => ui.el("span", {
+      title: value === undefined ? `${label} not reported for this turn` : label,
+    }, value ?? "—")
+    const meta = ui.el("div", { class: "total", ...(live ? { role: "status" } : {}) },
+      ...(statusText(status) ? [ui.el("span", { class: "outcome" }, statusText(status))] : []),
+      ...(steps.length ? [metric("Model calls", done?.turns === undefined ? undefined : `${done.turns} ${done.turns === 1 ? "call" : "calls"}`)] : []),
+      ...(steps.length || done ? [
+        metric("Duration", done ? seconds(done.ms / 1000) : undefined),
+        metric("Tokens", done?.tokens === undefined ? undefined : `${done.tokens.toLocaleString("en-US")} tok`),
+        metric("Cost at API rates", done?.cost === undefined ? undefined : `$${done.cost.toFixed(2)}`),
+      ] : []),
+    )
+    if (!steps.length) return ui.el("div", { class: "turn-meta", "data-status": status._tag }, meta)
     return ui.el(
       "section",
       { class: "trace", "aria-label": "Turn trace", "data-status": status._tag },
@@ -572,11 +591,9 @@ const drawTrace = (
         { class: "trace-head" },
         ui.el("span", { class: "label" }, "TRACE · " + steps.length + (steps.length === 1 ? " STEP" : " STEPS")),
         ui.el("span", { class: "spacer" }),
-        ui.el("span", { class: "total", ...(live ? { role: "status" } : {}) }, statusText(status)),
+        meta,
       ),
-      steps.length
-        ? ui.el("ol", { class: "steps" }, ...steps.map((step) => traceRow(ui, step, total, links)))
-        : ui.el("p", { class: "empty" }, status._tag === "Done" ? "No tool calls." : "No tool calls yet."),
+      ui.el("ol", { class: "steps" }, ...steps.map((step) => traceRow(ui, step, total, links))),
     )
 }
 
@@ -603,16 +620,15 @@ const StepInspector = Page.component(
     state: () => ({ drawer: Drawer.local({ id: "step-inspector", side: "end" }) }),
   },
   (
-    props: { readonly open: string | undefined; readonly closed: string },
+    props: { readonly open: string | undefined; readonly closed: string; readonly main: string; readonly side?: string },
     { nav },
     ui,
     { history, steps, status, sideHistory, sideSteps, sideStatus },
   ) => {
     const { drawer } = ui.state.value
-    const step = [...history, ...sideHistory]
-      .flatMap((exchange) => exchange.steps)
-      .concat(steps, sideSteps)
-      .find((s) => s.id === props.open)
+    const main = history.flatMap(exchange => exchange.steps).concat(steps).find(s => s.id === props.open)
+    const step = main ?? sideHistory.flatMap(exchange => exchange.steps).concat(sideSteps).find(s => s.id === props.open)
+    const info = step && describeStep(step)
     const close = Effect.suspend(() => {
       const before = nav.urlAt(-1)
       return Option.isSome(before) && before.value.pathname + before.value.search === props.closed
@@ -641,7 +657,7 @@ const StepInspector = Page.component(
             ui.el(
               "div",
               { class: "inspector-head" },
-              Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "inspector-title" } }, step ? step.name : "Step"),
+              Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "inspector-title" } }, info?.title ?? "Step"),
               ui.el("span", { class: "spacer" }),
               Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close step" } }, "✕"),
             ),
@@ -649,7 +665,7 @@ const StepInspector = Page.component(
               ? ui.el(
                   "div",
                   { class: "inspector-body" },
-                  ui.el("p", { class: "inspector-detail" }, ui.el("code", {}, step.detail)),
+                  ui.el("p", { class: "inspector-meta" }, `${step.name} · ${main ? props.main : props.side}`),
                   ui.el(
                     "p",
                     { class: "inspector-meta", "data-state": step.state },
@@ -665,7 +681,7 @@ const StepInspector = Page.component(
                     { class: "inspector-text", "data-state": step.state },
                     // Logs from before results were kept read as empty, and the CLI words a tool's
                     // empty answer itself, so an empty result was never recorded.
-                    step.state === "running" && !step.output ? "The tool hasn't answered yet." : step.output || "Not recorded for this step.",
+                    step.state === "running" && !step.output ? "The tool hasn't answered yet." : info?.output || "Not recorded for this step.",
                   ),
                 )
               : ui.el(
@@ -1439,7 +1455,7 @@ export const threadPage = Page.define({
                   sendBack: page.intent("sendBack"),
                 }),
           ]),
-      StepInspector(ui, { open: page.search.step, closed }),
+      StepInspector(ui, { open: page.search.step, closed, main: page.params.id, side }),
     )
   },
 })

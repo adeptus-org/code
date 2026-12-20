@@ -2,6 +2,20 @@ import { Effect, SubscriptionRef } from "effect"
 import { expect, it } from "@effect/vitest"
 import { Turn, type TurnEvent } from "./turn"
 
+it.effect("moves only short inter-tool narration into the next step", () =>
+  Effect.gen(function* () {
+    const turn = yield* Turn
+    const events: TurnEvent[] = []
+    for (const [id, text] of ["Intro", "Look here", "x".repeat(80), "Final"].entries()) {
+      events.push({ _tag: "text-start" }, { _tag: "text", text })
+      if (id < 3) events.push({ _tag: "tool", id: String(id), name: "Read", detail: "file", input: "{}" })
+    }
+    for (const event of events) yield* turn.apply({ at: 0, event })
+    expect((yield* SubscriptionRef.get(turn.steps)).map(s => s.caption)).toEqual([undefined, "Look here", undefined])
+    expect(yield* SubscriptionRef.get(turn.reply)).toEqual(["Intro", "x".repeat(80), "Final"])
+  }).pipe(Effect.provide(Turn.layer)),
+)
+
 it.effect("draws a turn from its events", () =>
   Effect.gen(function* () {
     const turn = yield* Turn
