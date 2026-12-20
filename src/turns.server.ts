@@ -22,6 +22,8 @@ interface Run {
   fiber?: Fiber.Fiber<void>
   /** How many messages between threads led to the newest turn: 0 when a person asked for it. */
   hops?: number
+  /** Exists only while this thread owns a turn slot. Stop and shutdown cancel pending work. */
+  inbox?: Array<{ prompt: string; hops: number; mode: Choice["mode"] }>
   /** Set from the moment a turn is asked for until it ends, so two follow-ups sent at once
    * can't both start: the second sees it before either has yielded. */
   claimed?: boolean
@@ -82,19 +84,12 @@ export const ServerOrigin = Context.Reference<string>("harness/ServerOrigin", { 
  * agents can't keep each other busy for ever. */
 const maxHops = 3
 
-/** How long an agent's message waits for a busy thread's turn to end. */
-const agentWait = "1 minute"
-
 /** The CLI flags that connect a turn to the messaging tools, as the thread holding `token`. */
 const messagingArgs = (origin: string, token: string): ReadonlyArray<string> => [
   "--mcp-config",
   JSON.stringify({ mcpServers: { "adeptus-code": { type: "http", url: origin + "/api/mcp", headers: { Authorization: "Bearer " + token } } } }),
   "--allowedTools",
   "mcp__adeptus-code__send_message,mcp__adeptus-code__list_threads",
-  // Plan mode alone makes the model refuse every outward call, these included.
-  "--append-system-prompt",
-  "The adeptus-code tools send_message and list_threads change no files, so they are allowed in plan mode too. " +
-    "Use them whenever the user asks you to message, ask or answer another thread.",
 ]
 
 const fileName = /^([\w-]+)\.jsonl$/
@@ -187,8 +182,13 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       for (const { id } of found.slice(0, -kept)) yield* forget(id)
     }
 
-    /** Runs one turn of `run`'s thread, after the turns it already has. */
-    const begin = Effect.fn("Turns.begin")(function* (
+    const sessionOf = (log: Log) => {
+      const start = log.entries.findLast(({ event }) => event._tag === "start")?.event
+      return start?._tag === "start" ? Option.some(start.session) : Option.none<string>()
+    }
+
+    /** Write the prompt before acknowledging a start. The returned work owns the CLI, not the request. */
+    const prepare = Effect.fn("Turns.prepare")(function* (
       id: string,
       run: Run,
       prompt: string,
@@ -196,17 +196,6 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       session: Option.Option<string>,
       hops = 0,
     ) {
-      if (retired) return yield* Effect.fail("The server restarted. Reload the page and try again.")
-      // Checked and set in one step, with nothing between them that could let another request in.
-      const claim = yield* Effect.sync(() => (run.claimed ? false : (run.claimed = true)))
-      if (!claim) return yield* Effect.fail("This thread is already running a turn. Wait for it, or stop it.")
-      const unclaim = Effect.sync(() => {
-        run.claimed = false
-      })
-      // The CLI exits a moment after it reports its result, so a follow-up sent the instant a
-      // turn ends waits briefly for it instead of being refused.
-      const free = yield* Semaphore.take(slot, 1).pipe(Effect.timeoutOption("2 seconds"))
-      if (Option.isNone(free)) return yield* Effect.andThen(unclaim, Effect.fail("Two turns are running. Wait for one, or stop it."))
       const { log, readers } = run
       const began = yield* Clock.currentTimeMillis
       // Entry times count from the start of their own turn.
@@ -234,30 +223,73 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       // A follow-up continues the CLI's own session, so Claude remembers the earlier turns.
       const token = crypto.randomUUID()
       const tools = messages ? messagingArgs(yield* ServerOrigin, token) : []
-      tokens.set(token, id)
-      run.hops = hops
       const args = [...command, ...choiceArgs(choice), ...tools, ...Option.match(session, { onNone: () => [], onSome: (id) => ["--resume", id] })]
       const work = Stream.runForEach(claudeTurn(prompt, process.cwd(), args, grace), append)
       // A turn that starts just as these services are retired ends at once, as stopped.
-      run.fiber = yield* Effect.suspend(() =>
-        retired
-          ? Effect.interrupt
-          : Effect.raceFirst(
-              Effect.as(work, Option.none<string>()),
-              Effect.as(forgotten, Option.some("Stopped because nobody had this turn open.")),
-            ),
-      ).pipe(
+      return Effect.suspend(() => {
+        tokens.set(token, id)
+        run.hops = hops
+        return retired ? Effect.interrupt : Effect.raceFirst(
+          Effect.as(work, Option.none<string>()),
+          Effect.as(forgotten, Option.some("Stopped because nobody had this turn open.")),
+        )
+      }).pipe(
         // The losing side is interrupted, which stops the CLI when the turn was forgotten.
         Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (reason) => append({ _tag: "failed", reason }) })),
         Effect.onInterrupt(() => append({ _tag: "failed", reason: "Stopped." })),
-        // Unclaimed before the log says the turn is over, so a message waiting for that can start the next turn.
-        Effect.ensuring(
-          Effect.andThen(unclaim, SubscriptionRef.update(log, (was) => ({ ...was, over: true }))).pipe(
-            Effect.andThen(Semaphore.release(slot, 1)),
-            Effect.andThen(Effect.sync(() => tokens.delete(token))),
-            Effect.andThen(changed),
-          ),
-        ),
+        Effect.ensuring(Effect.sync(() => tokens.delete(token))),
+      )
+    })
+
+    const begin = Effect.fn("Turns.begin")(function* (
+      id: string,
+      run: Run,
+      prompt: string,
+      choice: Choice,
+      session: Option.Option<string>,
+      hops = 0,
+    ) {
+      if (retired) return yield* Effect.fail("The server restarted. Reload the page and try again.")
+      const claim = yield* Effect.sync(() => (run.claimed ? false : (run.claimed = true)))
+      if (!claim) return yield* Effect.fail("This thread is already running a turn. Wait for it, or stop it.")
+      const unclaim = Effect.sync(() => {
+        run.claimed = false
+      })
+      const free = yield* Semaphore.take(slot, 1).pipe(Effect.timeoutOption("2 seconds"))
+      if (Option.isNone(free)) return yield* Effect.andThen(unclaim, Effect.fail("Two turns are running. Wait for one, or stop it."))
+      const inbox: NonNullable<Run["inbox"]> = []
+      run.inbox = inbox
+      const first = yield* prepare(id, run, prompt, choice, session, hops)
+      // Drain in the same fiber and slot. Two agents can send at once without waiting on each other.
+      run.fiber = yield* Effect.gen(function* () {
+        yield* first
+        while (inbox.length > 0) {
+          const log = yield* SubscriptionRef.get(run.log)
+          if (stateOf(log) === "stopped") return
+          const batch = inbox.splice(0)
+          // Finish recording the next prompt before Stop can interrupt its CLI.
+          yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
+            const next = yield* prepare(
+              id,
+              run,
+              batch.map(({ prompt }) => prompt).join("\n\n"),
+              { model: choice.model, mode: batch.some((m) => m.mode === "plan") ? "plan" : choice.mode },
+              sessionOf(log),
+              Math.max(...batch.map(({ hops }) => hops)),
+            )
+            yield* changed
+            yield* restore(next)
+          }))
+        }
+        run.inbox = undefined
+      }).pipe(
+        Effect.ensuring(Effect.gen(function* () {
+          run.inbox = undefined
+          yield* SubscriptionRef.update(run.log, (was) => ({ ...was, over: true }))
+          yield* unclaim
+          yield* Semaphore.release(slot, 1)
+          yield* changed
+        })),
         Effect.forkIn(scope),
       )
       // The thread with the latest turn goes to the top of the list.
@@ -292,8 +324,7 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
       const current = yield* SubscriptionRef.get(run.log)
       // One turn at a time in a thread; checked first, as a turn still starting has no session yet.
       if (stateOf(current) === "running") return yield* Effect.fail("This thread is already running a turn. Wait for it, or stop it.")
-      const { entries } = current
-      const session = Option.fromUndefinedOr(entries.flatMap(({ event }) => (event._tag === "start" ? [event.session] : [])).at(-1))
+      const session = sessionOf(current)
       if (Option.isNone(session)) return yield* Effect.fail("This thread never started a Claude session, so it can't continue.")
       yield* begin(id, run, prompt, choice, session, hops)
       return id
@@ -400,7 +431,14 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         ),
         Match.exhaustive,
       )
-      return yield* reply(to, prompt, { mode: receiver.mode, model: receiver.model }, hops)
+      const mode = by === "agent" && sender.mode === "plan" ? "plan" : receiver.mode
+      const inbox = runs.get(to)?.inbox
+      if (by === "agent" && inbox) {
+        inbox.push({ prompt, hops, mode })
+        return "Queued for the next turn. Stop or server restart cancels queued messages."
+      }
+      const id = yield* reply(to, prompt, { mode, model: receiver.model }, hops)
+      return by === "person" ? id : "Sent. The thread answers it in a turn of its own."
     })
 
     /** The thread whose running turn holds `token`. */
@@ -417,24 +455,6 @@ export const makeTurns = ({ command = claudeCommand, grace, idleAfter = "5 minut
         return yield* Effect.fail(
           `This conversation has already passed ${maxHops} messages between threads. Tell the user what you need instead; they can carry it on.`,
         )
-      // An answer often comes back while the asking turn is still wrapping up, so a message to a
-      // busy thread waits a while for its turn to end. The person's wording of a busy thread tells
-      // them to wait; an agent can't, so it says what to tell them.
-      const free = yield* Option.match(Option.fromUndefinedOr(runs.get(to)), {
-        onNone: () => Effect.succeed(Option.some(undefined)),
-        onSome: (run) =>
-          SubscriptionRef.changes(run.log).pipe(
-            // Over, not just done: the CLI reports its result a moment before it exits.
-            Stream.filter((log) => log.over),
-            Stream.take(1),
-            Stream.runDrain,
-            Effect.timeoutOption(agentWait),
-          ),
-      })
-      if (Option.isNone(free)) {
-        const title = yield* Option.match(get(to), { onNone: () => Effect.succeed(to), onSome: (read) => read.pipe(Effect.map((s) => s.title.split("\n")[0]!.trim())) })
-        return yield* Effect.fail(`The thread "${title}" is running a turn; tell the user to try again when it finishes.`)
-      }
       return yield* send(from, to, text, "agent")
     })
 

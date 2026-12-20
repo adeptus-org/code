@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Duration, Effect, Fiber, Layer, Option, Stream, SubscriptionRef } from "effect"
+import { Duration, Effect, Layer, Option, Stream, SubscriptionRef } from "effect"
 import { expect, it } from "@effect/vitest"
 import { createServerEntry } from "@adeptus/core/server"
 import { app } from "./app"
@@ -410,7 +410,7 @@ it.live("lets a running turn's agent list and message other threads, a few hops 
       Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
       (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
     )
-    // The stand-in CLI keeps running, and writes down the token its messaging tools carry.
+    // Each fake CLI stays busy until the test releases that specific turn.
     const tokens = join(dir, "tokens")
     const entry = yield* serve(
       `
@@ -418,7 +418,15 @@ it.live("lets a running turn's agent list and message other threads, a few hops 
       const token = config.mcpServers["adeptus-code"].headers.Authorization.slice("Bearer ".length)
       require("node:fs").appendFileSync(${JSON.stringify(tokens)}, token + "\\n")
       console.log(JSON.stringify({ type: "system", subtype: "init", model: "m", session_id: "s" }))
-      setInterval(() => {}, 1000)`,
+      let prompt = ""
+      process.stdin.on("data", c => prompt += c).on("end", () => {
+        require("node:fs").writeFileSync(${JSON.stringify(tokens)} + token, prompt)
+        const timer = setInterval(() => {
+          if (!require("node:fs").existsSync(${JSON.stringify(tokens)} + token + ".finish")) return
+          clearInterval(timer)
+          console.log(JSON.stringify({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 }))
+        }, 10)
+      })`,
       undefined,
       undefined,
       undefined,
@@ -453,21 +461,34 @@ it.live("lets a running turn's agent list and message other threads, a few hops 
     expect(text(yield* call(ta, "send_message", { thread: b, text: "one" }))).toContain("Sent")
     yield* Effect.sleep("300 millis")
     // Hops: a person asked A (0), A told B (1), B tells A (2), A tells B (3), and B may not go on.
-    // B answers while A's turn still runs, and the answer waits for that turn to end.
+    // Neither sender can finish until both tools return. Release the two recipients separately.
     const fromB = yield* latest
-    const answer = yield* Effect.forkChild(call(fromB, "send_message", { thread: a, text: "two" }))
-    yield* Effect.sleep("300 millis")
-    yield* post(entry, "/t/" + a, "stop")
-    expect(text(yield* Fiber.join(answer))).toContain("Sent")
+    const queued = yield* Effect.all([
+      call(fromB, "send_message", { thread: a, text: "two" }),
+      call(ta, "send_message", { thread: b, text: "crossing" }),
+    ], { concurrency: 2 }).pipe(Effect.timeout("2 seconds"))
+    expect(queued.map(text)).toEqual([expect.stringContaining("Queued"), expect.stringContaining("Queued")])
+    expect(text(yield* call(fromB, "send_message", { thread: a, text: "second note" }))).toContain("Queued")
+    const finish = (token: string) => Effect.promise(() => writeFile(tokens + token + ".finish", ""))
+    const promptOf = (token: string) => Effect.promise(() => readFile(tokens + token, "utf8"))
+    yield* finish(ta)
     yield* Effect.sleep("300 millis")
     const fromA = yield* latest
-    yield* post(entry, "/t/" + b, "stop")
+    expect(yield* promptOf(fromA)).toMatch(/two[\s\S]*second note/)
+    yield* finish(fromB)
     yield* Effect.sleep("300 millis")
-    expect(text(yield* call(fromA, "send_message", { thread: b, text: "three" }))).toContain("Sent")
+    const crossing = yield* latest
+    expect(yield* promptOf(crossing)).toContain("crossing")
+    expect(text(yield* call(crossing, "send_message", { thread: a, text: "cancel me" }))).toContain("Queued")
+    expect(text(yield* call(fromA, "send_message", { thread: b, text: "three" }))).toContain("Queued")
+    yield* finish(crossing)
     yield* Effect.sleep("300 millis")
     const last = yield* latest
+    expect(yield* promptOf(last)).toMatch(/three$/)
     yield* post(entry, "/t/" + a, "stop")
-    yield* Effect.sleep("300 millis")
+    const history = yield* read(yield* get(entry, `/api/turns/${a}/events`))
+    expect(history.filter(({ event }) => event === "prompt")).toHaveLength(2)
+    expect(history.at(-1)?.data).toEqual({ _tag: "failed", reason: "Stopped." })
     const refused = yield* call(last, "send_message", { thread: a, text: "four" })
     expect(refused.isError).toBe(true)
     expect(text(refused)).toContain("already passed 3 messages")
@@ -475,6 +496,8 @@ it.live("lets a running turn's agent list and message other threads, a few hops 
     const ended = yield* call(ta, "send_message", { thread: b, text: "late" })
     expect(ended.isError).toBe(true)
     expect(text(ended)).toContain("This turn has ended")
+    yield* post(entry, "/t/" + b, "remove")
+    expect((yield* get(entry, `/api/turns/${b}/events`)).status).toBe(404)
   }),
 )
 
