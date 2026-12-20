@@ -150,7 +150,7 @@ const composer = (at: string) =>
       }),
     },
     (
-      props: { readonly intent: Intent<"start" | "reply" | "replyBeside">; readonly placeholder: string; readonly choice: Choice },
+      props: { readonly intent: Intent<"start" | "reply" | "replyBeside">; readonly placeholder: string; readonly choice: Choice; readonly thread?: ThreadSummary },
       _services,
       ui,
       forms,
@@ -165,7 +165,13 @@ const composer = (at: string) =>
       const refused = run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message : ""
       return ui.el(
         "div",
-        { class: "composer" },
+        {
+          class: "composer",
+          ...(props.thread && { ref: keepDraft({
+            id: props.thread.id, turns: props.thread.turns, latest: props.thread.latest, mode, model,
+            restore: (choice) => ui.state.update((s) => ({ ...s, ...choice })),
+          }) }),
+        },
         // invalid: undefined, not false, so the browser's own "required" message still shows.
         field.render({ invalid: issues.invalid || undefined }, () =>
           Field.Root(
@@ -1111,6 +1117,57 @@ const DrawerCommit = commitForm("drawer")
 
 // ---------------------------------------------------------------- Pages
 
+// Draft text stays in this tab. Only the IDs of a successfully opened pair survive closing it.
+const readStored = Option.liftThrowable((key: string) => (key === lastPair ? localStorage : sessionStorage).getItem(key))
+const saveStored = Option.liftThrowable((key: string, value: string) => {
+  const storage = key === lastPair ? localStorage : sessionStorage
+  if (value === "") storage.removeItem(key)
+  else storage.setItem(key, value)
+})
+const lastPair = "adeptus-code:pair"
+const decodePair = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String])))
+const decodeDraft = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ ...Choice, text: Schema.String, submitted: Schema.optional(Schema.Number) })))
+
+const keepDraft = Page.ref<HTMLElement, Pick<ThreadSummary, "id" | "turns" | "latest"> & Choice & {
+  restore: (choice: Choice) => Effect.Effect<void>
+}>()(
+  (composer, { id, turns, latest, mode, model, restore }, _, signal) => Effect.gen(function* () {
+    const key = "adeptus-code:draft:" + id
+    const field = composer.querySelector<HTMLTextAreaElement>('textarea[name="prompt"]')!
+    const saved = Option.getOrUndefined(Option.flatMap(readStored(key), decodeDraft))
+    const write = (submitted?: number) => saveStored(key, field.value && JSON.stringify({ text: field.value, mode, model, submitted }))
+    // An incoming agent message also increments the turn count. Clear only our accepted submission.
+    if (saved?.submitted !== undefined && turns > saved.submitted && latest === saved.text.trim()) {
+      saveStored(key, "")
+      field.value = ""
+    } else if (saved && !field.value) {
+      field.value = saved.text
+      field.dispatchEvent(new Event("input", { bubbles: true }))
+      if (mode !== saved.mode || model !== saved.model) return yield* restore({ mode: saved.mode, model: saved.model })
+    } else if (saved && (mode !== saved.mode || model !== saved.model)) {
+      write()
+    }
+    field.addEventListener("input", () => write(), { signal })
+    field.form!.addEventListener("submit", () => write(turns), { capture: true, signal })
+  }),
+)
+
+const rememberPair = Page.ref<HTMLElement, { main: string; side: string }>()((_, { main, side }) =>
+  Effect.sync(() => saveStored(lastPair, JSON.stringify([main, side]))),
+)
+const pairHref = (main: string, side: string): string => app.href(threadPage, { id: main }, { search: { with: side } })
+const readPair = Page.ref<HTMLElement, { show: (href: string) => Effect.Effect<void> }>()((_, { show }) =>
+  Option.match(Option.flatMap(readStored(lastPair), decodePair), {
+    onNone: () => Effect.void,
+    onSome: ([main, side]) => show(pairHref(main, side)),
+  }),
+)
+const ReopenPair = Page.component({ state: () => "" }, (_: {}, _services, ui) =>
+  ui.state.value
+    ? ui.el("a", { class: "plain reopen", href: ui.state.value }, "Reopen last pair")
+    : ui.el("span", { hidden: true, ref: readPair({ show: ui.state.set }) }),
+)
+
 export const newThread = Page.define({
   path: "/",
   actions: { start },
@@ -1128,6 +1185,7 @@ export const newThread = Page.define({
           {},
           "Claude Code runs in this repository on your signed-in subscription. In Plan mode it reads files and runs read-only commands; in Build mode it also edits files. Commands that would need your approval are refused.",
         ),
+        ReopenPair(ui, {}),
       ),
       ui.el(
         "form",
@@ -1150,7 +1208,7 @@ const sideStop = (ui: Page.TemplateUI, id: string, intent: Intent<"stopBeside">)
 /** The thread beside's header: its title, a link to open it on its own, and one to close it. */
 const sideHead = (
   ui: Page.TemplateUI,
-  props: { readonly title: string; readonly close: string; readonly open?: string; readonly stop?: ReturnType<typeof sideStop> },
+  props: { readonly title: string; readonly close: string; readonly open?: string; readonly swap?: string; readonly stop?: ReturnType<typeof sideStop> },
 ) =>
   ui.el(
     "header",
@@ -1158,6 +1216,7 @@ const sideHead = (
     ui.el("h2", {}, props.title),
     ui.el("span", { class: "spacer" }),
     ...(props.stop === undefined ? [] : [props.stop]),
+    ...(props.swap === undefined ? [] : [ui.el("a", { class: "plain", href: props.swap, "aria-label": "Swap threads" }, "Swap")]),
     ...(props.open === undefined ? [] : [ui.el("a", { class: "plain", href: props.open }, "Open")]),
     ui.el("a", { class: "plain", href: props.close, "aria-label": "Close the thread beside" }, "Close"),
   )
@@ -1185,7 +1244,7 @@ const SidePane = (
   return ui.el(
     "section",
     { ...sideAttrs, key: props.key, ref: watch({ pane: "side", id: thread.id, turns: thread.turns }) },
-    sideHead(ui, { title: titleOf(thread.title), close: props.close, open: props.open, stop: sideStop(ui, thread.id, props.stop) }),
+    sideHead(ui, { title: titleOf(thread.title), close: props.close, open: props.open, swap: pairHref(thread.id, props.main), stop: sideStop(ui, thread.id, props.stop) }),
     ui.el(
       "div",
       { class: "conversation", ref: followNewest() },
@@ -1199,7 +1258,7 @@ const SidePane = (
       "form",
       { method: "post", class: "composer-area" },
       target,
-      SideComposer(ui, { key: thread.id + "/" + thread.turns, intent: props.reply, placeholder: "Ask a follow-up in this thread…", choice: { mode: thread.mode, model: thread.model } }),
+      SideComposer(ui, { key: thread.id + "/" + thread.turns, thread, intent: props.reply, placeholder: "Ask a follow-up in this thread…", choice: thread }),
     ),
   )
 }
@@ -1321,15 +1380,17 @@ export const threadPage = Page.define({
         Composer(ui, {
           // A follow-up the server takes adds a turn, which starts the composer empty again.
           key: page.params.id + "/" + page.data.turns,
+          thread: page.data,
           intent: page.intent("reply"),
           placeholder: "Ask a follow-up in this thread…",
-          choice: { mode: page.data.mode, model: page.data.model },
+          choice: page.data,
         }),
       ),
     )
     return ui.el(
       "div",
-      { class: "panes", ...(side === undefined ? {} : { "data-split": "" }) },
+      { class: "panes", ...(side === undefined ? {} : { "data-split": "" }),
+        ...(page.data.beside === null ? {} : { ref: rememberPair({ main: page.params.id, side: page.data.beside.id }) }) },
       ...(side === undefined
         ? [main]
         : [

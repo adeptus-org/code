@@ -940,6 +940,8 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--bad-soft); 
   color: var(--text2);
 }
 
+.welcome .reopen { justify-self: start; margin-top: 8px; }
+
 .composer-area {
   padding: 0 32px 24px;
 }
