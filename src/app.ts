@@ -1126,7 +1126,12 @@ const saveStored = Option.liftThrowable((key: string, value: string) => {
 })
 const lastPair = "adeptus-code:pair"
 const decodePair = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String])))
-const decodeDraft = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ ...Choice, text: Schema.String, submitted: Schema.optional(Schema.Number) })))
+const decodeDraft = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
+  ...Choice,
+  text: Schema.String,
+  turns: Schema.optional(Schema.Number),
+  submitted: Schema.optional(Schema.Number),
+})))
 
 const keepDraft = Page.ref<HTMLElement, Pick<ThreadSummary, "id" | "turns" | "latest"> & Choice & {
   restore: (choice: Choice) => Effect.Effect<void>
@@ -1135,14 +1140,18 @@ const keepDraft = Page.ref<HTMLElement, Pick<ThreadSummary, "id" | "turns" | "la
     const key = "adeptus-code:draft:" + id
     const field = composer.querySelector<HTMLTextAreaElement>('textarea[name="prompt"]')!
     const saved = Option.getOrUndefined(Option.flatMap(readStored(key), decodeDraft))
-    const write = (submitted?: number) => saveStored(key, field.value && JSON.stringify({ text: field.value, mode, model, submitted }))
+    const write = (submitted?: number) => saveStored(key, field.value && JSON.stringify({ text: field.value, mode, model, turns, submitted }))
     // An incoming agent message also increments the turn count. Clear only our accepted submission.
     if (saved?.submitted !== undefined && turns > saved.submitted && latest === saved.text.trim()) {
       saveStored(key, "")
       field.value = ""
-    } else if (saved && !field.value) {
-      field.value = saved.text
       field.dispatchEvent(new Event("input", { bubbles: true }))
+    } else if (saved && (!field.value || saved.turns !== turns)) {
+      saveStored(key, JSON.stringify({ ...saved, turns, submitted: undefined }))
+      if (!field.value) {
+        field.value = saved.text
+        field.dispatchEvent(new Event("input", { bubbles: true }))
+      }
       if (mode !== saved.mode || model !== saved.model) return yield* restore({ mode: saved.mode, model: saved.model })
     } else if (saved && (mode !== saved.mode || model !== saved.model)) {
       write()
@@ -1258,7 +1267,7 @@ const SidePane = (
       "form",
       { method: "post", class: "composer-area" },
       target,
-      SideComposer(ui, { key: thread.id + "/" + thread.turns, thread, intent: props.reply, placeholder: "Ask a follow-up in this thread…", choice: thread }),
+      SideComposer(ui, { key: thread.id, thread, intent: props.reply, placeholder: "Ask a follow-up in this thread…", choice: thread }),
     ),
   )
 }
@@ -1378,8 +1387,8 @@ export const threadPage = Page.define({
         "form",
         { method: "post", class: "composer-area" },
         Composer(ui, {
-          // A follow-up the server takes adds a turn, which starts the composer empty again.
-          key: page.params.id + "/" + page.data.turns,
+          // A new turn may arrive mid-keystroke. Keep the same textarea until the thread changes.
+          key: page.params.id,
           thread: page.data,
           intent: page.intent("reply"),
           placeholder: "Ask a follow-up in this thread…",
