@@ -477,7 +477,7 @@ it.live("lets a running turn's agent list and message other threads, a few hops 
     yield* finish(ta)
     const fromA = yield* nextToken(fromB)
     const delivered = yield* promptOf(fromB)
-    expect(delivered).toContain(a)
+    expect(delivered).toContain(`Sender ID:\n${a}\n`)
     expect(delivered).not.toContain("Send an earlier request")
     expect(yield* promptOf(fromA)).toMatch(/two[\s\S]*second note/)
     yield* finish(fromB)

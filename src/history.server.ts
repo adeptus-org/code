@@ -4,6 +4,7 @@ import type { Entry, TurnEvent } from "./turn"
 
 type Provider = Extract<TurnEvent, { _tag: "start" }>["provider"]
 const encode = Schema.encodeSync(Schema.fromJsonString(Prompt.Prompt))
+export const agentHeader = "Message from another agent. Sender ID:\n"
 
 // Filter after joining deltas: a credential can span several text events.
 const visible = (text: string) => text
@@ -34,7 +35,7 @@ export const continuation = (entries: ReadonlyArray<Entry>, provider: Provider, 
     Match.tag("prompt", ({ text }) => {
       flush()
       // Forwarding and queued agent deliveries also start turns in the event log.
-      const forwarded = /^A message from (?:the agent of )?the thread "/.test(text)
+      const forwarded = text.startsWith(agentHeader) || /^A message from (?:the agent of )?the thread "/.test(text)
       messages.push({ role: forwarded ? "assistant" : "user", content: visible(text) })
     }),
     Match.tag("text-start", () => { reply += "\n\n" }),

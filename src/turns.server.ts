@@ -5,7 +5,7 @@ import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "e
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { choiceArgs, claudeCommand, claudeTurn } from "./claude.server"
 import { codexTurn } from "./codex.server"
-import { continuation } from "./history.server"
+import { agentHeader, continuation } from "./history.server"
 import { WorkingTree } from "./tree.server"
 import { feeds, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
 import { providerOf, type ThreadState, type ThreadSummary } from "./threads"
@@ -414,8 +414,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         Match.when(
           "agent",
           () =>
-            `A message from the agent of the thread "${from}". ` +
-            `If the message asks for an answer, use send_message with thread set to the sender ID above.\n\n${text}`,
+            `${agentHeader}${from}\nIf asked to reply, use send_message with thread set to the sender ID.\n\n${text}`,
         ),
         Match.exhaustive,
       )
