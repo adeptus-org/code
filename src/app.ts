@@ -307,14 +307,36 @@ const spin = Page.ref<HTMLElement>()((element, _, signal) => Effect.sync(() => {
   sync()
 }))
 
+/** A gear for a thread a person started, goggles for a helper another thread created. */
 const glyph = (ui: Page.TemplateUI, thread: ThreadSummary) => {
   const provider = providerOf(thread.model)
-  const label = `${provider === "claude" ? "Claude" : "Codex"}, local checkout, ${thread.state}`
+  const helper = thread.parent !== undefined
+  const label = `${provider === "claude" ? "Claude" : "Codex"}${helper ? " helper" : ""}, local checkout, ${thread.state}`
+  const running = thread.state === "running"
   return ui.el("span", { class: "glyph", role: "img", title: label, "aria-label": label, "data-provider": provider },
-    ui.el("span", { class: "gear", key: thread.state, ...(thread.state === "running" && { ref: spin() }) },
-      ui.svg("svg", { viewBox: "-10 -10 20 20", width: "20", height: "20", fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linejoin": "round" },
-        ui.svg("polygon", { points: gear }), ui.svg("circle", { r: "2.8" }))),
+    ui.el("span", { class: helper ? "goggles" : "gear", key: thread.state, ...(running && !helper && { ref: spin() }) },
+      ui.svg("svg", { viewBox: "-10 -10 20 20", width: "20", height: "20", fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linejoin": "round", "stroke-linecap": "round" },
+        ...(helper
+          ? [ui.svg("circle", { cx: "-4.8", r: "4" }), ui.svg("circle", { cx: "4.8", r: "4" }), ui.svg("path", { d: "M-8.8 0C-8 -8 8 -8 8.8 0" })]
+          : [ui.svg("polygon", { points: gear }), ui.svg("circle", { r: "2.8" })]))),
   )
+}
+
+const waitingFor = ({ state, helpers = 0 }: ThreadSummary) =>
+  helpers > 0 && state !== "running" ? `Waiting for ${helpers} ${helpers === 1 ? "thread" : "threads"}` : ""
+
+/** Each thread with the helpers it created, in the order of the newest activity in any of them. */
+const familiesOf = (rows: ThreadsProps["threads"]) => {
+  const byId = new Map(rows.map((row) => [row.thread.id, row]))
+  const families = new Map<string, Array<ThreadsProps["threads"][number]>>()
+  for (const row of rows) {
+    const { id, parent } = row.thread
+    // A helper whose creator was deleted stands on its own.
+    const head = parent && byId.has(parent) ? parent : id
+    if (!families.has(head)) families.set(head, [])
+    if (head !== id) families.get(head)!.push(row)
+  }
+  return [...families].map(([id, helpers]) => ({ ...byId.get(id)!, helpers }))
 }
 
 const ThreadLink = Page.component(
@@ -334,7 +356,7 @@ const ThreadLink = Page.component(
       },
       glyph(ui, props.thread),
       ui.el("span", { class: "title" }, titleOf(props.thread.title)),
-      ui.el("span", { class: "meta" }, props.hint || props.thread.preview || {
+      ui.el("span", { class: "meta" }, waitingFor(props.thread) || props.hint || props.thread.preview || {
         running: "Working…", stopped: "Stopped", failed: "Turn failed", done: "Finished",
       }[props.thread.state]),
     ),
@@ -362,30 +384,34 @@ const Brand = (ui: Page.TemplateUI, props: ThreadsProps) =>
 
 /** The sidebar's links, drawn in the sidebar and, on a phone, in the threads drawer. */
 const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps) => {
-  const recent = props.threads.filter(({ thread }) => !thread.inactive)
-  const older = props.threads.filter(({ thread }) => thread.inactive)
+  const families = familiesOf(props.threads)
+  const active = ({ thread, helpers }: (typeof families)[number]) => !thread.inactive || helpers.some((row) => !row.thread.inactive)
+  const recent = families.filter(active)
+  const older = families.filter((family) => !active(family))
+  const count = (items: typeof families) => items.reduce((sum, { helpers }) => sum + 1 + helpers.length, 0)
+  // A helper's failure goes to the thread that created it, which decides what to do.
   const failed = recent.filter(({ thread }) => thread.state === "failed")
-  const rows = (items: ThreadsProps["threads"]) => ui.el(
-          "ul",
-          {},
-          ...items.map(({ thread, href, beside }) =>
-            ui.el(
-              "li",
-              { key: thread.id },
-              ThreadLink(ui, { thread, href, hint: distinction(thread, props.threads) }),
-              ...(beside === undefined
-                ? []
-                : [ui.el("a", { class: "beside", href: beside, title: "Open beside", "aria-label": "Open beside: " + titleOf(thread.title) }, ui.el("span", { class: "beside-icon" }))]),
-            ),
-          ),
-        )
+  const row = ({ thread, href, beside }: ThreadsProps["threads"][number]) =>
+    ui.el(
+      "div",
+      { class: "row" },
+      ThreadLink(ui, { thread, href, hint: distinction(thread, props.threads) }),
+      ...(beside === undefined
+        ? []
+        : [ui.el("a", { class: "beside", href: beside, title: "Open beside", "aria-label": "Open beside: " + titleOf(thread.title) }, ui.el("span", { class: "beside-icon" }))]),
+    )
+  const rows = (items: typeof families) =>
+    ui.el("ul", {}, ...items.map((family) =>
+      ui.el("li", { key: family.thread.id }, row(family), ...(family.helpers.length
+        ? [ui.el("ul", { class: "helpers", "aria-label": "Helpers" }, ...family.helpers.map((helper) => ui.el("li", { key: helper.thread.id }, row(helper))))]
+        : []))))
   return [ui.el("section", { class: "project" },
     ...(failed.length ? [ui.el("a", { href: failed[0]!.href, class: "attention" },
       `${failed.length} ${failed.length === 1 ? "needs" : "need"} you`)] : []),
-    ui.el("h2", { title: props.branch }, props.project, ui.el("span", { class: "rule" }), String(recent.length),
+    ui.el("h2", { title: props.branch }, props.project, ui.el("span", { class: "rule" }), String(count(recent)),
       ui.el("a", { href: props.newHref, "aria-label": "New thread in " + props.project }, "+")),
     props.threads.length ? rows(recent) : ui.el("p", { class: "empty" }, "No threads yet."),
-    ...(older.length ? [ui.el("details", {}, ui.el("summary", {}, `Inactive last 72h · ${older.length}`), rows(older))] : []),
+    ...(older.length ? [ui.el("details", {}, ui.el("summary", {}, `Inactive last 72h · ${count(older)}`), rows(older))] : []),
   )]
 }
 
@@ -993,9 +1019,10 @@ const stopButton = (pane: Pane) =>
       follows: (turns) => ({ status: turns[pane].status }),
       state: () => ({ submit: Button.local({ id: pane === "main" ? "stop-turn" : "side-stop-turn", type: "submit" }) }),
     },
-    (intent: Intent<"stop" | "stopBeside">, _services, ui, { status }) => {
+    ({ intent, helpers = 0 }: { readonly intent: Intent<"stop" | "stopBeside">; readonly helpers?: number }, _services, ui, { status }) => {
     const { submit } = ui.state.value
-    const running = status._tag === "Connecting" || status._tag === "Running"
+    // A thread waiting for its helpers can be stopped too, which stops them.
+    const running = status._tag === "Connecting" || status._tag === "Running" || helpers > 0
     return ui.el(
       "div",
       { class: "stop" },
@@ -1306,8 +1333,8 @@ const threadHref = (id: string) => "/t/" + encodeURIComponent(id)
 /** Each of the side pane's forms names its thread, since the page's own is the other one. */
 const threadField = (ui: Page.TemplateUI, id: string) => ui.el("input", { type: "hidden", name: "thread", value: id })
 
-const sideStop = (ui: Page.TemplateUI, id: string, intent: Intent<"stopBeside">) =>
-  ui.el("form", { method: "post" }, threadField(ui, id), SideStop(ui, intent))
+const sideStop = (ui: Page.TemplateUI, { id, helpers }: ThreadSummary, intent: Intent<"stopBeside">) =>
+  ui.el("form", { method: "post" }, threadField(ui, id), SideStop(ui, { intent, helpers }))
 
 const CopyLink = Page.component(
   { state: () => ({ button: Button.local({ id: "copy-thread" }), label: "Copy link" }) },
@@ -1382,7 +1409,7 @@ const SidePane = (
   return ui.el(
     "section",
     { ...sideAttrs, key: props.key, ref: watch({ pane: "side", id: thread.id, turns: thread.turns }) },
-    sideHead(ui, { title: titleOf(thread.title), close: props.close, open: props.open, swap: pairHref(thread.id, props.main), stop: sideStop(ui, thread.id, props.stop) }),
+    sideHead(ui, { title: titleOf(thread.title), close: props.close, open: props.open, swap: pairHref(thread.id, props.main), stop: sideStop(ui, thread, props.stop) }),
     ui.el(
       "div",
       { class: "conversation", ref: followNewest() },
@@ -1485,7 +1512,7 @@ export const threadPage = Page.define({
         { class: "thread-head" },
         ui.el("h1", focusHere, ui.el("span", { class: "crumb" }, page.data.project + " / "), titleOf(page.data.title)),
         ui.el("span", { class: "spacer" }),
-        ui.el("form", { method: "post" }, StopTurn(ui, page.intent("stop"))),
+        ui.el("form", { method: "post" }, StopTurn(ui, { intent: page.intent("stop"), helpers: page.data.helpers })),
         CopyLink(ui, { key: closed }),
         paneActions(ui, "main", ...(page.data.beside ? [
           ui.el("a", { class: "plain", href: pairHref(page.data.beside.id, page.data.id) }, "Swap sides"),

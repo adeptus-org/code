@@ -295,15 +295,17 @@ it.live("refuses a blank prompt or an unknown mode, and reads only from this app
   }),
 )
 
-it.live("runs two turns at a time, one per thread, and Stop ends one and its process", () =>
+it.live("runs four turns at a time, one per thread, and Stop ends one and its process", () =>
   Effect.gen(function* () {
     const entry = yield* serve(`
       console.log(JSON.stringify({ type: "system", subtype: "init", model: String(process.pid), session_id: "s" }))
       setInterval(() => {}, 1000)`)
     const id = yield* startTurn(entry)
     const beside = yield* startTurn(entry, "beside")
+    yield* startTurn(entry, "third")
+    yield* startTurn(entry, "fourth")
     yield* Effect.sleep("300 millis")
-    // A third thread waits for a slot.
+    // A fifth thread finds no slot.
     expect((yield* post(entry, "/", "start", { prompt: "again" })).status).toBe(422)
     // A reply still being written isn't sent to another thread.
     const early = yield* post(entry, "/t/" + id + "?with=" + beside, "sendBeside", { from: id, to: beside })
@@ -736,7 +738,7 @@ it.live("hands the threads over when new services build before the old ones are 
     const next = yield* makeTurns({ command: busy, grace: 200, dir })
     const file = Effect.promise(() => readFile(join(dir, id + ".jsonl"), "utf8"))
     const written = (yield* file).trim().split("\n")
-    expect(JSON.parse(written.at(-1)!).event).toEqual({ _tag: "failed", reason: "Stopped." })
+    expect(JSON.parse(written.at(-1)!).event).toEqual({ _tag: "failed", reason: "Stopped when the server restarted." })
     expect((yield* Option.getOrThrow(next.get(id))).state).toBe("stopped")
     // The old services refuse new turns, and their stopped turn writes nothing more.
     expect(yield* Effect.flip(old.start("Another", plan))).toBe("The server restarted. Reload the page and try again.")

@@ -1,6 +1,7 @@
 import { Effect, Layer, Option, Schema } from "effect"
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai"
 import { HttpServerRequest } from "effect/http"
+import { Mode, Model } from "./threads"
 import { ServerOrigin, Turns } from "./turns.server"
 
 // The tools each turn's Claude Code CLI gets for talking to the other threads. The CLI sends
@@ -12,7 +13,8 @@ const SendMessage = Tool.make("send_message", {
     "Send a message to another thread of this Adeptus Code workspace. It arrives there as the next prompt, " +
     "and that thread's agent answers it in its own turn, and can message you back the same way. " +
     "A busy thread queues the message. Do not resend a queued message. " +
-    "Agents can pass at most 3 messages between threads before the user has to send the next one.",
+    "Agents can pass at most 3 messages between threads before the user has to send the next one. " +
+    "A message to a thread you created is another job for it: it doesn't count, and the result comes back to you.",
   parameters: Schema.Struct({
     thread: Schema.String.annotate({ description: "The id of the thread to message, from list_threads." }),
     text: Schema.String.check(Schema.isNonEmpty()).annotate({ description: "The message, written for the other agent." }),
@@ -24,6 +26,25 @@ const SendMessage = Tool.make("send_message", {
   dependencies: [HttpServerRequest.HttpServerRequest, Turns],
 })
 
+const CreateThread = Tool.make("create_thread", {
+  description:
+    "Create a thread of this Adeptus Code workspace and give it a job, such as planning, building or checking one thing. " +
+    "It works on its own while you do, with a separate context, in the same checkout. Its final reply comes back to you as your next prompt. " +
+    "To give the same thread more work, such as a failed check to fix, use send_message with its id.",
+  parameters: Schema.Struct({
+    title: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(80)).annotate({ description: "A short name for the thread, shown in the sidebar." }),
+    brief: Schema.String.check(Schema.isNonEmpty()).annotate({
+      description: "The job, written for an agent that has not seen this conversation: the goal, what is known, the limits, and what to report back.",
+    }),
+    model: Schema.optionalKey(Model).annotate({ description: "The model to use: default, opus, sonnet and haiku are Claude, the others are Codex. Leave it out to use yours." }),
+    mode: Schema.optionalKey(Mode).annotate({ description: "plan only reads; build can also edit files. Leave it out for build." }),
+  }),
+  success: Schema.Struct({ id: Schema.String, note: Schema.String }),
+  failure: Schema.String,
+  failureMode: "return",
+  dependencies: [HttpServerRequest.HttpServerRequest, Turns],
+})
+
 const ListThreads = Tool.make("list_threads", {
   description: "List the other threads of this workspace that you can message, newest first.",
   success: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String, state: Schema.String })),
@@ -32,7 +53,7 @@ const ListThreads = Tool.make("list_threads", {
   dependencies: [HttpServerRequest.HttpServerRequest, Turns],
 }).annotate(Tool.Readonly, true)
 
-const Messaging = Toolkit.make(SendMessage, ListThreads)
+const Messaging = Toolkit.make(SendMessage, CreateThread, ListThreads)
 
 const bearer = /^Bearer (\S+)$/
 
@@ -54,6 +75,12 @@ const handlers = Messaging.toLayer(
           const turns = yield* Turns
           return yield* turns.message(token, thread, text).pipe(Effect.provideService(ServerOrigin, origin))
         }),
+      create_thread: (job) =>
+        Effect.gen(function* () {
+          const { token, origin } = yield* calling
+          const turns = yield* Turns
+          return yield* turns.create(token, job).pipe(Effect.provideService(ServerOrigin, origin))
+        }),
       list_threads: () =>
         Effect.gen(function* () {
           const { token } = yield* calling
@@ -72,7 +99,7 @@ export const messagingRoutes = Layer.effectDiscard(
     McpServer.layerHttp({
       name: "adeptus-code",
       version: "1.0.0",
-      instructions: "Tools for messaging the other threads of this Adeptus Code workspace.",
+      instructions: "Tools for creating and messaging the other threads of this Adeptus Code workspace.",
       path: "/api/mcp",
       protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26],
       registrations: McpServer.toolkit(Messaging).pipe(Layer.provide(handlers)),

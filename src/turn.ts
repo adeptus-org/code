@@ -14,10 +14,23 @@ export interface Choice {
 
 const kept = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("")))
 
+/** A turn of a thread that another thread asked for, counted from 1. */
+const Result = Schema.Struct({ thread: Schema.String, turn: Schema.Number })
+
 /** What a turn reports, in order, from either agent's output. */
 export const TurnEvent = Schema.Union([
   // What the user asked, and how; each turn of a thread starts with one.
-  Schema.TaggedStruct("prompt", { text: Schema.String, forwarded: Schema.optional(Schema.Boolean), ...Choice }),
+  Schema.TaggedStruct("prompt", {
+    text: Schema.String,
+    forwarded: Schema.optional(Schema.Boolean),
+    // The thread whose agent asked for this turn, which gets its result. On a thread's first
+    // turn, it is the thread that created this one.
+    parent: Schema.optional(Schema.String),
+    // The turns of other threads whose results this prompt carries. Being listed here is what
+    // marks a result as delivered.
+    results: Schema.optional(Schema.Array(Result)),
+    ...Choice,
+  }),
   Schema.TaggedStruct("start", {
     provider: Schema.Literals(["claude", "codex"]).pipe(Schema.withDecodingDefaultKey(Effect.succeed("claude" as const))),
     model: Schema.String,
@@ -39,9 +52,11 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("failed", { reason: Schema.String }),
   // The thread's new name. It belongs to the thread, not a turn, so turns skip it.
   Schema.TaggedStruct("title", { text: Schema.String }),
+  // A thread this one's agent created.
+  Schema.TaggedStruct("child", { thread: Schema.String }),
 ])
 export type TurnEvent = typeof TurnEvent.Type
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "done", "failed", "title"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "done", "failed", "title", "child"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -245,8 +260,9 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       }
       case "failed":
         return Effect.andThen(settle("failed", at), SubscriptionRef.set(status, { _tag: "Failed", reason: event.reason }))
-      // The page reads the thread's name from its query.
+      // The page reads the thread's name and the threads it created from its query.
       case "title":
+      case "child":
         return Effect.void
     }
   }

@@ -46,7 +46,7 @@ const toolEvent = (item: typeof Item.Type, completed: boolean): TurnEvent | unde
 
 /** One app-server per turn. A new process must check its login before receiving any history. */
 export const codexTurn = (
-  prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; replyTo?: string[] } | undefined,
+  prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; replyTo?: ReadonlyArray<string> } | undefined,
   command: ReadonlyArray<string> = ["codex", "app-server", "--listen", "stdio://"], grace?: number,
 ): Stream.Stream<TurnEvent> => Stream.callback<TurnEvent>(Effect.fnUntraced(function* (queue) {
   const cwd = process.cwd()
@@ -92,8 +92,8 @@ export const codexTurn = (
       if (result?.account?.type !== "chatgpt") return fail("Run codex login and sign in with ChatGPT. API billing is disabled.")
       const config = messaging && { mcp_servers: { "adeptus-code": {
         url: messaging.url, http_headers: { Authorization: "Bearer " + messaging.token },
-        enabled_tools: plan ? ["list_threads"] : ["list_threads", "send_message"],
-        tools: plan ? undefined : { send_message: { approval_mode: "approve" } },
+        enabled_tools: plan ? ["list_threads"] : ["list_threads", "send_message", "create_thread"],
+        tools: plan ? undefined : { send_message: { approval_mode: "approve" }, create_thread: { approval_mode: "approve" } },
       } } }
       send(Option.isSome(session) ? "thread/resume" : "thread/start", 3, {
         threadId: Option.getOrUndefined(session), cwd, model: choice.model, modelProvider: "openai",

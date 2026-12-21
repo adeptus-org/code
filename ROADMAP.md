@@ -6,7 +6,28 @@ Adeptus Code is a local coding workspace. Start with Claude, ask GPT to review t
 
 It also exists to prove that Adeptus holds up in a real product. Each feature below is chosen because a coding-agent UI needs it and because it pushes on a different part of the framework: server services, form actions, live updates, search params, optimistic changes and navigation.
 
-## Next milestone: delegate across projects
+## Next milestone: build Adeptus Code with Adeptus Code
+
+Felipe builds this app in Amp today. This milestone is the smallest version that lets him move that work here. He gives one goal to a commander thread. It creates a worker thread for each job, reacts when each one finishes, and asks him only for decisions that are his.
+
+### Build in this order
+
+1. **Child threads (built, in QA).** A Build agent can create a thread with a brief, a title and a model. The child nests under its parent in the sidebar and keeps running when nobody has it open. When its turn ends, its result returns to the parent once and wakes it, also after a restart. A message from the parent is another job, and neither jobs nor results spend a message hop. A child can't create threads. A parent can give 12 jobs before a person writes to it again; three run at once and the rest wait. Stop on the parent stops its children, also while it only waits for them.
+2. **A stable copy to work in.** Run a built copy on its own port against this repository, so editing `src/` never ends the turns doing the editing. The stable copy and the dev server must not share a threads folder: each would mark the other's running turns as stopped. Rebuilding must not disturb the running copy.
+3. **Commands a builder needs.** Build mode can run the project's own checks, such as typecheck, tests and Git, without a person to approve each one. Anything outside that list is still refused and reported.
+4. **A worktree for each builder.** Builders work in parallel without touching the same files. Changes shows the selected thread's worktree. Finished work merges back only after its checks pass.
+5. **An inbox and standing orders.** One list of what needs Felipe, each item with a recommended answer. Standing orders say what the commander may do alone. Code enforces them; the agent only proposes the next step.
+
+### Done when
+
+- [ ] From one message, a commander creates a builder and a QA thread, receives both results, sends a failed check back to the same builder, and reports the outcome. Nobody relays a message.
+- [ ] Children finish with no browser open. A restart loses no result that was waiting to be delivered and repeats no finished work.
+- [ ] Two builders edit the same file in separate worktrees, and both changes land or the conflict is reported.
+- [ ] The stable copy keeps its turns running while the dev server restarts and a new version is built.
+- [ ] The commander fixes these open bugs, passes QA and pushes, without a message from Felipe: a failed Stop shows nothing; a thread deleted in another tab stays open; a stale "already running" refusal stays in the second tab; the layout error screen is unstyled.
+- [ ] Felipe completes one real feature here without opening Amp.
+
+## After that: delegate across projects
 
 Start a project from a brief, give it a team of persistent threads, and follow one request across repositories until the original project verifies the result. A project owns its repository and threads. A delegation is a specific assignment between threads, with its own status and a way back. Opening two panes is optional.
 
@@ -46,7 +67,7 @@ QA sends evidence back to intake, which returns the verified revision and upgrad
 
 - **Step inspector.** A trace step opens its full input and result in a drawer addressed by `?step=`; Back closes it.
 - **Rename and delete.** The thread header renames a thread at once (kept over a restart) and deletes it, stopping a running turn, with or without JavaScript.
-- **Side by side.** A thread opens a second one beside it at `?with=`; both stream live and each takes its own follow-ups, Stop and steps. The server runs two turns at once, one per thread, and turns away a second follow-up to a thread that is busy.
+- **Side by side.** A thread opens a second one beside it at `?with=`; both stream live and each takes its own follow-ups, Stop and steps. The server runs four turns at once, one per thread, and turns away a second follow-up to a thread that is busy.
 
 - **Agent inbox.** Build agents can exchange messages up to three hops. QA verified Claude and Codex initiating and answering, a queued reply, and a no-reply control. Stop and delete cancel queued work. Plan stays read-only. New logs distinguish pasted user text from forwarded messages; older logs use the original message headers.
 - **Bookmarks.** The sidebar lists 50 recent threads. Older logs still open by URL in either pane. Legacy sessions resume as Claude without rewriting the log.

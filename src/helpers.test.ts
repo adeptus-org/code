@@ -1,0 +1,222 @@
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Effect, Exit, Option, Scope } from "effect"
+import { expect, it } from "@effect/vitest"
+import { makeTurns } from "./turns.server"
+
+// Threads that an agent creates to work for it. The stand-in CLI records each turn it is given,
+// then stays busy until the test ends that turn with a reply or an error.
+interface Call {
+  readonly token: string
+  readonly prompt: string
+}
+const build = { mode: "build", model: "default" } as const
+
+const setup = Effect.gen(function* () {
+  const dir = yield* Effect.acquireRelease(
+    Effect.promise(() => mkdtemp(join(tmpdir(), "helpers-"))),
+    (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+  )
+  const calls = join(dir, "calls")
+  yield* Effect.promise(() => writeFile(calls, ""))
+  const script = `
+    const fs = require("node:fs"), dir = ${JSON.stringify(dir)}
+    const token = JSON.parse(process.argv[process.argv.indexOf("--mcp-config") + 1]).mcpServers["adeptus-code"].headers.Authorization.slice(7)
+    const say = (line) => console.log(JSON.stringify(line))
+    let prompt = ""
+    process.stdin.on("data", (c) => (prompt += c)).on("end", () => {
+      say({ type: "system", subtype: "init", model: "m", session_id: "s" })
+      fs.appendFileSync(dir + "/calls", JSON.stringify({ token, prompt }) + "\\n")
+      const timer = setInterval(() => {
+        if (!fs.existsSync(dir + "/" + token)) return
+        clearInterval(timer)
+        const { reply, ok } = JSON.parse(fs.readFileSync(dir + "/" + token, "utf8"))
+        say({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "text" } } })
+        say({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: reply } } })
+        say({ type: "result", is_error: !ok, duration_ms: 1, num_turns: 1 })
+      }, 10)
+    })`
+  // Nothing here reads a turn, so without its exemption each would stop after a second.
+  const server = makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir, messages: true, idleAfter: "1 second" })
+  const received = Effect.promise(async () =>
+    (await readFile(calls, "utf8")).trim().split("\n").filter(Boolean).map((line): Call => JSON.parse(line)))
+  /** The turn a CLI got whose prompt has `text`, waiting for the `nth` one. */
+  const turn = (text: string, nth = 1) =>
+    received.pipe(
+      Effect.map((all) => all.filter(({ prompt }) => prompt.includes(text))[nth - 1]),
+      Effect.delay("10 millis"),
+      Effect.repeat({ until: (call) => call !== undefined }),
+      Effect.timeout("4 seconds"),
+      Effect.map((call) => call!),
+    )
+  const finish = ({ token }: Call, reply: string, ok = true) =>
+    // Written whole before the CLI can see it.
+    Effect.promise(async () => {
+      await writeFile(join(dir, token + ".part"), JSON.stringify({ reply, ok }))
+      await rename(join(dir, token + ".part"), join(dir, token))
+    })
+  return { server, received, turn, finish }
+})
+type Turns = Effect.Success<ReturnType<typeof makeTurns>>
+
+const state = (turns: Turns, id: string) => Effect.map(Option.getOrThrow(turns.get(id)), ({ state }) => state)
+const settled = (turns: Turns, id: string, expected: string) =>
+  state(turns, id).pipe(Effect.delay("10 millis"), Effect.repeat({ until: (now) => now === expected }), Effect.timeout("4 seconds"))
+const results = "Results from the threads"
+
+it.live("returns each helper's result once, to a busy or an idle thread, for as many rounds as it takes", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, finish } = yield* setup
+    const turns = yield* server
+    const lead = yield* turns.start("Ship the board", build)
+    const first = yield* turn("Ship the board")
+    const planner = yield* turns.create(first.token, { title: "Plan it", brief: "Write the plan", model: "haiku" })
+    const builder = yield* turns.create(first.token, { title: "Build it", brief: "Write the code" })
+
+    // They belong to the lead, on the model asked for or its own.
+    const listed = yield* turns.list
+    expect(listed.find(({ id }) => id === planner.id)).toMatchObject({ parent: lead, title: "Plan it", model: "haiku", mode: "build" })
+    expect(listed.find(({ id }) => id === lead)).toMatchObject({ helpers: 2, parent: undefined })
+
+    // The lead is busy when the plan is ready, so it gets the plan as its turn ends.
+    yield* finish(yield* turn("Write the plan"), "Three columns")
+    yield* settled(turns, planner.id, "done")
+    expect((yield* received).filter(({ prompt }) => prompt.includes(results))).toEqual([])
+    yield* finish(first, "Waiting for both")
+    const second = yield* turn(results)
+    expect(second.prompt).toContain(`"Plan it" (thread ${planner.id}) finished\n\nThree columns`)
+    expect(second.prompt).not.toContain("Build it")
+    yield* finish(second, "Plan is good")
+    yield* settled(turns, lead, "done")
+
+    // Idle now, and past the limit for a turn nobody reads: the builder's end wakes it. Then more
+    // rounds with the same builder than messages between threads may take.
+    yield* Effect.sleep("1200 millis")
+    yield* finish(yield* turn("Write the code"), "round 0")
+    for (let round = 1; round <= 5; round++) {
+      const woken = yield* turn(results, round + 1)
+      expect(woken.prompt.match(/round \d/g)).toEqual([`round ${round - 1}`])
+      expect(woken.prompt).not.toContain("Three columns")
+      yield* turns.message(woken.token, builder.id, `Fix check ${round}`)
+      yield* finish(woken, "Sent back")
+      yield* settled(turns, lead, "done")
+      yield* finish(yield* turn(`Fix check ${round}`), `round ${round}`)
+    }
+    yield* finish(yield* turn(results, 7), "All done")
+    yield* settled(turns, lead, "done")
+    yield* Effect.sleep("200 millis")
+    expect((yield* received).filter(({ prompt }) => prompt.includes(results))).toHaveLength(7)
+  }), 20_000)
+
+it.live("reports a helper that failed or that a person stopped", () =>
+  Effect.gen(function* () {
+    const { server, turn, finish } = yield* setup
+    const turns = yield* server
+    yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const failing = yield* turns.create(lead.token, { title: "Failing", brief: "Job one" })
+    const halted = yield* turns.create(lead.token, { title: "Halted", brief: "Job two" })
+    yield* finish(yield* turn("Job one"), "Half of it", false)
+    yield* turn("Job two")
+    yield* turns.stop(halted.id)
+    yield* settled(turns, failing.id, "failed")
+    yield* finish(lead, "Waiting")
+    const { prompt } = yield* turn(results)
+    expect(prompt).toContain(`"Failing" (thread ${failing.id}) did not finish: the agent reported an error.\n\nHalf of it`)
+    expect(prompt).toContain(`"Halted" (thread ${halted.id}) did not finish: Stopped.`)
+  }))
+
+it.live("stops the helpers with the thread that asked, whether it is working or waiting for them", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, finish } = yield* setup
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    // Three jobs run at once; the fourth waits for a slot, and a person still gets one.
+    const helpers = yield* Effect.forEach([1, 2, 3, 4], (n) => turns.create(lead.token, { title: "Job " + n, brief: "Do job " + n }))
+    yield* Effect.forEach([1, 2, 3], (n) => turn("Do job " + n))
+    yield* finish(lead, "Waiting")
+    yield* settled(turns, id, "done")
+    yield* turns.start("Someone else's question", build)
+    yield* turn("Someone else's question")
+    expect((yield* received).filter(({ prompt }) => prompt.includes("Do job 4"))).toEqual([])
+
+    yield* turns.stop(id)
+    expect(yield* Effect.forEach(helpers, (helper) => state(turns, helper.id))).toEqual(["stopped", "stopped", "stopped", "stopped"])
+    yield* Effect.sleep("200 millis")
+    // The person ended this work, so nothing wakes the lead and the waiting job never starts.
+    expect((yield* received).filter(({ prompt }) => prompt.includes(results) || prompt.includes("Do job 4"))).toEqual([])
+
+    // A result that was ready when the lead itself was stopped waits for the person's next turn.
+    yield* turns.reply(id, "Try again", build)
+    const again = yield* turn("Try again")
+    const kept = yield* turns.create(again.token, { title: "Kept", brief: "Do the last job" })
+    yield* finish(yield* turn("Do the last job"), "Kept result")
+    yield* settled(turns, kept.id, "done")
+    yield* turns.stop(id)
+    yield* Effect.sleep("200 millis")
+    expect(yield* state(turns, id)).toBe("stopped")
+    yield* turns.reply(id, "Carry on", build)
+    yield* finish(yield* turn("Carry on"), "Right")
+    expect((yield* turn(results)).prompt).toContain("Kept result")
+  }), 10_000)
+
+it.live("delivers after a restart what was still owed, and not what was already acted on", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, finish } = yield* setup
+    const start = Effect.gen(function* () {
+      const scope = yield* Scope.make()
+      return { turns: yield* Scope.provide(server, scope), shutdown: Scope.close(scope, Exit.void) }
+    })
+    const one = yield* start
+    const id = yield* one.turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const ready = yield* one.turns.create(lead.token, { title: "Ready", brief: "Quick job" })
+    yield* one.turns.create(lead.token, { title: "Cut", brief: "Slow job" })
+    yield* finish(yield* turn("Quick job"), "Quick result")
+    yield* turn("Slow job")
+    yield* settled(one.turns, ready.id, "done")
+    yield* one.shutdown
+
+    // Nobody opens the app: the restart itself resumes the lead.
+    const two = yield* start
+    const { prompt } = yield* turn(results)
+    expect(prompt).toContain("Quick result")
+    expect(prompt).toMatch(/"Cut" \(thread [\w-]+\) did not finish: Stopped when the server restarted\./)
+    // Cut short again before it could act: it gets them once more, but never a third time.
+    yield* two.shutdown
+    const three = yield* start
+    expect((yield* turn(results, 2)).prompt).toContain("Quick result")
+    yield* three.shutdown
+    const four = yield* start
+    yield* Effect.sleep("300 millis")
+    expect((yield* received).filter(({ prompt }) => prompt.includes(results))).toHaveLength(2)
+    expect(yield* state(four.turns, id)).toBe("stopped")
+    expect((yield* four.turns.list).find((thread) => thread.id === ready.id)?.parent).toBe(id)
+    yield* four.shutdown
+  }), 10_000)
+
+it.live("limits who can create threads and how much work they give out before a person writes", () =>
+  Effect.gen(function* () {
+    const { server, turn, finish } = yield* setup
+    const turns = yield* server
+    const job = { title: "Job", brief: "Do a job" }
+    yield* turns.start("Only plan", { ...build, mode: "plan" })
+    expect(yield* Effect.flip(turns.create((yield* turn("Only plan")).token, job))).toContain("Plan mode")
+
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const helper = yield* turns.create(lead.token, job)
+    expect(yield* Effect.flip(turns.create((yield* turn("Do a job")).token, job))).toContain("can't create its own")
+    for (let n = 2; n <= 12; n++) yield* turns.create(lead.token, job)
+    expect(yield* Effect.flip(turns.create(lead.token, job))).toContain("given out 12 jobs")
+    expect(yield* Effect.flip(turns.message(lead.token, helper.id, "More"))).toContain("given out 12 jobs")
+
+    // A person's next message allows more.
+    yield* turns.stop(id)
+    yield* turns.reply(id, "Go on", build)
+    const next = yield* turn("Go on")
+    yield* turns.create(next.token, { title: "After", brief: "Do one more" })
+    yield* finish(next, "Fine")
+  }), 10_000)

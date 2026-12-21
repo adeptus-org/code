@@ -20,8 +20,8 @@ const run = (scenario: string) => codexTurn(
         const build = scenario === 'build' || scenario === 'delivery'
         const server = params.config.mcp_servers['adeptus-code']
         if (params.approvalPolicy !== 'never' || params.sandbox !== (build ? 'workspace-write' : 'read-only') ||
-            server.default_tools_approval_mode || server.enabled_tools.join() !== (build ? 'list_threads,send_message' : 'list_threads') ||
-            JSON.stringify(server.tools) !== JSON.stringify(build ? {send_message:{approval_mode:'approve'}} : undefined)) process.exit(1)
+            server.default_tools_approval_mode || server.enabled_tools.join() !== (build ? 'list_threads,send_message,create_thread' : 'list_threads') ||
+            JSON.stringify(server.tools) !== JSON.stringify(build ? {send_message:{approval_mode:'approve'},create_thread:{approval_mode:'approve'}} : undefined)) process.exit(1)
         return result({thread:{id:'saved'}, model:params.model, modelProvider:params.modelProvider,
           approvalPolicy:params.approvalPolicy, sandbox:{type:build || scenario === 'unsafe' ? 'workspaceWrite' : 'readOnly'}})
       }
@@ -57,7 +57,7 @@ it.live("resumes a ChatGPT session with read-only tools and emits streamed text 
   }),
 )
 
-it.live("preapproves only the workspace send_message tool in Build", () =>
+it.live("preapproves only the workspace messaging tools in Build", () =>
   Effect.gen(function* () {
     expect((yield* run("build")).at(-1)?._tag).toBe("done")
     expect((yield* run("delivery")).at(-1)?._tag).toBe("done")

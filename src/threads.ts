@@ -28,6 +28,10 @@ export const ThreadSummary = Schema.Struct({
   began: Schema.optional(Schema.Number),
   turns: Schema.Number,
   state: ThreadState,
+  /** The thread whose agent created this one. */
+  parent: Schema.optional(Schema.String),
+  /** How many threads are working for this one now. It continues when they finish. */
+  helpers: Schema.optional(Schema.Number),
   /** How the newest turn ran, which a follow-up starts from. */
   mode: Mode,
   model: Model,

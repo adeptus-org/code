@@ -392,13 +392,13 @@ nav.sidebar .project {
 }
 .attention:hover, .project summary:hover { color: var(--accent-text); }
 
-.project li {
+.project .row {
   position: relative;
   min-width: 0;
 }
 
 /* "Open beside" sits over the end of its row, shown when the row is hovered or focused. */
-.project li .beside {
+.project .row .beside {
   position: absolute;
   top: 50%;
   right: 4px;
@@ -413,14 +413,14 @@ nav.sidebar .project {
   transform: translateY(-50%);
 }
 
-.project li:hover .beside,
-.project li .beside:focus-visible { opacity: 1; }
-.project li .beside:hover { color: var(--text); }
-.project li .beside:focus-visible { outline: 2px solid var(--accent); }
+.project .row:hover .beside,
+.project .row .beside:focus-visible { opacity: 1; }
+.project .row .beside:hover { color: var(--text); }
+.project .row .beside:focus-visible { outline: 2px solid var(--accent); }
 
 @media (hover: hover) {
-  .project li:hover:has(.beside) .thread-link,
-  .project li:has(.beside:focus-visible) .thread-link { padding-right: 36px; }
+  .project .row:hover:has(.beside) .thread-link,
+  .project .row:has(.beside:focus-visible) .thread-link { padding-right: 36px; }
 }
 
 /* Two columns, drawn: a box split down the middle. */
@@ -434,9 +434,9 @@ nav.sidebar .project {
 
 /* Touch screens have no hover, so the link always shows there, after the state. */
 @media (hover: none) {
-  .project li { display: flex; align-items: center; gap: 4px; }
-  .project li .thread-link { flex: 1; min-width: 0; }
-  .project li .beside { position: static; flex: none; opacity: 1; transform: none; }
+  .project .row { display: flex; align-items: center; gap: 4px; }
+  .project .row .thread-link { flex: 1; min-width: 0; }
+  .project .row .beside { position: static; flex: none; opacity: 1; transform: none; }
 }
 
 .project ul {
@@ -446,6 +446,13 @@ nav.sidebar .project {
   padding: 0;
   list-style: none;
 }
+
+/* The threads another one created, on a line under it. */
+.project .helpers {
+  margin: 2px 0 0 14px;
+  border-left: 1px solid var(--line);
+}
+.helpers .thread-link { padding-left: 16px; border-radius: 0 8px 8px 0; }
 
 .project .empty {
   padding: 0 8px;
@@ -490,8 +497,16 @@ nav.sidebar .project {
 }
 .glyph[data-provider="codex"] { color: var(--k-nav); }
 .gear { display: flex; transform: rotateY(17deg) rotateX(35deg) rotate(11deg); }
-.gear svg { width: 14px; height: 14px; }
-[data-state="done"] .gear, [data-state="stopped"] .gear { opacity: .6; }
+.goggles { display: flex; }
+:is(.gear, .goggles) svg { width: 14px; height: 14px; overflow: visible; }
+:is([data-state="done"], [data-state="stopped"]) :is(.gear, .goggles) { opacity: .6; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-state="running"] .goggles { animation: look 4s ease-in-out infinite alternate; }
+}
+@keyframes look {
+  from { transform: rotateY(-32deg) rotateX(12deg); }
+  to { transform: rotateY(32deg) rotateX(12deg); }
+}
 [data-state="failed"] .glyph::after { position: absolute; top: 0; right: -2px; box-shadow: 0 0 0 2px var(--sunken); }
 .thread-link[data-navigation="pending"] { opacity: 0.6; }
 
