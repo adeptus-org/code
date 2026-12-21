@@ -508,6 +508,9 @@ nav.sidebar .project {
   to { transform: rotateY(32deg) rotateX(12deg); }
 }
 [data-state="failed"] .glyph::after { position: absolute; top: 0; right: -2px; box-shadow: 0 0 0 2px var(--sunken); }
+.thread-link:is(:hover, [aria-current="page"]) .glyph::after { box-shadow: 0 0 0 2px var(--raised); }
+/* Goggles are shorter than a gear, so the dot moves out to leave both lenses showing. */
+[data-state="failed"] .glyph:has(.goggles)::after { top: -3px; right: -4px; }
 .thread-link[data-navigation="pending"] { opacity: 0.6; }
 
 /* ---------------------------------------------------------------- Thread */
