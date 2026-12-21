@@ -13,6 +13,7 @@
     "typecheck": "adeptus sync && tsc --noEmit",
     "test": "vp test run",
     "start": "node dist/server/start.mjs",
+    "stable": "node scripts/stable.mjs",
     "link:adeptus": "for p in core:adeptus ui:adeptus-ui devtools:adeptus-devtools; do rm -rf node_modules/@adeptus/${p%%:*} && ln -s ../../../adeptus/packages/${p#*:} node_modules/@adeptus/${p%%:*}; done && ls -l node_modules/@adeptus",
     "unlink:adeptus": "rm -f node_modules/@adeptus/core node_modules/@adeptus/ui node_modules/@adeptus/devtools && npm install"
   },

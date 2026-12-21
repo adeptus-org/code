@@ -1,6 +1,6 @@
 import { appendFile, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { Clock, Context, Duration, Effect, Exit, Fiber, Layer, Match, Option, Schema, Scope, Semaphore, Stream, SubscriptionRef } from "effect"
+import { Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Match, Option, Schema, Scope, Semaphore, Stream, SubscriptionRef } from "effect"
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { clip } from "./agent.server"
@@ -147,9 +147,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     // Owns every turn. Closing it, on release or when new services take over, stops them.
     const scope = yield* Scope.make()
     let retired = false
+    const over = yield* Deferred.make<void>()
     const retire = Effect.suspend(() => {
       retired = true
-      return Scope.close(scope, Exit.void)
+      return Effect.andThen(Scope.close(scope, Exit.void), Deferred.succeed(over, undefined))
     })
     const runs = new Map<string, Run>()
     // Each running turn's token, which its CLI sends to the messaging tools, and its thread.
@@ -750,13 +751,18 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return Effect.forEach([...runs.keys()].slice(-recent), wake, { discard: true }).pipe(Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, others, list, get, version: SubscriptionRef.get(version), changes, whileIdle }
+    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, others, list, get, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
+
+// The stable copy keeps its own threads, since only one server may own a folder. Agents must not
+// inherit the choice: a dev server they start would take the folder from the server running them.
+const threadsDir = process.env.ADEPTUS_CODE_THREADS ?? join(process.cwd(), ".adeptus-code", "threads")
+delete process.env.ADEPTUS_CODE_THREADS
 
 /** The turns this server is running or has run, built once for the server in `appLayer`. */
 export class Turns extends Context.Service<Turns, Effect.Success<ReturnType<typeof makeTurns>>>()("harness/Turns") {
   // Threads are kept in the repository they work on, which .gitignore leaves out.
-  static readonly layer = Layer.effect(Turns, makeTurns({ dir: join(process.cwd(), ".adeptus-code", "threads"), messages: true }))
+  static readonly layer = Layer.effect(Turns, makeTurns({ dir: threadsDir, messages: true }))
 }
 
 const cursor = Schema.decodeUnknownOption(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))
@@ -801,7 +807,11 @@ const handlers = HttpApiBuilder.group(api, "turns", (group) =>
       const turns = yield* Turns
       const tree = yield* WorkingTree
       const counted = (event: (typeof feeds)[number]) => (version: number) => ({ id: event + "-" + version, event, data: version })
-      return Stream.merge(Stream.map(turns.changes, counted("threads")), Stream.map(tree.changes, counted("tree")))
+      return Stream.merge(Stream.map(turns.changes, counted("threads")), Stream.map(tree.changes, counted("tree"))).pipe(
+        // New services took over, as after a server edit in development. Ending the feed makes the
+        // browser connect again, to them.
+        Stream.interruptWhen(turns.over),
+      )
     }),
   ),
 )

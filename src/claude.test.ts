@@ -802,6 +802,25 @@ it.live("hands the threads over when new services build before the old ones are 
   }),
 )
 
+it.live("ends an open change feed when new services take over, so the browser connects to them", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
+      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    )
+    const old = yield* serve(`process.exit(0)`, undefined, undefined, dir)
+    const feed = (yield* get(old, "/api/events")).body!.getReader()
+    yield* Effect.promise(() => feed.read())
+    const next = yield* serve(`process.exit(0)`, undefined, undefined, dir)
+    yield* get(next, "/_data/workspace")
+    const ended = Effect.promise(async () => {
+      while (!(await feed.read()).done);
+      return true
+    })
+    expect(yield* ended.pipe(Effect.timeout("2 seconds"))).toBe(true)
+  }),
+)
+
 it.live("commits from the Changes panel on any page, but not while a turn is running", () =>
   Effect.gen(function* () {
     // A CLI that keeps its turn running until it is stopped.

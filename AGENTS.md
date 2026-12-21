@@ -40,6 +40,7 @@ After a change that users can see, such as a page, layout, style, or copy change
 | `npm run build` | Build for production |
 | `npm run preview` | Serve the production build |
 | `npm start` | Run the built Node.js server |
+| `npm run stable` | Build the last commit and serve it on port 5180, with its own threads. Only a person runs this: it replaces the copy that agents may be running in |
 
 Run `npm run typecheck` and `npm test` after every change.
 
