@@ -311,7 +311,7 @@ const spin = Page.ref<HTMLElement>()((element, _, signal) => Effect.sync(() => {
 const glyph = (ui: Page.TemplateUI, thread: ThreadSummary) => {
   const provider = providerOf(thread.model)
   const helper = thread.parent !== undefined
-  const label = `${provider === "claude" ? "Claude" : "Codex"}${helper ? " helper" : ""}, local checkout, ${thread.state}`
+  const label = `${provider === "claude" ? "Claude" : "Codex"}${helper ? " helper" : ""}, local checkout, ${waitingFor(thread).toLowerCase() || thread.state}`
   const running = thread.state === "running"
   return ui.el("span", { class: "glyph", role: "img", title: label, "aria-label": label, "data-provider": provider },
     ui.el("span", { class: helper ? "goggles" : "gear", key: thread.state, ...(running && !helper && { ref: spin() }) },
@@ -356,7 +356,7 @@ const ThreadLink = Page.component(
       },
       glyph(ui, props.thread),
       ui.el("span", { class: "title" }, titleOf(props.thread.title)),
-      ui.el("span", { class: "meta" }, waitingFor(props.thread) || props.hint || props.thread.preview || {
+      ui.el("span", { class: "meta" }, waitingFor(props.thread) || (props.thread.state === "stopped" && "Stopped") || props.hint || props.thread.preview || {
         running: "Working…", stopped: "Stopped", failed: "Turn failed", done: "Finished",
       }[props.thread.state]),
     ),

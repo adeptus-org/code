@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process"
+import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { Effect } from "effect"
 
 /** Limit the trace kept for any one tool input or result. */
@@ -39,6 +39,20 @@ const stop = (child: ChildProcess, grace: number) => {
   setTimeout(() => signal("SIGKILL"), grace).unref()
 }
 
+/** Every process `root` started, however deep. Codex runs each command in a group of its own, and
+ * cleans up only when it gets time to: a server that is exiting has none to give. */
+const descendants = (root: number) => {
+  try {
+    const table = execFileSync("ps", ["-axo", "pid=,ppid="], { encoding: "utf8" })
+      .trim().split("\n").map((line) => line.trim().split(/\s+/).map(Number))
+    const found = [root]
+    for (const parent of found) for (const [pid, ppid] of table) if (ppid === parent) found.push(pid!)
+    return found.slice(1)
+  } catch {
+    return []
+  }
+}
+
 const shutdown = ["exit", "SIGINT", "SIGTERM", "SIGHUP"] as const
 
 export const agentProcess = ([file, ...args]: ReadonlyArray<string>, cwd: string, grace = 3000, env = process.env) =>
@@ -46,7 +60,16 @@ export const agentProcess = ([file, ...args]: ReadonlyArray<string>, cwd: string
     Effect.sync(() => {
       const child = spawn(file!, args, { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] })
       const onExit = (signal: unknown) => {
+        // Listed first: once the CLI is gone, nothing links its commands to it.
+        const commands = child.pid === undefined ? [] : descendants(child.pid)
         stop(child, 0)
+        for (const pid of commands) {
+          try {
+            process.kill(pid, "SIGKILL")
+          } catch {
+            // It has already ended.
+          }
+        }
         // Listening for a signal replaces Node's default of exiting on it, so exit as it would.
         if (typeof signal === "string" && process.listenerCount(signal) === 0) process.kill(process.pid, signal)
       }

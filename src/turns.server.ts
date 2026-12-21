@@ -116,10 +116,7 @@ export interface TurnsOptions {
 
 /** Where this server answers, so a turn's CLI can reach its messaging tools. Each request
  * gives its own, from its URL. */
-export const ServerOrigin = Context.Reference<string>("harness/ServerOrigin", {
-  // Used only by a turn that a restart resumes before any request: the port this server listens on.
-  defaultValue: () => "http://localhost:" + (process.env.PORT ?? (process.env.NODE_ENV === "production" ? 3000 : 5176)),
-})
+export const ServerOrigin = Context.Reference<string>("harness/ServerOrigin", { defaultValue: () => "http://localhost:5176" })
 
 /** How many messages agents may pass between threads before a person has to step in, so two
  * agents can't keep each other busy for ever. */
@@ -744,10 +741,16 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         }),
       )
 
-    // Results that a previous run of the server still owed.
-    yield* Effect.forEach([...runs.keys()].slice(-recent), wake, { discard: true }).pipe(Effect.forkIn(scope))
+    /** Delivers, once, the results that a previous run of the server still owed. It waits for the
+     * first request, because only a request says where this server answers. */
+    let resumed = false
+    const resume = Effect.suspend(() => {
+      if (resumed) return Effect.void
+      resumed = true
+      return Effect.forEach([...runs.keys()].slice(-recent), wake, { discard: true }).pipe(Effect.forkIn(scope), Effect.asVoid)
+    })
 
-    return { start, create, reply, read, stop, rename, remove, send, forward, message, others, list, get, version: SubscriptionRef.get(version), changes, whileIdle }
+    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, others, list, get, version: SubscriptionRef.get(version), changes, whileIdle }
   })
 
 /** The turns this server is running or has run, built once for the server in `appLayer`. */

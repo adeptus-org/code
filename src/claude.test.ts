@@ -1,7 +1,8 @@
+import { spawn } from "node:child_process"
 import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Duration, Effect, Layer, Option, Stream, SubscriptionRef } from "effect"
+import { Duration, Effect, Layer, Option, Schedule, Stream, SubscriptionRef } from "effect"
 import { expect, it } from "@effect/vitest"
 import { createServerEntry } from "@adeptus/core/server"
 import { app } from "./app"
@@ -505,6 +506,60 @@ it.live("lets a running turn's agent list and message other threads, a few hops 
     expect(text(ended)).toContain("This turn has ended")
     yield* post(entry, "/t/" + b, "remove")
     expect((yield* get(entry, `/api/turns/${b}/events`)).status).toBe(404)
+  }),
+)
+
+it.live("resumes a waiting thread after a restart with tools on the port this server answers", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
+      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    )
+    const log = (id: string, ...events: ReadonlyArray<object>) =>
+      Effect.promise(() => writeFile(join(dir, id + ".jsonl"), events.map((event) => JSON.stringify({ at: 0, began: 1, event }) + "\n").join("")))
+    const done = { _tag: "done", ok: true, ms: 1 }
+    yield* log("lead", { _tag: "prompt", text: "Lead", mode: "build" }, { _tag: "child", thread: "helper" }, done)
+    yield* log("helper", { _tag: "prompt", text: "Job", mode: "build", parent: "lead", forwarded: true }, done)
+    const config = join(dir, "config")
+    const entry = yield* serve(
+      `require("node:fs").writeFileSync(${JSON.stringify(config)}, process.argv[process.argv.indexOf("--mcp-config") + 1])`,
+      undefined, undefined, dir, true,
+    )
+    yield* Effect.promise(async () => (await entry.handleRequest(new Request("http://localhost:5177/_data/workspace", { headers: { ...ours, host: "localhost:5177" } })))!.text())
+    const written = yield* Effect.tryPromise(() => readFile(config, "utf8")).pipe(
+      Effect.filterOrFail((text) => text !== ""),
+      Effect.retry({ schedule: Schedule.spaced("10 millis"), times: 300 }),
+    )
+    expect(JSON.parse(written).mcpServers["adeptus-code"].url).toBe("http://localhost:5177/api/mcp")
+  }),
+)
+
+it.live("ends a CLI's commands in groups of their own when the server is told to exit", () =>
+  Effect.gen(function* () {
+    // Like Codex, the CLI starts its command detached, so killing the CLI's group misses it.
+    const cli = `
+      const tool = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true })
+      console.log(tool.pid)
+      setInterval(() => {}, 1000)`
+    const host = `
+      import { Effect } from "effect"
+      import { agentProcess } from ${JSON.stringify(new URL("./agent.server.ts", import.meta.url).href)}
+      Effect.runFork(Effect.scoped(Effect.gen(function* () {
+        const child = yield* agentProcess([process.execPath, "-e", ${JSON.stringify(cli)}], process.cwd())
+        child.stdout.pipe(process.stdout)
+        yield* Effect.never
+      })))
+      setInterval(() => {}, 1000)`
+    const server = spawn(process.execPath, ["--input-type=module", "-e", host], { stdio: ["ignore", "pipe", "inherit"] })
+    const tool = yield* Effect.promise(() => new Promise<number>((resolve) => server.stdout.once("data", (data) => resolve(Number(data)))))
+    expect(alive(tool)).toBe(true)
+    const closed = new Promise((resolve) => server.once("exit", resolve))
+    server.kill("SIGTERM")
+    yield* Effect.promise(() => closed)
+    yield* Effect.sleep("100 millis")
+    const survived = alive(tool)
+    if (survived) process.kill(tool, "SIGKILL")
+    expect(survived).toBe(false)
   }),
 )
 

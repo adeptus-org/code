@@ -167,7 +167,10 @@ it.live("delivers after a restart what was still owed, and not what was already 
     const { server, received, turn, finish } = yield* setup
     const start = Effect.gen(function* () {
       const scope = yield* Scope.make()
-      return { turns: yield* Scope.provide(server, scope), shutdown: Scope.close(scope, Exit.void) }
+      const turns = yield* Scope.provide(server, scope)
+      // As the first request does.
+      yield* turns.resume
+      return { turns, shutdown: Scope.close(scope, Exit.void) }
     })
     const one = yield* start
     const id = yield* one.turns.start("Lead", build)
@@ -179,7 +182,7 @@ it.live("delivers after a restart what was still owed, and not what was already 
     yield* settled(one.turns, ready.id, "done")
     yield* one.shutdown
 
-    // Nobody opens the app: the restart itself resumes the lead.
+    // The restarted server resumes the lead without a message from anyone.
     const two = yield* start
     const { prompt } = yield* turn(results)
     expect(prompt).toContain("Quick result")
