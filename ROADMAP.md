@@ -25,11 +25,11 @@ Build all of this on Adeptus and Effect. T3 Code is a reference for how such a p
 
 ### Done when
 
-- [ ] From one message, a commander creates a builder and a QA thread, receives both results, sends a failed check back to the same builder, and reports the outcome. Nobody relays a message.
+- [x] From one message, a commander creates a builder and a QA thread, receives both results, sends a failed check back to the same builder, and reports the outcome. Nobody relays a message.
 - [ ] Children finish with no browser open. A restart loses no result that was waiting to be delivered and repeats no finished work.
 - [ ] Two builders edit the same file in separate worktrees, and both changes land or the conflict is reported.
 - [ ] The stable copy keeps its turns running while the dev server restarts and a new version is built.
-- [ ] The commander fixes these open bugs, passes QA and pushes, without a message from Felipe: a failed Stop shows nothing; a stale "already running" refusal stays in the second tab; the layout error screen is unstyled.
+- [ ] The commander fixes these open bugs, passes QA and pushes, without a message from Felipe: a failed Stop shows nothing; a stale "already running" refusal stays in the second tab; the layout error screen is unstyled; "Could not load this thread. Try again." has no button and doesn't recover by itself.
 - [ ] Felipe completes one real feature here without opening Amp.
 
 ## After that: delegate across projects
