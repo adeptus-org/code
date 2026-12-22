@@ -82,6 +82,12 @@ const landedOf = (entries: ReadonlyArray<Entry>) => {
   const event = entries.findLast(({ event }) => event._tag === "landed" || event._tag === "prompt")?.event
   return event?._tag === "landed" ? event : undefined
 }
+/** What stands of the thread's work: what became of the newest turn's, or, after a turn that merged
+ * nothing, such as a plan, why earlier work is still held back. */
+const standingOf = (entries: ReadonlyArray<Entry>) => {
+  const last = entries.findLast(({ event }) => event._tag === "landed")?.event
+  return landedOf(entries) ?? (last?._tag === "landed" && !last.ok ? last : undefined)
+}
 /** Whether the newest turn built something in its worktree that hasn't been merged or held back
  * yet. The log alone says so, so a restart in the middle of a merge starts it again. */
 const unlanded = (entries: ReadonlyArray<Entry>) => {
@@ -419,7 +425,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const opened = Effect.gen(function* () {
         if (home === undefined) return []
         // Only the lead is sent a merge's outcome, so a builder hears why its own was held back here.
-        const landed = landedOf(before)
+        const landed = standingOf(before)
         const reason = landed?.ok === false ? landed.reason ?? "" : undefined
         const note = "Note from the server: your last work was NOT merged. "
         if (choice.mode === "plan") {
@@ -664,7 +670,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const reply = log.entries.slice(index + 1).map(({ event }) =>
           event._tag === "text" ? event.text : event._tag === "text-start" ? "\n" : "",
         ).join("")
-        const landed = landedOf(log.entries)
+        const landed = state === "running" ? landedOf(log.entries) : standingOf(log.entries)
         const worktree: Worktree | undefined = prompts[0]?.worktree ? {
           branch: branchOf(id),
           state: unlanded(log.entries) ? "merging" : landed === undefined ? "working" : landed.commit ? "merged" : landed.ok ? "unchanged" : "held",

@@ -1032,7 +1032,7 @@ const ThreadActions = Page.component(
               ui,
               confirm,
               { attrs: { class: "dialog-note" } },
-              "Its turns and their traces are deleted from this machine. A running turn is stopped first. Files the agent changed stay as they are.",
+              "Its turns and their traces are deleted from this machine. A running turn is stopped first. Files the agent changed stay as they are, and a builder's unmerged work stays on its branch.",
             ),
             ui.el(
               "form",
@@ -1061,7 +1061,7 @@ const ThreadActions = Page.component(
                     ui.el("button", { class: "primary", type: "submit", ...props.rename }, "Save"),
                   ]
                 : [
-                    ui.el("p", {}, "Delete this thread? A running turn is stopped first. Files the agent changed stay as they are."),
+                    ui.el("p", {}, "Delete this thread? A running turn is stopped first. Files the agent changed stay as they are, and a builder's unmerged work stays on its branch."),
                     ui.el("a", { class: "plain", href: props.closed }, "Cancel"),
                     ui.el("button", { class: "primary danger", type: "submit", ...props.remove }, "Delete"),
                   ]),

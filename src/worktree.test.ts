@@ -3,7 +3,7 @@ import { existsSync } from "node:fs"
 import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Effect, Exit, Option, Scope } from "effect"
+import { Effect, Exit, Option, Schedule, Scope } from "effect"
 import { expect, it } from "@effect/vitest"
 import { makeTurns } from "./turns.server"
 import { branchOf, makeWorktrees, openWorktrees } from "./worktree.server"
@@ -47,12 +47,14 @@ it.live("merges what passes, and gives a conflict back to the builder to resolve
 
     yield* Effect.promise(() => write(one, "a.txt", "from one\n"))
     yield* Effect.promise(() => write(two, "a.txt", "from two\n"))
+    // A file that only shows what a conflict looks like is no conflict, wherever it comes from.
+    yield* Effect.promise(() => write(one, "guide.md", "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> main\n"))
     const landed = yield* land(trees, "11111111-one")
     expect(landed).toEqual({ ok: true, commit: git(dir, "rev-parse", "HEAD").slice(0, 7) })
     expect(yield* text(dir, "a.txt")).toBe("from one\n")
 
     const conflict = yield* land(trees, "22222222-two")
-    expect(conflict).toMatchObject({ ok: false, reason: expect.stringContaining("conflicts with main in a.txt") })
+    expect(conflict).toMatchObject({ ok: false, reason: expect.stringContaining("conflicts with main in a.txt.") })
     expect(yield* text(dir, "a.txt")).toBe("from one\n")
     // Its next turn finds the markers, and only needs to edit, add and commit.
     yield* trees.open("22222222-two")
@@ -261,10 +263,15 @@ it.live("tells a builder about a conflict at the start of a build turn, and not 
     expect((yield* call("Do nothing")).prompt).toBe(unfinished + "\n\nDo nothing")
     // A plan turn hears of it, but not that it should resolve it.
     yield* turns.reply(id, "Plan it", { ...build, mode: "plan" })
-    yield* ended
+    expect(yield* ended).toMatchObject({ state: "done", worktree: { state: "held", detail: conflict } })
     expect((yield* call("Plan it")).prompt).toBe(
       "Note from the server: your last work was NOT merged. It conflicts with main in a.txt. This turn only plans, so leave that for a build turn.\n\nPlan it")
-    yield* turns.reply(id, "WRITE settled", build)
+    // A plan merges nothing, so the next turn still hears why.
+    // The turn before ends for its thread only once its CLI has exited.
+    yield* Effect.suspend(() => turns.reply(id, "Plan again", { ...build, mode: "plan" })).pipe(Effect.retry({ times: 100, schedule: Schedule.spaced("50 millis") }))
+    yield* ended
+    expect((yield* call("Plan again")).prompt).toContain("NOT merged. It conflicts with main in a.txt.")
+    yield* Effect.suspend(() => turns.reply(id, "WRITE settled", build)).pipe(Effect.retry({ times: 100, schedule: Schedule.spaced("50 millis") }))
     expect(yield* ended).toMatchObject({ worktree: { state: "merged" } })
 
     // A failed check is another matter than the conflict that main brought since, so it hears both.
