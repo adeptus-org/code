@@ -852,7 +852,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
      * on. Refuses once that is settled, say from another tab. */
     const answer = Effect.fn("Turns.answer")(function* (id: string, question: string, text: string) {
       const thread = yield* Option.getOrElse(get(id), () => Effect.fail("This thread is not on the server any more."))
-      if ((thread.ask?.question ?? "") !== question || (question === "" && thread.state !== "failed"))
+      // A form sends each line break as "\r\n", whatever the agent wrote.
+      const lines = (text: string) => text.replace(/\r\n?/g, "\n")
+      if (lines(thread.ask?.question ?? "") !== lines(question) || (question === "" && thread.state !== "failed"))
         return yield* Effect.fail("This was already answered. Open the thread to see where it stands.")
       return yield* reply(id, text, { mode: thread.mode, model: thread.model, effort: thread.effort ?? defaultEffort })
     })

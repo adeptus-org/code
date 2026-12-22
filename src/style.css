@@ -1613,7 +1613,7 @@ button.file:hover {
 .ask .ask-text { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask .ask-label { margin-bottom: -6px; color: var(--text2); font-size: 11px; }
 .answer { display: flex; gap: 8px; }
-.answer button { min-height: 36px; text-align: start; overflow-wrap: anywhere; }
+.answer button { min-height: 36px; padding-block: 8px; line-height: 1.4; text-align: start; overflow-wrap: anywhere; }
 .answer button:disabled { opacity: 0.6; cursor: progress; }
 .answer input[name="prompt"]:not([type="hidden"]) { flex: 1; width: 0; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); background: var(--bg); font: inherit; }
 @media (max-width: 760px), (pointer: coarse) {

@@ -1633,7 +1633,9 @@ const InboxItem = Page.component(
   { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(answer) }) },
   ({ thread, href, intent }: { readonly thread: ThreadSummary; readonly href: string; readonly intent: Intent<"answer"> }, _services, ui, { run }) => {
     const { question, recommended, others } = thread.ask ?? { question: "", recommended: "Try again from where you stopped.", others: [] }
-    const mine = (run._tag === "Pending" || run._tag === "Refused") && run.input.thread === thread.id
+    const mine = run._tag !== "Idle" && run.input.thread === thread.id
+    const said = !mine ? "" : run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message
+      : run._tag === "Invalid" ? run.issues.map(({ message }) => message).join(" ") : ""
     // An answer starts a turn, and a thread runs one at a time.
     const busy = thread.state === "running" || (mine && run._tag === "Pending")
     const form = (key: string, ...controls: ReadonlyArray<Page.TemplateNode>) =>
@@ -1648,9 +1650,9 @@ const InboxItem = Page.component(
       ui.el("p", { class: "ask-label" }, "Recommended"),
       choice(recommended, "primary"),
       ...others.map((text) => choice(text, "plain")),
-      form("own", ui.el("input", { name: "prompt", required: true, autocomplete: "off", placeholder: "Or write your own answer", "aria-label": "Your answer to " + titleOf(thread.title) }),
+      form("own", ui.el("input", { name: "prompt", required: true, autocomplete: "off", placeholder: "Or write your own", "aria-label": "Your answer to " + titleOf(thread.title) }),
         ui.el("button", { type: "submit", class: "plain", disabled: busy, ...intent }, "Send")),
-      ui.el("p", { class: "plan-error", role: "status" }, mine && run._tag === "Refused" ? run.error : ""),
+      ui.el("p", { class: "plan-error", role: "status" }, said),
     )
   },
 )

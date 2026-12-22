@@ -261,7 +261,7 @@ it.live("keeps an agent's question for the user until they answer it, and only o
     const first = yield* turn("Lead the release")
     const helper = yield* turns.create(first.token, { title: "Check it", brief: "Check the release" })
     const checking = yield* turn("Check the release")
-    const question = { question: "Publish 0.6.0?", recommended: "Yes, publish 0.6.0", others: ["Not yet"] }
+    const question = { question: "Publish 0.6.0?\nIt can't be undone.", recommended: "Yes, publish 0.6.0", others: ["Not yet"] }
     // A helper answers to its lead, not to the user.
     expect(yield* Effect.flip(turns.ask(checking.token, question))).toContain("final reply")
     yield* turns.ask(first.token, question)
@@ -278,7 +278,8 @@ it.live("keeps an agent's question for the user until they answer it, and only o
     expect(yield* waiting).toEqual([{ id: lead, ask: question }])
 
     expect(yield* Effect.flip(turns.answer(lead, "An older question", "Yes"))).toContain("already answered")
-    yield* turns.answer(lead, question.question, "Yes, publish 0.6.0")
+    // The inbox's form sends the line break as "\r\n".
+    yield* turns.answer(lead, question.question.replace("\n", "\r\n"), "Yes, publish 0.6.0")
     expect(yield* waiting).toEqual([])
     expect(yield* Effect.flip(turns.answer(lead, question.question, "Not yet"))).toContain("already answered")
     // A failure waits for the user too, and its answer continues the thread.
