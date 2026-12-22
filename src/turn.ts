@@ -1,5 +1,5 @@
 import { Cause, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
-import { defaultEffort, Effort, Mode, Model, Thread, Workspace, type Versions } from "./threads"
+import { defaultEffort, Effort, Mode, Model, Plans, Thread, Workspace, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -346,7 +346,7 @@ export class SideTurn extends Context.Service<SideTurn, TurnState>()("harness/Si
 export type Pane = "main" | "side"
 
 /** The server's change feed, `/api/events`: what each event says changed. */
-export const feeds = ["threads", "tree"] as const
+export const feeds = ["threads", "tree", "accounts"] as const
 type Feed = (typeof feeds)[number]
 
 // Each time a turn starts or ends, or the working tree changes, whichever page is open. The
@@ -382,13 +382,11 @@ export class LiveFeed extends Context.Service<LiveFeed, { readonly watch: (versi
           // A turn that starts or ends also reloads the thread page's read: a turn started from
           // another tab, or by the thread beside, changes its count, and its pane reads it live.
           Stream.runForEach(serverChanges(versions), (feed) =>
-            Effect.andThen(
-              Effect.ignore(Workspace.invalidate({})),
-              Match.value(feed).pipe(
-                Match.when("threads", () => Thread.invalidateAll),
-                Match.when("tree", () => Effect.void),
-                Match.exhaustive,
-              ),
+            Match.value(feed).pipe(
+              Match.when("threads", () => Effect.andThen(Effect.ignore(Workspace.invalidate({})), Thread.invalidateAll)),
+              Match.when("tree", () => Effect.ignore(Workspace.invalidate({}))),
+              Match.when("accounts", () => Effect.ignore(Plans.invalidate({}))),
+              Match.exhaustive,
             ),
           ),
         ),

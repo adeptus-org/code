@@ -109,7 +109,7 @@ export const codexTurn = (
       send("initialized")
       send("account/read", 2, {})
     } else if (id === 2) {
-      if (result?.account?.type !== "chatgpt") return fail("Run codex login and sign in with ChatGPT. API billing is disabled.")
+      if (result?.account?.type !== "chatgpt") return fail("ChatGPT isn't connected to your plan. Open New thread, then Connect your plans. API billing is disabled.")
       const config = { ...(choice.mode === "build" && { sandbox_workspace_write: { network_access: true } }), ...(messaging && { mcp_servers: { "adeptus-code": {
         url: messaging.url, http_headers: { Authorization: "Bearer " + messaging.token },
         enabled_tools: plan ? ["list_threads"] : ["list_threads", "send_message", "create_thread"],

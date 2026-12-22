@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Match, Option, Schema, Scope, Semaphore, Stream, SubscriptionRef } from "effect"
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
+import { Accounts } from "./accounts.server"
 import { clip } from "./agent.server"
 import { choiceArgs, claudeCommand, claudeTurn, readArgs } from "./claude.server"
 import { codexTurn } from "./codex.server"
@@ -918,7 +919,10 @@ const handlers = HttpApiBuilder.group(api, "turns", (group) =>
       const turns = yield* Turns
       const tree = yield* WorkingTree
       const counted = (event: (typeof feeds)[number]) => (version: number) => ({ id: event + "-" + version, event, data: version })
-      return Stream.merge(Stream.map(turns.changes, counted("threads")), Stream.map(tree.changes, counted("tree"))).pipe(
+      const accounts = yield* Accounts
+      return Stream.mergeAll([
+        Stream.map(turns.changes, counted("threads")), Stream.map(tree.changes, counted("tree")), Stream.map(accounts.changes, counted("accounts")),
+      ], { concurrency: "unbounded" }).pipe(
         // New services took over, as after a server edit in development. Ending the feed makes the
         // browser connect again, to them.
         Stream.interruptWhen(turns.over),
@@ -951,8 +955,9 @@ const sameApp = HttpRouter.middleware((app) =>
 ).layer
 
 /** GET /api/turns/:id/events: a turn's log as server-sent events, then what follows live.
- * GET /api/events: a `threads` event each time a turn starts or ends, for the thread list, and a
- * `tree` event each time the working tree changes, for the Changes panel. */
+ * GET /api/events: a `threads` event each time a turn starts or ends, for the thread list, a
+ * `tree` event each time the working tree changes, for the Changes panel, and an `accounts` event
+ * each time a sign-in moves on. */
 export const routes = HttpApiBuilder.layer(api).pipe(
   Layer.provide(handlers),
   Layer.provide(HttpServer.layerServices),

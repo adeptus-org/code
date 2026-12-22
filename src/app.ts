@@ -19,11 +19,15 @@ import {
   defaultOpus,
   NothingToCommit,
   pinnedModel,
+  Plans,
+  plansEndpoint,
+  Provider,
   providerOf,
   Thread,
   threadEndpoint,
   Workspace,
   workspaceEndpoint,
+  type Account,
   type Effort,
   type FileChange,
   type Mode,
@@ -37,7 +41,7 @@ import {
 } from "./threads"
 
 /** The reads the browser fetches from the server; the generated entries wire them. */
-export const queries = [workspaceEndpoint, threadEndpoint] as const
+export const queries = [workspaceEndpoint, threadEndpoint, plansEndpoint] as const
 
 // After a navigation the router focuses the element marked data-router-focus, so
 // keyboard and screen reader users land on the new page instead of the body.
@@ -192,7 +196,7 @@ const composer = (at: string) =>
       // Codex has no max, so a max carried over from a Claude thread shows as the xhigh it runs at.
       const asked = ui.state.value.effort ?? props.choice.effort ?? defaultEffort
       const effort: Effort = provider === "codex" && asked === "max" ? "xhigh" : asked
-      const setup = (id: string) => id === "claude" ? "Install Claude Code, run claude auth login and restart the server." : "Install Codex, run codex login and restart the server."
+      const setup = (id: string) => (id === "claude" ? "Claude Code" : "Codex") + " isn't installed on this computer. Open New thread, then Connect your plans, to set it up."
       const pending = run._tag === "Pending"
       const issues = Form.field(run, { name: "prompt", id: at + "prompt" })
       const refused = run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message : ""
@@ -1482,6 +1486,94 @@ const ReopenPair = Page.component({ state: () => "" }, (_: {}, _services, ui) =>
     : ui.el("span", { hidden: true, ref: readPair({ show: ui.state.set }) }),
 )
 
+const planNames: Readonly<Record<Provider, { readonly name: string; readonly tool: string; readonly install: string }>> = {
+  claude: { name: "Claude", tool: "Claude Code", install: "https://claude.com/product/claude-code" },
+  codex: { name: "ChatGPT", tool: "Codex", install: "https://developers.openai.com/codex/cli" },
+}
+
+const connect = FormAction.define({ input: Schema.Struct({ provider: Provider }), success: Schema.Void, error: Schema.String })
+const cancel = FormAction.define({ input: Schema.Struct({ provider: Provider }), success: Schema.Void, error: Schema.String })
+/** The code Claude's sign-in page shows. It goes to Claude Code as one line. */
+const finish = FormAction.define({
+  input: Schema.Struct({ code: Schema.Trim.check(Schema.isPattern(/^\S+$/, { message: "Paste the whole code, without spaces." })) }),
+  success: Schema.Void,
+  error: Schema.String,
+})
+
+/** One plan: whether its agent is signed in, and the steps while someone signs in. */
+const planCard = (provider: Provider) =>
+  Page.component(
+    {
+      uses: { status: RouterStatus },
+      follows: ({ status }) => ({ started: status.form(connect), finished: status.form(finish) }),
+      state: () => ({
+        code: Input.local({ id: provider + "-code" }),
+        go: Button.local({ id: provider + "-connect", type: "submit" }),
+        send: Button.local({ id: provider + "-finish", type: "submit" }),
+        stop: Button.local({ id: provider + "-cancel", type: "submit" }),
+      }),
+    },
+    (
+      { account, intents }: { readonly account: Account; readonly intents: { readonly connect: Intent<"connect">; readonly finish: Intent<"finish">; readonly cancel: Intent<"cancel"> } },
+      _services,
+      ui,
+      { started, finished },
+    ) => {
+      const { code, go, send, stop } = ui.state.value
+      const { name, tool, install } = planNames[provider]
+      const pending = started._tag === "Pending" && started.input.provider === provider
+      const refusal = started._tag === "Refused" && started.input.provider === provider ? started.error : ""
+      const issues = Form.field(finished, { name: "code", id: provider + "-code" })
+      const unsent = provider === "claude" && account.paste && finished._tag === "Refused" ? finished.error : ""
+      const named = ui.el("input", { type: "hidden", name: "provider", value: provider })
+      const start = (label: string) =>
+        ui.el("form", { method: "post" }, named, go.render({ disabled: pending, focusableWhenDisabled: true }, () => Button.Root(ui, go, { attrs: { class: "primary", ...intents.connect } }, pending ? "Opening…" : label)))
+      const steps = Match.value(account.state).pipe(
+        Match.when("missing", () => [ui.el("p", {}, `${tool} runs ${name} and isn't installed on this computer. `, ui.el("a", { href: install, target: "_blank", rel: "noreferrer" }, "Install " + tool), ", then restart this app.")]),
+        Match.when("connected", () => [ui.el("p", {}, `${name} models run on your plan.`)]),
+        Match.when("disconnected", () => [ui.el("p", {}, `Sign in with the account that has your ${name} plan.`), start("Connect " + name)]),
+        Match.when("connecting", () => [
+          ...(account.url === undefined ? [ui.el("p", {}, "Getting the sign-in link…")] : [
+            ui.el("p", {}, ui.el("a", { href: account.url, target: "_blank", rel: "noreferrer" }, `Open the ${name} sign-in page`),
+              account.code ? " and enter this code:" : ". If it shows a code, paste it here."),
+            ...(account.code ? [ui.el("p", { class: "device-code" }, account.code)] : []),
+            ...(account.paste ? [ui.el("form", { method: "post", class: "paste" },
+              ui.el("label", { class: "visually-hidden", for: provider + "-code" }, "Code from the sign-in page"),
+              code.render({}, () => Input.Root(ui, code, { attrs: { required: true, autocomplete: "off", placeholder: "Paste the code", ...issues.control } })),
+              send.render({ disabled: finished._tag === "Pending", focusableWhenDisabled: true }, () => Button.Root(ui, send, { attrs: { class: "primary", ...intents.finish } }, "Finish")))] : []),
+          ]),
+          ui.el("form", { method: "post" }, named, stop.render({}, () => Button.Root(ui, stop, { attrs: { class: "quiet", ...intents.cancel } }, "Cancel"))),
+        ]),
+        Match.exhaustive,
+      )
+      return ui.el("section", { class: "plan", "data-state": account.state, "aria-labelledby": provider + "-plan" },
+        ui.el("h2", { id: provider + "-plan" }, name, ui.el("span", { class: "plan-state", role: "status" },
+          { missing: "Not installed", disconnected: "Not connected", connecting: "Waiting for you", connected: "Connected" }[account.state])),
+        ...steps,
+        ui.el("p", { class: "plan-error", role: "status" }, refusal || unsent || issues.issues.map(({ message }) => message).join(" ") || account.error || ""),
+      )
+    },
+  )
+const ClaudePlan = planCard("claude")
+const CodexPlan = planCard("codex")
+
+/** Signs the agents in to the user's own plans, through each agent's official login. */
+export const connectPage = Page.define({
+  path: "/connect",
+  query: () => Route.query(Plans, {}),
+  actions: { connect, finish, cancel },
+  head: () => ({ title: "Connect your plans · Adeptus Code" }),
+  view: (page, ui) => {
+    const intents = { connect: page.intent("connect"), finish: page.intent("finish"), cancel: page.intent("cancel") }
+    return ui.el("div", { class: "thread fresh" },
+      ui.el("div", { class: "welcome plans" },
+        ui.el("h1", focusHere, "Connect your plans"),
+        ui.el("p", {}, "Agents run on your own Claude and ChatGPT plans, never on API billing. You sign in on their pages, and this app never sees your password."),
+        ClaudePlan(ui, { account: page.data.claude, intents }),
+        CodexPlan(ui, { account: page.data.codex, intents })))
+  },
+})
+
 export const newThread = Page.define({
   path: "/",
   query: () => Route.query(Workspace, {}),
@@ -1500,6 +1592,7 @@ export const newThread = Page.define({
           {},
           "Choose a Claude model for Claude Code or a GPT model for Codex on your ChatGPT plan. Plan is read-only. Build edits files and runs commands, except risky ones. Full runs anything.",
         ),
+        ui.el("a", { class: "plain connect-link", href: "/connect" }, "Connect your Claude and ChatGPT plans"),
         ReopenPair(ui, {}),
       ),
       ui.el(
@@ -1843,7 +1936,7 @@ export const shell = App.layout({
   provides: LiveFeed.layer,
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
   actions: { commit },
-  pages: [newThread, threadPage],
+  pages: [newThread, connectPage, threadPage],
   view: (page, ui) => {
     const threads: ThreadsProps = {
       project: page.data.project,

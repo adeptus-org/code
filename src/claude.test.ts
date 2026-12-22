@@ -10,6 +10,7 @@ import { choiceArgs, claudeTurn, toEvents } from "./claude.server"
 import actions from "./turn.actions.server"
 import { services } from "./app.server"
 import { threadServices } from "./threads.server"
+import { Accounts, makeAccounts } from "./accounts.server"
 import { WorkingTree } from "./tree.server"
 import { makeTurns, routes, Turns } from "./turns.server"
 import { messagingRoutes } from "./messages.server"
@@ -189,6 +190,7 @@ const serve = (
         routes: Layer.mergeAll(routes, messagingRoutes),
         appLayer: threadServices.pipe(Layer.provideMerge(Layer.mergeAll(
           Layer.effect(Turns, makeTurns({ command: fake(script), grace: 200, idleAfter, dir, messages })),
+          Layer.effect(Accounts, makeAccounts({ commands: { claude: ["false"], codex: ["false"] } })),
           Layer.succeed(WorkingTree, { version: Stream.runHead(tree).pipe(Effect.map(Option.getOrThrow)), changes: tree, edited: () => 0, builders: Stream.never, touch: Effect.void, commit: () => Effect.succeed("abc1234") }),
         ))),
         requestLayer: services,
@@ -675,17 +677,17 @@ it.live("tells the shell when a turn starts or ends, and when the working tree c
           text += value
         }
         const of = (feed: string) => seen().filter((match) => match[1] === feed).map((match) => Number(match[2]))
-        return { threads: of("threads"), tree: of("tree") }
+        return { threads: of("threads"), tree: of("tree"), accounts: of("accounts") }
       }).pipe(Effect.timeout("30 seconds"))
     // A reader that connects first learns each current count.
-    expect(yield* versions(2)).toEqual({ threads: [0], tree: [0] })
+    expect(yield* versions(3)).toEqual({ threads: [0], tree: [0], accounts: [0] })
     yield* startTurn(entry)
-    expect(yield* versions(3)).toEqual({ threads: [0, 1], tree: [0] })
+    expect(yield* versions(4)).toEqual({ threads: [0, 1], tree: [0], accounts: [0] })
     // The turn ended on the server, with no one reading it.
-    expect(yield* versions(4)).toEqual({ threads: [0, 1, 2], tree: [0] })
+    expect(yield* versions(5)).toEqual({ threads: [0, 1, 2], tree: [0], accounts: [0] })
     // The working tree changed, say because the turn edited a file.
     yield* SubscriptionRef.set(tree, 1)
-    expect(yield* versions(5)).toEqual({ threads: [0, 1, 2], tree: [0, 1] })
+    expect(yield* versions(6)).toEqual({ threads: [0, 1, 2], tree: [0, 1], accounts: [0] })
   }),
 )
 
