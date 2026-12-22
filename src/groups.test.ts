@@ -63,7 +63,7 @@ it("lists a helper on its own once its commander is deleted", () => {
 
 it("says in a few words why work was held back", () => {
   expect(heldReason("`npm run typecheck` failed:\n> tsc --noEmit\n\nsrc/a.ts(4,7): error TS2322: No.\nsrc/b.ts(1,1): error TS1."))
-    .toEqual({ why: "Type check failed", line: "src/a.ts(4,7): error TS2322: No." })
-  expect(heldReason("`npm test` did not finish in 10 minutes.")).toEqual({ why: "Tests did not finish", line: undefined })
+    .toEqual({ why: "Type check failed", command: "npm run typecheck", line: "src/a.ts(4,7): error TS2322: No." })
+  expect(heldReason("`npm test` did not finish in 10 minutes.")).toEqual({ why: "Tests did not finish", command: "npm test", line: undefined })
   expect(heldReason("It conflicts with main in src/app.ts. The conflict markers are in its worktree.")).toEqual({ why: "It conflicts with main in src/app.ts" })
 })

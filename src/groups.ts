@@ -76,11 +76,15 @@ export const groupsOf = <R extends Row>(rows: ReadonlyArray<R>) => {
 
 const checks: Record<string, string> = { "npm run typecheck": "Type check", "npm test": "Tests" }
 
+/** Whether the builder can remove what kept its work from being merged. It can't when the person
+ * stopped the merge, or when the main checkout is in the way. */
+export const fixable = (detail = "") => /^`[^`]+` (?:failed|did not finish)|^It conflicts with|^It left uncommitted|^The checks changed files/.test(detail)
+
 /** Why work was held back, in a few words, and a line of the failed check's output that says more.
  * The server keeps only the end of that output, so the line may not be its first error. */
-export const heldReason = (detail = ""): { readonly why: string; readonly line?: string | undefined } => {
+export const heldReason = (detail = ""): { readonly why: string; readonly command?: string; readonly line?: string | undefined } => {
   const [, command, outcome, output = ""] = detail.match(/^`([^`]+)` (failed|did not finish)([^]*)$/) ?? []
   return command === undefined
     ? { why: detail.split(/\.(?:\s|$)|\n/)[0] || "Not merged" }
-    : { why: `${checks[command] ?? command} ${outcome}`, line: output.split("\n").find((line) => /\berror\b|\bfail/i.test(line))?.trim() }
+    : { why: `${checks[command] ?? command} ${outcome}`, command, line: output.split("\n").find((line) => /\berror\b|\bfail/i.test(line))?.trim() }
 }

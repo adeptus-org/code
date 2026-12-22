@@ -2,6 +2,7 @@ import { join } from "node:path"
 import { Effect, FileSystem, Option, Semaphore } from "effect"
 import { agentProcess } from "./agent.server"
 import { makeGit, type Answer } from "./git.server"
+import type { Check } from "./threads"
 
 // Each builder that another thread creates works in a git worktree of its own, on its own branch,
 // so builders never touch the same files. Its finished work reaches the main checkout only as a
@@ -71,12 +72,16 @@ const conflictsIn = Effect.fnUntraced(function* ({ git, files }: Tools, cwd: str
 /** How the reason ends when work is held back by a conflict, and only then. */
 export const resolveMarkers = " The conflict markers are in its worktree: resolve them, then git add and git commit."
 
+const namesError = (line: string) => /\berror\b|\bFAIL\b/i.test(line)
+
 /** What became of a builder's finished work. */
 export interface Landed {
   readonly ok: boolean
   /** The commit the target branch moved to. Without one, there was nothing to merge. */
   readonly commit?: string
   readonly reason?: string
+  /** The checks that ran, when one of them failed. */
+  readonly checks?: ReadonlyArray<Check>
 }
 
 export interface WorktreesOptions {
@@ -140,14 +145,29 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       return Option.some(`Note from the server: your worktree has an unfinished merge of ${target}${found} Don't run git merge, and don't abort this one.`)
     })
 
-    /** Runs one check, and answers with the end of its output if it fails. */
+    // A builder's target never changes, and every read of the thread list names it.
+    const targets = new Map<string, string>()
+    const target = (id: string) => Effect.suspend(() => {
+      const known = targets.get(id)
+      return known !== undefined ? Effect.succeed(known) : Effect.tap(targetOf(tools, root, id), (name) => Effect.sync(() => {
+        if (name !== "") targets.set(id, name)
+      }))
+    })
+
+    /** Runs one check. If it fails, answers with the end of its output and the first error in it. */
     const failure = (command: ReadonlyArray<string>, cwd: string) =>
       Effect.scoped(
         Effect.gen(function* () {
           const child = yield* agentProcess(command, cwd, 1000)
           let output = ""
+          let error: string | undefined
+          let line = ""
           const keep = (chunk: unknown) => {
             output = (output + chunk).slice(-3000)
+            if (error !== undefined) return
+            const lines = (line + chunk).split("\n")
+            line = lines.pop()!.slice(-3000)
+            error = lines.find(namesError)
           }
           child.stdout.on("data", keep)
           child.stderr.on("data", keep)
@@ -159,8 +179,8 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
             })
             child.once("close", (code) => resume(Effect.succeed(code === 0)))
           }).pipe(Effect.timeoutOption("10 minutes"))
-          if (Option.isNone(passed)) return Option.some(`\`${command.join(" ")}\` did not finish in 10 minutes.`)
-          return passed.value ? Option.none<string>() : Option.some(`\`${command.join(" ")}\` failed:\n${output.trim()}`)
+          if (Option.isNone(passed)) return Option.some({ reason: `\`${command.join(" ")}\` did not finish in 10 minutes.`, error })
+          return passed.value ? Option.none() : Option.some({ reason: `\`${command.join(" ")}\` failed:\n${output.trim()}`, error: error ?? (namesError(line) ? line : undefined) })
         }),
       )
 
@@ -194,9 +214,12 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
             yield* git(cwd, "merge", "--abort")
             return held(`${target} could not be merged into it: ${said(merged)}`)
           }
+          const ran: Array<Check> = []
           for (const check of checks) {
             const failed = yield* restore(failure(check, cwd))
-            if (Option.isSome(failed)) return held(failed.value)
+            const command = check.join(" ")
+            if (Option.isSome(failed)) return { ...held(failed.value.reason), checks: [...ran, { command, ok: false, error: failed.value.error?.trim().slice(0, 500) }] }
+            ran.push({ command, ok: true })
           }
           // What was checked is what is merged, so a check may not leave edits behind.
           if (!(yield* clean(cwd))) return held("The checks changed files that git tracks. Commit those changes, or undo them.")
@@ -234,6 +257,6 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       if (target !== "" && (yield* git(root, "merge-base", "--is-ancestor", branch, target)).ok) yield* git(root, "branch", "-D", branch)
     }, Effect.uninterruptible)
 
-    return { path, modules, open, unfinishedMerge, land, remove }
+    return { path, modules, open, unfinishedMerge, land, remove, target, checks: checks.map((check) => check.join(" ")) }
   })
 export type Worktrees = Effect.Success<ReturnType<typeof makeWorktrees>>

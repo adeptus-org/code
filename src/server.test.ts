@@ -7,7 +7,7 @@ import { App, Page } from "@adeptus/core/web"
 import { app, missingContent, stop, stopBeside, threadPage } from "./app"
 import { fakeThreads, thread } from "./threads.fake"
 
-it.effect("says why a Stop was refused, in the header of the pane it was pressed in", () =>
+it.effect("says why a Stop was refused, above the message box of the pane it was pressed in", () =>
   Effect.gen(function* () {
     let gone = true
     const answer = (reason: string) => Effect.suspend(() => (gone ? Effect.fail(reason) : Effect.void))
@@ -23,11 +23,11 @@ it.effect("says why a Stop was refused, in the header of the pane it was pressed
       ],
     })
     const pair = "/t/a1?with=b2"
-    // What each pane's header announces, the main pane's first.
+    // What stands above each pane's message box, the main pane's first.
     const said = (response: Response) =>
       Effect.map(Effect.promise(() => response.text()), (html) =>
-        [...html.matchAll(/<header class="thread-head">.*?<\/header>/gs)].map(([header]) =>
-          [...header.matchAll(/role="status"[^>]*>([^<]+)</g)].map(([, text]) => text)))
+        [...html.matchAll(/<section[^>]*data-pane="(?:main|side)".*?<\/section>/gs)].map(([pane]) =>
+          [...pane.matchAll(/class="refused" role="status"[^>]*>([^<]+)</g)].map(([, text]) => text)))
     const main = yield* server.submit(pair, "stop", {})
     expect(main.status).toBe(422)
     expect(yield* said(main)).toEqual([["Not stopped: The main turn is gone."], []])
@@ -83,8 +83,8 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(html).toContain('aria-current="page"')
     // A follow-up starts from the newest turn's mode and model, even before the page hydrates.
     expect(html.match(/name="mode" value="[a-z]+" checked/g)).toEqual(['name="mode" value="build" checked'])
-    expect(html).toMatch(/name="model" value="sonnet"/)
-    expect(html).toMatch(/data-slot="select-value"[^>]*><span[^>]*>Claude · <\/span>Sonnet 5.5</)
+    expect(html.match(/name="model" value="[a-z0-9.-]+" checked/g)).toEqual(['name="model" value="sonnet" checked'])
+    expect(html).toMatch(/<summary class="picker">.*?Sonnet 5\.5.*?<\/summary>/s)
     // `?manage=` draws its dialog in the first HTML, posting to the thread, so it works without JavaScript.
     expect(html).not.toContain('class="dialog"')
     const text = (path: string) => Effect.flatMap(server.fetch(path), (r) => Effect.promise(() => r.text()))
@@ -113,7 +113,7 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     const pair = yield* text("/t/a1?with=b2&panel=changes")
     // Chromium inspects the server HTML before Field can wire up its nested controls.
     const labels = [...pair.matchAll(/<label\b[^>]*>/g)]
-    expect(labels).toHaveLength(7)
+    expect(labels.length).toBeGreaterThan(20)
     for (const [label] of labels) {
       const target = label.match(/\bfor="([^"]+)"/)?.[1]
       expect(target).toBeDefined()

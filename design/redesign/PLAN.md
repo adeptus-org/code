@@ -74,6 +74,12 @@ Also on the boards and not recorded, so left out:
 17. **The card needs a mouse or a keyboard, and JavaScript.** Without those, each row keeps its "Open beside" link, and every crew shows open where nothing could open it.
 18. **A crew also opens while one of its helpers is on screen**, or no row in the sidebar would be marked as the open thread.
 19. **"Inactive" is 11px**, like the other group headings and as SPEC.md sets labels. The board draws it at 13px, because its style for buttons overrides the heading's.
+20. **While a thread works, Enter does nothing and the text stays as a draft**, since nothing sends it later yet (question 3). So the box says "Write your next message" where the board says "Add something while it works".
+21. **A merge goes into a branch**, so the dock says "Merge into main", where the board names the commander. Merges from before this step don't say which branch.
+22. **The dock can't tell which check runs now.** The checks run show a hollow dot and no "Running". Each shows "Passed" or "Failed" once the merge is decided.
+23. **An approval keeps the line that says why it was held back**, such as "This deploys."
+24. **"It resets at 16:40" is missing** from a usage limit, because no agent reports the time in a form the app keeps (question 4).
+25. **"Fix it and merge" becomes "Try the merge again"** when there is nothing for the helper to fix. Both build, even if the helper last made a plan, and the commander hears the result.
 
 ## Approving a command
 

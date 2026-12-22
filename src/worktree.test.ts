@@ -282,7 +282,7 @@ live("tells a builder about a conflict at the start of a build turn, and not of 
     // A failed check is another matter than the conflict that main brought since, so it hears both.
     yield* Effect.promise(() => write(cwd, "broken", "x"))
     yield* Effect.suspend(() => turns.reply(id, "WRITE more", build)).pipe(Effect.retry({ times: 100, schedule: Schedule.spaced("50 millis") }))
-    expect(yield* ended).toMatchObject({ worktree: { state: "held", detail: expect.stringContaining("a.test.ts broke") } })
+    expect(yield* ended).toMatchObject({ worktree: { state: "held", target: "main", detail: expect.stringContaining("a.test.ts broke"), checks: [{ command: check.join(" "), ok: false }] } })
     yield* Effect.promise(() => write(dir, "a.txt", "moved\n"))
     yield* turns.reply(id, "WRITE last", build)
     yield* ended
@@ -381,6 +381,14 @@ live("runs a created builder in its worktree, and tells the lead how the merge w
     yield* after.turns.stop(builder.id)
     expect((yield* reaches(after.turns, "held")).worktree?.detail).toBe("It was stopped before the merge.")
     expect(existsSync(join(dir, "again.txt"))).toBe(false)
+    // The person's button asks for the merge again, once, and the lead hears how it goes.
+    const { turns: turn } = yield* reaches(after.turns, "held")
+    expect(yield* Effect.flip(after.turns.retry(builder.id, turn - 1, {}))).toContain("gone on since")
+    yield* after.turns.retry(builder.id, turn, {})
+    expect((yield* call("try to merge your work again")).prompt).toContain("NOT merged. It was stopped before the merge.")
+    const log = yield* Effect.promise(() => readFile(join(threads, builder.id + ".jsonl"), "utf8"))
+    expect(log.split("\n").filter((line) => line.includes("try to merge your work again")).map((line) => JSON.parse(line).event)).toMatchObject([{ parent: lead, mode: "build" }])
+    yield* after.turns.stop(builder.id)
     // Its agent hears that from the server, since the person may only say "fix it".
     yield* after.turns.reply(builder.id, "What happened?", build)
     expect((yield* call("What happened?")).prompt).toContain("NOT merged. It was stopped before the merge.")

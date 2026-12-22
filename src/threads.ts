@@ -27,12 +27,21 @@ export const Effort = Schema.Literals(["low", "medium", "high", "xhigh", "max"])
 export type Effort = typeof Effort.Type
 export const defaultEffort = "medium" as const
 
+/** A command that must pass before a builder's work is merged. `ok` once it ran, with the first
+ * line of its output that names an error if it failed. */
+export const Check = Schema.Struct({ command: Schema.String, ok: Schema.optional(Schema.Boolean), error: Schema.optional(Schema.String) })
+export type Check = typeof Check.Type
+
 /** A builder's own worktree, and how far its newest work has come: merged as commit `detail`,
  * held back for the reason in `detail`, or with nothing to merge. */
 export const Worktree = Schema.Struct({
   branch: Schema.String,
   state: Schema.Literals(["working", "merging", "merged", "held", "unchanged"]),
   detail: Schema.optional(Schema.String),
+  /** The branch its work goes to. */
+  target: Schema.optional(Schema.String),
+  /** While it merges, all the checks. When it was held back, those that ran. */
+  checks: Schema.optional(Schema.Array(Check)),
 })
 export type Worktree = typeof Worktree.Type
 

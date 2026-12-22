@@ -10,6 +10,7 @@ import copy from "@primer/octicons/build/svg/copy-16.svg?raw"
 import eye from "@primer/octicons/build/svg/eye-16.svg?raw"
 import fileAdded from "@primer/octicons/build/svg/file-added-16.svg?raw"
 import fileDiff from "@primer/octicons/build/svg/file-diff-16.svg?raw"
+import fileRemoved from "@primer/octicons/build/svg/file-removed-16.svg?raw"
 import gitBranch from "@primer/octicons/build/svg/git-branch-16.svg?raw"
 import gitCommit from "@primer/octicons/build/svg/git-commit-16.svg?raw"
 import gitMerge from "@primer/octicons/build/svg/git-merge-16.svg?raw"
@@ -37,7 +38,7 @@ import zap from "@primer/octicons/build/svg/zap-16.svg?raw"
 // GitHub Octicons, one file each: the package's main module would put every icon in the browser's
 // bundle.
 const files = {
-  alert, arrowRight, check, chevronDown, chevronLeft, chevronRight, columns, copy, eye, fileAdded, fileDiff,
+  alert, arrowRight, check, chevronDown, chevronLeft, chevronRight, columns, copy, eye, fileAdded, fileDiff, fileRemoved,
   gitBranch, gitCommit, gitMerge, gitMergeQueue, hourglass, kebab, link, linkExternal, pencil, plus, question,
   screenFull, search, squareFill, stopwatch, sync, terminal, threeBars, trash, workflow, x, xCircleFill, zap,
 }

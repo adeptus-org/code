@@ -5,6 +5,7 @@ import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, H
 import { Accounts } from "./accounts.server"
 import { clip, standingInstructions } from "./agent.server"
 import { claudeBrowser } from "./browser.server"
+import { fixable, troubleOf } from "./groups"
 import { claudeGuard, guardEnv, riskOf } from "./guard.server"
 import { choiceArgs, claudeCommand, claudeTurn, readArgs } from "./claude.server"
 import { codexTurn } from "./codex.server"
@@ -762,9 +763,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const newest = state === "running" ? landedOf(log.entries) : standingOf(log.entries)
         // A turn that committed nothing, such as an answer to a question, leaves earlier work merged.
         const landed = newest?.ok && !newest.commit ? mergedOf(log.entries) ?? newest : newest
+        const merging = unlanded(log.entries)
         const worktree: Worktree | undefined = prompts[0]?.worktree ? {
           branch: branchOf(id),
-          state: unlanded(log.entries) ? "merging" : landed === undefined ? "working" : landed.commit ? "merged" : landed.ok ? "unchanged" : "held",
+          target: (yield* worktrees?.target(id) ?? Effect.succeed("")) || undefined,
+          checks: merging ? worktrees?.checks.map((command) => ({ command })) : landed?.checks,
+          state: merging ? "merging" : landed === undefined ? "working" : landed.commit ? "merged" : landed.ok ? "unchanged" : "held",
           detail: landed?.commit ?? landed?.reason,
         } : undefined
         return {
@@ -983,6 +987,23 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return yield* reply(id, `${about}\n\n${held}`, choice, { hops: 0, parent, approved, decision: { command: held, approved: approved !== undefined, text } })
     })
 
+    /** Has thread `id` go on after turn `turns` failed or its work wasn't merged, on another model if
+     * one is given. Refuses once a later turn has started, say from another tab. */
+    const retry = Effect.fn("Turns.retry")(function* (id: string, turns: number, choice: Partial<Pick<Choice, "model" | "effort">>) {
+      const thread = yield* Option.getOrElse(get(id), () => Effect.fail("This thread is not on the server any more."))
+      const trouble = troubleOf({ ...thread, inactive: false })
+      if (thread.turns !== turns || (trouble !== "failed" && trouble !== "held")) return yield* Effect.fail("This thread has gone on since. Look at where it stands.")
+      const how = { mode: thread.mode, model: choice.model ?? thread.model, effort: choice.effort ?? thread.effort ?? defaultEffort }
+      if (trouble === "failed") return yield* reply(id, "Try again from where you stopped.", how)
+      // The agent is told why its work was held back before this. Its lead hears how it went.
+      const parent = thread.parent !== undefined && runs.has(thread.parent) ? thread.parent : undefined
+      // A turn that only planned after the work was held back doesn't keep it from being fixed.
+      const build = { ...how, mode: how.mode === "plan" ? "build" as const : how.mode }
+      return yield* reply(id, fixable(thread.worktree?.detail)
+        ? "Fix what kept your work from being merged, then commit it."
+        : "The server can try to merge your work again. If it is complete and committed, just end your turn.", build, { hops: 0, parent })
+    })
+
     /** The other threads an agent holding `token` can message, newest first. */
     const others = Effect.fn("Turns.others")(function* (token: string) {
       const from = yield* caller(token)
@@ -1031,7 +1052,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return Effect.forEach([...runs.keys()].slice(-recent), (id) => Effect.andThen(reland(id), wake(id)), { discard: true }).pipe(Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, ask, guard, answer, others, list, get, open, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, ask, guard, answer, retry, others, list, get, open, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not

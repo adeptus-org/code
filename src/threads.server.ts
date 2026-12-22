@@ -46,8 +46,8 @@ const tracked = Effect.fnUntraced(function* (cwd: string, base: string) {
       const [added, removed, path = ""] = stat.split("\t")
       // Binary files report "-" and have no lines to show.
       const binary = added === "-"
-      const patch = binary ? "" : yield* git("diff", base, "--no-renames", "--no-color", "-U2", "--", path)
-      const lines = diffLines(patch)
+      const patch = yield* git("diff", base, "--no-renames", "--no-color", "-U2", "--", path)
+      const lines = binary ? [] : diffLines(patch)
       return {
         path,
         added: binary ? 0 : Number(added),

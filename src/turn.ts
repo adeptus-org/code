@@ -1,7 +1,7 @@
 import { Cause, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
 import type { RefreshStatus } from "@adeptus/core/web"
 import { Decision, Message, readPrompt, Result, type Asked } from "./prompt"
-import { Ask, defaultEffort, Effort, Mode, Model, Plans, Thread, Workspace, type Versions } from "./threads"
+import { Ask, Check, defaultEffort, Effort, Mode, Model, Plans, Thread, Workspace, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -67,7 +67,7 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("failed", { reason: Schema.String }),
   // Whether the work of the turn that just ended was merged, as which commit, or why not. Without
   // a commit there was nothing to merge.
-  Schema.TaggedStruct("landed", { ok: Schema.Boolean, commit: Schema.optional(Schema.String), reason: Schema.optional(Schema.String) }),
+  Schema.TaggedStruct("landed", { ok: Schema.Boolean, commit: Schema.optional(Schema.String), reason: Schema.optional(Schema.String), checks: Schema.optional(Schema.Array(Check)) }),
   // The thread's new name. It belongs to the thread, not a turn, so turns skip it.
   Schema.TaggedStruct("title", { text: Schema.String }),
   // A thread this one's agent created.

@@ -180,14 +180,50 @@ appendFileSync(join(root, "README.md"), "\n## Settings\n\nOpen Settings from the
 
 const agent = (provider) => `#!${process.execPath}
 const provider = ${JSON.stringify(provider)}, args = process.argv.slice(2)
+${codex.toString()}
 ${standIn.toString()}
 standIn(provider, args, ${JSON.stringify({ theme, tests })})
 `
+/** Codex's app-server for one turn. Asked to fix held-back work, it commits a change to it. */
+async function codex(out) {
+  const { createInterface } = await import("node:readline")
+  const { execFileSync } = await import("node:child_process")
+  const { appendFileSync } = await import("node:fs")
+  const threadId = crypto.randomUUID()
+  const sandbox = { "read-only": "readOnly", "workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess" }
+  const say = (method, params) => out({ method, params: { threadId, ...params } })
+  const answers = {
+    initialize: () => ({}),
+    "account/read": () => ({ account: { type: "chatgpt" } }),
+    "hooks/list": () => ({ data: [{ hooks: [{ key: "/<session-flags>/config.toml:pre_tool_use:0:0", currentHash: "fixture", trustStatus: "trusted", enabled: true }] }] }),
+    "thread/inject_items": () => ({}),
+    "turn/start": () => ({}),
+  }
+  const open = (params) => ({ thread: { id: threadId }, model: params.model, modelProvider: "openai", approvalPolicy: params.approvalPolicy, approvalsReviewer: params.approvalsReviewer, sandbox: { type: sandbox[params.sandbox] } })
+  answers["thread/start"] = answers["thread/resume"] = open
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { id, method, params } = JSON.parse(line)
+    if (id === undefined) continue
+    out({ id, result: answers[method]?.(params) ?? {} })
+    if (method !== "turn/start") continue
+    const fixing = params.input[0].text.includes("Fix what kept your work from being merged")
+    if (fixing) {
+      const command = "git commit -am 'Give the preferences their type'"
+      say("item/started", { item: { id: "fix", type: "commandExecution", command, status: "inProgress" } })
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+      appendFileSync("src/preferences.ts", "\nexport type Theme = \"light\" | \"dark\" | \"system\"\n")
+      execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qam", "Give the preferences their type"])
+      say("item/completed", { item: { id: "fix", type: "commandExecution", command, status: "completed", aggregatedOutput: "1 file changed" } })
+    }
+    say("item/completed", { item: { id: "reply", type: "agentMessage", text: fixing ? "The saved theme now has its own type, so the type check passes." : "Done. This is the fixture's stand-in, so nothing was changed." } })
+    say("turn/completed", { turn: { status: "completed", durationMs: 4000 } })
+  }
+}
 /** Speaks each CLI's protocol for as long as the app's screens need. What it does depends on the prompt. */
 async function standIn(provider, args, ids) {
   const out = (line) => process.stdout.write(JSON.stringify(line) + "\n")
   if (provider === "claude" && args[0] === "auth") return out({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty" })
-  if (provider === "codex") return process.exit(args[0] === "login" ? 0 : 1)
+  if (provider === "codex") return args[0] === "login" ? console.log("Logged in using ChatGPT") : codex(out)
   let prompt = ""
   for await (const chunk of process.stdin) prompt += chunk
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
