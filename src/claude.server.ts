@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { createInterface } from "node:readline"
-import { Effect, Option, Queue, Schema, Stream } from "effect"
+import { Duration, Effect, FiberHandle, Option, Queue, Schema, Stream } from "effect"
 import { agentProcess, clip, resultBlocks } from "./agent.server"
 import { pinnedModel } from "./threads"
 import type { Choice, TurnEvent } from "./turn"
@@ -61,6 +61,10 @@ const resultText = (content: string | ReadonlyArray<unknown> | undefined) =>
       : resultBlocks(content ?? []),
   )
 const decodeLine = Schema.decodeUnknownOption(Line)
+/** The commands and agents still running in the background, reported each time one starts or ends. */
+const backgroundTasks = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
+  type: Schema.Literal("system"), subtype: Schema.Literal("background_tasks_changed"), tasks: Schema.Array(Schema.Unknown),
+})))
 const blocksOf = <A>(decode: (block: unknown) => Option.Option<A>, content: ReadonlyArray<unknown>) =>
   content.flatMap((block) => Option.toArray(decode(block)))
 const toolUse = Schema.decodeUnknownOption(ToolUse)
@@ -149,14 +153,23 @@ const subscription =Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Stru
   loggedIn: Schema.Literal(true), authMethod: Schema.Literal("claude.ai"), apiProvider: Schema.Literal("firstParty"),
 })))
 
+/** How long the CLI may stay after a result: to exit, or for its background tasks to end. It wakes
+ * up when one ends and continues the turn, but a server left running never does. */
+const patience = { exit: "10 seconds", tasks: "4 minutes" } as const
+
+type Done = Extract<TurnEvent, { _tag: "done" }>
+const plus = (a: number | undefined, b: number | undefined) => (a === undefined ? b : a + (b ?? 0))
+
 /** One Claude Code turn on the signed-in subscription, in `cwd`, run by `command` with the
- * flags for its mode and model. Closing the stream stops it.
- * `command` and `grace` are for tests, which run a stand-in for the CLI. */
+ * flags for its mode and model. It is done once the CLI has nothing left to wait for, not at its
+ * first result. Closing the stream stops it.
+ * `command`, `grace` and `linger` are for tests, which run a stand-in for the CLI. */
 export const claudeTurn = (
   prompt: string,
   cwd: string,
   command: ReadonlyArray<string> = claudeCommand,
   grace = 3000,
+  linger: { readonly exit: Duration.Input; readonly tasks: Duration.Input } = patience,
 ): Stream.Stream<TurnEvent> =>
   Stream.callback<TurnEvent>(
     Effect.fnUntraced(function* (queue) {
@@ -186,14 +199,39 @@ export const claudeTurn = (
       }
       child.stderr.on("data", (chunk) => (stderr = (stderr + chunk).slice(-2000)))
       child.on("error", (error) => fail("Could not start " + file + ": " + error.message))
+      let tasks = 0
+      let started = false
+      // The results so far as one, and whether the CLI is past the last of them.
+      let result: Done | undefined
+      let waiting = false
+      const finish = () => {
+        if (finished || result === undefined) return
+        finished = true
+        Queue.offerUnsafe(queue, result)
+        Queue.endUnsafe(queue)
+      }
+      const timer = yield* FiberHandle.make()
+      const runTimer = yield* FiberHandle.runtime(timer)<never>()
       createInterface({ input: child.stdout }).on("line", (line) => {
+        if (finished) return
+        tasks = Option.match(backgroundTasks(line), { onNone: () => tasks, onSome: (changed) => changed.tasks.length })
         for (const e of toEvents(line)) {
+          waiting = e._tag === "done"
+          if (e._tag === "done") {
+            // The cost already counts the results before it.
+            result = { ...e, ms: e.ms + (result?.ms ?? 0), turns: plus(result?.turns, e.turns), tokens: plus(result?.tokens, e.tokens) }
+            runTimer(Effect.andThen(Effect.sleep(tasks > 0 ? linger.tasks : linger.exit), Effect.sync(finish)))
+            continue
+          }
+          runTimer(Effect.void)
+          // The CLI starts over each time a background task wakes it, but it is still one turn.
+          if (e._tag === "start" && started) continue
+          started ||= e._tag === "start"
           Queue.offerUnsafe(queue, e)
-          if (e._tag === "done") finished = true
         }
       })
       child.on("close", (code) => {
-        if (finished) return void Queue.endUnsafe(queue)
+        if (waiting) return finish()
         fail(stderr.trim() || file + " exited with code " + code)
       })
       // The prompt goes in on stdin, so one that starts with "-" is never read as a flag.

@@ -722,7 +722,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const jobPrompt = (from: string, text: string, worktree = false) =>
       `${agentHeader}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message.` +
       (worktree
-        ? " You work in your own git worktree, on your own branch. Commit your work with git add and git commit before your turn ends. The server then merges it, runs the checks and moves the main branch, so don't merge or push yourself. Don't add or upgrade packages: node_modules is shared. If you start a dev server, give it a free port of its own: the usual one belongs to the main checkout."
+        ? " You work in your own git worktree, on your own branch. Commit your work with git add and git commit before your turn ends. The server then merges it, runs the checks and moves the main branch, so don't merge or push yourself. Don't add or upgrade packages: node_modules is shared. If you start a dev server, give it a free port of its own, since the usual one belongs to the main checkout. Start it as a command by itself, with nothing chained, piped or set in front, or a sandbox can crash it with EMFILE. Stop it before your turn ends: your work isn't merged while it runs."
         : "") + `\n\n${text}`
     const jobSent = "The thread is working. Its result arrives as your next prompt, so end your turn when you have nothing else to do. Don't wait or poll."
 

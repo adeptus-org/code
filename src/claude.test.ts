@@ -87,6 +87,39 @@ it.live("ends with done when the CLI reports a result, after reading the prompt"
   }),
 )
 
+const says = (...lines: ReadonlyArray<object>) => lines.map((line) => `console.log(${JSON.stringify(JSON.stringify(line))})`).join(";")
+const init = { type: "system", subtype: "init", model: "m", session_id: "s" }
+const background = (...tasks: ReadonlyArray<object>) => ({ type: "system", subtype: "background_tasks_changed", tasks })
+const result = (cost: number) => ({ type: "result", is_error: false, duration_ms: 10, num_turns: 1, total_cost_usd: cost })
+const say = (text: string) => ({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } })
+
+it.live("stays one turn while a background command runs, and goes on when it ends", () =>
+  Effect.gen(function* () {
+    // The command outlasts the time the CLI gets to exit, so only the open task keeps the turn.
+    const events = yield* Stream.runCollect(claudeTurn("hello", process.cwd(), fake(`
+      ${says(init, background({ task_id: "a" }), say("Waiting"), result(1))}
+      setTimeout(() => { ${says(background(), init, say("Passed"), result(3))} }, 600)`), 200, { exit: "100 millis", tasks: "30 seconds" }))
+    expect(events).toEqual([
+      { _tag: "start", provider: "claude", model: "m", session: "s" },
+      { _tag: "text", text: "Waiting" },
+      { _tag: "text", text: "Passed" },
+      { _tag: "done", ok: true, ms: 20, turns: 2, cost: 3 },
+    ])
+  }),
+)
+
+it.live("ends a turn that left a server running, and stops the server", () =>
+  Effect.gen(function* () {
+    const events = yield* Stream.runCollect(claudeTurn("hello", process.cwd(), fake(`
+      const server = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"])
+      console.log(JSON.stringify({ type: "system", subtype: "init", model: process.pid + "," + server.pid, session_id: "s" }))
+      ${says(background({ task_id: "a" }), result(1))}`), 200, { exit: "30 seconds", tasks: "300 millis" })).pipe(Effect.timeout("20 seconds"))
+    expect(events.map(({ _tag }) => _tag)).toEqual(["start", "done"])
+    const [start] = events
+    expect(yield* gone(...(start?._tag === "start" ? start.model.split(",").map(Number) : []))).toBe(true)
+  }),
+)
+
 it.live("fails with the CLI's own message when it exits with an error", () =>
   Effect.gen(function* () {
     expect(yield* run(`process.stderr.write("Not signed in"); process.exit(1)`)).toEqual([
