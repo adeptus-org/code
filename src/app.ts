@@ -16,6 +16,7 @@ import { icon } from "./icons"
 import { markdown } from "./markdown"
 import { Palette } from "./palette"
 import { ico, notMerged, tile, tx } from "./parts"
+import type { Asked as Prompted, Note, Result } from "./prompt"
 import { describeStep, editPreviews } from "./step"
 import { backgroundCommands, Choice, LiveFeed, SideTurn, Turn, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
@@ -38,6 +39,7 @@ import {
   type FileChange,
   type Mode,
   type Model,
+  type OpenThread,
   type Providers,
   type ThreadState,
   type ThreadSummary,
@@ -805,21 +807,89 @@ const Reply = Page.component(
     drawReply(ui, reply, status._tag === "Running" || status._tag === "Connecting"),
 )
 
+type Others = ReadonlyArray<ThreadSummary>
+
+/** The name of a thread that a message came from, as a link while it exists. */
+const nameIn = (ui: Page.TemplateUI, thread: ThreadSummary | undefined, name = "A deleted thread") =>
+  thread ? ui.el("a", { href: threadHref(thread.id) }, titleOf(thread.title)) : ui.el("strong", {}, titleOf(name))
+
+/** A message from another thread: who wrote it, when, and only what they wrote. */
+const drawNote = (ui: Page.TemplateUI, { thread: id, name, at, text }: Note, others: Others, began?: number) => {
+  const thread = others.find((other) => other.id === id)
+  const head = [
+    ...(thread ? [glyph(ui, thread, true)] : [ui.el("span", { class: "glyph" })]),
+    ui.el("strong", {}, titleOf(thread?.title ?? name ?? "A deleted thread")),
+    ui.el("small", {}, sentAt(at ?? began)),
+    ui.el("span", { class: "spacer" }),
+  ]
+  return ui.el("section", { class: "note", "aria-label": "Message from " + titleOf(thread?.title ?? name ?? "a deleted thread"), ...(thread && thread.state !== "running" && { "data-resting": "" }) },
+    thread ? ui.el("a", { class: "note-head", href: threadHref(thread.id) }, ...head, ui.el("small", { class: "go" }, "Open", icon(ui, "chevronRight", { size: 12 }))) : ui.el("div", { class: "note-head" }, ...head),
+    ui.el("div", { class: "reply" }, ...markdown(ui, text)))
+}
+
+/** What came of a helper's turn. A log from before that was kept says nothing. */
+const resultEnd = (ui: Page.TemplateUI, { ok, commit, held }: Result) => {
+  const end = (tone: "accent" | "fault", mark: Page.TemplateNode, ...words: ReadonlyArray<Page.TemplateNode | string>) =>
+    [ui.el("span", { class: "result-end", "data-tone": tone }, mark, ui.el("span", {}, ...words))]
+  if (ok === false) return end("fault", icon(ui, "alert"), "Didn't finish")
+  if (held !== undefined) return end("fault", notMerged(ui), "Not merged")
+  return commit === undefined ? [] : end("accent", icon(ui, "gitMerge"), "Merged ", ui.el("code", {}, commit))
+}
+
+/** The results a commander got from its helpers, one row for each. */
+const drawResults = (ui: Page.TemplateUI, results: ReadonlyArray<Result>, others: Others) => {
+  const finished = results.filter(({ ok }) => ok).length
+  const head = results.some(({ ok }) => ok === undefined) ? "Results from " + plural(results.length, "helper")
+    : (finished === results.length ? "" : `${finished} of `) + plural(results.length, "helper") + " finished"
+  return ui.el("section", { class: "results", "aria-label": "Helper results" },
+    ui.el("strong", {}, head),
+    ui.el("ul", {}, ...results.map((result) => {
+      const thread = others.find(({ id }) => id === result.thread)
+      return ui.el("li", { key: result.thread + result.turn },
+        thread ? glyph(ui, thread, true) : ui.el("span", { class: "glyph" }),
+        ui.el("div", {}, nameIn(ui, thread), ...(result.said ? [ui.el("p", {}, result.said)] : [])),
+        ...resultEnd(ui, result))
+    })))
+}
+
+/** What a turn was asked, without the text that is only for the agent. `starts` on the first turn,
+ * which another thread's agent may have asked for. */
+const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { others, starts, began }: { readonly others: Others; readonly starts: boolean; readonly began: number | undefined }) =>
+  Match.valueTags(asked, {
+    Words: ({ text }) => ui.el("div", { class: "user-message" }, text),
+    Decision: ({ command, approved, text }) => ui.el("div", { class: "user-message" }, approved ? "Approved" : text, ui.el("code", {}, command)),
+    Results: ({ results }) => drawResults(ui, results, others),
+    Notes: ({ notes }) => {
+      const [first] = notes
+      const lead = others.find(({ id }) => id === first?.thread)
+      const time = sentAt(first?.at ?? began)
+      return starts && notes.length === 1
+        ? ui.el("div", { class: "brief" },
+          ui.el("p", { class: "started" }, "Started by ", nameIn(ui, lead, first?.name), ...(time ? [" at " + time] : [])),
+          ui.el("div", { class: "reply" }, ...markdown(ui, first!.text)))
+        : ui.el("div", { class: "notes-in" }, ...notes.map((note) => drawNote(ui, note, others, began)))
+    },
+  })
+
 /** What the newest turn was asked: the server's answer first, then the log's. */
 const Asked = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt }) },
-  (props: { readonly latest: string; readonly pane: Pane }, _services, ui, { prompt }) =>
-    ui.el("div", { class: "user-message" }, prompt || props.latest),
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, asked: turns[pane].asked, history: turns[pane].history, began: turns[pane].began }) },
+  ({ thread }: { readonly thread: OpenThread; readonly pane: Pane }, _services, ui, { prompt, asked, history, began }) =>
+    prompt ? drawPrompt(ui, asked, { others: thread.others, starts: history.length === 0, began })
+      : drawPrompt(ui, thread.asked, { others: thread.others, starts: thread.turns === 1, began: thread.began }),
 )
 
 const clockTime = (began?: number) => began === undefined ? "—" : new Date(began).toTimeString().slice(0, 5)
+/** A time, with its day when that isn't today. */
+const sentAt = (at?: number) => at === undefined ? ""
+  : (new Date(at).toDateString() === new Date().toDateString() ? "" : new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + ", ") + clockTime(at)
 const divider = (ui: Page.TemplateUI, index: number, began?: number) =>
   ui.el("div", { class: "turn-divider" }, `Turn ${index + 1}` + (began === undefined ? "" : ` · ${clockTime(began)}`))
 
 /** The turns before the newest, drawn once each as they end. */
 const History = Page.component(
   { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ history: turns[pane].history, began: turns[pane].began }) },
-  (links: StepLinks, _services, ui, { history, began }) =>
+  ({ others, ...links }: StepLinks & { readonly others: Others }, _services, ui, { history, began }) =>
     ui.el(
       "div",
       { class: "history" },
@@ -828,7 +898,7 @@ const History = Page.component(
           "div",
           { key: index, class: "exchange" },
           divider(ui, index, exchange.began),
-          ui.el("div", { class: "user-message" }, exchange.prompt),
+          drawPrompt(ui, exchange.asked, { others, starts: index === 0, began: exchange.began }),
           ui.el("div", { class: "agent-message" }, drawAuthor(ui, exchange.model, exchange.mode, exchange.effort),
             drawTrace(ui, exchange.steps, exchange.status, exchange.elapsed, links), drawReply(ui, exchange.reply, false)),
         ),
@@ -1868,7 +1938,7 @@ const SidePane = (
   ui: Page.TemplateUI,
   props: {
     readonly key: string
-    readonly thread: ThreadSummary
+    readonly thread: OpenThread
     readonly links: StepLinks
     readonly providers: Providers
     readonly close: string
@@ -1889,8 +1959,8 @@ const SidePane = (
     ui.el(
       "div",
       { class: "conversation", ref: followNewest() },
-      History(ui, props.links),
-      Asked(ui, { pane: "side", latest: thread.latest }),
+      History(ui, { ...props.links, others: thread.others }),
+      Asked(ui, { pane: "side", thread }),
       ui.el("div", { class: "agent-message" }, Author(ui, { pane: "side", mode: thread.mode, model: thread.model, effort: thread.effort }), Trace(ui, props.links), Reply(ui, { pane: "side" })),
       ...(props.main === null ? [] : [SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, finished: thread.state === "done" })]),
     ),
@@ -2041,8 +2111,8 @@ export const threadPage = Page.define({
       ui.el(
         "div",
         { class: "conversation", ref: followNewest() },
-        History(ui, links("main")),
-        Asked(ui, { pane: "main", latest: page.data.latest }),
+        History(ui, { ...links("main"), others: page.data.others }),
+        Asked(ui, { pane: "main", thread: page.data }),
         ui.el(
           "div",
           { class: "agent-message" },

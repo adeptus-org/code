@@ -113,6 +113,12 @@ live("returns each helper's result once, to a busy or an idle thread, for as man
     yield* settled(turns, lead, "done")
     yield* Effect.sleep("200 millis")
     expect((yield* received).filter(({ prompt }) => prompt.includes(results))).toHaveLength(7)
+
+    // A person reads the result and the job themselves, not the text around them for the agents.
+    const opened = yield* Option.getOrThrow(turns.open(lead))
+    expect(opened.asked).toEqual({ _tag: "Results", results: [{ thread: builder.id, turn: 6, ok: true, said: "round 5" }] })
+    expect(opened.others.map(({ title }) => title).sort()).toEqual(["Build it", "Plan it"])
+    expect((yield* Option.getOrThrow(turns.open(builder.id))).asked).toEqual({ _tag: "Notes", notes: [{ thread: lead, at: expect.any(Number), text: "Fix check 5" }] })
   }))
 
 live("reports a helper that failed or that a person stopped", () =>
@@ -342,6 +348,7 @@ live("holds back a risky command until the user approves it, for that command an
     yield* turns.answer(helper.id, question, "Yes, run it once", push)
     const approved = yield* turn("approved this in the Adeptus Code inbox")
     expect(approved.prompt).toContain(push)
+    expect((yield* Option.getOrThrow(turns.open(helper.id))).asked).toEqual({ _tag: "Decision", command: push, approved: true, text: "Yes, run it once" })
     expect(yield* waiting).toEqual([])
     expect(yield* Effect.flip(turns.guard(approved.token, push + " --tags"))).toContain("approval")
     yield* turns.guard(approved.token, push)

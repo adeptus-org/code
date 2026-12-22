@@ -110,7 +110,7 @@ write(form, "Settings form",
     [690, { _tag: "landed", ok: true, commit: "4c1e9ab" }]], helper),
   turn(9.8, message(theme, "What is the theme field called?"), opus, [
     ...tool(5, "mcp__adeptus-code__send_message", theme, { thread: theme, text: "It's \"theme\". It takes light, dark or system." }, "Sent."),
-    ...say(8, "I told Theme switch what the field is called."), ...done(9, 3_000), [9, { _tag: "landed", ok: true }]], { forwarded: true, from: { thread: theme, turn: 1 } }))
+    ...say(8, "I told Theme switch what the field is called."), ...done(9, 3_000), [9, { _tag: "landed", ok: true }]], { forwarded: true, from: [{ thread: theme, turn: 1, at: minutes(18) + 490_000, text: "What is the theme field called?" }] }))
 write(saved, "Saved preferences",
   turn(20.9, job("Save the preferences between visits."), astra, [
     ...edit(300, "src/preferences.ts", "", "const key = \"adeptus-preferences\"\n\nexport const load = () => JSON.parse(localStorage.getItem(key) ?? \"{}\")\nexport const save = (preferences) => localStorage.setItem(key, JSON.stringify(preferences))"),
@@ -124,7 +124,7 @@ write(theme, "Theme switch",
   turn(9.6, message(form, "It's \"theme\". It takes light, dark or system."), opus, [
     ...edit(20, "src/theme.ts", "", "export const theme = \"system\""), ...edit(30, "src/app.ts", "a", "b"),
     ...say(40, "The switch now writes to that field. The form and the switch share it, so there is one place to change."), ...done(42, 9_000),
-    [60, { _tag: "landed", ok: true }]], { forwarded: true, from: { thread: form, turn: 2 } }))
+    [60, { _tag: "landed", ok: true }]], { forwarded: true, from: [{ thread: form, turn: 2, at: minutes(9.8) + 5_000, text: "It's \"theme\". It takes light, dark or system." }] }))
 write(tests, "Settings tests",
   turn(9, job("Test the settings page."), opus, [
     ...read(4, "src/app.test.ts"), ...say(50, "The tests for the form are in. A reload can't be tested before the saved preferences are merged."), ...done(52, 8_000),

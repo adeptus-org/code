@@ -133,5 +133,11 @@ export const previewLine = (text: string) => {
   return undefined
 }
 
+/** How the text ends, in one sentence. */
+export const lastSentence = (text: string) => {
+  const line = lex(text).map((block) => plain(block).trim()).filter(Boolean).at(-1)?.split("\n").at(-1)
+  return line === undefined ? undefined : [...new Intl.Segmenter("en", { granularity: "sentence" }).segment(line)].at(-1)?.segment.trim().slice(0, 160)
+}
+
 /** Draws Markdown text as elements. */
 export const markdown = (ui: Page.TemplateUI, text: string): Array<Node> => blocks(ui, lex(text))

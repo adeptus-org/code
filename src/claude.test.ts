@@ -454,6 +454,7 @@ live("sends one thread's newest reply to the thread beside, as its next follow-u
       _tag: "prompt",
       forwarded: true,
       text: 'A message from the thread "left", which is open beside this one:\n\ntfel',
+      from: [{ thread: left, turn: 1, at: expect.any(Number), text: "tfel" }],
       mode: "plan",
       model: "default",
       effort: "medium",

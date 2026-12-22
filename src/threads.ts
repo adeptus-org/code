@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { Query } from "@adeptus/core"
+import { Asked } from "./prompt"
 
 // The reads behind the thread screen. The server answers them in `threads.server.ts`; the
 // browser reaches the same answers through each endpoint.
@@ -108,10 +109,13 @@ const repository = { project: Schema.String, providers: Providers }
  * one read so the server draws both panes, which a page without JavaScript needs. */
 // A failed background refresh keeps the last screen. Missing panes are successful reads
 // so the router can replace their composers even when the other pane is still live.
-const panes = { ...repository, beside: Schema.NullOr(ThreadSummary) }
+/** A thread on screen: also what its newest turn was asked, and the threads its prompts name. */
+export const OpenThread = Schema.Struct({ ...ThreadSummary.fields, asked: Asked, others: Schema.Array(ThreadSummary) })
+export type OpenThread = typeof OpenThread.Type
+const panes = { ...repository, beside: Schema.NullOr(OpenThread) }
 export const MissingThread = Schema.Struct({ ...panes, id: Schema.Null })
 export const ThreadView = Schema.Union([
-  Schema.Struct({ ...panes, ...ThreadSummary.fields }),
+  Schema.Struct({ ...panes, ...OpenThread.fields }),
   MissingThread,
 ])
 export type ThreadView = typeof ThreadView.Type

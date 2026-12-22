@@ -1,5 +1,6 @@
 import { Cause, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
 import type { RefreshStatus } from "@adeptus/core/web"
+import { Decision, Message, readPrompt, Result, type Asked } from "./prompt"
 import { Ask, defaultEffort, Effort, Mode, Model, Plans, Thread, Workspace, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
@@ -17,9 +18,6 @@ export interface Choice {
 
 const kept = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("")))
 
-/** A turn of a thread that another thread asked for, counted from 1. */
-const Result = Schema.Struct({ thread: Schema.String, turn: Schema.Number })
-
 /** What a turn reports, in order, from either agent's output. */
 export const TurnEvent = Schema.Union([
   // What the user asked, and how; each turn of a thread starts with one.
@@ -32,6 +30,10 @@ export const TurnEvent = Schema.Union([
     // The turns of other threads whose results this prompt carries. Being listed here is what
     // marks a result as delivered.
     results: Schema.optional(Schema.Array(Result)),
+    // The messages from other threads that `text` carries to the agent.
+    from: Schema.optional(Schema.Array(Message)),
+    // What the person decided about a command that was held back, which this prompt passes on.
+    decision: Schema.optional(Decision),
     // True when the turn runs in the thread's own worktree. A build turn there that ends well
     // isn't over until `landed` says what became of its work.
     worktree: Schema.optional(Schema.Boolean),
@@ -148,7 +150,7 @@ const entries = (id: string, turns: number, after: number) =>
 /** A turn that has ended, kept as it was last drawn. */
 export interface Exchange {
   readonly began?: number
-  readonly prompt: string
+  readonly asked: Asked
   readonly mode: Mode
   readonly effort?: Effort | undefined
   readonly status: Status
@@ -165,6 +167,8 @@ export interface TurnState {
   readonly history: SubscriptionRef.SubscriptionRef<ReadonlyArray<Exchange>>
   /** What the newest turn was asked, once its log says so. */
   readonly prompt: SubscriptionRef.SubscriptionRef<string>
+  /** The same prompt as a person reads it. */
+  readonly asked: SubscriptionRef.SubscriptionRef<Asked>
   /** The mode the newest turn runs in. */
   readonly mode: SubscriptionRef.SubscriptionRef<Mode>
   /** The effort the newest turn was asked to run at, if its log says. */
@@ -193,6 +197,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
   const sessionCosts = new Map<string, number>()
   let session: string | undefined
   const prompt = yield* SubscriptionRef.make("")
+  const asked = yield* SubscriptionRef.make<Asked>({ _tag: "Words", text: "" })
   const mode = yield* SubscriptionRef.make<Mode>("plan")
   const effort = yield* SubscriptionRef.make<Effort | undefined>(undefined)
   const status = yield* SubscriptionRef.make<Status>({ _tag: "Connecting" })
@@ -212,13 +217,13 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
     )
 
   // Clears the newest turn's parts, keeping them in history first when they hold a turn.
-  const next = (asked: string, asMode: Mode, requested: Model = "default", atEffort?: Effort, start?: number) =>
+  const next = (text: string, reads: Asked, asMode: Mode, requested: Model = "default", atEffort?: Effort, start?: number) =>
     Effect.gen(function* () {
       const was = yield* SubscriptionRef.get(prompt)
       if (was) {
         const exchange: Exchange = {
           began: yield* SubscriptionRef.get(began),
-          prompt: was,
+          asked: yield* SubscriptionRef.get(asked),
           mode: yield* SubscriptionRef.get(mode),
           effort: yield* SubscriptionRef.get(effort),
           status: yield* SubscriptionRef.get(status),
@@ -232,7 +237,8 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       partsAtTool = 0
       session = undefined
       yield* SubscriptionRef.set(began, start)
-      yield* SubscriptionRef.set(prompt, asked)
+      yield* SubscriptionRef.set(asked, reads)
+      yield* SubscriptionRef.set(prompt, text)
       yield* SubscriptionRef.set(mode, asMode)
       yield* SubscriptionRef.set(effort, atEffort)
       yield* SubscriptionRef.set(status, { _tag: "Connecting" })
@@ -245,7 +251,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
   const apply = ({ at, event, began: start }: Entry): Effect.Effect<void> => {
     switch (event._tag) {
       case "prompt":
-        return next(event.text, event.mode, event.model, event.effort, start)
+        return next(event.text, readPrompt(event), event.mode, event.model, event.effort, start)
       case "start":
         session = event.provider === "claude" ? event.session : undefined
         return Effect.andThen(SubscriptionRef.set(model, event.model), SubscriptionRef.set(status, { _tag: "Running", model: event.model }))
@@ -333,7 +339,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       yield* Ref.set(position, { id, seen: 0, ended: 0 })
       yield* SubscriptionRef.set(prompt, "")
       yield* SubscriptionRef.set(history, [])
-      yield* next("", "plan")
+      yield* next("", { _tag: "Words", text: "" }, "plan")
       yield* resume(id, turns)
     })
 
@@ -343,7 +349,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
     return true
   })
 
-  return { history, began, prompt, mode, effort, status, steps, reply, model, elapsed, watch, missing, apply }
+  return { history, began, prompt, asked, mode, effort, status, steps, reply, model, elapsed, watch, missing, apply }
 })
 
 export class Turn extends Context.Service<Turn, TurnState>()("harness/Turn") {

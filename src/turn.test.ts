@@ -121,7 +121,7 @@ it.effect("draws a turn from its events", () =>
     const [first, ...more] = yield* SubscriptionRef.get(turn.history)
     expect(more).toEqual([])
     expect(yield* SubscriptionRef.get(turn.effort)).toBe("low")
-    expect(first).toMatchObject({ prompt: "Read it", mode: "build", effort: "high", status: { _tag: "Failed", reason: "boom" }, reply: ["I'll read the file.", "Done."], elapsed: 10 })
+    expect(first).toMatchObject({ asked: { _tag: "Words", text: "Read it" }, mode: "build", effort: "high", status: { _tag: "Failed", reason: "boom" }, reply: ["I'll read the file.", "Done."], elapsed: 10 })
     expect(first!.steps).toHaveLength(2)
     expect(yield* SubscriptionRef.get(turn.prompt)).toBe("And the tests?")
     expect(yield* SubscriptionRef.get(turn.mode)).toBe("plan")

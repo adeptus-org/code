@@ -5,6 +5,7 @@ import { Plans, Thread, Workspace, type ThreadSummary } from "./threads"
 /** The thread screen's reads over fixed data, for tests. They fail while `offline` says so. */
 export const thread: ThreadSummary = { id: "a1", prompt: "What does src/app.ts do?\nKeep it short.", title: "What does src/app.ts do?\nKeep it short.", latest: "What does src/app.ts do?\nKeep it short.", turns: 1, state: "done", mode: "build", model: "sonnet", effort: "high" }
 
+const open = (thread: ThreadSummary) => ({ ...thread, asked: { _tag: "Words" as const, text: thread.latest }, others: [] })
 const repository = { project: "demo", providers: { claude: true, codex: false } }
 export const fakeThreads = (removed = new Set<string>(), current = thread, offline = (_path: string) => false) => Layer.mergeAll(
   Workspace.toLayer(() =>
@@ -21,7 +22,7 @@ export const fakeThreads = (removed = new Set<string>(), current = thread, offli
   Plans.toLayer(() => Effect.succeed({ claude: { state: "connected" as const }, codex: { state: "missing" as const } })),
   Thread.toLayer(({ id, with: side }) => offline("/_data/thread") ? Effect.fail(new Query.TransportError({ path: "/_data/thread", message: "offline" })) : Effect.succeed({
     ...repository,
-    ...(id === current.id && !removed.has(id) ? current : { id: null }),
-    beside: side === "b2" && !removed.has(side) ? { ...current, id: side } : null,
+    ...(id === current.id && !removed.has(id) ? open(current) : { id: null }),
+    beside: side === "b2" && !removed.has(side) ? { ...open(current), id: side } : null,
   })),
 )

@@ -135,7 +135,7 @@ export const threadServices = Layer.mergeAll(
   Thread.toLayer(({ id, with: other }) =>
     Effect.gen(function* () {
       const turns = yield* Turns
-      const read = (key: string) => Option.match(turns.get(key), { onNone: () => Effect.succeed(null), onSome: Effect.orDie })
+      const read = (key: string) => Option.match(turns.open(key), { onNone: () => Effect.succeed(null), onSome: Effect.orDie })
       const thread = yield* read(id)
       const beside = other === undefined || other === id ? null : yield* read(other)
       return { ...repository, ...(thread ?? { id: null }), beside }

@@ -8,11 +8,12 @@ import { claudeBrowser } from "./browser.server"
 import { claudeGuard, guardEnv, riskOf } from "./guard.server"
 import { choiceArgs, claudeCommand, claudeTurn, readArgs } from "./claude.server"
 import { codexTurn } from "./codex.server"
-import { agentHeader, continuation } from "./history.server"
-import { previewLine } from "./markdown"
+import { continuation } from "./history.server"
+import { lastSentence, previewLine } from "./markdown"
+import { agentHeader, namedIn, readPrompt, type Message, type Result } from "./prompt"
 import { WorkingTree } from "./tree.server"
 import { backgroundCommands, feeds, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
-import { defaultEffort, lesserMode, providerOf, type Ask, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
+import { defaultEffort, lesserMode, providerOf, type Ask, type OpenThread, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
 import { branchOf, makeWorktrees, resolveMarkers, type Worktrees } from "./worktree.server"
 
 interface Log {
@@ -22,7 +23,7 @@ interface Log {
 }
 type Prompt = Extract<TurnEvent, { _tag: "prompt" }>
 /** What a turn is asked, and by whom. */
-interface Request extends Pick<Prompt, "forwarded" | "parent" | "results" | "worktree"> {
+interface Request extends Pick<Prompt, "decision" | "forwarded" | "from" | "parent" | "results" | "worktree"> {
   readonly prompt: string
   readonly choice: Choice
   /** How many messages between threads led here: 0 when a person asked. */
@@ -46,7 +47,7 @@ interface Run {
   /** A command the user approved for the newest turn, until it runs. */
   approved?: string
   /** Exists only while this thread owns a turn slot. Stop and shutdown cancel pending work. */
-  inbox?: Array<{ prompt: string; from: string; hops: number; mode: Choice["mode"]; parent?: string }>
+  inbox?: Array<{ prompt: string; message: Message; hops: number; mode: Choice["mode"]; parent?: string }>
   /** True while Stop on the thread that asked for this turn is ending it too. */
   cancelled?: boolean
   /** Set from the moment a turn is asked for until it ends, so two follow-ups sent at once
@@ -54,8 +55,8 @@ interface Run {
   claimed?: boolean
 }
 
-/** The newest turn's reply, its parts in order, as the page draws it. */
-const lastReply = ({ entries }: Log) =>
+/** The parts of the newest turn's reply, in order. */
+const replyParts = ({ entries }: Log) =>
   entries
     .slice(entries.findLastIndex(({ event }) => event._tag === "prompt") + 1)
     .reduce<ReadonlyArray<string>>(
@@ -67,8 +68,8 @@ const lastReply = ({ entries }: Log) =>
         ),
       [],
     )
-    .join("\n\n")
-    .trim()
+/** The newest turn's reply, as the page draws it. */
+const lastReply = (log: Log) => replyParts(log).join("\n\n").trim()
 
 /** Each turn's own entries, from its prompt to the next one. */
 const turnsOf = (entries: ReadonlyArray<Entry>) => {
@@ -372,7 +373,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           const left = last?._tag === "done" && last.left ? `. It ended with ${backgroundCommands(last.left)} still running, which the server stopped.` : ""
           const outcome = state === "done" ? "finished" + left : "did not finish: " + (reasonOf(turn) ?? "the agent reported an error.")
           const reply = clip(lastReply({ entries: turn, over: true })) || "(It wrote no reply.)"
-          return [{ thread, turn: index + 1, text: `"${nameOf(log.entries)}" (thread ${thread}) ${outcome}\n\n${reply}${landedNote(turn)}${askOf(log.entries)?.command === undefined ? "" : heldNote}` }]
+          const landed = landedOf(turn)
+          const result: Result = {
+            thread, turn: index + 1, ok: state === "done", said: lastSentence(replyParts({ entries: turn, over: true }).join("\n\n")),
+            commit: landed?.commit, held: landed?.ok === false ? landed.reason ?? "" : undefined,
+          }
+          return [{ result, text: `"${nameOf(log.entries)}" (thread ${thread}) ${outcome}\n\n${reply}${landedNote(turn)}${askOf(log.entries)?.command === undefined ? "" : heldNote}` }]
         }),
       )
     })
@@ -393,7 +399,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         choice: { mode, model, effort: effort ?? defaultEffort },
         hops: run.hops ?? 0,
         forwarded: true,
-        results: results.map(({ thread, turn }) => ({ thread, turn })),
+        results: results.map(({ result }) => result),
       })
     })
 
@@ -448,7 +454,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** Write the prompt before acknowledging a start. The returned work owns the CLI, not the request. */
     const prepare = Effect.fn("Turns.prepare")(function* (id: string, run: Run, request: Request) {
       const { readers } = run
-      const { prompt, choice, hops, senders, forwarded = false, parent, results, approved } = request
+      const { prompt, choice, hops, senders, forwarded = false, from, parent, results, decision, approved } = request
       const log = yield* run.log
       const provider = providerOf(choice.model)
       const { entries: before } = yield* SubscriptionRef.get(log)
@@ -456,7 +462,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const home = worktrees !== undefined && (request.worktree ?? promptsOf(before)[0]?.worktree) ? worktrees : undefined
       const cwd = home?.path(id) ?? process.cwd()
       const began = yield* Clock.currentTimeMillis
-      const asked: Entry = { at: 0, began, event: { _tag: "prompt", text: prompt, forwarded, parent, results, worktree: home && true, ...choice } }
+      const asked: Entry = { at: 0, began, event: { _tag: "prompt", text: prompt, forwarded, from, parent, results, decision, worktree: home && true, ...choice } }
       yield* save(id, asked)
       yield* SubscriptionRef.update(log, (was) => ({ entries: [...was.entries, asked], over: false }))
       // The wait for background commands has a limit of its own, so it counts as attended.
@@ -572,9 +578,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           choice: { model: request.choice.model, effort: request.choice.effort, mode: batch.map(({ mode }) => mode).reduce(lesserMode) },
           hops: Math.max(...batch.map(({ hops }) => hops)),
           forwarded: true,
+          from: batch.map(({ message }) => message),
           parent: batch.find(({ parent }) => parent)?.parent,
           // A job's result goes back on its own, so only other senders wait for a message.
-          senders: [...new Set(batch.filter(({ parent }) => !parent).map(({ from }) => from))],
+          senders: [...new Set(batch.filter(({ parent }) => !parent).map(({ message }) => message.thread))],
         })
       })
 
@@ -803,6 +810,14 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     })
     const get = (id: string) => Option.map(find(id), (run) => summary(id, run))
 
+    /** Thread `id` for its own page. */
+    const open = (id: string) => Option.map(find(id), (run) => Effect.gen(function* (): Effect.fn.Return<OpenThread, string> {
+      const prompts = promptsOf((yield* current(run)).entries)
+      const named = new Set([...prompts.flatMap((prompt) => namedIn(readPrompt(prompt))), ...(prompts[0]?.parent ? [prompts[0].parent] : [])])
+      const others = yield* Effect.forEach([...named].flatMap((other) => Option.toArray(get(other))), readable)
+      return { ...(yield* summary(id, run)), asked: readPrompt(prompts.at(-1) ?? { text: "" }), others: others.flat() }
+    }))
+
     const jobPrompt = (from: string, text: string, worktree = false) =>
       `${agentHeader}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message.` +
       (worktree
@@ -855,12 +870,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       )
       // An agent can't have another thread do what it may not do itself.
       const mode = by === "agent" ? lesserMode(sender.mode, receiver.mode) : receiver.mode
+      const message: Message = { thread: from, turn: sender.turns, at: yield* Clock.currentTimeMillis, text }
       const inbox = runs.get(to)?.inbox
       if (by === "agent" && inbox) {
-        inbox.push({ prompt, from, hops, mode, parent })
+        inbox.push({ prompt, message, hops, mode, parent })
         return "Queued for the next turn. Stop or server restart cancels queued messages."
       }
-      const id = yield* reply(to, prompt, { mode, model: receiver.model, effort: receiver.effort ?? defaultEffort }, { hops, forwarded: true, parent, senders: job ? [] : [from] })
+      const id = yield* reply(to, prompt, { mode, model: receiver.model, effort: receiver.effort ?? defaultEffort }, { hops, forwarded: true, from: [message], parent, senders: job ? [] : [from] })
       return by === "person" ? id : job ? jobSent : "Sent. The thread answers it in a turn of its own."
     })
 
@@ -902,6 +918,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         choice: { model: model ?? asked.model, mode: mode ?? asked.mode, effort: effort ?? asked.effort ?? defaultEffort },
         hops: run.hops ?? 0,
         forwarded: true,
+        from: [{ thread: from, turn: promptsOf(entries).length, at: yield* Clock.currentTimeMillis, text: brief }],
         parent: from,
       })
       return { id, note: worktree ? jobSent + " It started from the last commit, so it can't see uncommitted edits." : jobSent }
@@ -963,7 +980,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const about = approved === undefined
         ? `${text}\n\nThis is about the command that was held back:`
         : approvedPrompt + " The server has recorded the approval and lets this command through once. Run exactly this now, as a command of its own:"
-      return yield* reply(id, `${about}\n\n${held}`, choice, { hops: 0, parent, approved })
+      return yield* reply(id, `${about}\n\n${held}`, choice, { hops: 0, parent, approved, decision: { command: held, approved: approved !== undefined, text } })
     })
 
     /** The other threads an agent holding `token` can message, newest first. */
@@ -1014,7 +1031,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return Effect.forEach([...runs.keys()].slice(-recent), (id) => Effect.andThen(reland(id), wake(id)), { discard: true }).pipe(Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, ask, guard, answer, others, list, get, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, ask, guard, answer, others, list, get, open, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not
