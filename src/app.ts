@@ -1584,9 +1584,21 @@ const answer = FormAction.define({
   error: Schema.String,
 })
 
+const AnswerButton = Page.component(
+  { state: ({ id }: { readonly id: string }) => ({ button: Button.local({ id, type: "submit" }) }) },
+  ({ kind, text, busy, intent }: { readonly id: string; readonly kind: "primary" | "plain"; readonly text: string; readonly busy: boolean; readonly intent: Intent<"answer"> }, _services, ui) => {
+    const { button } = ui.state.value
+    return button.render({ disabled: busy }, () => Button.Root(ui, button, { attrs: { class: kind, ...intent } }, text))
+  },
+)
+
 /** One thread that waits for the user, with the answers its agent offers. */
 const InboxItem = Page.component(
-  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(answer) }) },
+  {
+    uses: { status: RouterStatus },
+    follows: ({ status }) => ({ run: status.form(answer) }),
+    state: ({ thread }: { readonly thread: ThreadSummary }) => ({ own: Input.local({ id: "answer-" + thread.id }) }),
+  },
   ({ thread, href, intent }: { readonly thread: ThreadSummary; readonly href: string; readonly intent: Intent<"answer"> }, _services, ui, { run }) => {
     const { question, recommended, others } = thread.ask ?? { question: "", recommended: "Try again from where you stopped.", others: [] }
     const mine = run._tag !== "Idle" && run.input.thread === thread.id
@@ -1596,18 +1608,20 @@ const InboxItem = Page.component(
     const busy = thread.state === "running" || (mine && run._tag === "Pending")
     const form = (key: string, ...controls: ReadonlyArray<Page.TemplateNode>) =>
       ui.el("form", { key, method: "post", class: "answer" }, threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "question", value: question }), ...controls)
-    const choice = (text: string, kind: string) =>
-      form(kind + text, ui.el("input", { type: "hidden", name: "prompt", value: text }),
-        ui.el("button", { type: "submit", class: kind, disabled: busy, ...intent }, text))
+    const button = (key: string, kind: "primary" | "plain", text: string) => AnswerButton(ui, { id: `answer-${thread.id}-${key}`, kind, text, busy, intent })
+    const choice = (key: string, kind: "primary" | "plain", text: string) =>
+      form(key, ui.el("input", { type: "hidden", name: "prompt", value: text }), button(key, kind, text))
+    const { own } = ui.state.value
     return ui.el("section", { class: "plan ask", "aria-labelledby": "ask-" + thread.id },
       ui.el("h2", { id: "ask-" + thread.id }, ui.el("a", { href }, titleOf(thread.title)), ui.el("span", { class: "plan-state" }, thread.ask ? "Question" : "Turn failed")),
       ui.el("p", { class: "ask-text" }, question || thread.preview || "The agent stopped with an error. Open the thread to see it."),
       ...(thread.state === "running" ? [ui.el("p", { role: "status" }, "Still working. You can answer when this turn ends.")] : []),
       ui.el("p", { class: "ask-label" }, "Recommended"),
-      choice(recommended, "primary"),
-      ...others.map((text) => choice(text, "plain")),
-      form("own", ui.el("input", { name: "prompt", required: true, autocomplete: "off", placeholder: "Or write your own", "aria-label": "Your answer to " + titleOf(thread.title) }),
-        ui.el("button", { type: "submit", class: "plain", disabled: busy, ...intent }, "Send")),
+      choice("recommended", "primary", recommended),
+      ...others.map((text, index) => choice("other-" + index, "plain", text)),
+      form("own", own.render({}, () =>
+        Input.Root(ui, own, { attrs: { name: "prompt", required: true, autocomplete: "off", placeholder: "Or write your own", "aria-label": "Your answer to " + titleOf(thread.title) } })),
+        button("send", "plain", "Send")),
       ui.el("p", { class: "plan-error", role: "status" }, said),
     )
   },
