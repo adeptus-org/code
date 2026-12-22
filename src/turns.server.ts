@@ -396,20 +396,21 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const asked: Entry = { at: 0, began, event: { _tag: "prompt", text: prompt, forwarded, parent, results, worktree: home && true, ...choice } }
       yield* save(id, asked)
       yield* SubscriptionRef.update(log, (was) => ({ entries: [...was.entries, asked], over: false }))
-      const until = (ready: (count: number) => boolean) =>
-        SubscriptionRef.changes(readers).pipe(Stream.filter(ready), Stream.take(1), Stream.runDrain)
-      // Ends once nobody has read the turn for `idleAfter`. A reader who comes back in time resets it.
+      // The wait for background commands has a limit of its own, so it counts as attended.
+      const attended = Stream.zipLatestWith(SubscriptionRef.changes(readers), SubscriptionRef.changes(log),
+        (count, { entries }) => count > 0 || lastTurnEntry(entries)?.event._tag === "waiting")
+      const until = (state: boolean) => attended.pipe(Stream.filter((now) => now === state), Stream.take(1), Stream.runDrain)
+      // Ends once the turn went unattended for `idleAfter`. A reader who comes back in time resets it.
       // Work between threads runs unwatched: a job for another thread, and a thread that gives them.
-      // So does the wait for background commands, which has a limit of its own.
       const forgotten = Effect.gen(function* () {
         while (true) {
-          yield* until((count) => count === 0)
+          yield* until(false)
           const idle = yield* Effect.raceFirst(
             Effect.as(Effect.sleep(idleAfter), true),
-            Effect.as(until((count) => count > 0), false),
+            Effect.as(until(true), false),
           )
           const { entries } = yield* SubscriptionRef.get(log)
-          if (idle && !parent && lastTurnEntry(entries)?.event._tag !== "waiting" && !entries.some(({ event }) => event._tag === "child")) return
+          if (idle && !parent && !entries.some(({ event }) => event._tag === "child")) return
         }
       })
       const token = crypto.randomUUID()

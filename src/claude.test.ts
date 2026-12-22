@@ -692,12 +692,13 @@ it.live("stops a turn nobody is reading, but not while someone reads it", () =>
   }),
 )
 
-it.live("finishes a turn that waits for a background command with nobody watching", () =>
+it.live("gives a turn nobody watches the whole limit again after it waited for a background command", () =>
   Effect.gen(function* () {
-    // The command ends well after the limit for a turn nobody reads.
+    // The command ends after the limit for a turn nobody reads, and the rest takes most of another.
     const turns = yield* makeTurns({ idleAfter: "2 seconds", grace: 200, command: fake(`
       ${says(init, background({ task_id: "a" }), say("Answer"), result(1))}
-      setTimeout(() => { ${says(background())}; process.exit(0) }, 4500)`) })
+      setTimeout(() => { ${says(background(), init, say("More"))} }, 3000)
+      setTimeout(() => { ${says(result(2))}; process.exit(0) }, 4500)`) })
     const id = yield* turns.start("hello", plan)
     const ended = yield* Option.getOrThrow(turns.get(id)).pipe(
       Effect.delay("10 millis"), Effect.repeat({ until: ({ state }) => state !== "running" }), Effect.timeout("20 seconds"))
