@@ -1,0 +1,246 @@
+// The app with the threads of the redesign's boards: `node scripts/fixture.mjs [port]`. It copies this
+// checkout to a temporary folder and runs a dev server there, so your threads, files and Git history
+// are never touched. Edits in `src` here are copied over as you make them. Stand-ins take the place
+// of Claude Code and Codex, so threads really run, merge and answer, without using a plan.
+import { execFileSync, spawn } from "node:child_process"
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, rmSync, watch, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { delimiter, dirname, join } from "node:path"
+
+const source = join(import.meta.dirname, "..")
+const port = process.argv[2] ?? "5310"
+const home = join(tmpdir(), "adeptus-code-fixture-" + port)
+const root = join(home, "adeptus-code")
+const bin = join(home, "bin")
+const threads = join(home, "threads")
+rmSync(home, { recursive: true, force: true })
+for (const folder of [root, bin, threads]) mkdirSync(folder, { recursive: true })
+
+// ---------------------------------------------------------------- The project
+
+const git = (cwd, ...args) =>
+  execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", ...args], { cwd, encoding: "utf8" }).trim()
+const files = git(source, "ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0")
+for (const file of files.filter((file) => file && !file.startsWith("design/") && existsSync(join(source, file)))) {
+  mkdirSync(dirname(join(root, file)), { recursive: true })
+  copyFileSync(join(source, file), join(root, file))
+}
+// A copy that shares its blocks with the original, which APFS makes at once.
+execFileSync("cp", ["-Rc", join(source, "node_modules"), join(root, "node_modules")])
+git(root, "init", "-q", "-b", "main")
+git(root, "config", "user.name", "Fixture")
+git(root, "config", "user.email", "fixture@localhost")
+git(root, "add", "-A")
+git(root, "commit", "-q", "-m", "Fixture")
+
+// ---------------------------------------------------------------- The threads
+
+const now = Date.now()
+const minutes = (count) => now - count * 60_000
+// A builder's branch is named by the first part of its thread's ID, so that part differs.
+const id = (n) => `f000${String(n).padStart(4, "0")}-0000-4000-8000-000000000000`
+const opus = { mode: "build", model: "claude-opus-5-6", effort: "medium" }
+const astra = { mode: "build", model: "gpt-6.3-astra", effort: "medium" }
+
+let tools = 0
+const tool = (at, name, detail, input, output = "", ok = true) => {
+  const call = "fixture_" + ++tools
+  return [
+    [at, { _tag: "tool", id: call, name, detail, input: JSON.stringify(input, null, 2) }],
+    ...(output === undefined ? [] : [[at + 1, { _tag: "tool-done", id: call, ok, output }]]),
+  ]
+}
+const read = (at, path) => tool(at, "Read", path, { file_path: path }, "1\tcontents\n2\tmore")
+const edit = (at, path, before, after) => tool(at, "Edit", path, { file_path: path, old_string: before, new_string: after }, "Edited.")
+const bash = (at, command, output = "ok", ok = true) => tool(at, "Bash", command, { command }, output, ok)
+const say = (at, text) => [[at, { _tag: "text-start" }], [at, { _tag: "text", text }]]
+const done = (at, tokens = 12_000) => [[at, { _tag: "done", ok: true, ms: at * 1000, turns: 3, tokens, cost: 0.12 }]]
+/** One turn that began `ago` minutes ago. Each entry is `[seconds into the turn, event]`. */
+const turn = (ago, text, choice, entries, more = {}) => [
+  { at: 0, began: minutes(ago), event: { _tag: "prompt", text, ...more, ...choice } },
+  { at: 0.5, event: { _tag: "start", provider: choice.model.startsWith("gpt-") ? "codex" : "claude", model: choice.model, session: crypto.randomUUID() } },
+  ...entries.map(([at, event]) => ({ at, event })),
+]
+const write = (thread, title, ...turns) =>
+  writeFileSync(join(threads, thread + ".jsonl"), [{ at: 0, event: { _tag: "title", text: title } }, ...turns.flat()].map((entry) => JSON.stringify(entry) + "\n").join(""))
+
+const [lead, form, saved, theme, tests] = [1, 2, 3, 4, 5].map(id)
+const header = "Message from another agent. Sender ID:\n"
+const job = (text) =>
+  `${header}${lead}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message. You work in your own git worktree, on your own branch.\n\n${text}`
+const message = (from, text) => `${header}${from}\nIf asked to reply, use send_message with thread set to the sender ID.\n\n${text}`
+const helper = { forwarded: true, parent: lead, worktree: true }
+
+// Oldest first: the server lists threads by when their files last changed.
+write(id(20), "Rename the build script",
+  turn(6 * 24 * 60, "Rename the build script.", opus, [...edit(4, "package.json", '"bundle"', '"build"'), ...say(9, "The script is now called build."), ...done(10)]))
+write(id(10), "Speed up the diff panel",
+  turn(26 * 60, "The diff panel is slow with many files. Speed it up.", opus, [...read(3, "src/app.ts"), ...say(40, "The panel now draws only the open file."), ...done(42)]))
+write(id(11), "Route Codex inbox replies",
+  turn(31, "Queued replies go to the wrong thread. Fix it, and test it.", opus, [
+    ...read(2, "src/turns.server.ts"), ...read(4, "src/helpers.test.ts"), ...tool(6, "Grep", "senders", { pattern: "senders" }, "src/turns.server.ts"),
+    ...edit(12, "src/turns.server.ts", "const senders = []", "const senders = [...new Set(from)]\nconst first = senders[0]"),
+    ...bash(18, "npm test", "77 passed"),
+    ...say(24, "Queued replies now go to the thread that sent them. `route` takes the sender's ID, and `Inbox.verify` refuses one it doesn't know. The new test queues two turns and checks that each reply reaches its own thread.\n\n| Case | Before | After |\n| --- | --- | --- |\n| Reply to a running thread | Correct | Correct |\n| Reply to a queued turn | Wrong thread | Correct |\n| Unknown sender | Accepted | Refused |"),
+    ...done(25)]),
+  turn(29, "Good. Does a restart keep the sender too?", opus, [
+    ...read(2, "src/turns.server.ts"),
+    ...say(7, "Yes. The sender is written to the thread's log with the prompt, so it is still there after a restart:\n\n```ts\nconst queued = { prompt, from: turn.senderId }\nyield* append(thread.id, queued)\n```\n\nNothing else needs to change."),
+    ...done(8)]))
+write(id(12), "Upgrade Vite to the next major",
+  turn(20, "Upgrade Vite to the next major version.", astra, [
+    ...read(3, "package.json"),
+    [40, { _tag: "failed", reason: "Codex reached its usage limit. Try again later." }]]))
+write(id(13), "Migrate inbox store to SQLite",
+  turn(18, "Migrate the inbox store to SQLite.", opus, [
+    ...edit(20, "src/inbox.ts", "readFile", "query"),
+    [50, { _tag: "ask", question: "Keep the old JSON files after the move? They take 40 MB, and nothing reads them afterwards.", recommended: "Keep them for a week, then delete them", others: ["Delete them right after the move", "Keep them for good"] }],
+    ...say(55, "The new store is ready. One choice is left before I finish the move."), ...done(56)]))
+write(id(14), "Publish the docs site",
+  turn(15, "Publish the docs site.", opus, [
+    ...bash(8, "npm run build", "Built."),
+    ...bash(20, "npx wrangler deploy --config docs/wrangler.jsonc --env production", "Adeptus Code did not run this.", false),
+    [20, { _tag: "ask", question: "This deploys.", command: "npx wrangler deploy --config docs/wrangler.jsonc --env production", recommended: "Yes, run it once", others: ["No, don't run it"] }],
+    ...say(24, "The build is ready. The next step changes the live site, so it needs your approval."), ...done(25)]))
+write(form, "Settings form",
+  turn(21, job("Build the settings form, with labels and error messages."), opus, [
+    ...edit(60, "src/settings.ts", "", "export const settings = {}"), ...say(640, "The form is built, with labels and error messages."), ...done(660, 41_000),
+    [690, { _tag: "landed", ok: true, commit: "4c1e9ab" }]], helper),
+  turn(9.8, message(theme, "What is the theme field called?"), opus, [
+    ...tool(5, "mcp__adeptus-code__send_message", theme, { thread: theme, text: "It's \"theme\". It takes light, dark or system." }, "Sent."),
+    ...say(8, "I told Theme switch what the field is called."), ...done(9, 3_000), [9, { _tag: "landed", ok: true }]], { forwarded: true, from: { thread: theme, turn: 1 } }))
+write(saved, "Saved preferences",
+  turn(21, job("Save the preferences between visits."), astra, [
+    ...edit(300, "src/preferences.ts", "", "const key = \"adeptus-preferences\"\n\nexport const load = () => JSON.parse(localStorage.getItem(key) ?? \"{}\")\nexport const save = (preferences) => localStorage.setItem(key, JSON.stringify(preferences))"),
+    ...say(835, "Preferences now survive a reload."), ...done(840, 29_000),
+    [870, { _tag: "landed", ok: false, reason: "`npm run typecheck` failed:\n> code@ typecheck\n> adeptus sync && tsc --noEmit\n\nsrc/threads.ts(41,7): error TS2322: Type 'string' is not assignable to type 'Theme'." }]], helper))
+write(theme, "Theme switch",
+  turn(18, job("Add the switch between light, dark and system. Apply the choice before the page paints, so it never flashes."), opus, [
+    ...read(4, "src/app.ts"), ...read(6, "src/style.css"), ...read(8, "vite.config.ts"),
+    ...tool(490, "mcp__adeptus-code__send_message", form, { thread: form, text: "What is the theme field called?" }, "Sent."),
+    ...say(500, "I asked Settings form for the field's name."), ...done(505, 15_000), [505, { _tag: "landed", ok: true }]], helper),
+  turn(9.6, message(form, "It's \"theme\". It takes light, dark or system."), opus, [
+    ...edit(20, "src/theme.ts", "", "export const theme = \"system\""), ...edit(30, "src/app.ts", "a", "b"),
+    ...say(40, "The switch now writes to that field. The form and the switch share it, so there is one place to change."), ...done(42, 9_000),
+    [60, { _tag: "landed", ok: true }]], { forwarded: true, from: { thread: form, turn: 2 } }))
+write(tests, "Settings tests",
+  turn(9, job("Test the settings page."), opus, [
+    ...read(4, "src/app.test.ts"), ...say(50, "The tests for the form are in. A reload can't be tested before the saved preferences are merged."), ...done(52, 8_000),
+    [80, { _tag: "landed", ok: true }]], helper))
+// The results of its helpers aren't listed as delivered, so the server starts the turn that gets them.
+write(lead, "Ship the settings page",
+  turn(24, "Build the settings page. Run in parallel what you can.", opus, [
+    ...tool(100, "mcp__adeptus-code__create_thread", "Settings form", { title: "Settings form" }, "Started."), [101, { _tag: "child", thread: form }],
+    ...tool(102, "mcp__adeptus-code__create_thread", "Saved preferences", { title: "Saved preferences" }, "Started."), [103, { _tag: "child", thread: saved }],
+    ...tool(280, "mcp__adeptus-code__create_thread", "Theme switch", { title: "Theme switch" }, "Started."), [281, { _tag: "child", thread: theme }],
+    ...tool(890, "mcp__adeptus-code__create_thread", "Settings tests", { title: "Settings tests" }, "Started."), [891, { _tag: "child", thread: tests }],
+    ...say(895, "Three parts don't depend on each other, so I started a helper for each. The tests come after, once the form is in."), ...done(900)]))
+
+// The helper whose merge was held back has its work on its own branch.
+const branch = "builder/" + saved.slice(0, 8)
+const worktree = join(root, ".adeptus-code/worktrees", saved)
+git(root, "worktree", "add", "-q", "-b", branch, worktree)
+git(root, "config", `branch.${branch}.target`, "main")
+execFileSync("ln", ["-s", join(root, "node_modules"), join(worktree, "node_modules")])
+writeFileSync(join(worktree, "src/preferences.ts"), 'const key = "adeptus-preferences"\n\nexport const load = () => JSON.parse(localStorage.getItem(key) ?? "{}")\nexport const save = (preferences: object) => localStorage.setItem(key, JSON.stringify(preferences))\n')
+git(worktree, "add", "-A")
+git(worktree, "commit", "-q", "-m", "Save the preferences")
+
+// What the Changes panel shows: two files that aren't committed.
+mkdirSync(join(root, "docs"), { recursive: true })
+writeFileSync(join(root, "docs/settings.md"), "# Settings\n\nPreferences are saved in this browser and survive a reload.\n")
+appendFileSync(join(root, "README.md"), "\n## Settings\n\nOpen Settings from the project menu.\n")
+
+// ---------------------------------------------------------------- The agents
+
+const agent = (provider) => `#!${process.execPath}
+const provider = ${JSON.stringify(provider)}, args = process.argv.slice(2)
+${standIn.toString()}
+standIn(provider, args, ${JSON.stringify({ theme, tests })})
+`
+/** Speaks each CLI's protocol for as long as the app's screens need. What it does depends on the prompt. */
+async function standIn(provider, args, ids) {
+  const out = (line) => process.stdout.write(JSON.stringify(line) + "\n")
+  if (provider === "claude" && args[0] === "auth") return out({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty" })
+  if (provider === "codex") return process.exit(args[0] === "login" ? 0 : 1)
+  let prompt = ""
+  for await (const chunk of process.stdin) prompt += chunk
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const forever = () => setInterval(() => {}, 1 << 30)
+  let calls = 0
+  const say = (text) => {
+    out({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "text", text: "" } } })
+    out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } })
+  }
+  const use = (name, input, output) => {
+    const id = "live_" + process.pid + "_" + ++calls
+    out({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } })
+    if (output !== undefined) out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: output }] } })
+  }
+  const finish = () => out({ type: "result", is_error: false, duration_ms: 2000, num_turns: 1, usage: { input_tokens: 900, output_tokens: 100 }, total_cost_usd: 0.01 })
+  const send = async (thread, text) => {
+    const config = args[args.indexOf("--mcp-config") + 1]
+    const { url, headers } = JSON.parse(config).mcpServers["adeptus-code"]
+    const ask = (body, session) => fetch(url, { method: "POST", headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream", ...(session && { "mcp-session-id": session }) }, body: JSON.stringify({ jsonrpc: "2.0", ...body }) })
+    const hello = await ask({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fixture", version: "1" } } })
+    await hello.text()
+    const answer = await ask({ id: 2, method: "tools/call", params: { name: "send_message", arguments: { thread, text } } }, hello.headers.get("mcp-session-id"))
+    use("mcp__adeptus-code__send_message", { thread, text }, await answer.text())
+  }
+  out({ type: "system", subtype: "init", model: args[args.indexOf("--model") + 1], session_id: crypto.randomUUID() })
+  await pause(300)
+  if (prompt.includes("Results from the threads you gave work to")) {
+    use("Read", { file_path: "src/threads.ts" }, "1\tcontents")
+    await send(ids.theme, "Apply the theme before the first paint.")
+    await send(ids.tests, "Test a reload, once the saved preferences are in.")
+    say("The form is merged. The saved preferences failed the type check, so I'm looking at that error before I send the work back.")
+    use("Bash", { command: "npm run typecheck", description: "Running the type check" })
+    return forever()
+  }
+  if (prompt.includes("Apply the theme before the first paint.")) {
+    use("Read", { file_path: "src/app.ts" }, "1\tcontents")
+    use("Edit", { file_path: "src/theme.ts", old_string: "a", new_string: "b" })
+    return forever()
+  }
+  if (prompt.includes("Test a reload")) {
+    out({ type: "system", subtype: "background_tasks_changed", tasks: [{ id: "1" }] })
+    say("The tests are ready. I'm waiting for the build to finish.")
+    finish()
+    return forever()
+  }
+  if (/\bslow\b|command palette/.test(prompt)) {
+    use("Bash", { command: "npm test", description: "Running the tests" })
+    return forever()
+  }
+  say("Done. This is the fixture's stand-in, so nothing was changed.")
+  finish()
+}
+for (const provider of ["claude", "codex"]) writeFileSync(join(bin, provider), agent(provider), { mode: 0o755 })
+
+// ---------------------------------------------------------------- The server
+
+const env = { ...process.env, ADEPTUS_CODE_THREADS: threads, PATH: bin + delimiter + process.env.PATH }
+delete env.PORT
+const server = spawn(join(root, "node_modules/.bin/vp"), ["dev", "--port", port, "--strictPort"], { cwd: root, env, stdio: "inherit" })
+const end = () => server.kill("SIGTERM")
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, end)
+server.on("close", (code) => process.exit(code ?? 0))
+watch(join(source, "src"), { recursive: true }, (_, name) => {
+  const from = join(source, "src", name ?? "")
+  if (name && existsSync(from)) cpSync(from, join(root, "src", name), { recursive: true })
+})
+
+// The first request makes the server deliver the results the commander is owed. One thread more is
+// started the way a person starts one.
+const origin = "http://localhost:" + port
+for (let tries = 0; tries < 60; tries++) {
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  if ((await fetch(origin, { headers: { accept: "text/html" } }).catch(() => undefined))?.ok) break
+}
+await fetch(origin + "/", {
+  method: "POST",
+  headers: { origin, "content-type": "application/x-www-form-urlencoded" },
+  redirect: "manual",
+  body: new URLSearchParams({ intent: "start", prompt: "Add a shortcut that opens the command palette", ...opus }),
+})
+console.log(`Fixture: ${origin}/t/${lead}`)
