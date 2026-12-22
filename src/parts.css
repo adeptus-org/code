@@ -68,7 +68,7 @@
 
 /* One action, and a second button at its end that changes what it does. */
 .split { display: inline-flex; align-items: stretch; }
-:is(.split > button, .split > .choices > summary) { color: inherit; background: transparent; }
+:is(.split > button, .split > .choices > summary) { border-radius: var(--inner); color: inherit; background: transparent; }
 .split > .choices { box-shadow: inset 1px 0 0 var(--lo); }
 .split > :not(:last-child) > .tx:last-child { --edge: 0px; }
 
@@ -170,7 +170,8 @@
 .menu .danger, .menu .danger .octicon { color: var(--fault); }
 .hover-card { width: 320px; overflow: hidden; }
 
-@media (max-width: 760px) {
+/* A phone on its side is wider than 760px, so this goes by touch as well as by width. */
+@media (max-width: 760px), (pointer: coarse) {
   .button, :is(.split > button, .split > .choices > summary), .picker, .text-button { --py: 12px; --px: 16px; --rn: 15; --pill: 22; }
   .picker, .text-button { --px: 8px; }
   .button, .split, .picker, .text-button { height: 44px; }

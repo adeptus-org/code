@@ -83,6 +83,9 @@ Also on the boards and not recorded, so left out:
 26. **The crew's tab stays open when you follow a link in it**, unlike Changes, so a person can go through the crew. A link to a message opens the turn that it started, through `#turn-2` in the address.
 27. **A helper's line says what its tool does**, such as "Editing theme.ts", or a command in the agent's own words. The boards' longer sentences, such as "Applying the theme before the first paint", aren't recorded.
 28. **The crew panel lists messages sent to a thread, not jobs or results.** The tree already shows those. A message still waiting for a busy thread shows once that thread reads it.
+29. **A focused message box has a thin moss line**, where SPEC.md asks every control for a 2px ring and the boards draw none. The message box has focus most of the time, so the full ring would always be there.
+30. **A model's name is weight 500**, as `redesign.css` sets it. The boards draw it at 400, because their style for buttons overrides it.
+31. **A failed turn's reason shows only in the dock** while it is the newest turn. Once another turn follows, the transcript shows it.
 
 ## Approving a command
 

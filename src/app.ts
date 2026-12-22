@@ -799,6 +799,14 @@ const problem = (status: Status): string =>
     Match.orElse(() => ""),
   )
 
+/** How a turn stands. One that a person stopped didn't fail. */
+const stateOf = (status: Status): ThreadState =>
+  Match.value(status).pipe(
+    Match.tag("Done", ({ ok }): ThreadState => (ok ? "done" : "failed")),
+    Match.tag("Failed", ({ reason }): ThreadState => (reason.startsWith("Stopped") ? "stopped" : "failed")),
+    Match.orElse((): ThreadState => "running"),
+  )
+
 /** What a turn ran on and what it took. It shows with the opened steps. */
 const turnFacts = ({ model, mode, effort, status }: { readonly model: string; readonly mode: Mode; readonly effort: Effort | undefined; readonly status: Status }) => {
   const done = status._tag === "Done" ? status : undefined
@@ -1009,9 +1017,11 @@ const drawTrace = (
   ui: Page.TemplateUI,
   { steps, status, elapsed, ...ran }: { readonly steps: ReadonlyArray<Step>; readonly status: Status; readonly elapsed: number; readonly model: string; readonly mode: Mode; readonly effort?: Effort | undefined },
   links: StepLinks,
+  newest = false,
 ) => {
   const over = status._tag === "Done" || status._tag === "Failed"
-  const wrong = problem(status)
+  // The dock says why the newest turn failed.
+  const wrong = newest && stateOf(status) === "failed" ? "" : problem(status)
   const said = wrong ? [ui.el("p", { class: "outcome" }, ...linked(ui, wrong))] : []
   const edits = new Map<string, { readonly step: string; readonly added: number; readonly removed: number }>()
   for (const step of steps) for (const { path, lines } of editPreviews(step)) {
@@ -1044,7 +1054,7 @@ const fileName = (ui: Page.TemplateUI, path: string) => {
 
 const Trace = Page.component(
   { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ steps: turns[pane].steps, status: turns[pane].status, elapsed: turns[pane].elapsed, model: turns[pane].model, mode: turns[pane].mode, effort: turns[pane].effort }) },
-  (links: StepLinks, _services, ui, turn) => drawTrace(ui, turn, links),
+  (links: StepLinks, _services, ui, turn) => drawTrace(ui, turn, links, true),
 )
 
 /** One step's full input and result, in a drawer opened by the page's `?step=`. */
@@ -1643,11 +1653,7 @@ const Dock = Page.component(
   (props: DockProps, _services, ui, { prompt, status, steps, elapsed, answered, retried, replied, stopped }) => {
     const { pane, thread } = props
     const merging = thread.worktree?.state === "merging"
-    const state: ThreadState = prompt === "" ? (merging ? "done" : thread.state) : Match.value(status).pipe(
-      Match.tag("Done", ({ ok }): ThreadState => (ok ? "done" : "failed")),
-      Match.tag("Failed", ({ reason }): ThreadState => (reason.startsWith("Stopped") ? "stopped" : "failed")),
-      Match.orElse((): ThreadState => "running"),
-    )
+    const state = prompt === "" ? (merging ? "done" : thread.state) : stateOf(status)
     const running = state === "running"
     // Only what the server read after this turn ended says what the turn left behind.
     const known = running || thread.state === "running" && !merging ? undefined : thread

@@ -85,7 +85,7 @@
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (pointer: coarse) {
   :root {
     --outer: 24px;
     --inner: 15px;
