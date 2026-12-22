@@ -64,9 +64,10 @@ QA sends evidence back to intake, which returns the verified revision and upgrad
 - **Live turns.** A thread page streams the turn over server-sent events: the reply as Markdown, and a trace of every tool call on the turn's clock. Reloading or coming back replays it; a dropped connection resumes after the last event.
 - **Follow-ups and stop.** Claude Code and Codex resume their own sessions. QA verified both signed-in plans, live replies, cancellation, and recovery from sign-in and usage errors without API fallback.
 - **Sidebar.** The thread list updates live from a server feed when any turn starts or ends.
-- **Commit.** The Changes panel's footer commits every change with a message, refuses while a turn runs, and shows git's own reason when it says no.
+- **Commit.** The footer of the Changes panel, which opens from the toolbar, commits every change with a message, refuses while a turn runs, and shows git's own reason when it says no.
 - **Changes panel.** The working tree's diff against HEAD, untracked files included. It updates live as files change, whether Claude, you or a commit changed them.
-- **Phones.** The sidebar and Changes panel move into drawers on narrow screens.
+- **Redesign (done).** `design/redesign/SPEC.md` is built: the grouped sidebar, one dock for messages, questions, approvals and merges, the crew panel and the crew map. Both QA threads passed it on 2026-12-22. `design/redesign/PLAN.md` lists where the app differs from the boards and why. Still open: in Safari's engine, closing a thread's Details on a phone sends focus to the page instead of back to the title.
+- **Phones.** The thread list is the home screen. Changes, Crew and Details open as sheets from the bottom, and holding a row opens its details.
 - **Mode and model.** The composer picks Plan or Build and the model for each turn; each turn shows its mode, and a follow-up starts from the thread's last choice.
 - **Threads survive a restart.** Each thread's log is kept in `.adeptus-code/threads/`; a turn the server was running when it stopped shows as stopped.
 
