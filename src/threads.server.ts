@@ -6,7 +6,7 @@ import { Cache, Effect, Exit, Layer, Option } from "effect"
 import { WorkingTree } from "./tree.server"
 import { Turns } from "./turns.server"
 import { openWorktrees } from "./worktree.server"
-import { Thread, ThreadNotFound, Workspace, type DiffLine, type FileChange } from "./threads"
+import { Thread, Workspace, type DiffLine, type FileChange } from "./threads"
 
 // A git failure here is the server's fault, not the reader's, so it fails as a defect (a 500).
 const gitIn = (cwd: string) => (...args: ReadonlyArray<string>) =>
@@ -128,16 +128,12 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
 export const threadServices = Layer.mergeAll(
   workspace,
   Thread.toLayer(({ id, with: other }) =>
-    Effect.flatMap(Turns, (turns) =>
-      Option.match(turns.get(id), {
-        onNone: () => Effect.fail(new ThreadNotFound({ id })),
-        onSome: (summary) =>
-          Effect.all({
-            thread: summary,
-            // A thread beside that is gone shows as such in its pane; the page's own still loads.
-            beside: other === undefined || other === id ? Effect.succeed(null) : Option.match(turns.get(other), { onNone: () => Effect.succeed(null), onSome: (beside) => beside }),
-          }).pipe(Effect.map(({ thread, beside }) => ({ ...repository, ...thread, beside }))),
-      }),
-    ),
+    Effect.gen(function* () {
+      const turns = yield* Turns
+      const read = (key: string) => Option.getOrElse(turns.get(key), () => Effect.succeed(null))
+      const thread = yield* read(id)
+      const beside = other === undefined || other === id ? null : yield* read(other)
+      return { ...repository, ...(thread ?? { id: null }), beside }
+    }),
   ),
 )

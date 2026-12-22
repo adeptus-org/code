@@ -1,5 +1,6 @@
 import { threadServices } from "./threads.server"
-import { Effect, Layer } from "effect"
+import { MissingThread } from "./threads"
+import { Effect, Layer, Option, Schema } from "effect"
 import { messagingRoutes } from "./messages.server"
 import { WorkingTree } from "./tree.server"
 import { routes as turnRoutes, ServerOrigin, Turns } from "./turns.server"
@@ -20,3 +21,10 @@ export const services = (request: Request) => {
 // Extra HTTP endpoints, served by the generated entry under /api: the turns' events, and the
 // messaging tools each turn's CLI calls.
 export const routes = Layer.mergeAll(turnRoutes, messagingRoutes)
+
+// Missing threads render as data so a refresh can clear just one pane. Keep document 404s.
+const missing = Schema.is(MissingThread)
+export const options = {
+  status: ({ screen }: { screen: { _tag: string; data?: unknown } }) =>
+    screen._tag === "Ready" && missing(screen.data) ? Option.some(404) : Option.none(),
+}

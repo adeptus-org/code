@@ -168,6 +168,8 @@ export interface TurnState {
   readonly elapsed: SubscriptionRef.SubscriptionRef<number>
   /** Reads thread `id`, which has `turns` turns, from its start, replacing whatever was shown. */
   readonly watch: (id: string, turns: number) => Effect.Effect<void>
+  /** Stop the reader if the thread it was showing disappeared. */
+  readonly missing: (id: string) => Effect.Effect<boolean>
   /** Applies one entry of the log. */
   readonly apply: (entry: Entry) => Effect.Effect<void>
 }
@@ -322,7 +324,13 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       yield* resume(id, turns)
     })
 
-  return { history, began, prompt, mode, effort, status, steps, reply, model, elapsed, watch, apply }
+  const missing = (id: string) => Effect.gen(function* () {
+    if ((yield* Ref.get(position)).id !== id) return false
+    yield* FiberHandle.clear(reading)
+    return true
+  })
+
+  return { history, began, prompt, mode, effort, status, steps, reply, model, elapsed, watch, missing, apply }
 })
 
 export class Turn extends Context.Service<Turn, TurnState>()("harness/Turn") {

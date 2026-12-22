@@ -58,28 +58,25 @@ export const ThreadSummary = Schema.Struct({
 })
 export type ThreadSummary = typeof ThreadSummary.Type
 
-export class ThreadNotFound extends Schema.TaggedError<ThreadNotFound>()(
-  "ThreadNotFound",
-  { id: Schema.String },
-  { httpApiStatus: 404 },
-) {
-  get message() {
-    return "This thread is not on the server any more."
-  }
-}
-
 const Providers = Schema.Struct({ claude: Schema.Boolean, codex: Schema.Boolean })
 export type Providers = typeof Providers.Type
 const repository = { project: Schema.String, providers: Providers }
 /** A thread page's read: its thread, and the one open beside it at `?with=`, if any. Both come in
  * one read so the server draws both panes, which a page without JavaScript needs. */
-export const ThreadView = Schema.Struct({ ...repository, ...ThreadSummary.fields, beside: Schema.NullOr(ThreadSummary) })
+// A failed background refresh keeps the last screen. Missing panes are successful reads
+// so the router can replace their composers even when the other pane is still live.
+const panes = { ...repository, beside: Schema.NullOr(ThreadSummary) }
+export const MissingThread = Schema.Struct({ ...panes, id: Schema.Null })
+export const ThreadView = Schema.Union([
+  Schema.Struct({ ...panes, ...ThreadSummary.fields }),
+  MissingThread,
+])
 export type ThreadView = typeof ThreadView.Type
 
 export class Thread extends Query.Service<Thread>()("harness/Thread", {
   args: { id: Schema.String, with: Schema.optional(Schema.String) },
   success: ThreadView,
-  error: Schema.Union([ThreadNotFound, Query.TransportError]),
+  error: Query.TransportError,
 }) {}
 
 export const DiffLine = Schema.Struct({

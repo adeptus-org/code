@@ -1,13 +1,14 @@
 import { Effect } from "effect"
 import { expect, it } from "@effect/vitest"
 import { Testing } from "@adeptus/core/testing"
+import { options } from "./app.server"
 import { app } from "./app"
 import { fakeThreads } from "./threads.fake"
 
 // The server answers in process, as the built server entry does, without a port.
 it.effect("renders a thread with its sidebar on the server, and a 404 for a missing one", () =>
   Effect.gen(function* () {
-    const server = yield* Testing.server(app, { services: fakeThreads })
+    const server = yield* Testing.server(app, { ...options, services: fakeThreads() })
     const response = yield* server.fetch("/t/a1")
     expect(response.status).toBe(200)
     const html = yield* Effect.promise(() => response.text())
@@ -47,6 +48,14 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(split).toMatch(/data-pane="side"[^>]*>.*Thread not found/s)
     expect(split).not.toContain('value="sendBeside"')
     expect(split).not.toContain("Swap threads")
+    expect(split).toContain("This thread was deleted")
+    expect(split).toContain('value="reply"')
+    expect(split).not.toContain('value="replyBeside"')
+    const missingMain = yield* text("/t/gone?with=b2")
+    expect(missingMain).toContain("This thread was deleted")
+    expect(missingMain).not.toContain('value="reply"')
+    expect(missingMain).not.toContain('value="sendBack"')
+    expect(missingMain).toContain('value="replyBeside"')
     const pair = yield* text("/t/a1?with=b2")
     // Chromium inspects the server HTML before Field can wire up its nested controls.
     const labels = [...pair.matchAll(/<label\b[^>]*>/g)]
