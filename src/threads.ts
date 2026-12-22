@@ -61,6 +61,19 @@ export const ThreadSummary = Schema.Struct({
 })
 export type ThreadSummary = typeof ThreadSummary.Type
 
+export const Provider = Schema.Literals(["claude", "codex"])
+export type Provider = typeof Provider.Type
+/** Whether an agent is signed in to its plan. While someone signs in, `url` is the page to open:
+ * Claude's shows a code to `paste` back here, and ChatGPT's asks for `code`. */
+export const Account = Schema.Struct({
+  state: Schema.Literals(["missing", "disconnected", "connecting", "connected"]),
+  url: Schema.optional(Schema.String),
+  code: Schema.optional(Schema.String),
+  paste: Schema.optional(Schema.Boolean),
+  error: Schema.optional(Schema.String),
+})
+export type Account = typeof Account.Type
+
 const Providers = Schema.Struct({ claude: Schema.Boolean, codex: Schema.Boolean })
 export type Providers = typeof Providers.Type
 const repository = { project: Schema.String, providers: Providers }
@@ -98,7 +111,7 @@ export const FileChange = Schema.Struct({
 })
 export type FileChange = typeof FileChange.Type
 
-export const Versions = Schema.Struct({ threads: Schema.Number, tree: Schema.Number })
+export const Versions = Schema.Struct({ threads: Schema.Number, tree: Schema.Number, accounts: Schema.Number })
 export type Versions = typeof Versions.Type
 
 /** The repository the server runs in: its branch, its threads, newest first, and the working
@@ -117,6 +130,12 @@ export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
      * server hasn't read yet is missing. */
     builders: Schema.Array(Schema.Struct({ thread: Schema.String, files: Schema.Array(FileChange) })),
   }),
+  error: Query.TransportError,
+}) {}
+
+/** The plans the agents run on, asked of each agent's own login. */
+export class Plans extends Query.Service<Plans>()("harness/Plans", {
+  success: Schema.Struct({ claude: Account, codex: Account }),
   error: Query.TransportError,
 }) {}
 
@@ -139,4 +158,5 @@ export class CommitRefused extends Schema.TaggedError<CommitRefused>()(
 }
 
 export const workspaceEndpoint = Query.endpoint(Workspace, { path: "/_data/workspace" })
+export const plansEndpoint = Query.endpoint(Plans, { path: "/_data/plans" })
 export const threadEndpoint = Query.endpoint(Thread, { path: "/_data/thread" })

@@ -1575,3 +1575,18 @@ button.file:hover {
 .send-over:not(:has(button)) .send-said:empty { display: none; }
 .send-over:not(:has(button)):not(:has(.send-said:not(:empty))) { display: none; }
 .send-said { color: var(--bad-text); font-size: 12px; }
+
+/* The page that connects the agents to the user's plans. */
+.plans { align-content: start; }
+.plan { display: grid; gap: 10px; margin-top: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
+.plan h2 { display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 600; }
+.plan a, .connect-link { color: var(--accent-text); }
+.plan .paste { display: flex; gap: 8px; }
+.plan .paste input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); background: var(--bg); font: inherit; }
+.plan-state { color: var(--text2); font-size: 12px; font-weight: 500; }
+.plan[data-state="connected"] .plan-state { color: var(--accent-text); }
+.plan[data-state="connecting"] .plan-state { color: var(--warn-text); }
+.plan .device-code { color: var(--text); font: 600 20px var(--mono); letter-spacing: 0.08em; user-select: all; }
+.plan .plan-error { color: var(--bad-text); overflow-wrap: anywhere; }
+.plan-error:empty { display: none; }
+.connect-link { justify-self: start; }

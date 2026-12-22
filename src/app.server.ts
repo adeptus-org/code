@@ -1,3 +1,4 @@
+import { Accounts } from "./accounts.server"
 import { threadServices } from "./threads.server"
 import { MissingThread } from "./threads"
 import { Effect, Layer, Option, Schema } from "effect"
@@ -8,7 +9,7 @@ import { routes as turnRoutes, ServerOrigin, Turns } from "./turns.server"
 // Server-only services. This module never reaches the browser.
 // Built once for the server and released on shutdown, which stops any running turn and the
 // working tree's watcher.
-export const appLayer = threadServices.pipe(Layer.provideMerge(Layer.mergeAll(Turns.layer, WorkingTree.layer)))
+export const appLayer = threadServices.pipe(Layer.provideMerge(Layer.mergeAll(Turns.layer, WorkingTree.layer, Accounts.layer)))
 // A turn gives its CLI the request's origin to reach the messaging tools. The first request also
 // resumes work a restart left waiting. Any page can send that one, so only its port is trusted.
 export const services = (request: Request) => {

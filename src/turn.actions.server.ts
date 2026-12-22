@@ -1,6 +1,7 @@
 import { Effect, Option } from "effect"
 import { ServerActions } from "@adeptus/core/server"
-import { app, newThread, remove, rename, reply, replyBeside, sendBack, sendBeside, shell, stop, stopBeside, threadPage } from "./app"
+import { app, connectPage, newThread, remove, rename, reply, replyBeside, sendBack, sendBeside, shell, stop, stopBeside, threadPage } from "./app"
+import { Accounts } from "./accounts.server"
 import { WorkingTree } from "./tree.server"
 import { CommitRefused } from "./threads"
 import type { Choice } from "./turn"
@@ -13,6 +14,11 @@ const toThread = { start: { redirect: (id: string) => app.href(threadPage, { id 
 
 export default [
   ...ServerActions.forPage(newThread, { start }, toThread),
+  ...ServerActions.forPage(connectPage, {
+    connect: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.connect(input.provider)),
+    finish: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.finish(input.code)),
+    cancel: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.cancel(input.provider)),
+  }),
   // The thread page builds its actions in a callback, for the rename's optimistic title, so
   // each is bound to its contract by name.
   // A follow-up stays on the page it was sent from, so a thread open beside stays open.

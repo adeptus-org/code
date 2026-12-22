@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process"
 import { readFile } from "node:fs/promises"
-import { accessSync, constants } from "node:fs"
-import { basename, delimiter, join } from "node:path"
+import { basename, join } from "node:path"
 import { Cache, Effect, Exit, Layer, Option, Stream } from "effect"
+import { Accounts, installed } from "./accounts.server"
 import { WorkingTree } from "./tree.server"
 import { Turns } from "./turns.server"
 import { openWorktrees } from "./worktree.server"
-import { Thread, Workspace, type DiffLine, type FileChange } from "./threads"
+import { Plans, Thread, Workspace, type DiffLine, type FileChange } from "./threads"
 
 // A git failure here is the server's fault, not the reader's, so it fails as a defect (a 500).
 const gitIn = (cwd: string) => (...args: ReadonlyArray<string>) =>
@@ -78,14 +78,6 @@ const untracked = Effect.fnUntraced(function* (cwd: string) {
   )
 })
 
-const installed = (name: string) => process.env.PATH?.split(delimiter).some(dir => {
-  try {
-    accessSync(join(dir, name), constants.X_OK)
-    return true
-  } catch {
-    return false
-  }
-}) ?? false
 const repository = { project: basename(process.cwd()), providers: { claude: installed("claude"), codex: installed("codex") } }
 
 const byPath = (files: ReadonlyArray<FileChange>) => [...files].sort((a, b) => a.path.localeCompare(b.path))
@@ -129,6 +121,7 @@ const snapshot = Effect.gen(function* () {
 const workspace = Layer.unwrap(Effect.gen(function* () {
   const turns = yield* Turns
   const tree = yield* WorkingTree
+  const accounts = yield* Accounts
   const builders = yield* followBuilders
   const snapshots = yield* Cache.makeWith((_version: number) => snapshot, {
     capacity: 1,
@@ -136,7 +129,7 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
   })
   return Workspace.toLayer(() => Effect.gen(function* () {
     // Read the counts first so changes during the read are replayed on connection.
-    const versions = { threads: yield* turns.version, tree: yield* tree.version }
+    const versions = { threads: yield* turns.version, tree: yield* tree.version, accounts: yield* accounts.version }
     const gitState = yield* Cache.get(snapshots, tree.edited(""))
     return { ...repository, versions, ...gitState, builders: yield* builders, threads: yield* turns.list }
   }))
@@ -144,6 +137,7 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
 
 export const threadServices = Layer.mergeAll(
   workspace,
+  Plans.toLayer(() => Effect.flatMap(Accounts, ({ read }) => Effect.all({ claude: read("claude"), codex: read("codex") }, { concurrency: 2 }))),
   Thread.toLayer(({ id, with: other }) =>
     Effect.gen(function* () {
       const turns = yield* Turns

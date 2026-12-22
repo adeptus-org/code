@@ -74,7 +74,7 @@ it.live("asks for what each mode allows, and preapproves only the workspace mess
 it.live("refuses non-plan accounts and sandbox changes, and preserves usage errors", () =>
   Effect.gen(function* () {
     for (const scenario of ["missing", "apiKey"]) {
-      expect(yield* run(scenario)).toEqual([{ _tag: "failed", reason: expect.stringContaining("codex login") }])
+      expect(yield* run(scenario)).toEqual([{ _tag: "failed", reason: expect.stringContaining("Connect your plans") }])
     }
     expect(yield* run("unreviewed")).toEqual([{ _tag: "failed", reason: expect.stringContaining("permissions") }])
     expect(yield* run("unsafe")).toEqual([{ _tag: "failed", reason: expect.stringContaining("permissions") }])
