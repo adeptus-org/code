@@ -127,7 +127,8 @@ const seconds = (value: number) => value.toFixed(1) + " s"
 
 const modeOptions: ReadonlyArray<{ readonly value: Mode; readonly label: string; readonly about: string }> = [
   { value: "plan", label: "Plan", about: "Reads files and runs read-only commands" },
-  { value: "build", label: "Build", about: "Also edits files" },
+  { value: "build", label: "Build", about: "Also edits files and runs commands. The agent's automatic review refuses risky ones" },
+  { value: "full", label: "Full", about: "Runs any command without review, also outside the project" },
 ]
 const modelOptions: ReadonlyArray<{ readonly value: Model; readonly label: string }> = [
   { value: defaultOpus, label: "Opus 5.6" },
@@ -146,7 +147,7 @@ const effortOptions: ReadonlyArray<{ readonly value: Effort; readonly label: str
 const effortLabel = (effort: Effort) => effortOptions.find((option) => option.value === effort)!.label
 /** How a past turn was asked to run. One from before turns recorded an effort has none. */
 type Asked = Omit<Choice, "effort"> & Pick<ThreadSummary, "effort">
-const modeLabel = (mode: Mode) => (mode === "plan" ? "plan mode" : "build mode")
+const modeLabel = (mode: Mode) => ({ plan: "plan mode", build: "build mode", full: "full access" })[mode]
 
 // Each control here belongs to one component, so it lives in that component's state with
 // `local`. The field's error and the button's pending state come from the form's status.
@@ -1031,7 +1032,7 @@ const ThreadActions = Page.component(
               ui,
               confirm,
               { attrs: { class: "dialog-note" } },
-              "Its turns and their traces are deleted from this machine. A running turn is stopped first. Files the agent changed stay as they are.",
+              "Its turns and their traces are deleted from this machine. A running turn is stopped first. Files the agent changed stay as they are, and a builder's unmerged work stays on its branch.",
             ),
             ui.el(
               "form",
@@ -1060,7 +1061,7 @@ const ThreadActions = Page.component(
                     ui.el("button", { class: "primary", type: "submit", ...props.rename }, "Save"),
                   ]
                 : [
-                    ui.el("p", {}, "Delete this thread? A running turn is stopped first. Files the agent changed stay as they are."),
+                    ui.el("p", {}, "Delete this thread? A running turn is stopped first. Files the agent changed stay as they are, and a builder's unmerged work stays on its branch."),
                     ui.el("a", { class: "plain", href: props.closed }, "Cancel"),
                     ui.el("button", { class: "primary danger", type: "submit", ...props.remove }, "Delete"),
                   ]),
@@ -1497,7 +1498,7 @@ export const newThread = Page.define({
         ui.el(
           "p",
           {},
-          "Choose a Claude model for Claude Code or a GPT model for Codex on your ChatGPT plan. Plan is read-only. Build can edit this repository. Commands that need approval are refused.",
+          "Choose a Claude model for Claude Code or a GPT model for Codex on your ChatGPT plan. Plan is read-only. Build edits files and runs commands, except risky ones. Full runs anything.",
         ),
         ReopenPair(ui, {}),
       ),
@@ -1505,7 +1506,7 @@ export const newThread = Page.define({
         "form",
         { method: "post", class: "composer-area" },
         Composer(ui, { providers: page.data.providers, intent: page.intent("start"), placeholder: "What does src/app.ts do?",
-          choice: { mode: "plan", model: page.data.providers.claude ? defaultOpus : "gpt-6.3-astra", effort: defaultEffort } }),
+          choice: { mode: "build", model: page.data.providers.claude ? defaultOpus : "gpt-6.3-astra", effort: defaultEffort } }),
       ),
     ),
 })

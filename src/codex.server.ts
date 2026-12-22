@@ -16,7 +16,7 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   result: Schema.optional(Schema.Struct({
     account: Schema.optional(Schema.NullOr(Schema.Struct({ type: Schema.String }))),
     thread: Schema.optional(Schema.Struct({ id: Schema.String })), model: optionalText, modelProvider: optionalText,
-    sandbox: Schema.optional(Schema.Struct({ type: Schema.String })), approvalPolicy: optionalText,
+    sandbox: Schema.optional(Schema.Struct({ type: Schema.String })), approvalPolicy: optionalText, approvalsReviewer: optionalText,
   })),
   params: Schema.optional(Schema.Struct({
     threadId: optionalText, itemId: optionalText, delta: optionalText, item: Schema.optional(Item),
@@ -53,6 +53,15 @@ const appServer = ({ mode }: Choice, cwd: string): ReadonlyArray<string> => [
   "app-server", "--listen", "stdio://",
 ]
 
+/** What a turn may do, as Codex is asked for it, and the sandbox it must confirm. Nobody is there to
+ * approve anything, so in Build Codex's own reviewer decides what may leave the sandbox. The sandbox
+ * has network access, which a dev server and the tests that open a port need. */
+const permissions = {
+  plan: { ask: { approvalPolicy: "never", sandbox: "read-only" }, confirmed: "readOnly" },
+  build: { ask: { approvalPolicy: "on-request", approvalsReviewer: "auto_review", sandbox: "workspace-write" }, confirmed: "workspaceWrite" },
+  full: { ask: { approvalPolicy: "never", sandbox: "danger-full-access" }, confirmed: "dangerFullAccess" },
+} as const
+
 /** One app-server per turn. A new process must check its login before receiving any history. */
 export const codexTurn = (
   prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; replyTo?: ReadonlyArray<string> } | undefined,
@@ -86,6 +95,7 @@ export const codexTurn = (
   child.on("error", () => fail("Could not start Codex. Install the Codex CLI and sign in with ChatGPT."))
   child.on("close", () => fail("Codex closed before the turn finished. Check your Codex installation and login."))
   const plan = choice.mode === "plan"
+  const { ask, confirmed } = permissions[choice.mode]
   // Codex's reasoning efforts stop at xhigh, so a turn asked to run at max runs at xhigh.
   const effort = choice.effort === "max" ? "xhigh" : choice.effort
   const startTurn = () => send("turn/start", 4, { threadId, input: [{ type: "text", text: prompt, text_elements: [] }], effort })
@@ -100,18 +110,18 @@ export const codexTurn = (
       send("account/read", 2, {})
     } else if (id === 2) {
       if (result?.account?.type !== "chatgpt") return fail("Run codex login and sign in with ChatGPT. API billing is disabled.")
-      const config = messaging && { mcp_servers: { "adeptus-code": {
+      const config = { ...(choice.mode === "build" && { sandbox_workspace_write: { network_access: true } }), ...(messaging && { mcp_servers: { "adeptus-code": {
         url: messaging.url, http_headers: { Authorization: "Bearer " + messaging.token },
         enabled_tools: plan ? ["list_threads"] : ["list_threads", "send_message", "create_thread"],
         tools: plan ? undefined : { send_message: { approval_mode: "approve" }, create_thread: { approval_mode: "approve" } },
-      } } }
+      } } }) }
       send(Option.isSome(session) ? "thread/resume" : "thread/start", 3, {
         threadId: Option.getOrUndefined(session), cwd, model: choice.model, modelProvider: "openai",
-        approvalPolicy: "never", sandbox: plan ? "read-only" : "workspace-write", config,
+        ...ask, config,
       })
     } else if (id === 3) {
-      if (!result?.thread || result.model !== choice.model || result.modelProvider !== "openai" || result.approvalPolicy !== "never" ||
-        result.sandbox?.type !== (plan ? "readOnly" : "workspaceWrite")) return fail("Codex did not confirm the requested provider or workspace permissions.")
+      if (!result?.thread || result.model !== choice.model || result.modelProvider !== "openai" || result.approvalPolicy !== ask.approvalPolicy ||
+        ("approvalsReviewer" in ask && result.approvalsReviewer !== ask.approvalsReviewer) || result.sandbox?.type !== confirmed) return fail("Codex did not confirm the requested provider or workspace permissions.")
       threadId = result.thread.id
       emit({ _tag: "start", provider: "codex", session: threadId, model: result.model })
       if (plan || !messaging?.replyTo?.length) return startTurn()

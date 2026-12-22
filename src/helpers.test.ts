@@ -168,6 +168,28 @@ it.live("stops the helpers with the thread that asked, whether it is working or 
     expect((yield* turn(results)).prompt).toContain("Kept result")
   }))
 
+it.live("gives a helper no more access than the thread that asked", () =>
+  Effect.gen(function* () {
+    const { server, turn, finish } = yield* setup()
+    const turns = yield* server
+    const modeOf = (id: string) => Effect.map(Option.getOrThrow(turns.get(id)), ({ mode }) => mode)
+    const lead = yield* turns.start("Lead with full access", { ...build, mode: "full" })
+    const first = yield* turn("Lead with full access")
+    const helper = yield* turns.create(first.token, { title: "Helper", brief: "Do a job" })
+    expect(yield* modeOf(helper.id)).toBe("full")
+    yield* finish(yield* turn("Do a job"), "Did it")
+    yield* settled(turns, helper.id, "done")
+    yield* turns.stop(lead)
+
+    // The person lowers the lead, which lowers what it can ask of the same helper.
+    yield* turns.reply(lead, "Carefully now", build)
+    const second = yield* turn("Carefully now")
+    yield* turns.message(second.token, helper.id, "One more job")
+    yield* turn("One more job")
+    expect(yield* modeOf(helper.id)).toBe("build")
+    yield* turns.stop(lead)
+  }))
+
 it.live("delivers after a restart what was still owed, and not what was already acted on", () =>
   Effect.gen(function* () {
     const { server, received, turn, finish } = yield* setup()
