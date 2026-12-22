@@ -29,7 +29,7 @@ Build all of this on Adeptus and Effect. T3 Code is a reference for how such a p
 - [ ] Children finish with no browser open. A restart loses no result that was waiting to be delivered and repeats no finished work.
 - [ ] Two builders edit the same file in separate worktrees, and both changes land or the conflict is reported.
 - [ ] The stable copy keeps its turns running while the dev server restarts and a new version is built.
-- [ ] The commander fixes these open bugs, passes QA and pushes, without a message from Felipe: a failed Stop shows nothing; a thread deleted in another tab stays open; a stale "already running" refusal stays in the second tab; the layout error screen is unstyled.
+- [ ] The commander fixes these open bugs, passes QA and pushes, without a message from Felipe: a failed Stop shows nothing; a stale "already running" refusal stays in the second tab; the layout error screen is unstyled.
 - [ ] Felipe completes one real feature here without opening Amp.
 
 ## After that: delegate across projects
@@ -101,8 +101,6 @@ Before offering a native adapter, verify a real stream and tool round under the 
 Yes. One Adeptus page owns both panes at `/t/:id?with=:other`. A layout has one outlet, so the page provides two independent `SubscriptionRef` services instead of mounting parallel routes. Each pane follows its own stream, and leaving the page closes both subscriptions. Separate `replyBeside` and `stopBeside` actions take the second thread ID without navigating away from the pair. QA stopped each provider while the other finished its turn. No framework architecture change was needed.
 
 Known issue, low priority: when the server process is killed with SIGKILL, the `claude -p` it started keeps running until its turn ends, though the thread already shows as stopped. SIGTERM and SIGINT stop it.
-
-Known issue, low priority: a second tab left open on a thread deleted elsewhere keeps showing it with no notice. A follow-up there is refused with "This thread is not on the server any more."
 
 Known issue, low priority: without JavaScript, a thread's latest turn shows as "Starting…" with Stop and no reply, because the server draws the turn before its log streams. A no-JS user doesn't see the answer to a follow-up, in either pane of a split. Fixing it means drawing the turn from its log on the server.
 

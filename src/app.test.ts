@@ -1,11 +1,11 @@
-import { Effect } from "effect"
+import { Context, Effect, Layer } from "effect"
 import { expect, it } from "@effect/vitest"
 import { Testing } from "@adeptus/core/testing"
 import { Store } from "@adeptus/core/advanced"
 import { TestClock } from "effect/testing"
 import { Thread } from "./threads"
 import { vi } from "vitest"
-import { Turn } from "./turn"
+import { LiveFeed, Turn } from "./turn"
 import { app, noticeFor, trackPaneFocus } from "./app"
 import { fakeThreads, thread } from "./threads.fake"
 
@@ -45,6 +45,39 @@ it.effect("refreshes either deleted pane in place even with a stale sidebar", ()
       })
       yield* router.navigate("/")
     }
+  }),
+)
+
+it.effect("shows a deletion the feed announced once a failed refresh can be read again", () =>
+  Effect.gen(function* () {
+    const opened: Source[] = []
+    class Source extends EventTarget {
+      constructor() { super(); opened.push(this) }
+      close() {}
+    }
+    yield* Effect.acquireRelease(Effect.sync(() => vi.stubGlobal("EventSource", Source)), () => Effect.sync(() => vi.unstubAllGlobals()))
+    const removed = new Set<string>()
+    let offline = false
+    const failed = new Set<string>()
+    const services = fakeThreads(removed, thread, (path) => offline && !!failed.add(path))
+    const router = yield* Testing.router(app, { services })
+    yield* router.navigate("/t/a1?with=b2")
+    const feed = yield* Layer.build(LiveFeed.layer.pipe(Layer.provide(services))).pipe(
+      Effect.map((context) => Context.get(context, LiveFeed)), Store.provide(router.store))
+    yield* feed.watch({ threads: 0, tree: 0, accounts: 0 })
+    yield* TestClock.adjust(0)
+    // The deletion's one event arrives, but the reads it asks for don't get through.
+    offline = true
+    removed.add("a1")
+    opened[0]!.dispatchEvent(new MessageEvent("threads", { data: "1" }))
+    yield* TestClock.adjust(1)
+    yield* TestClock.adjust(1)
+    expect([...failed].sort()).toEqual(["/_data/thread", "/_data/workspace"])
+    expect((yield* router.state).screen).toMatchObject({ data: { id: "a1", beside: { id: "b2" } } })
+    offline = false
+    yield* TestClock.adjust("500 millis")
+    yield* TestClock.adjust(1)
+    expect((yield* router.state).screen).toMatchObject({ _tag: "Ready", href: "/t/a1?with=b2", data: { id: null, beside: { id: "b2" } } })
   }),
 )
 

@@ -378,6 +378,16 @@ const serverChanges = (initial: Versions) => {
   ).pipe(Stream.retry(backoff))
 }
 
+// The feed says a thread changed only once, and an invalidation doesn't say that its reload failed,
+// which would leave a deleted thread on screen. `get` waits for the reload and does say so, so
+// both are asked for again until the server can be read.
+const refreshThreads = Workspace.invalidate({}).pipe(
+  Effect.andThen(Thread.invalidateAll),
+  Effect.andThen(Workspace.get({})),
+  Effect.retry(backoff),
+  Effect.ignore,
+)
+
 /** Keeps the shell's reads current: the thread list, so a turn that ends after you left its page
  * still shows it, and the Changes panel, which follows edits as Claude Code makes them. */
 export class LiveFeed extends Context.Service<LiveFeed, { readonly watch: (versions: Versions) => Effect.Effect<void> }>()("harness/LiveFeed") {
@@ -395,7 +405,7 @@ export class LiveFeed extends Context.Service<LiveFeed, { readonly watch: (versi
           // another tab, or by the thread beside, changes its count, and its pane reads it live.
           Stream.runForEach(serverChanges(versions), (feed) =>
             Match.value(feed).pipe(
-              Match.when("threads", () => Effect.andThen(Effect.ignore(Workspace.invalidate({})), Thread.invalidateAll)),
+              Match.when("threads", () => refreshThreads),
               Match.when("tree", () => Effect.ignore(Workspace.invalidate({}))),
               Match.when("accounts", () => Effect.ignore(Plans.invalidate({}))),
               Match.exhaustive,
