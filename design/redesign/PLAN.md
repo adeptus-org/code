@@ -53,7 +53,7 @@ Also on the boards and not recorded, so left out:
 
 ## Where the spec and the app disagree
 
-1. **A helper's trouble needs the person.** Today a failed helper is left to its commander, on purpose. The boards count one under Needs you even while its commander looks at it. The sidebar follows the boards, through its own rule in `src/groups.ts`. `needsYou` and `/inbox` keep theirs. A helper leaves the group when its work is sent back or it goes inactive. See question 2.
+1. **Whose trouble is it?** The boards count a failed helper under Needs you even while its commander looks at it. Felipe decided that who can fix it decides. An approval is only his, so it shows at once. A failure or a blocked merge is the commander's first: the row keeps a rose mark without a tile, and moves to Needs you only once the commander and all its helpers have stopped. A helper's question always goes to its commander, never to him. The rule is `needOf` in `src/groups.ts`; `/inbox` keeps its own until it goes.
 2. **"Merge into Ship the settings page."** Work is merged into the main branch, not into the commander. The dock says "Merge into main", with the real branch.
 3. **"Add something while it works."** The server refuses a message during a turn. The field still takes a draft, which is kept, and its placeholder doesn't promise more. See question 3.
 4. **Some docks on the board lack a control the app has.** None is removed. Merged is a strip above the message box, so a merged helper can still get a follow-up. Checking keeps Stop. Turn failed keeps the model picker, since changing models is the way on after a usage limit. A commander waiting for its helpers keeps both its message box and a Stop, in the strip above it.
@@ -112,8 +112,8 @@ Each leaves typecheck, lint, tests and the app working.
 
 None of these blocks a step: each has a default that changes nothing about how agents run.
 
-1. **When you press "Fix it and merge", should the commander hear how it went?** Today a message you send to a helper isn't reported back, so the commander would go on believing the work wasn't merged. Recommended: yes. Until then the button sends an ordinary message.
-2. **Should a helper in trouble count as "Needs you" while its commander is still dealing with it?** The boards say yes, and so does the sidebar for now. Recommended: count it only once the commander is idle, so you aren't called for what it fixes itself.
+1. **When you press "Fix it and merge", should the commander hear how it went?** Decided: yes. It comes with the dock, in step 5.
+2. **Should a helper in trouble count as "Needs you" while its commander is still dealing with it?** Decided: no. See the first point above.
 3. **Should a message sent during a turn wait and go out when the turn ends?** Recommended: yes, after the redesign. The server already queues messages between agents that way. Until then the text stays in the box as a draft.
 4. **Should the app read usage limits from Claude and Codex, to show when a plan is back?** Recommended: later, as its own feature.
 5. **Should a helper be able to say which thread it waits for?** It needs a new tool for agents. Recommended: only if the crew map feels incomplete without it.

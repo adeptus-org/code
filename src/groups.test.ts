@@ -19,7 +19,7 @@ it("moves a crew as one block to the group of its most urgent member", () => {
     row("saved", { parent: "lead", created: 2, worktree: held }),
     row("busy", { state: "running" }),
     row("form", { parent: "lead", created: 1 }),
-    row("lead", { state: "running" }),
+    row("lead"),
     row("asks", { ask }),
   )).toEqual([
     // Two threads need the person, though the group holds five.
@@ -39,6 +39,22 @@ it("counts a thread as needing the person only while they can act on it", () => 
     .toEqual(["working 1: a()!a", "recent 1: b()!b"])
   // A commander that waits for its helpers is still at work.
   expect(drawn(row("a", { helpers: 1 }))).toEqual(["working 1: a()!a"])
+})
+
+it("leaves a helper's trouble to its commander until the commander has stopped", () => {
+  const crew = (commander: Partial<ThreadSummary>, helper: Partial<ThreadSummary>) => drawn(row("lead", commander), row("help", { parent: "lead", ...helper }))
+  const working = ["working 1: lead(help)!lead"]
+  const needs = ["needs 1: lead(help)!help"]
+  for (const trouble of [{ state: "failed" as const }, { worktree: held }]) {
+    expect(crew({ state: "running" }, trouble)).toEqual(working)
+    // The commander continues when its other helpers end, so it may still see to this one.
+    expect(crew({ helpers: 1 }, trouble)).toEqual(working)
+    expect(crew({}, trouble)).toEqual(needs)
+    // A commander that failed or was stopped won't see to anything.
+    expect(crew({ state: "stopped" }, trouble)).toEqual(needs)
+  }
+  // Its commander can't approve a command, so that never waits.
+  expect(crew({ state: "running" }, { ask: { ...ask, command: "npm publish" } })).toEqual(needs)
 })
 
 it("lists a helper on its own once its commander is deleted", () => {

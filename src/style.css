@@ -284,6 +284,8 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .thread-link .when { flex: none; color: var(--text3); font-size: 11px; }
 .thread-link .when:empty { display: none; }
 .thread-link .merged { color: var(--accent-text); }
+.thread-link .trouble { color: var(--fault); }
+.thread-link .trouble > .not-merged { margin-right: 4px; }
 .thread-link > .octicon { color: var(--text3); }
 
 /* The card has it too, but a card needs a pointer that can rest, and JavaScript. */

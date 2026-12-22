@@ -11,7 +11,7 @@ import { Input, Textarea } from "@adeptus/ui/input"
 import { partEl } from "@adeptus/ui/primitive"
 import { SegmentedControl } from "@adeptus/ui/segmented-control"
 import { Select } from "@adeptus/ui/select"
-import { groupOf, groupsOf, heldReason, needOf, type Crew, type Group, type Need } from "./groups"
+import { groupsOf, heldReason, troubleOf, type Crew, type Group, type Member, type Need } from "./groups"
 import { icon } from "./icons"
 import { markdown } from "./markdown"
 import { Palette } from "./palette"
@@ -390,9 +390,11 @@ const whyOf = (thread: ThreadSummary, need: Need) =>
   )
 
 /** The end of a row: what the thread is doing, or when it last did something. */
-const rowState = (ui: Page.TemplateUI, thread: ThreadSummary) => {
-  const need = needOf(thread)
+const rowState = (ui: Page.TemplateUI, { thread, need }: Member<ThreadsProps["threads"][number]>) => {
   if (need) return tile(ui, need, true)
+  // Its commander sees to it: the mark says what happened, without the tile that calls the person.
+  const trouble = troubleOf(thread)
+  if (trouble) return ui.el("span", { class: "trouble" }, trouble === "held" ? notMerged(ui, "Not merged") : icon(ui, "alert", { size: 14, label: "Turn failed" }))
   const words = (text: string) => ui.el("span", { class: "when" }, text)
   return Match.value(thread).pipe(
     Match.when({ state: "running", worktree: { state: "merging" } }, () => icon(ui, "gitMergeQueue", { size: 14, label: "Checking" })),
@@ -412,7 +414,7 @@ const plural = (count: number, one: string) => `${count} ${count === 1 ? one : o
 const cardEnd = (ui: Page.TemplateUI, thread: ThreadSummary) => {
   const end = (tone: "fault" | "accent" | "plain", mark: Page.TemplateNode, head: string, line: Page.TemplateNode | string = "") =>
     [ui.el("div", { class: "card-end", "data-tone": tone }, mark, ui.el("div", {}, ui.el("strong", {}, head), ...(line ? [ui.el("span", {}, line)] : [])))]
-  return Match.value(needOf(thread)).pipe(
+  return Match.value(troubleOf(thread)).pipe(
     Match.when("held", () => {
       const { why, line } = heldReason(thread.worktree?.detail)
       return end("fault", notMerged(ui), "Not merged, " + why[0]!.toLowerCase() + why.slice(1), line && ui.el("code", {}, line))
@@ -431,9 +433,9 @@ const cardEnd = (ui: Page.TemplateUI, thread: ThreadSummary) => {
 interface RowProps {
   /** Prefixes the row's ids, since the sidebar and the threads drawer draw the same rows. */
   readonly at: string
-  readonly row: ThreadsProps["threads"][number]
+  readonly row: Member<ThreadsProps["threads"][number]>
   /** The member whose state shows: the thread itself, or the most urgent one of a closed crew. */
-  readonly shown: ThreadSummary
+  readonly shown: Member<ThreadsProps["threads"][number]>
   /** Whether it started other threads. They show below it, and say what they do themselves. */
   readonly leads: "no" | "open" | "closed"
   readonly commander: string | undefined
@@ -446,14 +448,14 @@ const ThreadLink = Page.component(
     follows: ({ status }) => ({ page: status.page }),
     state: ({ at, row }: RowProps) => ({ open: false, card: HoverCard.local({ id: at + "card-" + row.thread.id, delay: 400, closeDelay: 150 }) }),
   },
-  ({ at, row: { thread, href, beside, files }, shown, leads, commander }: RowProps, _services, ui, { page }) => {
+  ({ at, row: { thread, href, beside, files, group }, shown, leads, commander }: RowProps, _services, ui, { page }) => {
     const { open, card } = ui.state.value
-    const need = needOf(shown)
+    const { need } = shown
     const spent = [
       ...(thread.worked ? [Math.round(thread.worked / 60_000) ? `${Math.round(thread.worked / 60_000)} min of work` : "Under a minute of work"] : []),
       ...(thread.tokens ? [`${thread.tokens < 1000 ? thread.tokens : Math.round(thread.tokens / 1000) + "k"} tokens`] : []),
     ].join(", ")
-    const resting = groupOf(thread) === "recent" || groupOf(thread) === "inactive" || thread.waiting
+    const resting = group === "recent" || group === "inactive" || thread.waiting
     const fact = (mark: Page.TemplateNode, ...content: ReadonlyArray<Page.TemplateNode | string>) => ui.el("div", { class: "fact" }, mark, ui.el("span", {}, ...content))
     return card.render({ open, disabled: at !== "", onOpenChange: (next) => ui.state.update((s) => ({ ...s, open: next })) }, () =>
       ui.el("div", { class: "row-link" },
@@ -472,7 +474,7 @@ const ThreadLink = Page.component(
           glyph(ui, thread),
           ui.el("span", { class: "words" },
             ui.el("span", { class: "title" }, titleOf(thread.title)),
-            ...(need ? [ui.el("span", { class: "why" }, whyOf(shown, need))] : [])),
+            ...(need ? [ui.el("span", { class: "why" }, whyOf(shown.thread, need))] : [])),
           ...(leads === "open" && !need ? [] : [rowState(ui, shown)]),
         ),
         HoverCard.Content(ui, card, { slotProps: { side: "right", align: "start", sideOffset: 14, alignOffset: -34 }, attrs: { class: "hover-card thread-card" } },
@@ -546,13 +548,13 @@ const CrewRows = Page.component(
   },
   ({ at, crew: { lead, helpers, urgent } }: { readonly at: string; readonly crew: Crew<ThreadsProps["threads"][number]> }, { crews }, ui, { chosen, page }) => {
     const { id, title } = lead.thread
-    const busy = groupOf(urgent.thread) === "needs" || groupOf(urgent.thread) === "working"
+    const busy = urgent.group === "needs" || urgent.group === "working"
     // A helper on screen is never hidden from the list by itself.
     const open = chosen[id] ?? (busy || helpers.some(({ href }) => href === page.href.split("?")[0]))
     const list = at + "crew-" + id
     const row = (member: typeof lead, leads: RowProps["leads"], commander?: string) =>
       ui.el("div", { class: "row" },
-        ThreadLink(ui, { at, row: member, shown: leads === "closed" ? urgent.thread : member.thread, leads, commander }),
+        ThreadLink(ui, { at, row: member, shown: leads === "closed" ? urgent : member, leads, commander }),
         ...(member.beside === undefined ? []
           : [ui.el("a", { class: "icon-button beside", href: member.beside, "aria-label": "Open beside: " + titleOf(member.thread.title) }, icon(ui, "columns"))]),
         ...(leads === "no" ? [] : [ui.state.value.fold.render({}, () =>
@@ -836,8 +838,13 @@ const resultEnd = (ui: Page.TemplateUI, { ok, commit, held }: Result) => {
   return commit === undefined ? [] : end("accent", icon(ui, "gitMerge"), "Merged ", ui.el("code", {}, commit))
 }
 
-/** The results a commander got from its helpers, one row for each. */
-const drawResults = (ui: Page.TemplateUI, results: ReadonlyArray<Result>, others: Others) => {
+/** The results a commander got from its helpers, one row for each. A helper that reported twice shows
+ * its last reply, and still what became of its work when the later turn had none to merge. */
+const drawResults = (ui: Page.TemplateUI, all: ReadonlyArray<Result>, others: Others) => {
+  const results = [...Map.groupBy(all, ({ thread }) => thread).values()].map((turns) => {
+    const work = turns.findLast(({ commit, held }) => commit !== undefined || held !== undefined)
+    return { ...turns.at(-1)!, commit: work?.commit, held: work?.held }
+  })
   const finished = results.filter(({ ok }) => ok).length
   const head = results.some(({ ok }) => ok === undefined) ? "Results from " + plural(results.length, "helper")
     : (finished === results.length ? "" : `${finished} of `) + plural(results.length, "helper") + " finished"
@@ -845,7 +852,7 @@ const drawResults = (ui: Page.TemplateUI, results: ReadonlyArray<Result>, others
     ui.el("strong", {}, head),
     ui.el("ul", {}, ...results.map((result) => {
       const thread = others.find(({ id }) => id === result.thread)
-      return ui.el("li", { key: result.thread + result.turn },
+      return ui.el("li", { key: result.thread },
         thread ? glyph(ui, thread, true) : ui.el("span", { class: "glyph" }),
         ui.el("div", {}, nameIn(ui, thread), ...(result.said ? [ui.el("p", {}, result.said)] : [])),
         ...resultEnd(ui, result))
