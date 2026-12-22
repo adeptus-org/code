@@ -401,7 +401,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       })
       const token = crypto.randomUUID()
       const origin = yield* ServerOrigin
-      const stream = Match.value(provider).pipe(
+      const streamOf = (input: string) => Match.value(provider).pipe(
         Match.when("codex", () => {
           const replyTo = hops > 0 && hops < maxHops ? senders : undefined
           return codexTurn(input, choice, session, messages ? { url: origin + "/api/mcp", token, replyTo } : undefined, command, grace, cwd)
@@ -415,9 +415,16 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         }),
         Match.exhaustive,
       )
-      const work = Effect.matchEffect(home?.open(id) ?? Effect.succeed(cwd), {
+      // Only a build turn can resolve a conflict. The note about one is for the agent alone: the log
+      // keeps the prompt as it was asked.
+      const builds = choice.mode === "build"
+      const opened = home
+        ? Effect.andThen(home.open(id, builds), builds ? home.unfinishedMerge(id) : Effect.succeedNone)
+        : Effect.succeedNone
+      const work = Effect.matchEffect(opened, {
         onFailure: (reason) => append(id, run, { _tag: "failed", reason }),
-        onSuccess: () => Stream.runForEach(stream, (event) => append(id, run, event)),
+        onSuccess: (note) =>
+          Stream.runForEach(streamOf([input, ...Option.toArray(note)].join("\n\n")), (event) => append(id, run, event)),
       })
       return Effect.suspend(() => {
         tokens.set(token, id)

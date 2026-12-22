@@ -110,6 +110,128 @@ it.live("removes a worktree, and keeps the branch only when it has work that was
     expect(existsSync(join(dir, "node_modules"))).toBe(true)
   }))
 
+it.live("keeps a conflict only when asked to, and says which merge is unfinished", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    const trees = yield* makeWorktrees({ root: dir, checks: [] })
+    const id = "66666666-six"
+    const cwd = yield* trees.open(id)
+    yield* Effect.promise(() => write(cwd, "a.txt", "from six\n"))
+    yield* Effect.promise(() => write(dir, "a.txt", "from main\n"))
+
+    yield* trees.open(id)
+    expect(git(cwd, "status", "--porcelain")).toBe("")
+    expect(yield* trees.unfinishedMerge(id)).toEqual(Option.none())
+    // Other unfinished work is left as it is, with nothing to say about it.
+    yield* Effect.promise(() => writeFile(join(cwd, "b.txt"), "b\n"))
+    yield* trees.open(id, true)
+    expect(git(cwd, "status", "--porcelain")).toBe("?? b.txt")
+    expect(yield* trees.unfinishedMerge(id)).toEqual(Option.none())
+    yield* Effect.promise(() => rm(join(cwd, "b.txt")))
+
+    yield* trees.open(id, true)
+    expect(yield* text(cwd, "a.txt")).toContain("<<<<<<<")
+    expect(Option.getOrThrow(yield* trees.unfinishedMerge(id))).toContain("merge of main, with conflicts in a.txt.")
+    // Resolved to its own side, the status is clean, but the merge still needs its commit.
+    git(cwd, "checkout", "--ours", "a.txt")
+    git(cwd, "add", "a.txt")
+    expect(git(cwd, "status", "--porcelain")).toBe("")
+    yield* trees.open(id, true)
+    expect(Option.getOrThrow(yield* trees.unfinishedMerge(id))).toContain("no conflicts left")
+    git(cwd, "commit", "-qm", "resolve")
+    expect(yield* trees.unfinishedMerge(id)).toEqual(Option.none())
+    expect(yield* land(trees, id)).toMatchObject({ ok: true, commit: expect.any(String) })
+  }))
+
+it.live("undoes a merge that fails without a conflict", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    const trees = yield* makeWorktrees({ root: dir, checks: [] })
+    const id = "77777777-seven"
+    const cwd = yield* trees.open(id)
+    yield* Effect.promise(() => write(cwd, "b.txt", "b\n"))
+    yield* Effect.promise(() => write(dir, "c.txt", "c\n"))
+    // The hook refuses the merge commit, which leaves the merge begun with nothing in conflict.
+    const hooks = join(dir, ".adeptus-code", "hooks")
+    yield* Effect.promise(() => mkdir(hooks, { recursive: true }))
+    yield* Effect.promise(() => writeFile(join(hooks, "pre-merge-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 }))
+    git(dir, "config", "core.hooksPath", hooks)
+
+    yield* trees.open(id, true)
+    expect(git(cwd, "status", "--porcelain")).toBe("")
+    expect(yield* trees.unfinishedMerge(id)).toEqual(Option.none())
+  }))
+
+it.live("tells a builder about a conflict at the start of a build turn, and not of a plan turn", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    const calls = join(dir, ".adeptus-code", "calls")
+    yield* Effect.promise(() => mkdir(join(dir, ".adeptus-code"), { recursive: true }))
+    yield* Effect.promise(() => writeFile(calls, ""))
+    // The stand-in agent records its prompt and what it finds. The lead runs until it is stopped.
+    const script = `
+      const fs = require("node:fs"), { execFileSync } = require("node:child_process")
+      const token = JSON.parse(process.argv[process.argv.indexOf("--mcp-config") + 1]).mcpServers["adeptus-code"].headers.Authorization.slice(7)
+      const say = (line) => console.log(JSON.stringify(line))
+      const git = (...args) => execFileSync("git", args).toString().trim()
+      let prompt = ""
+      process.stdin.on("data", (c) => (prompt += c)).on("end", () => {
+        say({ type: "system", subtype: "init", model: "m", session_id: "s" })
+        // The lead isn't in the temporary repository, so it has no a.txt.
+        const leads = prompt.includes("Lead the work")
+        const found = leads ? {} : { status: git("status", "--porcelain"), file: fs.readFileSync("a.txt", "utf8") }
+        fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ token, prompt, ...found, args: process.argv.slice(1) }) + "\\n")
+        if (leads) return setInterval(() => {}, 1000)
+        const text = /WRITE (\\w+)/.exec(prompt)?.[1]
+        if (text) {
+          fs.writeFileSync("a.txt", text)
+          git("add", "-A")
+          git("commit", "-qm", text)
+        }
+        say({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 })
+      })`
+    const worktrees = yield* makeWorktrees({ root: dir, checks: [] })
+    const turns = yield* makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, messages: true, worktrees })
+    interface Call {
+      readonly token: string
+      readonly prompt: string
+      readonly status: string
+      readonly file: string
+      readonly args: ReadonlyArray<string>
+    }
+    const call = (part: string) =>
+      Effect.promise(async () => (await readFile(calls, "utf8")).split("\n").filter(Boolean)
+        .map((line): Call => JSON.parse(line)).find(({ prompt }) => prompt.includes(part))).pipe(
+        Effect.delay("10 millis"), Effect.repeat({ until: (found) => found !== undefined }), Effect.timeout("30 seconds"), Effect.map((found) => found!))
+    const build = { mode: "build", model: "default", effort: "medium" } as const
+
+    yield* turns.start("Lead the work", build)
+    const { id } = yield* turns.create((yield* call("Lead the work")).token, { title: "Builder", brief: "WRITE first" })
+    const ended = Effect.suspend(() => Option.getOrThrow(turns.get(id))).pipe(
+      Effect.delay("10 millis"), Effect.repeat({ until: ({ state }) => state !== "running" }), Effect.timeout("30 seconds"))
+    expect(yield* ended).toMatchObject({ state: "done", worktree: { state: "merged" } })
+    expect((yield* call("WRITE first")).prompt).not.toContain("unfinished merge")
+
+    const cwd = worktrees.path(id)
+    yield* Effect.promise(() => write(cwd, "a.txt", "mine\n"))
+    yield* Effect.promise(() => write(dir, "a.txt", "theirs\n"))
+
+    yield* turns.reply(id, "Only look", { ...build, mode: "plan" })
+    yield* ended
+    expect(yield* call("Only look")).toMatchObject({ prompt: "Only look", status: "", file: "mine\n" })
+    expect(git(cwd, "status", "--porcelain")).toBe("")
+
+    yield* turns.reply(id, "WRITE both", build)
+    // The thread keeps the prompt as it was asked. Only the agent sees the note.
+    expect(yield* ended).toMatchObject({ state: "done", latest: "WRITE both", worktree: { state: "merged" } })
+    const told = yield* call("WRITE both")
+    expect(told.prompt).toMatch(/^WRITE both\n\n.*merge of main, with conflicts in a\.txt\./)
+    expect(told).toMatchObject({ status: "UU a.txt", file: expect.stringContaining("<<<<<<<") })
+    // It still continues its session.
+    expect(told.args.slice(-2)).toEqual(["--resume", "s"])
+    expect(yield* text(dir, "a.txt")).toBe("both")
+  }))
+
 it.live("runs a created builder in its worktree, and tells the lead how the merge went, also after a restart", () =>
   Effect.gen(function* () {
     const { dir, git } = yield* repository
