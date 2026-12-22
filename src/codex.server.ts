@@ -44,10 +44,18 @@ const toolEvent = (item: typeof Item.Type, completed: boolean): TurnEvent | unde
   return { _tag: "tool", id, name, detail: (command ?? input).slice(0, 120), input }
 }
 
+/** `.codex/rules` lets some commands out of the sandbox, whatever the turn's mode. Codex reads a
+ * project's rules only if it trusts the folder, so a plan runs as if it didn't. */
+const appServer = ({ mode }: Choice): ReadonlyArray<string> => [
+  "codex",
+  ...(mode === "plan" ? ["-c", `projects={${JSON.stringify(process.cwd())}={trust_level="untrusted"}}`] : []),
+  "app-server", "--listen", "stdio://",
+]
+
 /** One app-server per turn. A new process must check its login before receiving any history. */
 export const codexTurn = (
   prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; replyTo?: ReadonlyArray<string> } | undefined,
-  command: ReadonlyArray<string> = ["codex", "app-server", "--listen", "stdio://"], grace?: number,
+  command: ReadonlyArray<string> = appServer(choice), grace?: number,
 ): Stream.Stream<TurnEvent> => Stream.callback<TurnEvent>(Effect.fnUntraced(function* (queue) {
   const cwd = process.cwd()
   const env = { ...process.env }

@@ -3,6 +3,7 @@
 // never ends its turns. Running it again replaces the running copy with a new build.
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { networkInterfaces } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -102,16 +103,15 @@ const { entry, listen, server } = await start(release, join(home, "threads"), po
 writeFileSync(pidFile, String(process.pid))
 
 // A listener for each address of this Mac that HARNESS_HOSTS trusts, since forms are accepted only
-// from the address a listener was opened with. One that is gone, say on another network, is skipped.
+// from the address a listener was opened with. One that is gone, say on another network, is skipped
+// before it is tried: a listener that fails to open shuts down the services all of them share.
+const mine = Object.values(networkInterfaces()).flatMap((addresses) => addresses.map(({ address }) => address))
 const hosts = (process.env.HARNESS_HOSTS ?? "").split(",").map((host) => host.trim())
   .filter((host) => host.endsWith(":" + port)).map((host) => host.slice(0, host.lastIndexOf(":")))
 const servers = [server]
 for (const host of hosts) {
-  try {
-    servers.push(await listen(host))
-  } catch (error) {
-    console.error(`Could not listen on ${host}: ${error.message}`)
-  }
+  if (mine.includes(host)) servers.push(await listen(host))
+  else console.error(`Skipped ${host}: this Mac doesn't have that address now.`)
 }
 
 let closing = false
