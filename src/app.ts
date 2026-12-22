@@ -14,10 +14,10 @@ import { Select } from "@adeptus/ui/select"
 import { groupsOf, heldReason, troubleOf, type Crew, type Group, type Member, type Need } from "./groups"
 import { icon } from "./icons"
 import { markdown } from "./markdown"
-import { Palette } from "./palette"
+import { Palette, PickBeside } from "./palette"
 import { ico, notMerged, tile, tx } from "./parts"
 import type { Asked as Prompted, Note, Result } from "./prompt"
-import { describeStep, editPreviews } from "./step"
+import { describeStep, editPreviews, stepsSentence } from "./step"
 import { backgroundCommands, Choice, LiveFeed, SideTurn, Turn, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
   CommitRefused,
@@ -43,7 +43,6 @@ import {
   type Providers,
   type ThreadState,
   type ThreadSummary,
-  type ThreadView,
   type Versions,
   type Worktree,
 } from "./threads"
@@ -497,11 +496,12 @@ const ThreadLink = Page.component(
 /** How many lines `files` gained and lost. */
 const changeCount = (ui: Page.TemplateUI, files: ReadonlyArray<FileChange>) => {
   const sum = (key: "added" | "removed") => files.reduce((total, file) => total + file[key], 0)
-  return [
-    ...(sum("added") ? [ui.el("span", { class: "add" }, `+${sum("added")}`)] : []),
-    ...(sum("removed") ? [ui.el("span", { class: "del" }, `−${sum("removed")}`)] : []),
-  ]
+  return counted(ui, sum("added"), sum("removed"))
 }
+const counted = (ui: Page.TemplateUI, added: number, removed: number) => [
+  ...(added ? [ui.el("span", { class: "add" }, `+${added}`)] : []),
+  ...(removed ? [ui.el("span", { class: "del" }, `−${removed}`)] : []),
+]
 
 interface ThreadsProps {
   readonly project: string
@@ -672,6 +672,10 @@ const mergeStatus = (ui: Page.TemplateUI, { branch, state, detail }: Worktree) =
       )),
   )
 
+const fileCount = (files: ReadonlyArray<FileChange>) => (files.length ? plural(files.length, "file") : "")
+const changesLabel = (files: ReadonlyArray<FileChange>) => "Changes" + (files.length ? ", " + fileCount(files) : "")
+const changesMark = (ui: Page.TemplateUI, files: ReadonlyArray<FileChange>) => [icon(ui, "fileDiff"), ...changeCount(ui, files)]
+
 const ChangesDrawer = Page.component(
   { state: () => ({ open: false, drawer: Drawer.local({ id: "changes-drawer", side: "end" }) }) },
   (props: ChangesProps, _services, ui) => {
@@ -680,12 +684,7 @@ const ChangesDrawer = Page.component(
       ui.el(
         "div",
         { class: "drawer-host changes-host" },
-        Drawer.Trigger(
-          ui,
-          drawer,
-          { attrs: { class: "button" } },
-          tx(ui, props.files.length ? `Changes · ${props.files.length}` : "Changes"),
-        ),
+        Drawer.Trigger(ui, drawer, { attrs: { class: "icon-button changes-button", "aria-label": changesLabel(props.files) } }, ...changesMark(ui, props.files)),
         Drawer.Backdrop(ui, drawer, { attrs: { class: "drawer-backdrop" } }),
         Drawer.Viewport(
           ui,
@@ -697,12 +696,13 @@ const ChangesDrawer = Page.component(
             { attrs: { class: "drawer changes" } },
             ui.el(
               "div",
-              { class: "tabs" },
-              Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "tab" } }, "Changes"),
+              { class: "panel-head" },
+              Drawer.Title(ui, drawer, { as: "h2" }, "Changes"),
+              ui.el("span", {}, fileCount(props.files)),
               ui.el("span", { class: "spacer" }),
               Drawer.Close(ui, drawer, { attrs: { class: "icon-button", "aria-label": "Close changes" } }, icon(ui, "x")),
             ),
-            ChangesPanel(ui, { files: props.files, unread: props.unread }),
+            ChangesPanel(ui, { at: "drawer-", files: props.files, unread: props.unread }),
             props.worktree ? mergeStatus(ui, props.worktree) : DrawerCommit(ui, { intent: props.intent, branch: props.branch, files: props.files.length }),
           ),
         ),
@@ -763,17 +763,19 @@ const Progress = Page.component(
   },
 )
 
-const drawAuthor = (ui: Page.TemplateUI, model: string, mode: Mode, effort?: Effort) =>
-  ui.el(
-    "p",
-    { class: "author" },
-    ui.el("span", { class: "dot", "data-tone": "accent" }),
-    ui.el("strong", {}, model ? modelName(model) : "Claude Code"),
-    ui.el("span", { class: "via" }, providerOf(model) === "codex" ? "via Codex · ChatGPT plan · " : "via your Claude subscription · ",
-      ui.el("span", { class: "mode-name", "data-mode": mode }, modeLabel(mode)),
-      // Codex runs max as xhigh, so that is what its line says.
-      effort ? " · " + effortLabel(providerOf(model) === "codex" && effort === "max" ? "xhigh" : effort).toLowerCase() + " effort" : ""),
-  )
+/** What a turn ran on and what it took. It shows with the opened steps. */
+const turnFacts = ({ model, mode, effort, status }: { readonly model: string; readonly mode: Mode; readonly effort: Effort | undefined; readonly status: Status }) => {
+  const done = status._tag === "Done" ? status : undefined
+  // Codex runs max as xhigh, so that is what its line says.
+  const ran = effort === "max" && providerOf(model) === "codex" ? "xhigh" : effort
+  return [
+    model ? modelName(model) : "Claude Code",
+    modeLabel(mode),
+    ...(ran ? [effortLabel(ran).toLowerCase() + " effort"] : []),
+    ...(done?.tokens === undefined ? [] : [`${done.tokens < 1000 ? done.tokens : Math.round(done.tokens / 1000) + "k"} tokens`]),
+    ...(done?.cost === undefined ? [] : [`${done.cost > 0 && done.cost < 0.01 ? "<$0.01" : "$" + done.cost.toFixed(2)} at API rates`]),
+  ].join(" · ")
+}
 
 // No aria-live on a reply: it would re-announce it on every token. The progress line
 // announces when the turn ends, and aria-busy tells readers the reply is still coming.
@@ -788,20 +790,12 @@ const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, busy: bool
     "div",
     { class: "reply", "aria-busy": busy ? "true" : "false" },
     ...(notes.length ? [ui.el("details", { class: "notes" },
-      ui.el("summary", {}, `${notes.length} ${notes.length === 1 ? "note" : "notes"} while working`), ...notes)] : []),
+      ui.el("summary", {}, icon(ui, "chevronRight", { size: 12 }), `${notes.length} ${notes.length === 1 ? "note" : "notes"} while working`), ...notes)] : []),
     ...parts.slice(answer),
   )
 }
 
 const turnIn = (pane: Pane): Effect.Effect<TurnState, never, Turn | SideTurn> => panes[pane]
-
-/** Who answers the newest turn. Until its log arrives, such as on the server, it is the mode
- * and model the thread's newest turn was asked to run with. */
-const Author = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, model: turns[pane].model, mode: turns[pane].mode, effort: turns[pane].effort }) },
-  (asked: Asked & { readonly pane: Pane }, _services, ui, { prompt, model, mode, effort }) =>
-    prompt ? drawAuthor(ui, model, mode, effort) : drawAuthor(ui, pinnedModel(asked.model), asked.mode, asked.effort),
-)
 
 const Reply = Page.component(
   { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ reply: turns[pane].reply, status: turns[pane].status }) },
@@ -890,13 +884,34 @@ const clockTime = (began?: number) => began === undefined ? "—" : new Date(beg
 /** A time, with its day when that isn't today. */
 const sentAt = (at?: number) => at === undefined ? ""
   : (new Date(at).toDateString() === new Date().toDateString() ? "" : new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + ", ") + clockTime(at)
-const divider = (ui: Page.TemplateUI, index: number, began?: number) =>
-  ui.el("div", { class: "turn-divider" }, `Turn ${index + 1}` + (began === undefined ? "" : ` · ${clockTime(began)}`))
+
+/** Under a reply that has ended: copy it, and when it came. */
+const ReplyEnd = Page.component(
+  { state: ({ id }: { readonly id: string }) => ({ button: Button.local({ id }), copied: false }) },
+  ({ text, at }: { readonly id: string; readonly text: string; readonly at: number | undefined }, _services, ui) => {
+    const { button, copied } = ui.state.value
+    const say = (copied: boolean) => ui.state.update((s) => ({ ...s, copied }))
+    const copy = Effect.tryPromise(() => navigator.clipboard.writeText(text)).pipe(
+      Effect.andThen(say(true)), Effect.andThen(Effect.sleep("2 seconds")), Effect.andThen(say(false)), Effect.ignore)
+    return ui.el("div", { class: "reply-end" },
+      button.render({}, () => Button.Root(ui, button, { attrs: { class: "icon-button js-only", "aria-label": copied ? "Copied" : "Copy reply", on: { click: () => copy } } }, icon(ui, copied ? "check" : "copy", { size: 14 }))),
+      sentAt(at))
+  },
+)
+const endOf = (began: number | undefined, elapsed: number) => (began === undefined ? undefined : began + elapsed * 1000)
+
+/** The end of the newest turn's reply. */
+const NewestEnd = Page.component(
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ status: turns[pane].status, reply: turns[pane].reply, began: turns[pane].began, elapsed: turns[pane].elapsed, history: turns[pane].history }) },
+  ({ pane }: { readonly pane: Pane }, _services, ui, { status, reply, began, elapsed, history }) =>
+    ui.el("div", {}, ui.when((status._tag === "Done" || status._tag === "Failed") && reply.join("").trim() !== "", () =>
+      ReplyEnd(ui, { key: history.length, id: `${pane}-copy-${history.length}`, text: reply.join("\n\n").trim(), at: endOf(began, elapsed) }))),
+)
 
 /** The turns before the newest, drawn once each as they end. */
 const History = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ history: turns[pane].history, began: turns[pane].began }) },
-  ({ others, ...links }: StepLinks & { readonly others: Others }, _services, ui, { history, began }) =>
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ history: turns[pane].history }) },
+  ({ others, ...links }: StepLinks & { readonly others: Others }, _services, ui, { history }) =>
     ui.el(
       "div",
       { class: "history" },
@@ -904,13 +919,12 @@ const History = Page.component(
         ui.el(
           "div",
           { key: index, class: "exchange" },
-          divider(ui, index, exchange.began),
           drawPrompt(ui, exchange.asked, { others, starts: index === 0, began: exchange.began }),
-          ui.el("div", { class: "agent-message" }, drawAuthor(ui, exchange.model, exchange.mode, exchange.effort),
-            drawTrace(ui, exchange.steps, exchange.status, exchange.elapsed, links), drawReply(ui, exchange.reply, false)),
+          ui.el("div", { class: "agent-message" },
+            drawTrace(ui, exchange, links), drawReply(ui, exchange.reply, false),
+            ...(exchange.reply.join("").trim() ? [ReplyEnd(ui, { id: `${links.pane}-copy-${index}`, text: exchange.reply.join("\n\n").trim(), at: endOf(exchange.began, exchange.elapsed) })] : [])),
         ),
       ),
-      ...(history.length ? [divider(ui, history.length, began)] : []),
     ),
 )
 
@@ -948,73 +962,48 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLin
   )
 }
 
-/** A turn's tool calls on its clock, and the files it edited. The code itself is a tap away, in
- * each step and in Changes, so it never buries the answer. */
+/** A turn's steps in one sentence, which opens to the list, and the files it edited. The code itself
+ * is a tap away, in each step and in Changes, so it never buries the answer. */
 const drawTrace = (
   ui: Page.TemplateUI,
-  steps: ReadonlyArray<Step>,
-  status: Status,
-  elapsed: number,
+  { steps, status, elapsed, ...ran }: { readonly steps: ReadonlyArray<Step>; readonly status: Status; readonly elapsed: number; readonly model: string; readonly mode: Mode; readonly effort?: Effort | undefined },
   links: StepLinks,
 ) => {
-    const total = Math.max(elapsed, ...steps.map((step) => step.ended ?? step.at))
-    const done = status._tag === "Done" ? status : undefined
-    const metric = (label: string, value?: string) => ui.el("span", {
-      title: value === undefined ? `${label} not reported for this turn` : label,
-    }, value ?? "—")
-    // Only a turn that reports its result has metrics; one still running or cut short has none.
-    const meta = ui.el("div", { class: "total" },
-      ...(problem(status) ? [ui.el("span", { class: "outcome" }, ...linked(ui, problem(status)))] : []),
-      ...(done && steps.length ? [metric("Model calls", done.turns === undefined ? undefined : `${done.turns} ${done.turns === 1 ? "call" : "calls"}`)] : []),
-      ...(done ? [
-        metric("Time working", seconds(done.ms / 1000)),
-        metric(done.tokens === undefined ? "Tokens" : `${done.tokens.toLocaleString("en-US")} tokens`, done.tokens === undefined ? undefined
-          : `${done.tokens < 1000 ? done.tokens : Math.round(done.tokens / 1000) + "k"} tok`),
-        metric("Turn cost at API rates", done.cost === undefined ? undefined : done.cost > 0 && done.cost < 0.01 ? "<$0.01" : `$${done.cost.toFixed(2)}`),
-      ] : []),
-    )
-    if (!steps.length) return ui.el("div", { class: "turn-meta", "data-status": status._tag }, meta)
-    const counts = new Map<string, number>()
-    for (const step of steps) {
-      const name = step.name.startsWith("mcp__") ? "MCP" : step.name
-      counts.set(name, (counts.get(name) ?? 0) + 1)
-    }
-    const trace = ui.el(
-      "details",
-      { class: "trace", key: steps[0]!.id, "aria-label": "Turn trace", "data-status": status._tag },
-      ui.el(
-        "summary",
-        { class: "trace-head" },
-        ui.el("span", { class: "label" }, `${steps.length} ${steps.length === 1 ? "step" : "steps"}`),
-        meta,
-        ui.el("span", { class: "spacer" }),
-        ...Array.from(counts).slice(0, 3).map(([name, count]) =>
-          ui.el("span", { class: "tool-count" }, `${name} ${count}`)),
-      ),
+  const over = status._tag === "Done" || status._tag === "Failed"
+  const wrong = problem(status)
+  const said = wrong ? [ui.el("p", { class: "outcome" }, ...linked(ui, wrong))] : []
+  const edits = new Map<string, { readonly step: string; readonly added: number; readonly removed: number }>()
+  for (const step of steps) for (const { path, lines } of editPreviews(step)) {
+    const removed = lines.filter((line) => line.startsWith("-")).length
+    const before = edits.get(path)
+    edits.set(path, { step: step.id, added: (before?.added ?? 0) + lines.length - removed, removed: (before?.removed ?? 0) + removed })
+  }
+  const total = Math.max(elapsed, ...steps.map((step) => step.ended ?? step.at))
+  const chips = [...edits].map(([path, { step, added, removed }]) =>
+    ui.el("li", { key: path }, ui.el("a", { class: "file-chip", href: links.href(step), title: path }, ico(ui, "fileDiff"), fileName(ui, path),
+      ui.el("span", { class: "tx" }, ...counted(ui, added, removed)))))
+  return ui.el("div", { class: "turn-tools", "data-status": status._tag },
+    ...(steps.length ? [ui.el("details", { class: "trace", key: steps[0]!.id },
+      ui.el("summary", {}, icon(ui, "chevronRight", { size: 12 }), ui.el("span", {}, stepsSentence(steps)), ...(over ? [ui.el("small", {}, took(elapsed))] : [])),
       ui.el("ol", { class: "steps" }, ...steps.map((step) => traceRow(ui, step, total, links))),
-    )
-    const edits = new Map<string, { readonly step: string; readonly added: number; readonly removed: number }>()
-    for (const step of steps) for (const { path, lines } of editPreviews(step)) {
-      const removed = lines.filter((line) => line.startsWith("-")).length
-      const before = edits.get(path)
-      edits.set(path, { step: step.id, added: (before?.added ?? 0) + lines.length - removed, removed: (before?.removed ?? 0) + removed })
-    }
-    const sum = (key: "added" | "removed") => [...edits.values()].reduce((total, edit) => total + edit[key], 0)
-    const count = (added: number, removed: number) => [ui.el("span", { class: "add" }, `+${added}`), ui.el("span", { class: "del" }, `−${removed}`)]
-    return ui.el("div", { class: "turn-tools" }, trace,
-      ...(edits.size ? [ui.el("details", { class: "trace edits", key: "edits" },
-        ui.el("summary", { class: "trace-head" },
-          ui.el("span", { class: "label" }, `Edited ${edits.size} ${edits.size === 1 ? "file" : "files"}`),
-          ...count(sum("added"), sum("removed"))),
-        ui.el("ul", {}, ...[...edits].map(([path, { step, added, removed }]) =>
-          ui.el("li", { key: path }, ui.el("a", { class: "file", href: links.href(step) }, ui.el("span", { class: "path" }, path), ...count(added, removed))))),
-      )] : []),
-    )
+      ui.el("p", { class: "turn-facts" }, turnFacts({ ...ran, effort: ran.effort, status })))] : []),
+    // A few files show at once. More would push the answer away.
+    ...(chips.length === 0 ? [] : chips.length <= 3 ? [ui.el("ul", { class: "chips", key: "edits" }, ...chips)]
+      : [ui.el("details", { class: "trace", key: "edits" },
+        ui.el("summary", {}, icon(ui, "chevronRight", { size: 12 }), ui.el("span", {}, `${chips.length} files changed`)),
+        ui.el("ul", { class: "chips" }, ...chips))]),
+    ...said)
+}
+
+/** A file's name, then its folder, which gives way first. */
+const fileName = (ui: Page.TemplateUI, path: string) => {
+  const at = path.lastIndexOf("/")
+  return ui.el("span", { class: "file-name" }, ui.el("span", {}, path.slice(at + 1)), ...(at < 0 ? [] : [ui.el("small", {}, path.slice(0, at))]))
 }
 
 const Trace = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ steps: turns[pane].steps, status: turns[pane].status, elapsed: turns[pane].elapsed }) },
-  (links: StepLinks, _services, ui, { steps, status, elapsed }) => drawTrace(ui, steps, status, elapsed, links),
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ steps: turns[pane].steps, status: turns[pane].status, elapsed: turns[pane].elapsed, model: turns[pane].model, mode: turns[pane].mode, effort: turns[pane].effort }) },
+  (links: StepLinks, _services, ui, turn) => drawTrace(ui, turn, links),
 )
 
 /** One step's full input and result, in a drawer opened by the page's `?step=`. Closing it goes
@@ -1434,64 +1423,33 @@ const followNewest = Page.ref<HTMLElement>()((element) =>
 
 // ---------------------------------------------------------------- Changes panel
 
-const ChangesPanel = Page.component(
-  { state: () => ({ selected: "" }) },
-  ({ files, unread }: { readonly files: ReadonlyArray<FileChange>; readonly unread: boolean }, _services, ui) => {
-    const shown = files.find((file) => file.path === ui.state.value.selected) ?? files[0]
-    const added = files.reduce((sum, file) => sum + file.added, 0)
-    const removed = files.reduce((sum, file) => sum + file.removed, 0)
-    return ui.el(
-      "div",
-      { class: "panel-body" },
-      ui.el(
-        "p",
-        { class: "label" },
-        files.length ? `${files.length} ${files.length === 1 ? "file" : "files"} · +${added} −${removed}` : unread ? "Not read yet" : "No changes",
-      ),
-      ui.when(files.length > 0, () =>
-        ui.el(
-          "ul",
-          { class: "files" },
-          ...files.map((file) =>
-            ui.el(
-              "li",
-              { key: file.path },
-              ui.el(
-                "button",
-                {
-                  type: "button",
-                  class: "file",
-                  "aria-pressed": file === shown ? "true" : "false",
-                  on: { click: () => ui.state.update((s) => ({ ...s, selected: file.path })) },
-                },
-                ui.el("span", { class: "path" }, file.path),
-                ui.el("span", { class: "add" }, "+" + file.added),
-                ui.when(file.removed > 0, () => ui.el("span", { class: "del" }, "−" + file.removed)),
-              ),
-            ),
-          ),
-        ),
-      ),
-      ...(shown
-        ? [
-            ui.el(
-              "pre",
-              { class: "diff", "aria-label": "Diff of " + shown.path },
-              ...shown.lines.map((line, index) =>
-                ui.el(
-                  "span",
-                  { key: index, class: "line", "data-sign": line.sign },
-                  ui.el("span", { class: "sign", "aria-hidden": "true" }, line.sign === "@" ? "" : line.sign),
-                  line.code,
-                ),
-              ),
-              ...(shown.cut ? [ui.el("span", { class: "line cut" }, "… cut short")] : []),
-            ),
-          ]
-        : []),
-    )
+/** One changed file, which opens to its diff. A closed one draws no lines, so many files stay fast. */
+const ChangedFile = Page.component(
+  { state: ({ id, first }: { readonly id: string; readonly first: boolean }) => ({ open: first, button: Button.local({ id }) }) },
+  ({ id, file }: { readonly id: string; readonly first: boolean; readonly file: FileChange }, _services, ui) => {
+    const { open, button } = ui.state.value
+    return ui.el("li", {},
+      button.render({}, () => Button.Root(ui, button, {
+        attrs: { class: "file", title: file.path, "aria-expanded": String(open), "aria-controls": id + "-diff", on: { click: () => ui.state.update((s) => ({ ...s, open: !open })) } },
+      },
+        ui.el("span", { class: "file-mark", ...(file.created && { "data-new": "" }) }, icon(ui, file.created ? "fileAdded" : "fileDiff", { label: file.created ? "New file" : "Changed file" })),
+        fileName(ui, file.path), ui.el("span", { class: "spacer" }), ...counted(ui, file.added, file.removed),
+        icon(ui, open ? "chevronDown" : "chevronRight", { size: 12 }))),
+      ui.el("div", { id: id + "-diff", class: "diff", role: "group", "aria-label": "Diff of " + file.path, hidden: !open }, ...(!open ? [] : [
+        ...(file.lines.length ? [] : [ui.el("p", {}, "No lines to show.")]),
+        ...file.lines.map((line, index) => ui.el("div", { key: index, class: "line", "data-sign": line.sign },
+          ui.el("span", { class: "number" }, String(line.line ?? "")),
+          ui.el("span", { class: "sign" }, line.sign === "@" || line.sign === " " ? "" : line.sign === "-" ? "−" : line.sign),
+          ui.el("span", {}, line.code))),
+        ...(file.cut ? [ui.el("p", {}, "The rest is too long to show.")] : []),
+      ])))
   },
 )
+
+const ChangesPanel = (ui: Page.TemplateUI, { at, files, unread }: { readonly at: string; readonly files: ReadonlyArray<FileChange>; readonly unread: boolean }) =>
+  ui.el("div", { class: "panel-body" },
+    files.length ? ui.el("ul", { class: "files" }, ...files.map((file, index) => ChangedFile(ui, { key: file.path, id: at + "file-" + file.path.replace(/[^\w-]/g, "_"), first: index === 0, file })))
+      : ui.el("p", {}, unread ? "Not read yet" : "No changes"))
 
 /** The Changes panel's footer: a message and a button that commit every change shown. It is
  * drawn in the desktop panel and in the phone drawer, so each gets its own control ids. A
@@ -1543,6 +1501,7 @@ const commitForm = (place: "panel" | "drawer") =>
             Field.Error(ui, field, { slotProps: { value: "issues" } }, issues.issues.map((issue) => issue.message).join(" ")),
           ),
         ),
+        ui.el("small", {}, props.files === 0 ? "Nothing to commit" : "All " + plural(props.files, "file")),
         // Only a clean tree has nothing to commit; the server still says so if another tab got there first.
         send.render({ disabled: pending || props.files === 0, focusableWhenDisabled: true }, () =>
           Button.Root(
@@ -1550,7 +1509,7 @@ const commitForm = (place: "panel" | "drawer") =>
             send,
             { attrs: { class: "button", ref: Form.resetOnSuccess(), ...props.intent } },
             ico(ui, "gitCommit"),
-            tx(ui, pending ? "Committing…" : props.files === 0 ? "Nothing to commit" : `Commit ${props.files} ${props.files === 1 ? "file" : "files"}`),
+            tx(ui, pending ? "Committing…" : "Commit"),
           ),
         ),
         ui.el("p", { class: "commit-said", role: "status", "data-tone": run._tag === "Succeeded" ? "ok" : "bad" }, said),
@@ -1896,11 +1855,19 @@ const CopyLink = Page.component(
       Effect.andThen(Effect.sleep("2 seconds")),
       Effect.andThen(ui.state.update(s => ({ ...s, label: "Copy link" }))),
     )
-    return button.render({}, () => Button.Root(ui, button, { attrs: { class: href === undefined ? "button copy-link js-only" : "picker", "aria-live": "polite",
+    return button.render({}, () => Button.Root(ui, button, { attrs: { class: href === undefined ? "js-only" : "picker", "aria-live": "polite",
       // A card stays open while focus is in it, so a mouse press doesn't take the focus there.
       on: { click: copy, ...(href !== undefined && { mousedown: (event: Event) => Effect.sync(() => event.preventDefault()) }) } } },
       ...(href === undefined ? [] : [ico(ui, "link")]), tx(ui, label)))
   },
+)
+
+/** Opens the search to pick a second thread. */
+const OpenBeside = Page.component(
+  { uses: { pick: PickBeside }, state: () => ({ button: Button.local({ id: "open-beside" }) }) },
+  (_: {}, { pick }, ui) => ui.state.value.button.render({}, () => Button.Root(ui, ui.state.value.button, {
+    attrs: { class: "icon-button js-only", title: "Open a thread beside", "aria-label": "Open a thread beside", on: { click: () => SubscriptionRef.set(pick, true) } },
+  }, icon(ui, "columns"))),
 )
 
 // Native disclosure keeps links and management forms available before hydration.
@@ -1915,7 +1882,7 @@ const dismissActions = Page.ref<HTMLDetailsElement>()((menu, _, signal) => Effec
     }
   }, { signal })
 }))
-const paneActions = (ui: Page.TemplateUI, pane: Pane, ...items: Page.TemplateElement[]) =>
+const paneActions = (ui: Page.TemplateUI, pane: Pane, ...items: Page.TemplateNode[]) =>
   ui.el("details", { class: "pane-actions", ref: dismissActions() },
     ui.el("summary", { class: "icon-button", "aria-label": pane === "main" ? "Thread actions" : "Beside actions" }, icon(ui, "kebab", { alone: true })),
     ui.el("div", { class: "menu action-list" }, ...items),
@@ -1929,13 +1896,13 @@ const sideHead = (
     "header",
     { class: "thread-head" },
     ui.el("h2", { tabindex: "-1" }, props.title),
-    ui.el("span", { class: "spacer" }),
-    ...(props.stop === undefined ? [] : [props.stop]),
     paneActions(ui, "side",
       ...(props.swap === undefined ? [] : [ui.el("a", { href: props.swap }, "Swap sides")]),
       ...(props.open === undefined ? [] : [ui.el("a", { href: props.open }, "Open full")]),
       ui.el("a", { href: props.close, "aria-label": "Close the thread beside" }, "Close"),
     ),
+    ui.el("span", { class: "spacer" }),
+    ...(props.stop === undefined ? [] : [props.stop]),
   )
 
 const sideAttrs = { class: "thread", "data-pane": "side", "aria-label": "Thread beside" } as const
@@ -1968,7 +1935,7 @@ const SidePane = (
       { class: "conversation", ref: followNewest() },
       History(ui, { ...props.links, others: thread.others }),
       Asked(ui, { pane: "side", thread }),
-      ui.el("div", { class: "agent-message" }, Author(ui, { pane: "side", mode: thread.mode, model: thread.model, effort: thread.effort }), Trace(ui, props.links), Reply(ui, { pane: "side" })),
+      ui.el("div", { class: "agent-message" }, Trace(ui, props.links), Reply(ui, { pane: "side" }), NewestEnd(ui, { pane: "side" })),
       ...(props.main === null ? [] : [SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, finished: thread.state === "done" })]),
     ),
     ui.el(
@@ -2094,18 +2061,19 @@ export const threadPage = Page.define({
       ui.el(
         "header",
         { class: "thread-head" },
-        ui.el("h1", focusHere, ui.el("span", { class: "crumb" }, page.data.project + " / "), titleOf(page.data.title)),
-        ui.el("span", { class: "spacer" }),
-        ui.el("form", { method: "post" }, StopTurn(ui, { intent: page.intent("stop"), thread: page.data })),
-        CopyLink(ui, { key: closed, id: "copy-thread" }),
+        ui.el("h1", focusHere, titleOf(page.data.title)),
         paneActions(ui, "main", ...(page.data.beside ? [
           ui.el("a", { href: pairHref(page.data.beside.id, page.data.id) }, "Swap sides"),
           ui.el("a", { href: alone }, "Open full"),
           ui.el("a", { href: threadHref(page.data.beside.id) }, "Close"),
         ] : []),
+          CopyLink(ui, { key: closed, id: "copy-thread" }),
           ui.el("a", { href: page.hrefSelf({ search: { ...keep, manage: "rename" } }) }, "Rename"),
           ui.el("a", { class: "danger", href: page.hrefSelf({ search: { ...keep, manage: "delete" } }) }, "Delete"),
         ),
+        ui.el("span", { class: "spacer" }),
+        ui.el("form", { method: "post" }, StopTurn(ui, { intent: page.intent("stop"), thread: page.data })),
+        ...(side === undefined ? [OpenBeside(ui, {})] : []),
         ThreadActions(ui, {
           key: page.params.id,
           title: page.data.title,
@@ -2123,9 +2091,9 @@ export const threadPage = Page.define({
         ui.el(
           "div",
           { class: "agent-message" },
-          Author(ui, { pane: "main", mode: page.data.mode, model: page.data.model, effort: page.data.effort }),
           Trace(ui, links("main")),
           Reply(ui, { pane: "main" }),
+          NewestEnd(ui, { pane: "main" }),
         ),
         ...(page.data.beside === null ? [] : [SendBeside(ui, { from: page.params.id, to: page.data.beside.id, intent: page.intent("sendBeside"), finished: page.data.state === "done" })]),
       ),
@@ -2215,7 +2183,9 @@ const fitScreen = Page.ref<HTMLElement>()((element, _, signal) => Effect.sync(()
 export const shell = App.layout({
   path: "/",
   query: () => Route.query(Workspace, {}),
-  provides: Layer.mergeAll(LiveFeed.layer, Crews.layer),
+  // Opens the Changes panel beside the page. Links to another thread leave it out.
+  search: { panel: Schema.optional(Schema.Literals(["changes"])) },
+  provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
   actions: { commit },
   pages: [newThread, connectPage, inboxPage, threadPage],
@@ -2244,6 +2214,8 @@ export const shell = App.layout({
     const read = worktree ? page.data.builders.find(({ thread }) => thread === open)?.files : page.data.files
     const files = read ?? []
     const unread = read === undefined
+    const shown = page.search.panel === "changes"
+    const closed = page.hrefSelf({ search: {} })
     return ui.el(
       "div",
       { class: "app", ref: followServer(page.data.versions) },
@@ -2254,22 +2226,24 @@ export const shell = App.layout({
         "div",
         { class: "topbar", ref: fitScreen() },
         ThreadsDrawer(ui, threads),
-        ui.el("span", { class: "spacer" }),
+      ),
+      // In the page's toolbar. Where the panel has no room beside the page, it is a drawer.
+      ui.el(
+        "div",
+        { class: "changes-toggle" },
+        ui.el("a", { class: "icon-button changes-button", href: shown ? closed : page.hrefSelf({ search: { panel: "changes" } }), "aria-label": changesLabel(files), ...(shown && { "aria-current": "true" }) }, ...changesMark(ui, files)),
         ChangesDrawer(ui, { files, unread, worktree, branch: page.data.branch, intent: page.intent("commit") }),
       ),
       ui.outlet(),
-      ui.el(
+      ...(shown ? [ui.el(
         "aside",
         { class: "changes", "aria-label": "Changes" },
-        ui.el("div", { class: "tabs" }, ui.el("h2", { class: "tab" }, "Changes")),
+        ui.el("div", { class: "panel-head" }, ui.el("h2", {}, "Changes"), ui.el("span", {}, fileCount(files)), ui.el("span", { class: "spacer" }),
+          ui.el("a", { class: "icon-button", href: closed, "aria-label": "Close changes" }, icon(ui, "x"))),
         // The diff scrolls; the commit form stays below it.
-        ui.el(
-          "div",
-          { class: "panel" },
-          ChangesPanel(ui, { files, unread }),
-          worktree ? mergeStatus(ui, worktree) : PanelCommit(ui, { intent: page.intent("commit"), branch: page.data.branch, files: files.length }),
-        ),
-      ),
+        ChangesPanel(ui, { at: "panel-", files, unread }),
+        worktree ? mergeStatus(ui, worktree) : PanelCommit(ui, { intent: page.intent("commit"), branch: page.data.branch, files: files.length }),
+      )] : []),
     )
   },
 })

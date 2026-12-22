@@ -14,18 +14,27 @@ const gitIn = (cwd: string) => Effect.map(makeGit, (git) => (...args: ReadonlyAr
 /** How many lines of one file's diff the panel shows. */
 const lineLimit = 400
 
-const diffLines = (patch: string): ReadonlyArray<DiffLine> =>
-  patch
-    .split("\n")
-    // Skip the header: "diff --git", "index", "---" and "+++" lines come before the first hunk.
-    .slice(Math.max(0, patch.split("\n").findIndex((line) => line.startsWith("@@"))))
-    // A hunk that starts at the first line, as a new file's does, has nothing before it to name.
-    .filter((line) => line !== "" && !line.startsWith("\\") && !/^@@ -[01][, ]/.test(line))
-    .map((line): DiffLine => {
-      const sign = line[0]
-      if (sign === "@") return { sign: "@", code: line.replace(/^@@[^@]*@@ ?/, "") }
-      return { sign: sign === "+" || sign === "-" ? sign : " ", code: line.slice(1) }
-    })
+const diffLines = (patch: string): ReadonlyArray<DiffLine> => {
+  const all = patch.split("\n")
+  let before = 0
+  let now = 0
+  // Skip the header: "diff --git", "index", "---" and "+++" lines come before the first hunk.
+  return all.slice(Math.max(0, all.findIndex((line) => line.startsWith("@@")))).flatMap((line): ReadonlyArray<DiffLine> => {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line)
+    if (hunk) {
+      before = Number(hunk[1])
+      now = Number(hunk[2])
+      // A hunk that starts at the first line, as a new file's does, has nothing before it to name.
+      return before <= 1 ? [] : [{ sign: "@", code: line.replace(/^@@[^@]*@@ ?/, "") }]
+    }
+    if (line === "" || line.startsWith("\\")) return []
+    const code = line.slice(1)
+    if (line[0] === "-") return [{ sign: "-", code, line: before++ }]
+    if (line[0] === "+") return [{ sign: "+", code, line: now++ }]
+    before++
+    return [{ sign: " ", code, line: now++ }]
+  })
+}
 
 /** What differs from the commit `base` in the checkout at `cwd`, in files git tracks. */
 const tracked = Effect.fnUntraced(function* (cwd: string, base: string) {
@@ -37,13 +46,15 @@ const tracked = Effect.fnUntraced(function* (cwd: string, base: string) {
       const [added, removed, path = ""] = stat.split("\t")
       // Binary files report "-" and have no lines to show.
       const binary = added === "-"
-      const lines = binary ? [] : diffLines(yield* git("diff", base, "--no-renames", "--no-color", "-U2", "--", path))
+      const patch = binary ? "" : yield* git("diff", base, "--no-renames", "--no-color", "-U2", "--", path)
+      const lines = diffLines(patch)
       return {
         path,
         added: binary ? 0 : Number(added),
         removed: binary ? 0 : Number(removed),
         lines: lines.slice(0, lineLimit),
         cut: lines.length > lineLimit,
+        created: /^new file mode/m.test(patch.slice(0, 400)),
       } satisfies FileChange
     }),
   )
@@ -63,8 +74,9 @@ const untracked = Effect.fnUntraced(function* (cwd: string) {
           path,
           added: lines.length,
           removed: 0,
-          lines: lines.slice(0, lineLimit).map((code) => ({ sign: "+" as const, code })),
+          lines: lines.slice(0, lineLimit).map((code, i) => ({ sign: "+" as const, code, line: i + 1 })),
           cut: lines.length > lineLimit,
+          created: true,
         }
       },
     ),

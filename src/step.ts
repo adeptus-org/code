@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect"
+import { Match, Option, Schema } from "effect"
 import type { Step } from "./turn"
 
 const fields = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
@@ -41,4 +41,39 @@ export const describeStep = (step: Step) => {
   const legacy = step.state === "done" && selected.length && step.output?.trim().split("\n").every(line => line === "[non-text content]")
   return { name, server, detail, title, output: legacy ? `Loaded ${selected.length} tool${selected.length === 1 ? "" : "s"} · ${detail}`
     : output?.startsWith("Loaded ") ? friendly(output) : output }
+}
+
+/** A turn's steps in one sentence, in the order they first happened: "Read 2 files, ran 1 command". */
+export const stepsSentence = (steps: ReadonlyArray<Step>) => {
+  const kinds = new Map<string, Set<string>>()
+  for (const step of steps) {
+    const tool = step.name.replace(/^mcp__.+?__/, "")
+    const kind = Match.value(tool).pipe(
+      Match.when("Read", () => "read"),
+      Match.whenOr("Edit", "Write", "MultiEdit", "NotebookEdit", () => "edited"),
+      Match.whenOr("Bash", "BashOutput", "KillShell", () => "ran"),
+      Match.whenOr("Grep", "Glob", "WebSearch", "ToolSearch", () => "searched"),
+      Match.when("send_message", () => "sent"),
+      Match.when("create_thread", () => "started"),
+      Match.orElse(() => "used"),
+    )
+    // A file read twice is one file. Every other call counts for itself.
+    const files = kind === "edited" ? editPreviews(step).map(({ path }) => path) : []
+    const things = files.length ? files : [kind === "read" || kind === "edited" ? step.detail || step.id : step.id]
+    kinds.set(kind, new Set([...(kinds.get(kind) ?? []), ...things]))
+  }
+  const count = (of: number, one: string) => `${of} ${of === 1 ? one : one + "s"}`
+  const readsFiles = [...kinds.keys()].indexOf("read") < [...kinds.keys()].indexOf("edited") && kinds.has("read")
+  const words = [...kinds].map(([kind, { size }]) => Match.value(kind).pipe(
+    Match.when("read", () => "read " + count(size, "file")),
+    Match.when("edited", () => "edited " + (readsFiles ? size : count(size, "file"))),
+    Match.when("ran", () => "ran " + count(size, "command")),
+    Match.when("searched", () => "searched"),
+    Match.when("sent", () => "sent " + count(size, "message")),
+    Match.when("started", () => "started " + count(size, "helper")),
+    Match.orElse(() => "used " + count(size, "other tool")),
+  ))
+  const failed = steps.filter(({ state }) => state === "failed").length
+  const sentence = [...words, ...(failed ? [`${failed} failed`] : [])].join(", ")
+  return sentence.slice(0, 1).toUpperCase() + sentence.slice(1)
 }

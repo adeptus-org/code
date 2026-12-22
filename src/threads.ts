@@ -131,6 +131,8 @@ export class Thread extends Query.Service<Thread>()("harness/Thread", {
 export const DiffLine = Schema.Struct({
   sign: Schema.Literals([" ", "+", "-", "@"]),
   code: Schema.String,
+  /** Its number in the file: as it is now, or for a removed line, as it was. */
+  line: Schema.optional(Schema.Number),
 })
 export type DiffLine = typeof DiffLine.Type
 
@@ -141,6 +143,8 @@ export const FileChange = Schema.Struct({
   lines: Schema.Array(DiffLine),
   /** True when the diff was cut short for size. */
   cut: Schema.Boolean,
+  /** True for a file the last commit doesn't have. */
+  created: Schema.optional(Schema.Boolean),
 })
 export type FileChange = typeof FileChange.Type
 

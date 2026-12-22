@@ -70,19 +70,21 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(html).toContain("Keep it short.")
     expect(html).toContain('title="main">demo')
     expect(html).toContain('aria-label="Claude"')
-    // The Changes panel and its commit form are in the first HTML, not a template only
-    // JavaScript moves into place, so they work without it.
-    expect(html).not.toContain("<template")
-    expect(html).toMatch(/class="path">src\/app.ts</)
-    expect(html).toMatch(/name="intent" value="commit"/)
+    expect(html).not.toContain('value="commit"')
+    // The link in the toolbar opens the Changes panel. It and its commit form are in the first HTML,
+    // not a template only JavaScript moves into place, so they work without it.
+    expect(html).toContain('href="/t/a1?panel=changes"')
+    const changes = yield* Effect.flatMap(server.fetch("/t/a1?panel=changes"), (r) => Effect.promise(() => r.text()))
+    expect(changes).not.toContain("<template")
+    expect(changes).toContain('aria-label="Diff of src/app.ts"')
+    expect(changes).toMatch(/name="intent" value="commit"/)
+    // The page's own links keep it open, and those to other threads don't.
+    expect(changes).toContain('href="/t/a1?panel=changes&amp;manage=rename"')
     expect(html).toContain('aria-current="page"')
     // A follow-up starts from the newest turn's mode and model, even before the page hydrates.
     expect(html.match(/name="mode" value="[a-z]+" checked/g)).toEqual(['name="mode" value="build" checked'])
     expect(html).toMatch(/name="model" value="sonnet"/)
     expect(html).toMatch(/data-slot="select-value"[^>]*><span[^>]*>Claude · <\/span>Sonnet 5.5</)
-    // Before its log arrives, the newest turn's author is the model and mode it was asked for.
-    expect(html).toMatch(/<strong>Sonnet<\/strong>/)
-    expect(html).toContain(">build mode<")
     // `?manage=` draws its dialog in the first HTML, posting to the thread, so it works without JavaScript.
     expect(html).not.toContain('class="dialog"')
     const text = (path: string) => Effect.flatMap(server.fetch(path), (r) => Effect.promise(() => r.text()))
@@ -108,7 +110,7 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(missingMain).not.toContain('value="reply"')
     expect(missingMain).not.toContain('value="sendBack"')
     expect(missingMain).toContain('value="replyBeside"')
-    const pair = yield* text("/t/a1?with=b2")
+    const pair = yield* text("/t/a1?with=b2&panel=changes")
     // Chromium inspects the server HTML before Field can wire up its nested controls.
     const labels = [...pair.matchAll(/<label\b[^>]*>/g)]
     expect(labels).toHaveLength(7)
@@ -117,7 +119,7 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
       expect(target).toBeDefined()
       expect(pair.match(new RegExp(`<(?:textarea|button|input)\\b[^>]* id="${target}"`, "g"))).toHaveLength(1)
     }
-    expect(pair).toContain('href="/t/b2?with=a1"')
+    expect(pair).toMatch(/href="\/t\/b2\?with=a1"/)
     expect(pair).toContain('value="sendBeside"')
     expect(pair).toContain('value="sendBack"')
     expect(pair.match(/name="turns" value="1"/g)).toHaveLength(2)
