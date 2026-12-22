@@ -738,16 +738,15 @@ const drawTrace = (
     const metric = (label: string, value?: string) => ui.el("span", {
       title: value === undefined ? `${label} not reported for this turn` : label,
     }, value ?? "—")
-    // Nothing is measured until the turn ends, so a running one shows no empty metrics.
-    const measured = steps.length > 0 && status._tag !== "Running" && status._tag !== "Connecting"
+    // Only a turn that reports its result has metrics; one still running or cut short has none.
     const meta = ui.el("div", { class: "total" },
       ...(problem(status) ? [ui.el("span", { class: "outcome" }, problem(status))] : []),
-      ...(measured ? [metric("Model calls", done?.turns === undefined ? undefined : `${done.turns} ${done.turns === 1 ? "call" : "calls"}`)] : []),
-      ...(measured || done ? [
-        metric("Duration", done ? seconds(done.ms / 1000) : undefined),
-        metric(done?.tokens === undefined ? "Tokens" : `${done.tokens.toLocaleString("en-US")} tokens`, done?.tokens === undefined ? undefined
+      ...(done && steps.length ? [metric("Model calls", done.turns === undefined ? undefined : `${done.turns} ${done.turns === 1 ? "call" : "calls"}`)] : []),
+      ...(done ? [
+        metric("Duration", seconds(done.ms / 1000)),
+        metric(done.tokens === undefined ? "Tokens" : `${done.tokens.toLocaleString("en-US")} tokens`, done.tokens === undefined ? undefined
           : `${done.tokens < 1000 ? done.tokens : Math.round(done.tokens / 1000) + "k"} tok`),
-        metric("Turn cost at API rates", done?.cost === undefined ? undefined : done.cost > 0 && done.cost < 0.01 ? "<$0.01" : `$${done.cost.toFixed(2)}`),
+        metric("Turn cost at API rates", done.cost === undefined ? undefined : done.cost > 0 && done.cost < 0.01 ? "<$0.01" : `$${done.cost.toFixed(2)}`),
       ] : []),
     )
     if (!steps.length) return ui.el("div", { class: "turn-meta", "data-status": status._tag }, meta)
@@ -1727,7 +1726,11 @@ const fitScreen = Page.ref<HTMLElement>()((element, _, signal) => Effect.sync(()
   if (!screen) return
   const fit = () => {
     if (screen.scale > 1.01) return
-    element.ownerDocument.documentElement.style.setProperty("--screen", screen.height + "px")
+    const { style } = element.ownerDocument.documentElement
+    // On a phone held sideways the keyboard leaves less room than the headers and the composer
+    // need. The app keeps its full height there, and the browser scrolls to the text being typed.
+    if (screen.height < 260) return style.removeProperty("--screen")
+    style.setProperty("--screen", screen.height + "px")
     // iOS scrolls the page to show a focused field, which now fits without that.
     window.scrollTo(0, 0)
   }
