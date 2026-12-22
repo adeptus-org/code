@@ -12,6 +12,7 @@ import { Select } from "@adeptus/ui/select"
 import { icon } from "./icons"
 import { markdown } from "./markdown"
 import { Palette } from "./palette"
+import { ico, tx } from "./parts"
 import { describeStep, editPreviews } from "./step"
 import { backgroundCommands, Choice, LiveFeed, SideTurn, Turn, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
@@ -258,7 +259,7 @@ const Composer = Page.component(
               Select.Content(
                 ui,
                 models,
-                { attrs: { class: "model-list" } },
+                { attrs: { class: "menu model-list" } },
                 ...(["claude", "codex"] as const).map(id => {
                   const name = id === "claude" ? "Claude Code" : "Codex"
                   return ui.el("div", { role: "group", "aria-label": name, class: "model-group" },
@@ -295,7 +296,7 @@ const Composer = Page.component(
               Select.Content(
                 ui,
                 efforts,
-                { attrs: { class: "model-list" } },
+                { attrs: { class: "menu model-list" } },
                 ...effortOptions.filter(({ value }) => provider === "claude" || value !== "max").map(({ value, label }) =>
                   Select.Item(ui, efforts, { slotProps: { value }, attrs: { class: "model-option" } }, label,
                     ...(value === defaultEffort ? [ui.el("small", {}, "Default")] : [])),
@@ -428,7 +429,7 @@ const Brand = (ui: Page.TemplateUI, props: ThreadsProps) =>
     ui.el("span", { class: "mark" }),
     ui.el("strong", {}, "Adeptus Code"),
     ui.el("span", { class: "spacer" }),
-    ui.el("a", { class: "new-thread", href: props.newHref, title: "New thread", "aria-label": "New thread" },
+    ui.el("a", { class: "icon-button new-thread", href: props.newHref, title: "New thread", "aria-label": "New thread" },
       icon(ui, "plus", { alone: true })),
   )
 
@@ -481,9 +482,9 @@ const ThreadsDrawer = Page.component(
         Drawer.Trigger(
           ui,
           drawer,
-          { attrs: { class: "bar-button" } },
-          icon(ui, "threeBars"),
-          "Threads",
+          { attrs: { class: "button" } },
+          ico(ui, "threeBars"),
+          tx(ui, "Threads"),
         ),
         Drawer.Backdrop(ui, drawer, { attrs: { class: "drawer-backdrop" } }),
         Drawer.Viewport(
@@ -499,7 +500,7 @@ const ThreadsDrawer = Page.component(
               { class: "drawer-head" },
               Drawer.Title(ui, drawer, { attrs: { class: "visually-hidden" } }, "Threads"),
               Brand(ui, props),
-              Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close threads" } }, icon(ui, "x")),
+              Drawer.Close(ui, drawer, { attrs: { class: "icon-button", "aria-label": "Close threads" } }, icon(ui, "x")),
             ),
             ...ThreadList(ui, props),
           ),
@@ -546,8 +547,8 @@ const ChangesDrawer = Page.component(
         Drawer.Trigger(
           ui,
           drawer,
-          { attrs: { class: "bar-button" } },
-          props.files.length ? `Changes · ${props.files.length}` : "Changes",
+          { attrs: { class: "button" } },
+          tx(ui, props.files.length ? `Changes · ${props.files.length}` : "Changes"),
         ),
         Drawer.Backdrop(ui, drawer, { attrs: { class: "drawer-backdrop" } }),
         Drawer.Viewport(
@@ -563,7 +564,7 @@ const ChangesDrawer = Page.component(
               { class: "tabs" },
               Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "tab" } }, "Changes"),
               ui.el("span", { class: "spacer" }),
-              Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close changes" } }, icon(ui, "x")),
+              Drawer.Close(ui, drawer, { attrs: { class: "icon-button", "aria-label": "Close changes" } }, icon(ui, "x")),
             ),
             ChangesPanel(ui, { files: props.files, unread: props.unread }),
             props.worktree ? mergeStatus(ui, props.worktree) : DrawerCommit(ui, { intent: props.intent, branch: props.branch, files: props.files.length }),
@@ -860,7 +861,7 @@ const StepInspector = Page.component(
               { class: "inspector-head" },
               Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "inspector-title", title: info?.title ?? "Step" } }, info?.title ?? "Step"),
               ui.el("span", { class: "spacer" }),
-              Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close step" } }, icon(ui, "x")),
+              Drawer.Close(ui, drawer, { attrs: { class: "icon-button", "aria-label": "Close step" } }, icon(ui, "x")),
             ),
             step
               ? ui.el(
@@ -931,7 +932,7 @@ const ThreadActions = Page.component(
     // The menu that held the link has closed, so focus goes back to the button that opens it.
     const menuButton = '[data-pane="main"] .pane-actions summary'
     // A link, so it also closes the dialog without JavaScript.
-    const cancel = () => ui.el("a", { class: "plain", href: props.closed, "data-router-history": "replace" }, "Cancel")
+    const cancel = () => ui.el("a", { class: "button", href: props.closed, "data-router-history": "replace" }, tx(ui, "Cancel"))
     // A name above the limit, such as a long first prompt, would start the field refused.
     const prefill = props.title.split("\n")[0]!.trim().slice(0, 120)
     const issues = Form.field(renamed, { name: "title", id: "rename-title" })
@@ -981,7 +982,7 @@ const ThreadActions = Page.component(
                 { class: "dialog-buttons" },
                 cancel(),
                 save.render({ disabled: renamed._tag === "Pending", focusableWhenDisabled: true }, () =>
-                  Button.Root(ui, save, { attrs: { class: "primary", ...props.rename } }, "Save"),
+                  Button.Root(ui, save, { attrs: { class: "button main", ...props.rename } }, tx(ui, "Save")),
                 ),
               ),
             ),
@@ -1009,7 +1010,7 @@ const ThreadActions = Page.component(
               { method: "post", action: props.closed, class: "dialog-buttons" },
               cancel(),
               erase.render({ disabled: removed._tag === "Pending", focusableWhenDisabled: true }, () =>
-                Button.Root(ui, erase, { attrs: { class: "primary danger", ...props.remove } }, removed._tag === "Pending" ? "Deleting…" : "Delete"),
+                Button.Root(ui, erase, { attrs: { class: "button main danger", ...props.remove } }, tx(ui, removed._tag === "Pending" ? "Deleting…" : "Delete")),
               ),
             ),
           ),
@@ -1071,8 +1072,8 @@ const sendOver = (pane: Pane) =>
                 Button.Root(
                   ui,
                   submit,
-                  { attrs: { class: "plain", ...props.intent } },
-                  pending ? "Sending…" : pane === "main" ? "Send this reply to the thread beside →" : "← Send this reply to the thread beside",
+                  { attrs: { class: "button", ...props.intent } },
+                  tx(ui, pending ? "Sending…" : "Send this reply to the thread beside"),
                 ),
               ),
             ]
@@ -1113,7 +1114,7 @@ const stopButton = (pane: Pane) =>
       "div",
       { class: "stop" },
       ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) }),
-      ui.when(running, () => submit.render({}, () => Button.Root(ui, submit, { attrs: { class: "quiet", ...intent } }, "Stop"))),
+      ui.when(running, () => submit.render({}, () => Button.Root(ui, submit, { attrs: { class: "button stop", ...intent } }, ico(ui, "squareFill"), tx(ui, "Stop")))),
       ui.el("span", { class: "thread-said", role: "status" }, running && reason && !other ? "Not stopped: " + reason : ""),
     )
   },
@@ -1340,8 +1341,9 @@ const commitForm = (place: "panel" | "drawer") =>
           Button.Root(
             ui,
             send,
-            { attrs: { class: "commit-button", ref: Form.resetOnSuccess(), ...props.intent } },
-            pending ? "Committing…" : props.files === 0 ? "Nothing to commit" : `Commit ${props.files} ${props.files === 1 ? "file" : "files"}`,
+            { attrs: { class: "button", ref: Form.resetOnSuccess(), ...props.intent } },
+            ico(ui, "gitCommit"),
+            tx(ui, pending ? "Committing…" : props.files === 0 ? "Nothing to commit" : `Commit ${props.files} ${props.files === 1 ? "file" : "files"}`),
           ),
         ),
         ui.el("p", { class: "commit-said", role: "status", "data-tone": run._tag === "Succeeded" ? "ok" : "bad" }, said),
@@ -1429,7 +1431,7 @@ const readPair = Page.ref<HTMLElement, { show: (href: string) => Effect.Effect<v
 )
 const ReopenPair = Page.component({ state: () => "" }, (_: {}, _services, ui) =>
   ui.state.value
-    ? ui.el("a", { class: "plain reopen", href: ui.state.value }, "Reopen last pair")
+    ? ui.el("a", { class: "button reopen", href: ui.state.value }, tx(ui, "Reopen last pair"))
     : ui.el("span", { hidden: true, ref: readPair({ show: ui.state.set }) }),
 )
 
@@ -1512,7 +1514,7 @@ const planCard = (provider: Provider) =>
       const unsent = !account.paste ? "" : finished._tag === "Refused" ? finished.error : issues.issues.map(({ message }) => message).join(" ")
       const named = ui.el("input", { type: "hidden", name: "provider", value: provider })
       const start = (label: string) =>
-        ui.el("form", { method: "post", on: { submit: () => ui.state.update((s) => ({ ...s, past: answered })) } }, named, go.render({ disabled: pending, focusableWhenDisabled: true }, () => Button.Root(ui, go, { attrs: { class: "primary", ...intents.connect } }, pending ? "Opening…" : label)))
+        ui.el("form", { method: "post", on: { submit: () => ui.state.update((s) => ({ ...s, past: answered })) } }, named, go.render({ disabled: pending, focusableWhenDisabled: true }, () => Button.Root(ui, go, { attrs: { class: "button main", ...intents.connect } }, tx(ui, pending ? "Opening…" : label))))
       const steps = Match.value(account.state).pipe(
         Match.when("missing", () => [ui.el("p", {}, `${tool} runs ${name} and isn't installed on this computer. `, ui.el("a", { href: install, target: "_blank", rel: "noreferrer" }, "Install " + tool), ", then restart this app.")]),
         Match.when("connected", () => [ui.el("p", {}, `${name} models run on your plan.`)]),
@@ -1525,11 +1527,11 @@ const planCard = (provider: Provider) =>
             ...(account.paste ? [ui.el("form", { method: "post", class: "paste" },
               ui.el("label", { class: "visually-hidden", for: provider + "-code" }, "Code from the sign-in page"),
               code.render({}, () => Input.Root(ui, code, { attrs: { required: true, autocomplete: "off", placeholder: "Paste the code", ...issues.control } })),
-              send.render({ disabled: finished._tag === "Pending", focusableWhenDisabled: true }, () => Button.Root(ui, send, { attrs: { class: "primary", ...intents.finish } }, "Finish")))] : []),
+              send.render({ disabled: finished._tag === "Pending", focusableWhenDisabled: true }, () => Button.Root(ui, send, { attrs: { class: "button main", ...intents.finish } }, tx(ui, "Finish"))))] : []),
           ]),
           // Without JavaScript nothing tells the page that the sign-in went through.
           ...(account.url === undefined ? [] : [ui.el("a", { class: "no-js-only", href: "/connect" }, "I've signed in")]),
-          ui.el("form", { method: "post" }, named, stop.render({}, () => Button.Root(ui, stop, { attrs: { class: "quiet", ...intents.cancel } }, "Cancel"))),
+          ui.el("form", { method: "post" }, named, stop.render({}, () => Button.Root(ui, stop, { attrs: { class: "button", ...intents.cancel } }, tx(ui, "Cancel")))),
         ]),
         Match.exhaustive,
       )
@@ -1571,9 +1573,9 @@ const answer = FormAction.define({
 
 const AnswerButton = Page.component(
   { state: ({ id }: { readonly id: string }) => ({ button: Button.local({ id, type: "submit" }) }) },
-  ({ kind, text, busy, intent }: { readonly id: string; readonly kind: "primary" | "plain"; readonly text: string; readonly busy: boolean; readonly intent: Intent<"answer"> }, _services, ui) => {
+  ({ kind, text, busy, intent }: { readonly id: string; readonly kind: "button main" | "button"; readonly text: string; readonly busy: boolean; readonly intent: Intent<"answer"> }, _services, ui) => {
     const { button } = ui.state.value
-    return button.render({ disabled: busy }, () => Button.Root(ui, button, { attrs: { class: kind, ...intent } }, text))
+    return button.render({ disabled: busy }, () => Button.Root(ui, button, { attrs: { class: kind, ...intent } }, tx(ui, text)))
   },
 )
 
@@ -1594,8 +1596,8 @@ const InboxItem = Page.component(
     const form = (key: string, ...controls: ReadonlyArray<Page.TemplateNode>) =>
       ui.el("form", { key, method: "post", class: "answer" }, threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "question", value: question }),
         ...(command === undefined ? [] : [ui.el("input", { type: "hidden", name: "command", value: command })]), ...controls)
-    const button = (key: string, kind: "primary" | "plain", text: string) => AnswerButton(ui, { id: `answer-${thread.id}-${key}`, kind, text, busy, intent })
-    const choice = (key: string, kind: "primary" | "plain", text: string) =>
+    const button = (key: string, kind: "button main" | "button", text: string) => AnswerButton(ui, { id: `answer-${thread.id}-${key}`, kind, text, busy, intent })
+    const choice = (key: string, kind: "button main" | "button", text: string) =>
       form(key, ui.el("input", { type: "hidden", name: "prompt", value: text }), button(key, kind, text))
     const { own } = ui.state.value
     return ui.el("section", { class: "plan ask", "aria-labelledby": "ask-" + thread.id },
@@ -1605,8 +1607,8 @@ const InboxItem = Page.component(
       ...(thread.state === "running" ? [ui.el("p", { role: "status" }, "Still working. You can answer when this turn ends.")] : []),
       // The server can't know whether to recommend a command it held back.
       ...(command === undefined ? [ui.el("p", { class: "ask-label" }, "Recommended")] : []),
-      choice("recommended", command === undefined ? "primary" : "plain", recommended),
-      ...others.map((text, index) => choice("other-" + index, "plain", text)),
+      choice("recommended", command === undefined ? "button main" : "button", recommended),
+      ...others.map((text, index) => choice("other-" + index, "button", text)),
       form("own", own.render({}, () =>
         Input.Root(ui, own, { attrs: {
           name: "prompt", required: true, autocomplete: "off",
@@ -1614,7 +1616,7 @@ const InboxItem = Page.component(
           placeholder: command === undefined ? "Or write your own" : "Or say what to do",
           "aria-label": (command === undefined ? "Your answer to " : "What to do instead, for ") + titleOf(thread.title),
         } })),
-        button("send", "plain", "Send")),
+        button("send", "button", "Send")),
       ui.el("p", { class: "plan-error", role: "status" }, said),
     )
   },
@@ -1654,7 +1656,7 @@ export const newThread = Page.define({
           {},
           "Choose a Claude model for Claude Code or a GPT model for Codex on your ChatGPT plan. Plan is read-only. Build edits files and runs commands, except risky ones. Full runs anything.",
         ),
-        ui.el("a", { class: "plain connect-link", href: "/connect" }, "Connect your Claude and ChatGPT plans"),
+        ui.el("a", { class: "button connect-button", href: "/connect" }, tx(ui, "Connect your Claude and ChatGPT plans")),
         ReopenPair(ui, {}),
       ),
       ui.el(
@@ -1686,7 +1688,7 @@ const CopyLink = Page.component(
       Effect.andThen(Effect.sleep("2 seconds")),
       Effect.andThen(ui.state.update(s => ({ ...s, label: "Copy link" }))),
     )
-    return button.render({}, () => Button.Root(ui, button, { attrs: { class: "plain copy-link js-only", "aria-live": "polite", on: { click: copy } } }, label))
+    return button.render({}, () => Button.Root(ui, button, { attrs: { class: "button copy-link js-only", "aria-live": "polite", on: { click: copy } } }, tx(ui, label)))
   },
 )
 
@@ -1704,8 +1706,8 @@ const dismissActions = Page.ref<HTMLDetailsElement>()((menu, _, signal) => Effec
 }))
 const paneActions = (ui: Page.TemplateUI, pane: Pane, ...items: Page.TemplateElement[]) =>
   ui.el("details", { class: "pane-actions", ref: dismissActions() },
-    ui.el("summary", { class: "plain", "aria-label": pane === "main" ? "Thread actions" : "Beside actions" }, icon(ui, "kebab", { alone: true })),
-    ui.el("div", { class: "action-list" }, ...items),
+    ui.el("summary", { class: "icon-button", "aria-label": pane === "main" ? "Thread actions" : "Beside actions" }, icon(ui, "kebab", { alone: true })),
+    ui.el("div", { class: "menu action-list" }, ...items),
   )
 
 const sideHead = (
@@ -1719,9 +1721,9 @@ const sideHead = (
     ui.el("span", { class: "spacer" }),
     ...(props.stop === undefined ? [] : [props.stop]),
     paneActions(ui, "side",
-      ...(props.swap === undefined ? [] : [ui.el("a", { class: "plain", href: props.swap }, "Swap sides")]),
-      ...(props.open === undefined ? [] : [ui.el("a", { class: "plain", href: props.open }, "Open full")]),
-      ui.el("a", { class: "plain", href: props.close, "aria-label": "Close the thread beside" }, "Close"),
+      ...(props.swap === undefined ? [] : [ui.el("a", { href: props.swap }, "Swap sides")]),
+      ...(props.open === undefined ? [] : [ui.el("a", { href: props.open }, "Open full")]),
+      ui.el("a", { href: props.close, "aria-label": "Close the thread beside" }, "Close"),
     ),
   )
 
@@ -1886,12 +1888,12 @@ export const threadPage = Page.define({
         ui.el("form", { method: "post" }, StopTurn(ui, { intent: page.intent("stop"), thread: page.data })),
         CopyLink(ui, { key: closed }),
         paneActions(ui, "main", ...(page.data.beside ? [
-          ui.el("a", { class: "plain", href: pairHref(page.data.beside.id, page.data.id) }, "Swap sides"),
-          ui.el("a", { class: "plain", href: alone }, "Open full"),
-          ui.el("a", { class: "plain", href: threadHref(page.data.beside.id) }, "Close"),
+          ui.el("a", { href: pairHref(page.data.beside.id, page.data.id) }, "Swap sides"),
+          ui.el("a", { href: alone }, "Open full"),
+          ui.el("a", { href: threadHref(page.data.beside.id) }, "Close"),
         ] : []),
-          ui.el("a", { class: "plain", href: page.hrefSelf({ search: { ...keep, manage: "rename" } }) }, "Rename"),
-          ui.el("a", { class: "plain danger", href: page.hrefSelf({ search: { ...keep, manage: "delete" } }) }, "Delete"),
+          ui.el("a", { href: page.hrefSelf({ search: { ...keep, manage: "rename" } }) }, "Rename"),
+          ui.el("a", { class: "danger", href: page.hrefSelf({ search: { ...keep, manage: "delete" } }) }, "Delete"),
         ),
         ThreadActions(ui, {
           key: page.params.id,

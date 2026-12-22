@@ -1,24 +1,45 @@
 import type { Page } from "@adeptus/core/web"
 import alert from "@primer/octicons/build/svg/alert-16.svg?raw"
+import arrowRight from "@primer/octicons/build/svg/arrow-right-16.svg?raw"
 import check from "@primer/octicons/build/svg/check-16.svg?raw"
 import chevronDown from "@primer/octicons/build/svg/chevron-down-16.svg?raw"
+import chevronLeft from "@primer/octicons/build/svg/chevron-left-16.svg?raw"
 import chevronRight from "@primer/octicons/build/svg/chevron-right-16.svg?raw"
 import columns from "@primer/octicons/build/svg/columns-16.svg?raw"
+import copy from "@primer/octicons/build/svg/copy-16.svg?raw"
+import eye from "@primer/octicons/build/svg/eye-16.svg?raw"
+import fileAdded from "@primer/octicons/build/svg/file-added-16.svg?raw"
+import fileDiff from "@primer/octicons/build/svg/file-diff-16.svg?raw"
 import gitBranch from "@primer/octicons/build/svg/git-branch-16.svg?raw"
+import gitCommit from "@primer/octicons/build/svg/git-commit-16.svg?raw"
+import gitMerge from "@primer/octicons/build/svg/git-merge-16.svg?raw"
+import gitMergeQueue from "@primer/octicons/build/svg/git-merge-queue-16.svg?raw"
+import hourglass from "@primer/octicons/build/svg/hourglass-16.svg?raw"
 import kebab from "@primer/octicons/build/svg/kebab-horizontal-16.svg?raw"
+import link from "@primer/octicons/build/svg/link-16.svg?raw"
+import linkExternal from "@primer/octicons/build/svg/link-external-16.svg?raw"
 import pencil from "@primer/octicons/build/svg/pencil-16.svg?raw"
 import plus from "@primer/octicons/build/svg/plus-16.svg?raw"
 import question from "@primer/octicons/build/svg/question-16.svg?raw"
+import screenFull from "@primer/octicons/build/svg/screen-full-16.svg?raw"
 import search from "@primer/octicons/build/svg/search-16.svg?raw"
+import squareFill from "@primer/octicons/build/svg/square-fill-16.svg?raw"
+import stopwatch from "@primer/octicons/build/svg/stopwatch-16.svg?raw"
+import sync from "@primer/octicons/build/svg/sync-16.svg?raw"
 import terminal from "@primer/octicons/build/svg/terminal-16.svg?raw"
 import threeBars from "@primer/octicons/build/svg/three-bars-16.svg?raw"
+import trash from "@primer/octicons/build/svg/trash-16.svg?raw"
+import workflow from "@primer/octicons/build/svg/workflow-16.svg?raw"
 import x from "@primer/octicons/build/svg/x-16.svg?raw"
 import xCircleFill from "@primer/octicons/build/svg/x-circle-fill-16.svg?raw"
+import zap from "@primer/octicons/build/svg/zap-16.svg?raw"
 
 // GitHub Octicons, one file each: the package's main module would put every icon in the browser's
 // bundle.
 const files = {
-  alert, check, chevronDown, chevronRight, columns, gitBranch, kebab, pencil, plus, question, search, terminal, threeBars, x, xCircleFill,
+  alert, arrowRight, check, chevronDown, chevronLeft, chevronRight, columns, copy, eye, fileAdded, fileDiff,
+  gitBranch, gitCommit, gitMerge, gitMergeQueue, hourglass, kebab, link, linkExternal, pencil, plus, question,
+  screenFull, search, squareFill, stopwatch, sync, terminal, threeBars, trash, workflow, x, xCircleFill, zap,
 }
 export type IconName = keyof typeof files
 
@@ -26,6 +47,8 @@ export type IconName = keyof typeof files
 const offsets: { readonly [name in IconName]?: readonly [x: number, y: number] } = {
   alert: [0, -1.19],
   chevronDown: [0, 1.12],
+  gitMerge: [0.82, 0],
+  gitMergeQueue: [1, -0.61],
   kebab: [0, 0.5],
   plus: [0.25, 0.25],
 }

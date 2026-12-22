@@ -1,6 +1,7 @@
 /* The UI controls' base layer comes first, so these app styles always win. */
 @import "@adeptus/ui/layer.css";
 @import "./tokens.css";
+@import "./parts.css";
 
 * {
   box-sizing: border-box;
@@ -38,8 +39,8 @@ body {
   font: 13px/1.5 var(--sans);
 }
 
-/* Code shows as typed: no ligature turns -- or => into one sign. */
-code, pre, kbd { font-variant-ligatures: none; }
+/* Code shows as typed: no ligature turns -- or => into one sign. A later `font` would bring them back. */
+code, pre, kbd, .mono, .ask-command, .file, .step, .diff, .progress span { font-variant-ligatures: none !important; }
 
 main {
   height: var(--screen, 100dvh);
@@ -122,20 +123,6 @@ button {
   border-bottom: 1px solid var(--line);
   background: var(--sunken);
 }
-
-.bar-button {
-  padding: 6px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--inner);
-  color: var(--text2);
-  background: var(--bg);
-  font: 600 13px var(--sans);
-  cursor: pointer;
-}
-
-.bar-button:hover { color: var(--text); background: var(--raised); }
-
-.bar-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 
 /* Drawers: the threads slide in from the left, the changes from the right. */
 .drawer-backdrop {
@@ -236,8 +223,6 @@ button {
 }
 
 .drawer-head .brand { flex: 1; }
-.drawer-head .bar-button { width: 28px; height: 28px; padding: 0; }
-
 .drawer.changes .tabs { align-items: center; padding-top: 10px; }
 .drawer.changes .tab { margin: 0; }
 
@@ -276,20 +261,6 @@ button {
   width: 16px;
   height: 16px;
   border-radius: 5px;
-  background: var(--accent);
-}
-
-.new-thread {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--inner);
-  color: var(--bg);
-  background: var(--text);
-}
-
-.new-thread:hover {
   background: var(--accent);
 }
 
@@ -542,47 +513,12 @@ nav.sidebar .project {
 
 .thread-said:empty { display: none; }
 
-button.plain,
-a.plain,
-button.quiet,
-button.primary {
-  padding: 4px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--inner);
-  color: var(--text2);
-  background: var(--raised);
-  font: 500 13px var(--sans);
-  cursor: pointer;
-}
-
-a.plain { text-decoration: none; }
-button.plain.danger,
-a.plain.danger { color: var(--fault); }
-
 .no-js-only { display: none; }
 @media (scripting: none) {
   .no-js-only { display: inline-block; }
   .js-only { display: none; }
   /* A step comes with the live log, so its drawer would never fill or close. */
   .inspector-host { display: none; }
-}
-
-button.primary {
-  border-color: var(--accent);
-  color: var(--on-accent);
-  background: var(--accent);
-  font-weight: 600;
-}
-
-button.primary.danger { border-color: var(--fault); background: var(--fault); }
-button.primary[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
-
-button.plain:focus-visible,
-a.plain:focus-visible,
-button.quiet:focus-visible,
-button.primary:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 /* The rename and delete dialogs, centred over a dimmed page. */
@@ -614,8 +550,6 @@ button.primary:focus-visible {
   margin: 16px calc(1px + 14px + 28px + 8px) 0 0;
   z-index: 1;
 }
-.search-host > button { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: var(--inner); background: transparent; color: var(--text3); cursor: pointer; }
-.search-host > button:hover { background: var(--raised); color: var(--text); }
 @media (max-width: 760px) {
   .search-host { grid-area: top; margin: auto; justify-self: center; }
 }
@@ -652,31 +586,12 @@ button.primary:focus-visible {
 }
 
 .crumb { color: var(--text3); font-weight: 400; }
-.thread-head:has(.quiet) .copy-link { display: none; }
+.thread-head:has(.button.stop) .copy-link { display: none; }
 .pane-actions { position: relative; }
-.pane-actions summary { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; list-style: none; cursor: pointer; border-radius: var(--inner); }
-.pane-actions summary:hover, .pane-actions[open] summary { background: var(--sunken); }
 .pane-actions summary::-webkit-details-marker { display: none; }
-.action-list {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 6px);
-  z-index: 12;
-  width: 150px;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--outer);
-  background: var(--raised);
-  box-shadow: var(--shadow);
-}
-.action-list .plain { width: 100%; text-align: left; display: block; border: none; padding: 8px 10px; }
-.action-list .plain:hover { background: var(--sunken); }
-
-button.quiet {
-  color: var(--fault);
-  font-weight: 600;
-}
-
+.action-list { position: absolute; right: 0; top: calc(100% + 6px); }
+.pane-actions summary { list-style: none; }
+.pane-actions[open] summary { color: var(--text2); background: var(--raised); }
 .conversation {
   display: flex;
   flex: 1;
@@ -1118,31 +1033,10 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
   transform: rotate(45deg);
 }
 
-.model-list {
-  z-index: 20;
-  min-width: 160px;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--outer);
-  background: var(--raised);
-  box-shadow: var(--shadow);
-}
 
 .model-group + .model-group { margin-top: 4px; border-top: 1px solid var(--line); }
 .model-provider { padding: 9px 10px 4px; font: 600 11px var(--mono); color: var(--text3); }
 .model-option small { margin-left: 12px; color: var(--text3); font-weight: 400; }
-.model-option {
-  padding: 6px 10px;
-  border-radius: var(--inner);
-  color: var(--text);
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.model-option[data-highlighted] {
-  background: var(--sunken);
-}
-
 .model-option[aria-selected="true"] {
   color: var(--accent-text);
   font-weight: 600;
@@ -1345,29 +1239,6 @@ button.file:hover {
   font-size: 13px;
 }
 
-.commit-button {
-  align-self: start;
-  padding: 7px 12px;
-  border: 0;
-  border-radius: var(--inner);
-  color: var(--on-accent);
-  background: var(--accent);
-  font: 600 13px var(--sans);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.commit-button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.commit-button[aria-disabled="true"] {
-  color: var(--text3);
-  background: var(--line);
-  cursor: default;
-}
-
 .commit-said {
   grid-column: 1 / -1;
   margin: 0;
@@ -1518,7 +1389,8 @@ button.file:hover {
 .ask .ask-command { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--inner); color: var(--text); background: var(--bg); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask .ask-label { margin-bottom: -6px; color: var(--text2); font-size: 11px; }
 .answer { display: flex; gap: 8px; }
-.answer button { min-height: 36px; padding-block: 8px; line-height: 1.4; text-align: start; overflow-wrap: anywhere; }
+/* An answer can be a sentence, so its button grows instead of cutting it. */
+.answer .button { height: auto; min-height: 32px; text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .answer button:disabled { opacity: 0.6; cursor: progress; }
 .answer input[name="prompt"]:not([type="hidden"]) { flex: 1; width: 0; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--inner); color: var(--text); background: var(--bg); font: inherit; }
 @media (max-width: 760px), (pointer: coarse) {

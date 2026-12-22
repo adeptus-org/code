@@ -225,9 +225,14 @@ const server = spawn(join(root, "node_modules/.bin/vp"), ["dev", "--port", port,
 const end = () => server.kill("SIGTERM")
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, end)
 server.on("close", (code) => process.exit(code ?? 0))
+let recording
 watch(join(source, "src"), { recursive: true }, (_, name) => {
   const from = join(source, "src", name ?? "")
-  if (name && existsSync(from)) cpSync(from, join(root, "src", name), { recursive: true })
+  if (!name || !existsSync(from)) return
+  cpSync(from, join(root, "src", name), { recursive: true })
+  // Committed, so your edits don't show up among the fixture's own changes.
+  clearTimeout(recording)
+  recording = setTimeout(() => execFileSync("sh", ["-c", "git add src && git commit -q -m Edited || true"], { cwd: root }), 1000)
 })
 
 // The first request makes the server deliver the results the commander is owed. One thread more is

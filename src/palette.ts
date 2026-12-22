@@ -57,7 +57,7 @@ export const Palette = Page.component({
   return dialog.render({ open, onOpenChange: (next, details) =>
     open && details.reason === "shortcut" ? Effect.void : change(next),
   }, () => ui.el("div", { class: "search-host" },
-    Dialog.Trigger(ui, dialog, { slotProps: { shortcut: "mod+k" }, attrs: { title: "Search (⌘K)", "aria-label": "Search" } },
+    Dialog.Trigger(ui, dialog, { slotProps: { shortcut: "mod+k" }, attrs: { class: "icon-button", title: "Search (⌘K)", "aria-label": "Search" } },
       icon(ui, "search")),
     Dialog.Backdrop(ui, dialog, { attrs: { class: "drawer-backdrop" } }),
     Dialog.Content(ui, dialog, { attrs: { class: "dialog palette" } },
