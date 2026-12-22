@@ -43,6 +43,12 @@ import {
 /** The reads the browser fetches from the server; the generated entries wire them. */
 export const queries = [workspaceEndpoint, threadEndpoint, plansEndpoint] as const
 
+/** `text`, with its advice to connect a plan as a link to that page. */
+const linked = (ui: Page.TemplateUI, text: string) => {
+  const [before, ...after] = text.split("Connect your plans")
+  return after.length === 0 ? [text] : [before!, ui.el("a", { class: "connect-link", href: "/connect" }, "Connect your plans"), after.join("Connect your plans")]
+}
+
 // After a navigation the router focuses the element marked data-router-focus, so
 // keyboard and screen reader users land on the new page instead of the body.
 const focusHere = { tabindex: "-1", "data-router-focus": "" }
@@ -196,7 +202,7 @@ const composer = (at: string) =>
       // Codex has no max, so a max carried over from a Claude thread shows as the xhigh it runs at.
       const asked = ui.state.value.effort ?? props.choice.effort ?? defaultEffort
       const effort: Effort = provider === "codex" && asked === "max" ? "xhigh" : asked
-      const setup = (id: string) => (id === "claude" ? "Claude Code" : "Codex") + " isn't installed on this computer. Open New thread, then Connect your plans, to set it up."
+      const setup = (id: string) => (id === "claude" ? "Claude Code" : "Codex") + " isn't installed on this computer. Connect your plans to set it up."
       const pending = run._tag === "Pending"
       const issues = Form.field(run, { name: "prompt", id: at + "prompt" })
       const refused = run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message : ""
@@ -322,7 +328,7 @@ const composer = (at: string) =>
             Button.Root(ui, send, { attrs: { class: "send", "aria-label": pending ? "Starting" : "Send", ...props.intent } }, "↑"),
           ),
         ),
-        ui.el("p", { class: "refused", role: "status" }, refused || ui.state.value.setup || (props.providers[provider] ? "" : setup(provider))),
+        ui.el("p", { class: "refused", role: "status" }, ...linked(ui, refused || ui.state.value.setup || (props.providers[provider] ? "" : setup(provider)))),
       )
     },
   )
@@ -773,7 +779,7 @@ const drawTrace = (
     }, value ?? "—")
     // Only a turn that reports its result has metrics; one still running or cut short has none.
     const meta = ui.el("div", { class: "total" },
-      ...(problem(status) ? [ui.el("span", { class: "outcome" }, problem(status))] : []),
+      ...(problem(status) ? [ui.el("span", { class: "outcome" }, ...linked(ui, problem(status)))] : []),
       ...(done && steps.length ? [metric("Model calls", done.turns === undefined ? undefined : `${done.turns} ${done.turns === 1 ? "call" : "calls"}`)] : []),
       ...(done ? [
         metric("Time working", seconds(done.ms / 1000)),
@@ -1501,6 +1507,35 @@ const finish = FormAction.define({
   error: Schema.String,
 })
 
+/** Moves focus to the card's heading when the control that had it goes away, as Connect, Cancel and
+ * the code field do when the sign-in moves on. Otherwise it would fall to the page's body. */
+const keepFocus = Page.ref<HTMLElement>()((card) =>
+  Effect.asVoid(Effect.acquireRelease(
+    Effect.sync(() => {
+      let focused: EventTarget | null = null
+      const enter = (event: FocusEvent) => { focused = event.target }
+      // Leaving a control that is still here is the reader's own move.
+      const leave = ({ target }: FocusEvent) => queueMicrotask(() => {
+        if (focused === target && target instanceof Node && target.isConnected) focused = null
+      })
+      const changed = new MutationObserver(() => {
+        if (!(focused instanceof Node) || focused.isConnected) return
+        focused = null
+        if (card.ownerDocument.activeElement === card.ownerDocument.body) card.querySelector("h2")?.focus()
+      })
+      card.addEventListener("focusin", enter)
+      card.addEventListener("focusout", leave)
+      changed.observe(card, { childList: true, subtree: true })
+      return () => {
+        changed.disconnect()
+        card.removeEventListener("focusin", enter)
+        card.removeEventListener("focusout", leave)
+      }
+    }),
+    (stop) => Effect.sync(stop),
+  )),
+)
+
 /** One plan: whether its agent is signed in, and the steps while someone signs in. */
 const planCard = (provider: Provider) =>
   Page.component(
@@ -1512,15 +1547,18 @@ const planCard = (provider: Provider) =>
         go: Button.local({ id: provider + "-connect", type: "submit" }),
         send: Button.local({ id: provider + "-finish", type: "submit" }),
         stop: Button.local({ id: provider + "-cancel", type: "submit" }),
+        // The answer to a code from an earlier sign-in, which the next one must not show.
+        past: undefined as unknown,
       }),
     },
     (
       { account, intents }: { readonly account: Account; readonly intents: { readonly connect: Intent<"connect">; readonly finish: Intent<"finish">; readonly cancel: Intent<"cancel"> } },
       _services,
       ui,
-      { started, finished },
+      { started, finished: answered },
     ) => {
-      const { code, go, send, stop } = ui.state.value
+      const { code, go, send, stop, past } = ui.state.value
+      const finished: typeof answered = answered === past ? { _tag: "Idle" } : answered
       const { name, tool, install } = planNames[provider]
       const pending = started._tag === "Pending" && started.input.provider === provider
       const refusal = started._tag === "Refused" && started.input.provider === provider ? started.error : ""
@@ -1529,13 +1567,13 @@ const planCard = (provider: Provider) =>
       const unsent = !account.paste ? "" : finished._tag === "Refused" ? finished.error : issues.issues.map(({ message }) => message).join(" ")
       const named = ui.el("input", { type: "hidden", name: "provider", value: provider })
       const start = (label: string) =>
-        ui.el("form", { method: "post" }, named, go.render({ disabled: pending, focusableWhenDisabled: true }, () => Button.Root(ui, go, { attrs: { class: "primary", ...intents.connect } }, pending ? "Opening…" : label)))
+        ui.el("form", { method: "post", on: { submit: () => ui.state.update((s) => ({ ...s, past: answered })) } }, named, go.render({ disabled: pending, focusableWhenDisabled: true }, () => Button.Root(ui, go, { attrs: { class: "primary", ...intents.connect } }, pending ? "Opening…" : label)))
       const steps = Match.value(account.state).pipe(
         Match.when("missing", () => [ui.el("p", {}, `${tool} runs ${name} and isn't installed on this computer. `, ui.el("a", { href: install, target: "_blank", rel: "noreferrer" }, "Install " + tool), ", then restart this app.")]),
         Match.when("connected", () => [ui.el("p", {}, `${name} models run on your plan.`)]),
         Match.when("disconnected", () => [ui.el("p", {}, `Sign in with the account that has your ${name} plan.`), start("Connect " + name)]),
         Match.when("connecting", () => [
-          ...(account.url === undefined ? [ui.el("p", {}, "Getting the sign-in link…")] : [
+          ...(account.url === undefined ? [ui.el("p", {}, "Getting the sign-in link… ", ui.el("a", { class: "no-js-only", href: "/connect" }, "Show it"))] : [
             ui.el("p", {}, ui.el("a", { href: account.url, target: "_blank", rel: "noreferrer" }, `Open the ${name} sign-in page`),
               account.code ? " and enter this code:" : ". If it shows a code, paste it here."),
             ...(account.code ? [ui.el("p", { class: "device-code" }, account.code)] : []),
@@ -1544,12 +1582,14 @@ const planCard = (provider: Provider) =>
               code.render({}, () => Input.Root(ui, code, { attrs: { required: true, autocomplete: "off", placeholder: "Paste the code", ...issues.control } })),
               send.render({ disabled: finished._tag === "Pending", focusableWhenDisabled: true }, () => Button.Root(ui, send, { attrs: { class: "primary", ...intents.finish } }, "Finish")))] : []),
           ]),
+          // Without JavaScript nothing tells the page that the sign-in went through.
+          ...(account.url === undefined ? [] : [ui.el("a", { class: "no-js-only", href: "/connect" }, "I've signed in")]),
           ui.el("form", { method: "post" }, named, stop.render({}, () => Button.Root(ui, stop, { attrs: { class: "quiet", ...intents.cancel } }, "Cancel"))),
         ]),
         Match.exhaustive,
       )
-      return ui.el("section", { class: "plan", "data-state": account.state, "aria-labelledby": provider + "-plan" },
-        ui.el("h2", { id: provider + "-plan" }, name, ui.el("span", { class: "plan-state", role: "status" },
+      return ui.el("section", { class: "plan", ref: keepFocus(), "data-state": account.state, "aria-labelledby": provider + "-plan" },
+        ui.el("h2", { id: provider + "-plan", tabindex: "-1" }, name, ui.el("span", { class: "plan-state", role: "status" },
           { missing: "Not installed", disconnected: "Not connected", connecting: "Waiting for you", connected: "Connected" }[account.state])),
         ...steps,
         ui.el("p", { class: "plan-error", role: "status" }, refusal || unsent || account.error || ""),

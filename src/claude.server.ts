@@ -184,7 +184,7 @@ export const claudeTurn = (
           return Effect.sync(() => { check.kill() })
         })
         if (!signedIn) {
-          Queue.offerUnsafe(queue, { _tag: "failed", reason: "Claude isn't connected to your plan. Open New thread, then Connect your plans. API billing is disabled." })
+          Queue.offerUnsafe(queue, { _tag: "failed", reason: "Claude isn't connected to your plan. Connect your plans to continue. API billing is disabled." })
           return void Queue.endUnsafe(queue)
         }
       }
