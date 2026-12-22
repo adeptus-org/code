@@ -291,6 +291,7 @@ it.live("runs a created builder in its worktree, and tells the lead how the merg
     const { dir, git } = yield* repository
     const threads = join(dir, ".adeptus-code", "threads")
     const calls = join(dir, ".adeptus-code", "calls")
+    const browsers = join(dir, ".adeptus-code", "browser")
     yield* Effect.promise(() => mkdir(threads, { recursive: true }))
     yield* Effect.promise(() => writeFile(calls, ""))
     // The stand-in agent notes where it runs. A builder commits a file; the lead waits to be let go.
@@ -319,7 +320,7 @@ it.live("runs a created builder in its worktree, and tells the lead how the merg
       const scope = yield* Scope.make()
       const worktrees = yield* makeWorktrees({ root: dir, checks: [slow] })
       const turns = yield* Scope.provide(
-        makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir: threads, messages: true, worktrees }), scope)
+        makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir: threads, messages: true, worktrees, browsers }), scope)
       yield* turns.resume
       return { turns, shutdown: Scope.close(scope, Exit.void) }
     })
@@ -336,12 +337,16 @@ it.live("runs a created builder in its worktree, and tells the lead how the merg
     const building = yield* call("BUILD new.txt")
     expect(building.cwd).toMatch(new RegExp(builder.id + "$"))
     // Only the builder may read the linked dependencies, by either path, and nothing lets it edit them.
+    // Each may read what its own browser saved.
     const link = join(dir, ".adeptus-code/worktrees", builder.id, "node_modules")
     const rules = building.args.filter((_, i, args) => args[i - 1] === "--allowedTools")
-    expect(rules).toContain(`Read(/${link}/**),Read(/${dir}/node_modules/**)`)
+    expect(rules).toContain(`Read(/${link}/**),Read(/${dir}/node_modules/**),Read(/${join(browsers, builder.id)}/**)`)
     expect(rules.join()).not.toMatch(/Edit|Write/)
     expect(building.args).not.toContain("--add-dir")
-    expect(leading.args.join(" ")).not.toContain("Read(")
+    expect(leading.args.filter((arg) => arg.includes("Read("))).toEqual([`Read(/${join(browsers, lead)}/**)`])
+    // A plan has no browser, since pages can be changed through one.
+    yield* before.turns.start("Only plan", { ...build, mode: "plan" })
+    expect((yield* call("Only plan")).args.join(" ")).not.toContain("browser")
     const summary = (turns: typeof before.turns, id: string) => Option.getOrThrow(turns.get(id))
     const reaches = (turns: typeof before.turns, state: string) =>
       summary(turns, builder.id).pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ worktree }) => worktree?.state === state }), Effect.timeout("30 seconds"))

@@ -121,9 +121,9 @@ export const claudeCommand = [
 ] as const
 
 /** The commands a builder always needs, which skip Claude Code's automatic review: the project's
- * checks, and recording its work. Codex runs most of these in its own sandbox and takes the rest
+ * checks, its dev server, and recording its work. Codex runs most of these in its own sandbox and takes the rest
  * from `.codex/rules/checks.rules`; keep the two in step. */
-const checks = ["npm run typecheck", "npm test", "npm test *", "npm run build", "git add *", "git commit *"]
+const checks = ["npm run typecheck", "npm test", "npm test *", "npm run build", "npm run dev", "npm run dev *", "git add *", "git commit *"]
 
 const permissionModes = { plan: "plan", build: "auto", full: "bypassPermissions" } as const
 

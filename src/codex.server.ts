@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline"
 import { Effect, Option, Queue, Schema, Stream } from "effect"
 import { agentProcess, clip, resultBlocks } from "./agent.server"
+import { codexBrowser } from "./browser.server"
 import type { Choice, TurnEvent } from "./turn"
 
 const optionalText = Schema.optional(Schema.NullOr(Schema.String))
@@ -65,7 +66,7 @@ const permissions = {
 /** One app-server per turn. A new process must check its login before receiving any history. */
 export const codexTurn = (
   prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; replyTo?: ReadonlyArray<string> } | undefined,
-  command?: ReadonlyArray<string>, grace?: number, cwd = process.cwd(),
+  command?: ReadonlyArray<string>, grace?: number, cwd = process.cwd(), browser?: string,
 ): Stream.Stream<TurnEvent> => Stream.callback<TurnEvent>(Effect.fnUntraced(function* (queue) {
   const env = { ...process.env }
   delete env.OPENAI_API_KEY
@@ -110,11 +111,11 @@ export const codexTurn = (
       send("account/read", 2, {})
     } else if (id === 2) {
       if (result?.account?.type !== "chatgpt") return fail("ChatGPT isn't connected to your plan. Open New thread, then Connect your plans. API billing is disabled.")
-      const config = { ...(choice.mode === "build" && { sandbox_workspace_write: { network_access: true } }), ...(messaging && { mcp_servers: { "adeptus-code": {
+      const config = { ...(choice.mode === "build" && { sandbox_workspace_write: { network_access: true } }), mcp_servers: { ...(browser !== undefined && { browser: codexBrowser(browser) }), ...(messaging && { "adeptus-code": {
         url: messaging.url, http_headers: { Authorization: "Bearer " + messaging.token },
         enabled_tools: plan ? ["list_threads"] : ["list_threads", "send_message", "create_thread"],
         tools: plan ? undefined : { send_message: { approval_mode: "approve" }, create_thread: { approval_mode: "approve" } },
-      } } }) }
+      } }) } }
       send(Option.isSome(session) ? "thread/resume" : "thread/start", 3, {
         threadId: Option.getOrUndefined(session), cwd, model: choice.model, modelProvider: "openai",
         ...ask, config,

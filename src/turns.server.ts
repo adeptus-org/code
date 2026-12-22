@@ -5,6 +5,7 @@ import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "e
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { Accounts } from "./accounts.server"
 import { clip } from "./agent.server"
+import { claudeBrowser } from "./browser.server"
 import { choiceArgs, claudeCommand, claudeTurn, readArgs } from "./claude.server"
 import { codexTurn } from "./codex.server"
 import { agentHeader, continuation } from "./history.server"
@@ -143,6 +144,9 @@ export interface TurnsOptions {
   /** Gives each builder that another thread creates its own worktree. Without them, every thread
    * works in the main checkout. */
   readonly worktrees?: Worktrees
+  /** Gives each turn that builds its own browser, and keeps its screenshots here, in a folder per
+   * thread. Without it, turns have no browser. */
+  readonly browsers?: string
 }
 
 /** Where this server answers, so a turn's CLI can reach its messaging tools. Each request
@@ -173,7 +177,7 @@ const parallelJobs = parallel - 1
 /** Where the process keeps, for each threads directory, how to retire the services that own it. */
 const ownersKey = Symbol.for("adeptus-code/turns-owners")
 
-export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messages = false, worktrees }: TurnsOptions = {}) =>
+export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messages = false, worktrees, browsers }: TurnsOptions = {}) =>
   Effect.gen(function* () {
     // Owns every turn. Closing it, on release or when new services take over, stops them.
     const scope = yield* Scope.make()
@@ -407,17 +411,20 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       })
       const token = crypto.randomUUID()
       const origin = yield* ServerOrigin
+      // Pages can be changed through a browser, so a plan has none.
+      const browser = browsers === undefined || choice.mode === "plan" ? undefined : join(browsers, id)
       const streamOf = ({ session, input }: ReturnType<typeof continuation>) => Match.value(provider).pipe(
         Match.when("codex", () => {
           const replyTo = hops > 0 && hops < maxHops ? senders : undefined
-          return codexTurn(input, choice, session, messages ? { url: origin + "/api/mcp", token, replyTo } : undefined, command, grace, cwd)
+          return codexTurn(input, choice, session, messages ? { url: origin + "/api/mcp", token, replyTo } : undefined, command, grace, cwd, browser)
         }),
         Match.when("claude", () => {
           const tools = messages ? messagingArgs(origin, token) : []
           // A worktree's dependencies, with the guides AGENTS.md points to, are outside its folder.
-          const reads = home ? readArgs(home.modules(id)) : []
+          // So are the browser's screenshots.
+          const reads = [...(home?.modules(id) ?? []), ...(browser === undefined ? [] : [browser])]
           const resume = Option.match(session, { onNone: () => [], onSome: (id) => ["--resume", id] })
-          return claudeTurn(input, cwd, [...(command ?? claudeCommand), ...choiceArgs(choice), ...reads, ...tools, ...resume], grace)
+          return claudeTurn(input, cwd, [...(command ?? claudeCommand), ...choiceArgs(choice), ...(reads.length ? readArgs(reads) : []), ...tools, ...(browser === undefined ? [] : claudeBrowser(browser)), ...resume], grace)
         }),
         Match.exhaustive,
       )
@@ -652,6 +659,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       yield* run.log
       yield* Effect.ignore(stop(id))
       if (promptsOf((yield* current(run)).entries)[0]?.worktree) yield* worktrees?.remove(id) ?? Effect.void
+      if (browsers !== undefined) yield* Effect.promise(() => rm(join(browsers, id), { recursive: true, force: true }).catch(() => undefined))
       runs.delete(id)
       yield* forget(id)
       yield* changed
@@ -714,7 +722,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const jobPrompt = (from: string, text: string, worktree = false) =>
       `${agentHeader}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message.` +
       (worktree
-        ? " You work in your own git worktree, on your own branch. Commit your work with git add and git commit before your turn ends. The server then merges it, runs the checks and moves the main branch, so don't merge or push yourself. Don't add or upgrade packages: node_modules is shared."
+        ? " You work in your own git worktree, on your own branch. Commit your work with git add and git commit before your turn ends. The server then merges it, runs the checks and moves the main branch, so don't merge or push yourself. Don't add or upgrade packages: node_modules is shared. If you start a dev server, give it a free port of its own: the usual one belongs to the main checkout."
         : "") + `\n\n${text}`
     const jobSent = "The thread is working. Its result arrives as your next prompt, so end your turn when you have nothing else to do. Don't wait or poll."
 
@@ -874,7 +882,7 @@ delete process.env.ADEPTUS_CODE_THREADS
 /** The turns this server is running or has run, built once for the server in `appLayer`. */
 export class Turns extends Context.Service<Turns, Effect.Success<ReturnType<typeof makeTurns>>>()("harness/Turns") {
   // Threads are kept in the repository they work on, which .gitignore leaves out.
-  static readonly layer = Layer.effect(Turns, Effect.flatMap(makeWorktrees(), (worktrees) => makeTurns({ dir: threadsDir, messages: true, worktrees })))
+  static readonly layer = Layer.effect(Turns, Effect.flatMap(makeWorktrees(), (worktrees) => makeTurns({ dir: threadsDir, messages: true, worktrees, browsers: join(process.cwd(), ".adeptus-code", "browser") })))
 }
 
 const cursor = Schema.decodeUnknownOption(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))
