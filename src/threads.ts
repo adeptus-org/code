@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Query } from "@adeptus/core"
-import { Asked } from "./prompt"
+import { Asked, Exchange } from "./prompt"
 
 // The reads behind the thread screen. The server answers them in `threads.server.ts`; the
 // browser reaches the same answers through each endpoint.
@@ -118,10 +118,23 @@ const repository = { project: Schema.String, providers: Providers }
  * one read so the server draws both panes, which a page without JavaScript needs. */
 // A failed background refresh keeps the last screen. Missing panes are successful reads
 // so the router can replace their composers even when the other pane is still live.
-/** A thread on screen: also what its newest turn was asked, and the threads its prompts name. */
-export const OpenThread = Schema.Struct({ ...ThreadSummary.fields, asked: Asked, others: Schema.Array(ThreadSummary) })
+/** A thread on screen: also what its newest turn was asked, the threads its prompts name, and which
+ * of the messages it got are a question and its answer. */
+export const OpenThread = Schema.Struct({ ...ThreadSummary.fields, asked: Asked, others: Schema.Array(ThreadSummary), exchanges: Schema.Array(Exchange) })
 export type OpenThread = typeof OpenThread.Type
-const panes = { ...repository, beside: Schema.NullOr(OpenThread) }
+
+/** A commander and the helpers it started, oldest first, with the messages between them. */
+export const CrewView = Schema.Struct({
+  lead: ThreadSummary,
+  helpers: Schema.Array(ThreadSummary),
+  /** What each one that runs a tool now does with it, by thread. */
+  doing: Schema.Record(Schema.String, Schema.String),
+  /** `turn` is the one of `to` that the message started. */
+  messages: Schema.Array(Schema.Struct({ from: Schema.String, to: Schema.String, turn: Schema.Number, at: Schema.optional(Schema.Number), text: Schema.String })),
+})
+export type CrewView = typeof CrewView.Type
+// The crew is that of the page's own thread, if it is in one.
+const panes = { ...repository, beside: Schema.NullOr(OpenThread), crew: Schema.NullOr(CrewView) }
 export const MissingThread = Schema.Struct({ ...panes, id: Schema.Null })
 export const ThreadView = Schema.Union([
   Schema.Struct({ ...panes, ...OpenThread.fields }),

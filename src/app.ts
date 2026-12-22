@@ -15,7 +15,7 @@ import { markdown } from "./markdown"
 import { Palette, PickBeside } from "./palette"
 import { ico, notMerged, tile, tx, type TileKind } from "./parts"
 import type { Asked as Prompted, Note, Result } from "./prompt"
-import { describeStep, editPreviews, stepsSentence } from "./step"
+import { describeStep, doing, editPreviews, stepsSentence } from "./step"
 import { backgroundCommands, Choice, LiveFeed, SideTurn, Turn, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
   CommitRefused,
@@ -36,6 +36,7 @@ import {
   workspaceEndpoint,
   type Account,
   type Ask,
+  type CrewView,
   type FileChange,
   type Mode,
   type OpenThread,
@@ -713,6 +714,16 @@ const closeTo = (nav: Navigator["Service"], closed: string) => Effect.suspend(()
     : nav.go(closed, { history: "replace" })
 })
 
+const panelHref = (href: string, panel: "crew" | "changes") => href + (href.includes("?") ? "&" : "?") + "panel=" + panel
+
+/** The top of the panel beside a page. A thread without a crew has only its changes. */
+const panelHead = (ui: Page.TemplateUI, { shown, count = "", ...tabs }: { readonly shown: "crew" | "changes"; readonly count?: string; readonly crew?: string; readonly changes: string }, close: Page.TemplateNode) =>
+  ui.el("div", { class: "panel-head", ...(tabs.crew !== undefined && { "data-tabs": "" }) },
+    ...(tabs.crew === undefined ? [ui.el("h2", {}, "Changes"), ui.el("span", {}, count)]
+      : [ui.el("nav", { "aria-label": "Panels" }, ...(["crew", "changes"] as const).map((name) =>
+        ui.el("a", { key: name, class: "picker", href: tabs[name]!, ...(name === shown && { "aria-current": "true" }) }, tx(ui, name === "crew" ? "Crew" : "Changes"))))]),
+    ui.el("span", { class: "spacer" }), close)
+
 const changesLabel = (files: ReadonlyArray<FileChange>) => "Changes" + (files.length ? ", " + fileCount(files) : "")
 
 /** Whether the window is too narrow for the Changes panel to sit beside the page. The server can't
@@ -736,7 +747,7 @@ const ChangesDrawer = Page.component(
     follows: ({ status, narrow }) => ({ page: status.page, narrow }),
     state: () => ({ drawer: Drawer.local({ id: "changes-drawer", side: "end" }) }),
   },
-  (props: ChangesProps & { readonly shown: boolean; readonly closed: string; readonly thread: string | undefined }, { nav }, ui, { page, narrow }) => {
+  (props: ChangesProps & { readonly shown: boolean; readonly crewed: boolean; readonly closed: string; readonly thread: string | undefined }, { nav }, ui, { page, narrow }) => {
     const { drawer } = ui.state.value
     const beside = new URLSearchParams(page.href.split("?")[1]).get("with")
     const open = props.shown && narrow !== undefined && (narrow || (beside !== null && beside !== props.thread))
@@ -753,12 +764,8 @@ const ChangesDrawer = Page.component(
             ui,
             drawer,
             { slotProps: { finalFocus: ".changes-button" }, attrs: { class: "drawer changes" } },
-            ui.el(
-              "div",
-              { class: "panel-head" },
-              Drawer.Title(ui, drawer, { as: "h2" }, "Changes"),
-              ui.el("span", {}, fileCount(props.files)),
-              ui.el("span", { class: "spacer" }),
+            Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "visually-hidden" } }, "Changes"),
+            panelHead(ui, { shown: "changes", count: fileCount(props.files), changes: panelHref(props.closed, "changes"), ...(props.crewed && { crew: panelHref(props.closed, "crew") }) },
               Drawer.Close(ui, drawer, { attrs: { class: "icon-button", "aria-label": "Close changes" } }, icon(ui, "x")),
             ),
             ChangesPanel(ui, { at: "drawer-", files: props.files, unread: props.unread }),
@@ -833,23 +840,29 @@ const Reply = Page.component(
 )
 
 type Others = ReadonlyArray<ThreadSummary>
+/** What an open thread knows about the threads that write to it. */
+type Known = Pick<OpenThread, "others" | "exchanges">
 
 /** The name of a thread that a message came from, as a link while it exists. */
 const nameIn = (ui: Page.TemplateUI, thread: ThreadSummary | undefined, name = "A deleted thread") =>
   thread ? ui.el("a", { href: threadHref(thread.id) }, titleOf(thread.title)) : ui.el("strong", {}, titleOf(name))
 
-/** A message from another thread: who wrote it, when, and only what they wrote. */
-const drawNote = (ui: Page.TemplateUI, { thread: id, name, at, text }: Note, others: Others, began?: number) => {
+/** A message from another thread: who wrote it, when, and only what they wrote. A question and its
+ * answer show together, in both threads. The link goes to the turn that wrote it. */
+const drawNote = (ui: Page.TemplateUI, { thread: id, name, turn, at, text }: Note, { others, exchanges }: Known, began?: number) => {
   const thread = others.find((other) => other.id === id)
+  const exchange = exchanges.find((exchange) => exchange.thread === id && exchange.at === at)
+  const said = (text: string) => ui.el("div", { class: "reply" }, ...markdown(ui, text))
   const head = [
     ...(thread ? [glyph(ui, thread, true)] : [ui.el("span", { class: "glyph" })]),
     ui.el("strong", {}, titleOf(thread?.title ?? name ?? "A deleted thread")),
     ui.el("small", {}, sentAt(at ?? began)),
     ui.el("span", { class: "spacer" }),
   ]
-  return ui.el("section", { class: "note", "aria-label": "Message from " + titleOf(thread?.title ?? name ?? "a deleted thread"), ...(thread && thread.state !== "running" && { "data-resting": "" }) },
-    thread ? ui.el("a", { class: "note-head", href: threadHref(thread.id) }, ...head, ui.el("small", { class: "go" }, "Open", icon(ui, "chevronRight", { size: 12 }))) : ui.el("div", { class: "note-head" }, ...head),
-    ui.el("div", { class: "reply" }, ...markdown(ui, text)))
+  return ui.el("section", { class: "note", "aria-label": (exchange ? "Exchange with " : "Message from ") + titleOf(thread?.title ?? name ?? "a deleted thread"), ...(thread && thread.state !== "running" && { "data-resting": "" }) },
+    thread ? ui.el("a", { class: "note-head", href: threadHref(thread.id, { turn }) }, ...head, ui.el("small", { class: "go" }, "Open", icon(ui, "chevronRight", { size: 12 }))) : ui.el("div", { class: "note-head" }, ...head),
+    ...(exchange === undefined ? [said(text)]
+      : [ui.el("dl", {}, ui.el("dt", {}, "Asked"), ui.el("dd", {}, said(exchange.asked)), ui.el("dt", {}, "Answered"), ui.el("dd", {}, said(exchange.answered)))]))
 }
 
 /** What came of a helper's turn. A log from before that was kept says nothing. */
@@ -884,7 +897,7 @@ const drawResults = (ui: Page.TemplateUI, all: ReadonlyArray<Result>, others: Ot
 
 /** What a turn was asked, without the text that is only for the agent. `starts` on the first turn,
  * which another thread's agent may have asked for. */
-const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { others, starts, began }: { readonly others: Others; readonly starts: boolean; readonly began: number | undefined }) =>
+const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { others, exchanges, starts, began }: Known & { readonly starts: boolean; readonly began: number | undefined }) =>
   Match.valueTags(asked, {
     Words: ({ text }) => ui.el("div", { class: "user-message" }, text),
     Decision: ({ command, approved, text }) => ui.el("div", { class: "user-message" }, approved ? "Approved" : text, ui.el("code", {}, command)),
@@ -897,7 +910,7 @@ const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { others, starts, bega
         ? ui.el("div", { class: "brief" },
           ui.el("p", { class: "started" }, "Started by ", nameIn(ui, lead, first?.name), ...(time ? [" at " + time] : [])),
           ui.el("div", { class: "reply" }, ...markdown(ui, first!.text)))
-        : ui.el("div", { class: "notes-in" }, ...notes.map((note) => drawNote(ui, note, others, began)))
+        : ui.el("div", { class: "notes-in" }, ...notes.map((note) => drawNote(ui, note, { others, exchanges }, began)))
     },
   })
 
@@ -905,8 +918,8 @@ const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { others, starts, bega
 const Asked = Page.component(
   { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, asked: turns[pane].asked, history: turns[pane].history, began: turns[pane].began }) },
   ({ thread }: { readonly thread: OpenThread; readonly pane: Pane }, _services, ui, { prompt, asked, history, began }) =>
-    prompt ? drawPrompt(ui, asked, { others: thread.others, starts: history.length === 0, began })
-      : drawPrompt(ui, thread.asked, { others: thread.others, starts: thread.turns === 1, began: thread.began }),
+    prompt ? drawPrompt(ui, asked, { others: thread.others, exchanges: thread.exchanges, starts: history.length === 0, began })
+      : drawPrompt(ui, thread.asked, { others: thread.others, exchanges: thread.exchanges, starts: thread.turns === 1, began: thread.began }),
 )
 
 const clockTime = (began?: number) => began === undefined ? "—" : new Date(began).toTimeString().slice(0, 5)
@@ -940,7 +953,7 @@ const NewestEnd = Page.component(
 /** The turns before the newest, drawn once each as they end. */
 const History = Page.component(
   { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ history: turns[pane].history }) },
-  ({ others, ...links }: StepLinks & { readonly others: Others }, _services, ui, { history }) =>
+  ({ others, exchanges, ...links }: StepLinks & Known, _services, ui, { history }) =>
     ui.el(
       "div",
       { class: "history" },
@@ -948,7 +961,7 @@ const History = Page.component(
         ui.el(
           "div",
           { key: index, class: "exchange" },
-          drawPrompt(ui, exchange.asked, { others, starts: index === 0, began: exchange.began }),
+          drawPrompt(ui, exchange.asked, { others, exchanges, starts: index === 0, began: exchange.began }),
           ui.el("div", { class: "agent-message" },
             drawTrace(ui, exchange, links), drawReply(ui, exchange.reply, false)),
         ),
@@ -1329,8 +1342,9 @@ const watch = Page.ref<HTMLElement, { readonly pane: Pane; readonly id: string; 
 /** Keeps a conversation at its newest message as it grows, such as a turn the thread beside
  * started, while the reader is at the bottom. One who scrolled up to read stays where they are.
  * When a turn has ended, it shows its answer from the start instead of the answer's last lines,
- * until the reader scrolls: from then on the end is where they went, so it keeps them there. */
-const followNewest = Page.ref<HTMLElement>()((element) =>
+ * until the reader scrolls: from then on the end is where they went, so it keeps them there. A link
+ * to one turn, such as `#turn-2`, opens the page's own thread there instead. */
+const followNewest = Page.ref<HTMLElement, { readonly id: string }>()((element) =>
   Effect.asVoid(
     Effect.acquireRelease(
       Effect.sync(() => {
@@ -1341,7 +1355,24 @@ const followNewest = Page.ref<HTMLElement>()((element) =>
         let placed = -1
         let turns = 0
         const ended = () => element.querySelector(':scope > .agent-message > .reply[aria-busy="false"] > .part')
+        const main = element.closest("[data-pane]")?.getAttribute("data-pane") === "main"
+        /** The turn that the link names, once the log has come that far. */
+        let linked = main ? Number(/^#turn-(\d+)$/.exec(location.hash)?.[1] ?? 0) : 0
+        const toLinked = () => {
+          const past = element.querySelectorAll(".exchange")
+          const last = past.length + 1 >= Number(element.dataset.turns) ? element.querySelector(":scope > .history + *") : null
+          const turn = past[linked - 1] ?? (linked === past.length + 1 ? last : null)
+          if (turn) element.scrollTop += turn.getBoundingClientRect().top - element.getBoundingClientRect().top - 16
+          placed = element.scrollTop
+          atEnd = false
+          turns = past.length
+        }
+        const followLink = () => {
+          linked = main ? Number(/^#turn-(\d+)$/.exec(location.hash)?.[1] ?? 0) : 0
+          if (linked) toLinked()
+        }
         const toEnd = () => {
+          if (linked) return toLinked()
           // A new turn is where the reader wants to be, wherever they were in the last one.
           const past = element.querySelectorAll(".exchange").length
           if (past > turns) {
@@ -1372,6 +1403,7 @@ const followNewest = Page.ref<HTMLElement>()((element) =>
           if (Math.abs(element.scrollTop - placed) > 1 && (byReader || holding || element.scrollHeight === height)) {
             atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 80
             moved = ended() !== null
+            linked = 0
           }
           byReader = false
           height = element.scrollHeight
@@ -1391,8 +1423,10 @@ const followNewest = Page.ref<HTMLElement>()((element) =>
         for (const [name, listener] of inputs) element.addEventListener(name, listener, { passive: true })
         grown.observe(element, { childList: true, subtree: true, characterData: true, attributeFilter: ["aria-busy"] })
         resized.observe(element)
+        window.addEventListener("hashchange", followLink)
         toEnd()
         return () => {
+          window.removeEventListener("hashchange", followLink)
           grown.disconnect()
           resized.disconnect()
           element.removeEventListener("scroll", onScroll)
@@ -1590,16 +1624,6 @@ const heldDock = (ui: Page.TemplateUI, { pane, thread, retry, reply, changes }: 
       OwnWords(ui, { id: pane + "-own-fix", placeholder: "Or say what to do instead", busy, intent: reply })))
 }
 
-/** What the last step of a running turn does, in words. */
-const doing = (step: Step | undefined) =>
-  step?.state !== "running" ? "Working" : Match.value(step.name.replace(/^mcp__.+?__/, "")).pipe(
-    Match.when("Read", () => "Reading"),
-    Match.whenOr("Edit", "Write", "MultiEdit", "NotebookEdit", () => "Editing"),
-    Match.when("Bash", () => "Running a command"),
-    Match.whenOr("Grep", "Glob", "WebSearch", "ToolSearch", () => "Searching"),
-    Match.orElse(() => "Working"),
-  )
-
 /** The bottom of a thread: the message box, or what the thread needs instead. Until the turn's log
  * arrives, it goes by what the server last knew. */
 const Dock = Page.component(
@@ -1655,7 +1679,7 @@ const Dock = Page.component(
     const step = steps.at(-1)
     const strip = running
       ? [ui.el("div", { class: "strip", key: "strip" }, glyph(ui, { ...thread, state: "running", waiting: left !== "" }),
-        ui.el("strong", {}, left ? "Waiting for " + left : doing(step)), ...(step?.state === "running" ? [ui.el("code", {}, describeStep(step).detail)] : []))]
+        ui.el("strong", {}, left ? "Waiting for " + left : step?.state === "running" ? doing(step.name) : "Working"), ...(step?.state === "running" ? [ui.el("code", {}, describeStep(step).detail)] : []))]
       : waiting ? [ui.el("div", { class: "strip", key: "strip" }, icon(ui, "hourglass"), ui.el("strong", {}, waiting), ui.el("span", { class: "spacer" }), stopButton())]
       : thread.worktree?.state === "merged" ? [ui.el("div", { class: "strip", key: "strip", "data-tone": "merged" }, icon(ui, "gitMerge"),
         ui.el("strong", {}, thread.worktree.target ? "Merged into " + thread.worktree.target : "Merged"), ui.el("span", { class: "spacer" }), ui.el("code", {}, thread.worktree.detail ?? ""))]
@@ -2097,7 +2121,8 @@ export const newThread = Page.define({
 
 // ADEPTUS-WORKAROUND: `hrefSelf` changes only the search, and `page.href(threadPage, …)` inside
 // threadPage's own view makes its type refer to itself, so a link to another thread is built here.
-const threadHref = (id: string) => "/t/" + encodeURIComponent(id)
+const threadHref = (id: string, { panel, turn }: { readonly panel?: "crew" | undefined; readonly turn?: number | undefined } = {}) =>
+  "/t/" + encodeURIComponent(id) + (panel ? "?panel=" + panel : "") + (turn ? "#turn-" + turn : "")
 
 /** Each of the side pane's forms names its thread, since the page's own is the other one. */
 const threadField = (ui: Page.TemplateUI, id: string) => ui.el("input", { type: "hidden", name: "thread", value: id })
@@ -2153,13 +2178,106 @@ const sideHead = (
   ui.el(
     "header",
     { class: "thread-head" },
-    ui.el("h2", { tabindex: "-1" }, props.title),
-    paneActions(ui, "side",
-      ...(props.swap === undefined ? [] : [ui.el("a", { href: props.swap }, "Swap sides")]),
-      ...(props.open === undefined ? [] : [ui.el("a", { href: props.open }, "Open full")]),
-      ui.el("a", { href: props.close, "aria-label": "Close the thread beside" }, "Close"),
-    ),
+    ui.el("div", { class: "thread-title" },
+      ui.el("h2", { tabindex: "-1" }, props.title),
+      paneActions(ui, "side",
+        ...(props.swap === undefined ? [] : [ui.el("a", { href: props.swap }, "Swap sides")]),
+        ...(props.open === undefined ? [] : [ui.el("a", { href: props.open }, "Open full")]),
+        ui.el("a", { href: props.close, "aria-label": "Close the thread beside" }, "Close"),
+      )),
   )
+
+/** A helper's title opens a list of the others that its commander started. */
+const HelperSwitch = (ui: Page.TemplateUI, { helpers }: CrewView, shown: string) =>
+  ui.el("details", { class: "pane-actions", ref: dismissActions() },
+    ui.el("summary", { class: "icon-button", "aria-label": "Switch to another helper" }, icon(ui, "chevronDown", { size: 12, alone: true })),
+    ui.el("div", { class: "menu action-list" }, ...helpers.map((helper) =>
+      ui.el("a", { key: helper.id, href: threadHref(helper.id), ...(helper.id === shown && { "aria-current": "page" as const }) }, glyph(ui, helper, true), titleOf(helper.title)))))
+
+/** Whether anyone in the crew does something that the panel shows as it changes. */
+const isBusy = ({ lead, helpers }: CrewView) => [lead, ...helpers].some(({ state }) => state === "running")
+
+/** Reads a crew again while its panel is open. The feed tells when a turn starts or ends, not what
+ * an agent does in between. */
+const refreshCrew = Page.ref<HTMLElement>()((element) => Effect.flatMap(LiveFeed, ({ readThreads }) =>
+  Effect.suspend(() => element.ownerDocument.hidden ? Effect.void : readThreads).pipe(Effect.delay("3 seconds"), Effect.forever)))
+
+/** One line about what a thread of the crew does, or how it stands. */
+const crewLine = (thread: ThreadSummary, doing: string | undefined) =>
+  Match.value(troubleOf(thread)).pipe(
+    Match.when("held", () => {
+      const { why, line } = heldReason(thread.worktree?.detail)
+      const file = /^[\w@./-]+\.\w+(?=[(:])/.exec(line ?? "")?.[0]
+      return why + (file ? " in " + file : "")
+    }),
+    Match.when(Match.defined, (need) => whyOf(thread, need)),
+    Match.orElse(() => Match.value(thread).pipe(
+      Match.when({ state: "running", worktree: { state: "merging" } }, () => "Running the checks"),
+      Match.when({ state: "running", waiting: true }, () => "Waiting for background commands"),
+      Match.when({ state: "running" }, () => doing ?? thread.preview ?? "Starting"),
+      Match.orElse(() => waitingFor(thread) || (thread.preview ?? "")),
+    )),
+  )
+
+/** Where a helper stands, at the end of its row. */
+const crewState = (ui: Page.TemplateUI, thread: ThreadSummary) => {
+  const end = (words: string, mark?: Page.TemplateNode, tone = "plain") => ui.el("span", { class: "crew-state", "data-tone": tone }, ...(mark ? [mark] : []), words)
+  return Match.value(troubleOf(thread)).pipe(
+    Match.when("held", () => end("Not merged", notMerged(ui), "fault")),
+    Match.when("failed", () => end("Didn't finish", icon(ui, "alert", { size: 14 }), "fault")),
+    Match.when("approval", () => end("Needs approval", icon(ui, "terminal", { size: 14 }), "accent")),
+    Match.when("question", () => end("Asks", icon(ui, "question", { size: 14 }), "accent")),
+    Match.orElse(() => Match.value(thread).pipe(
+      Match.when({ state: "running", worktree: { state: "merging" } }, () => end("Checking", icon(ui, "gitMergeQueue", { size: 14 }))),
+      Match.when({ state: "running", waiting: true }, () => end("Waiting", icon(ui, "hourglass", { size: 14 }))),
+      Match.when({ state: "running" }, () => end("Working")),
+      Match.when({ state: "stopped" }, () => end("Stopped")),
+      Match.when({ worktree: { state: "merged" } }, () => end("Merged", icon(ui, "gitMerge", { size: 14 }), "merged")),
+      Match.orElse(() => end("Finished")),
+    )),
+  )
+}
+
+/** The commander and its helpers as a tree, then what they wrote to each other. */
+const CrewPanel = (ui: Page.TemplateUI, { lead, helpers, doing, messages }: CrewView, shown: string) => {
+  const row = (thread: ThreadSummary, state: Page.TemplateNode) =>
+    ui.el("a", { class: "crew-row", href: threadHref(thread.id, { panel: "crew" }), ...((thread.state !== "running" || thread.waiting) && { "data-resting": "" }), ...(thread.id === shown && { "aria-current": "page" as const }) },
+      glyph(ui, thread),
+      ui.el("span", { class: "words" },
+        ui.el("span", { class: "crew-top" }, ui.el("span", { class: "title" }, titleOf(thread.title)), state),
+        ui.el("span", { class: "why" }, crewLine(thread, doing[thread.id]))))
+  const nameOf = (id: string) => id === lead.id ? "Commander" : titleOf(helpers.find((helper) => helper.id === id)?.title ?? "")
+  return ui.el("div", { class: "panel-body" },
+    row(lead, ui.el("span", { class: "crew-state" }, "Commander")),
+    ui.el("ul", { class: "helpers", "aria-label": "Helpers" }, ...helpers.map((helper) => ui.el("li", { key: helper.id }, row(helper, crewState(ui, helper))))),
+    ...(messages.length === 0 ? [] : [ui.el("section", { class: "messages" }, ui.el("h3", {}, "Messages"),
+      ui.el("ol", {}, ...messages.map(({ from, to, turn, at, text }) => ui.el("li", { key: `${from} ${to} ${at} ${turn}` },
+        ui.el("a", { href: threadHref(to, { panel: "crew", turn }) },
+          ui.el("span", { class: "message-head" }, ui.el("b", {}, nameOf(from)), icon(ui, "arrowRight", { size: 12, label: "to" }), ui.el("b", {}, nameOf(to)), ui.el("time", {}, sentAt(at))),
+          ui.el("span", { class: "message-text" }, text))))))]))
+}
+
+/** The crew where its panel has no room beside the page. */
+const CrewDrawer = Page.component(
+  {
+    uses: { nav: Navigator, narrow: Narrow },
+    follows: ({ narrow }) => ({ narrow }),
+    state: () => ({ drawer: Drawer.local({ id: "crew-drawer", side: "end" }) }),
+  },
+  (props: { readonly crew: CrewView; readonly thread: string; readonly split: boolean; readonly shown: boolean; readonly open: string; readonly closed: string }, { nav }, ui, { narrow }) => {
+    const { drawer } = ui.state.value
+    const open = props.shown && narrow !== undefined && (narrow || props.split)
+    return drawer.render({ open, onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)) }, () =>
+      ui.el("div", { class: "drawer-host" },
+        Drawer.Backdrop(ui, drawer, { attrs: { class: "drawer-backdrop" } }),
+        Drawer.Viewport(ui, drawer, { attrs: { class: "drawer-viewport" } },
+          Drawer.Content(ui, drawer, { slotProps: { finalFocus: ".crew-button" }, attrs: { class: "drawer changes" } },
+            Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "visually-hidden" } }, "Crew"),
+            panelHead(ui, { shown: "crew", crew: props.open, changes: panelHref(props.closed, "changes") },
+              Drawer.Close(ui, drawer, { attrs: { class: "icon-button", "aria-label": "Close the crew" } }, icon(ui, "x"))),
+            CrewPanel(ui, props.crew, props.thread)))))
+  },
+)
 
 const sideAttrs = { class: "thread", "data-pane": "side", "aria-label": "Thread beside" } as const
 
@@ -2186,8 +2304,8 @@ const SidePane = (
     sideHead(ui, { title: titleOf(thread.title), close: props.close, open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }),
     ui.el(
       "div",
-      { class: "conversation", ref: followNewest() },
-      History(ui, { ...props.links, others: thread.others }),
+      { class: "conversation", "data-turns": String(thread.turns), ref: followNewest({ id: thread.id }) },
+      History(ui, { ...props.links, others: thread.others, exchanges: thread.exchanges }),
       Asked(ui, { pane: "side", thread }),
       ui.el("div", { class: "agent-message" }, Trace(ui, props.links), Reply(ui, { pane: "side" }), NewestEnd(ui, { pane: "side" })),
       ...(props.main === null ? [] : [SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, finished: thread.state === "done" })]),
@@ -2262,6 +2380,9 @@ const missingPane = (ui: Page.TemplateUI, id: string, close?: string) =>
     MissingNotice(ui, { key: id, pane: close === undefined ? "main" : "side", id }),
   )
 
+/** The panel open beside the page. The shell draws the changes, and a thread's page its crew. */
+const Panel = Schema.optional(Schema.Literals(["crew", "changes"]))
+
 export const threadPage = Page.define({
   path: "/t/:id",
   params: { id: Schema.String },
@@ -2272,6 +2393,7 @@ export const threadPage = Page.define({
     step: Schema.optional(Schema.String),
     manage: Schema.optional(Schema.Literals(["rename", "delete"])),
     with: Schema.optional(Schema.String),
+    panel: Panel,
   },
   query: ({ params, search }: QueryContext<{ readonly id: string }, { readonly with?: string }>) =>
     Route.query(Thread, { id: params.id, with: search.with }),
@@ -2300,10 +2422,15 @@ export const threadPage = Page.define({
   view: (page, ui) => {
     // The thread beside stays open through this page's own links.
     const side = page.search.with === page.params.id ? undefined : page.search.with
-    const keep = { with: side }
+    const { crew } = page.data
+    const leads = crew?.lead.id === page.data.id
+    const crewShown = crew !== null && page.search.panel === "crew"
+    const { panel } = page.search
+    const keep = { with: side, panel }
     const closed = page.hrefSelf({ search: keep })
+    const unpanelled = page.hrefSelf({ search: { with: side } })
     // Closing the thread beside also closes its step, if one is open.
-    const alone = page.hrefSelf({ search: {} })
+    const alone = page.hrefSelf({ search: { panel } })
     const links = (pane: Pane): StepLinks => ({ pane, href: (step) => page.hrefSelf({ search: { ...keep, step } }), open: page.search.step })
     const dock = { answer: page.intent("answer"), retry: page.intent("retry") }
     const main = page.data.id === null ? missingPane(ui, page.params.id) : ui.el(
@@ -2312,7 +2439,13 @@ export const threadPage = Page.define({
       ui.el(
         "header",
         { class: "thread-head" },
+        ui.el("div", { class: "thread-title" },
+        ...(crew && !leads ? [
+          ui.el("a", { class: "picker lead-link", href: threadHref(crew.lead.id), "aria-label": "Commander: " + titleOf(crew.lead.title) }, ui.el("span", { class: "ico" }, glyph(ui, crew.lead)), tx(ui, titleOf(crew.lead.title))),
+          icon(ui, "chevronRight", { size: 12 }),
+        ] : []),
         ui.el("h1", focusHere, titleOf(page.data.title)),
+        ...(crew && !leads && crew.helpers.length > 1 ? [HelperSwitch(ui, crew, page.data.id)] : []),
         paneActions(ui, "main", ...(page.data.beside ? [
           ui.el("a", { href: pairHref(page.data.beside.id, page.data.id) }, "Swap sides"),
           ui.el("a", { href: alone }, "Open full"),
@@ -2321,8 +2454,11 @@ export const threadPage = Page.define({
           CopyLink(ui, { key: closed, id: "copy-thread" }),
           ui.el("a", { href: page.hrefSelf({ search: { ...keep, manage: "rename" } }) }, "Rename"),
           ui.el("a", { class: "danger", href: page.hrefSelf({ search: { ...keep, manage: "delete" } }) }, "Delete"),
-        ),
-        ui.el("span", { class: "spacer" }),
+        )),
+        ...(crew ? [ui.el("a", {
+          class: "picker crew-button", href: crewShown ? unpanelled : page.hrefSelf({ search: { with: side, panel: "crew" } }),
+          "aria-label": "Crew, " + plural(crew.helpers.length, "helper"), ...(crewShown && { "aria-current": "true" }),
+        }, ico(ui, "workflow"), tx(ui, String(crew.helpers.length)))] : []),
         ...(side === undefined ? [OpenBeside(ui, {})] : []),
         ThreadActions(ui, {
           key: page.params.id,
@@ -2335,8 +2471,8 @@ export const threadPage = Page.define({
       ),
       ui.el(
         "div",
-        { class: "conversation", ref: followNewest() },
-        History(ui, { ...links("main"), others: page.data.others }),
+        { class: "conversation", "data-turns": String(page.data.turns), ref: followNewest({ id: page.params.id }) },
+        History(ui, { ...links("main"), others: page.data.others, exchanges: page.data.exchanges }),
         Asked(ui, { pane: "main", thread: page.data }),
         ui.el(
           "div",
@@ -2347,7 +2483,7 @@ export const threadPage = Page.define({
         ),
         ...(page.data.beside === null ? [] : [SendBeside(ui, { from: page.params.id, to: page.data.beside.id, intent: page.intent("sendBeside"), finished: page.data.state === "done" })]),
       ),
-      Dock(ui, { ...dock, changes: closed + (closed.includes("?") ? "&" : "?") + "panel=changes", key: page.params.id, pane: "main", thread: page.data, providers: page.data.providers, reply: page.intent("reply"), stop: page.intent("stop") }),
+      Dock(ui, { ...dock, changes: panelHref(unpanelled, "changes"), key: page.params.id, pane: "main", thread: page.data, providers: page.data.providers, reply: page.intent("reply"), stop: page.intent("stop") }),
     )
     return ui.el(
       "div",
@@ -2372,6 +2508,13 @@ export const threadPage = Page.define({
                   sendBack: page.intent("sendBack"),
                 }),
           ]),
+      ...(crew && crewShown ? [
+        ui.el("aside", { class: "crew-panel", "aria-label": "Crew", ...(isBusy(crew) && { ref: refreshCrew() }) },
+          panelHead(ui, { shown: "crew", crew: closed, changes: panelHref(unpanelled, "changes") },
+            ui.el("a", { class: "icon-button", href: unpanelled, "aria-label": "Close the crew", on: { click: () => Effect.sync(() => document.querySelector<HTMLElement>(".crew-button")?.focus()) } }, icon(ui, "x"))),
+          CrewPanel(ui, crew, page.params.id)),
+      ] : []),
+      ...(crew ? [CrewDrawer(ui, { crew, thread: page.params.id, split: side !== undefined, shown: crewShown, open: page.hrefSelf({ search: { with: side, panel: "crew" } }), closed: unpanelled })] : []),
       StepInspector(ui, { open: page.search.step, closed, main: page.params.id, side }),
     )
   },
@@ -2418,8 +2561,7 @@ const fitScreen = Page.ref<HTMLElement>()((element, _, signal) => Effect.sync(()
 export const shell = App.layout({
   path: "/",
   query: () => Route.query(Workspace, {}),
-  // Opens the Changes panel beside the page. Links to another thread leave it out.
-  search: { panel: Schema.optional(Schema.Literals(["changes"])) },
+  search: { panel: Panel },
   provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Narrow.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
   actions: { commit },
@@ -2452,6 +2594,9 @@ export const shell = App.layout({
     const counts = changeCount(ui, files)
     const shown = page.search.panel === "changes"
     const closed = page.hrefSelf({ search: {} })
+    // A helper whose commander was deleted has no crew.
+    const commander = page.data.threads.find(({ id }) => id === open)?.parent
+    const crewed = page.data.threads.some(({ id, parent }) => (parent !== undefined && parent === open) || (id === commander))
     return ui.el(
       "div",
       // The page's toolbar leaves room for the button, whose counts are in a font of one width.
@@ -2469,13 +2614,13 @@ export const shell = App.layout({
         "div",
         { class: "changes-toggle" },
         ui.el("a", { class: "picker changes-button", href: shown ? closed : page.hrefSelf({ search: { panel: "changes" } }), "aria-label": changesLabel(files), ...(shown && { "aria-current": "true" }) }, ico(ui, "fileDiff"), ...(counts.length ? [tx(ui, ...counts)] : [])),
-        ChangesDrawer(ui, { shown, closed, thread: open, files, unread, worktree, branch: page.data.branch, intent: page.intent("commit") }),
+        ChangesDrawer(ui, { shown, closed, crewed, thread: open, files, unread, worktree, branch: page.data.branch, intent: page.intent("commit") }),
       ),
       ui.outlet(),
       ...(shown ? [ui.el(
         "aside",
         { class: "changes", "aria-label": "Changes" },
-        ui.el("div", { class: "panel-head" }, ui.el("h2", {}, "Changes"), ui.el("span", {}, fileCount(files)), ui.el("span", { class: "spacer" }),
+        panelHead(ui, { shown: "changes", count: fileCount(files), changes: panelHref(closed, "changes"), ...(crewed && { crew: panelHref(closed, "crew") }) },
           // The panel goes with its button, so focus moves to the one that opens it.
           ui.el("a", { class: "icon-button", href: closed, "aria-label": "Close changes", on: { click: () => Effect.sync(() => document.querySelector<HTMLElement>(".changes-button")?.focus()) } }, icon(ui, "x"))),
         // The diff scrolls; the commit form stays below it.

@@ -79,7 +79,7 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(changes).toContain('aria-label="Diff of src/app.ts"')
     expect(changes).toMatch(/name="intent" value="commit"/)
     // The page's own links keep it open, and those to other threads don't.
-    expect(changes).toContain('href="/t/a1?panel=changes&amp;manage=rename"')
+    expect(changes.match(/href="\/t\/a1\?([^"]*)">Rename</)?.[1]?.split("&amp;").sort()).toEqual(["manage=rename", "panel=changes"])
     expect(html).toContain('aria-current="page"')
     // A follow-up starts from the newest turn's mode and model, even before the page hydrates.
     expect(html.match(/name="mode" value="[a-z]+" checked/g)).toEqual(['name="mode" value="build" checked'])

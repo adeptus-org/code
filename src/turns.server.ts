@@ -11,10 +11,11 @@ import { choiceArgs, claudeCommand, claudeTurn, readArgs } from "./claude.server
 import { codexTurn } from "./codex.server"
 import { continuation } from "./history.server"
 import { lastSentence, previewLine } from "./markdown"
-import { agentHeader, namedIn, readPrompt, type Message, type Result } from "./prompt"
+import { agentHeader, exchangesOf, namedIn, readPrompt, type Message, type Result } from "./prompt"
 import { WorkingTree } from "./tree.server"
+import { doingNow } from "./step"
 import { backgroundCommands, feeds, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
-import { defaultEffort, lesserMode, providerOf, type Ask, type OpenThread, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
+import { defaultEffort, lesserMode, providerOf, type Ask, type CrewView, type OpenThread, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
 import { branchOf, makeWorktrees, resolveMarkers, type Worktrees } from "./worktree.server"
 
 interface Log {
@@ -819,8 +820,46 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const prompts = promptsOf((yield* current(run)).entries)
       const named = new Set([...prompts.flatMap((prompt) => namedIn(readPrompt(prompt))), ...(prompts[0]?.parent ? [prompts[0].parent] : [])])
       const others = yield* Effect.forEach([...named].flatMap((other) => Option.toArray(get(other))), readable)
-      return { ...(yield* summary(id, run)), asked: readPrompt(prompts.at(-1) ?? { text: "" }), others: others.flat() }
+      const asked = new Map([[id, prompts]])
+      for (const { id: other } of others.flat()) for (const { entries } of yield* readable(current(runs.get(other)!))) asked.set(other, promptsOf(entries))
+      return {
+        ...(yield* summary(id, run)), asked: readPrompt(prompts.at(-1) ?? { text: "" }), others: others.flat(),
+        exchanges: exchangesOf(id, (thread) => asked.get(thread) ?? []),
+      }
     }))
+
+    /** The crew that thread `id` is in: the threads it started, or its commander's. */
+    const crew = Effect.fn("Turns.crew")(function* (id: string) {
+      const logOf = (thread: string) => {
+        const run = runs.get(thread)
+        return run === undefined ? Effect.succeedNone : Effect.option(Effect.map(current(run), ({ entries }) => ({ run, entries })))
+      }
+      const own = yield* logOf(id)
+      const leadId = Option.getOrUndefined(own) && (parentOf(Option.getOrThrow(own).entries) ?? id)
+      const lead = leadId === undefined ? Option.none() : yield* logOf(leadId)
+      if (leadId === undefined || Option.isNone(lead)) return Option.none<CrewView>()
+      const children = (yield* childrenOf(lead.value.entries)).map(({ id, run, log: { entries } }) => ({ id, run, entries }))
+      if (children.length === 0) return Option.none<CrewView>()
+      const members = [{ id: leadId, ...lead.value }, ...children]
+      const ids = new Set(members.map(({ id }) => id))
+      const messages = members.flatMap(({ id: to, entries }) => entries.filter(({ event }) => event._tag === "prompt").flatMap(({ began, event }, index) => {
+        const read = event._tag === "prompt" ? readPrompt(event) : undefined
+        // A helper's first message is its job, which its place in the crew already says.
+        if (read?._tag !== "Notes" || (index === 0 && to !== leadId)) return []
+        return read.notes.flatMap(({ thread, at = began, text }) => thread !== undefined && ids.has(thread) ? [{ from: thread, to, turn: index + 1, at, text: text.slice(0, 400) }] : [])
+      })).sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
+      const doing = members.flatMap(({ id, entries }) => {
+        const event = lastTurnEntry(entries)?.event
+        return event?._tag === "tool" ? [[id, doingNow(event)] as const] : []
+      })
+      return yield* Effect.option(Effect.gen(function* (): Effect.fn.Return<CrewView, string> {
+        return {
+          lead: yield* summary(leadId, lead.value.run),
+          helpers: (yield* Effect.forEach(children, ({ id, run }) => readable(summary(id, run)))).flat().sort((a, b) => (a.created ?? 0) - (b.created ?? 0)),
+          doing: Object.fromEntries(doing), messages,
+        }
+      }))
+    })
 
     const jobPrompt = (from: string, text: string, worktree = false) =>
       `${agentHeader}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message.` +
@@ -1052,7 +1091,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return Effect.forEach([...runs.keys()].slice(-recent), (id) => Effect.andThen(reland(id), wake(id)), { discard: true }).pipe(Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, ask, guard, answer, retry, others, list, get, open, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, ask, guard, answer, retry, others, list, get, open, crew, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not

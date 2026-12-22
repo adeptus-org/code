@@ -403,6 +403,8 @@ const retryRefreshes = (refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>)
 export class LiveFeed extends Context.Service<LiveFeed, {
   /** Starts from the versions on screen. `refresh` says which reads failed. */
   readonly watch: (versions: Versions, refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>) => Effect.Effect<void>
+  /** Reads the thread page again, for what the feed doesn't tell. */
+  readonly readThreads: Effect.Effect<void>
 }>()("harness/LiveFeed") {
   // Given with the layout's `provides`, so it lives as long as the shell. Built during server
   // rendering too, where it only waits: the layout's ref starts it in the browser. The
@@ -429,7 +431,10 @@ export class LiveFeed extends Context.Service<LiveFeed, {
         ], { concurrency: "unbounded", discard: true })),
         Effect.forkScoped,
       )
-      return { watch: (versions, refresh) => Effect.asVoid(Deferred.succeed(started, [versions, refresh])) }
+      return {
+        watch: (versions, refresh) => Effect.asVoid(Deferred.succeed(started, [versions, refresh])),
+        readThreads: Effect.provideContext(Thread.invalidateAll, yield* Effect.context<Effect.Services<typeof Thread.invalidateAll>>()),
+      }
     }),
   )
 }

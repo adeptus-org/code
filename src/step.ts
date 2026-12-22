@@ -43,6 +43,24 @@ export const describeStep = (step: Step) => {
     : output?.startsWith("Loaded ") ? friendly(output) : output }
 }
 
+/** What a call to a tool does, while it runs. */
+export const doing = (tool: string) => Match.value(tool.replace(/^mcp__.+?__/, "")).pipe(
+  Match.when("Read", () => "Reading"),
+  Match.whenOr("Edit", "Write", "MultiEdit", "NotebookEdit", () => "Editing"),
+  Match.when("Bash", () => "Running a command"),
+  Match.whenOr("Grep", "Glob", "WebSearch", "ToolSearch", () => "Searching"),
+  Match.orElse(() => "Working"),
+)
+
+/** The same in one line, with what it works on, or a command in the agent's own words. */
+export const doingNow = ({ name, detail, input }: Pick<Step, "name" | "detail" | "input">) => {
+  const description = Option.getOrUndefined(fields(input))?.description
+  const verb = doing(name)
+  return verb === "Running a command" ? (typeof description === "string" && description) || `Running ${detail}`
+    // Codex names the files of an edit only in its input.
+    : (verb === "Reading" || verb === "Editing") && detail && !/^\s*[[{]/.test(detail) ? `${verb} ${detail.split("/").at(-1)}` : verb
+}
+
 /** A turn's steps in one sentence, in the order they first happened: "Read 2 files, ran 1 command". */
 export const stepsSentence = (steps: ReadonlyArray<Step>) => {
   const kinds = new Map<string, Set<string>>()

@@ -32,6 +32,8 @@ export const Decision = Schema.Struct({ command: Schema.String, approved: Schema
 const Note = Schema.Struct({
   thread: Schema.optional(Schema.String),
   name: Schema.optional(Schema.String),
+  /** The sender's turn it was written in. */
+  turn: Schema.optional(Schema.Number),
   at: Schema.optional(Schema.Number),
   text: Schema.String,
 })
@@ -74,10 +76,43 @@ export const readPrompt = ({ text, forwarded, from, results, decision }: {
   if (results?.length) return { _tag: "Results", results }
   // A person can paste one of these headers. Only the server's own prompts are messages.
   const notes = from ?? (forwarded === false ? [] : legacyNotes(text))
-  return notes.length ? { _tag: "Notes", notes: notes.map(({ thread, at, text, ...rest }: Note) => ({ thread, at, text, name: rest.name })) } : { _tag: "Words", text }
+  return notes.length ? { _tag: "Notes", notes: notes.map(({ thread, turn, at, text, name }: Note) => ({ thread, turn, at, text, name })) } : { _tag: "Words", text }
 }
 
 /** The threads a prompt names. */
 export const namedIn = (asked: Asked): ReadonlyArray<string> =>
   asked._tag === "Results" ? asked.results.map(({ thread }) => thread)
     : asked._tag === "Notes" ? asked.notes.flatMap(({ thread }) => thread ?? []) : []
+
+/** A question and its answer, as either thread shows them. `thread` and `at` name the message that
+ * arrived, which is one of the two. */
+export const Exchange = Schema.Struct({ thread: Schema.String, at: Schema.Number, asked: Schema.String, answered: Schema.String })
+export type Exchange = typeof Exchange.Type
+
+/** What started a turn, as far as it can hold messages. `parent` waits for the turn's result. */
+interface Started {
+  readonly parent?: string | undefined
+  readonly from?: ReadonlyArray<Message> | undefined
+}
+
+/** The questions and answers among the messages that thread `id` got. No log says what a message
+ * answers, so this goes by order: the first one sent back to the asker, from the turn that its
+ * question started. A job is answered by its result, not by a message. */
+export const exchangesOf = (id: string, turnsOf: (thread: string) => ReadonlyArray<Started>): ReadonlyArray<Exchange> => {
+  const got = (thread: string) => turnsOf(thread).flatMap(({ from = [] }) => from)
+  /** The question that `message`, which `to` got, answers. */
+  const questionOf = (to: string, message: Message): Message | undefined => {
+    const turn = turnsOf(message.thread)[message.turn - 1]
+    const first = got(to).find((other) => other.thread === message.thread && other.turn === message.turn)
+    if (turn === undefined || turn.parent === to || first?.at !== message.at) return undefined
+    return turn.from?.find((asked) => asked.thread === to && asked.at < message.at && questionOf(message.thread, asked) === undefined)
+  }
+  const answerTo = (message: Message, turn: number) =>
+    got(message.thread).find((back) => back.thread === id && back.turn === turn && questionOf(message.thread, back)?.at === message.at)
+  return turnsOf(id).flatMap(({ from = [] }, index) => from.flatMap((message) => {
+    const { thread, at, text } = message
+    const question = questionOf(id, message)
+    const answer = question === undefined ? answerTo(message, index + 1) : undefined
+    return question ? [{ thread, at, asked: question.text, answered: text }] : answer ? [{ thread, at, asked: text, answered: answer.text }] : []
+  }))
+}

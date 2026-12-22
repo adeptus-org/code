@@ -115,7 +115,7 @@ button {
 /* The panel's button sits at the end of the page's toolbar, which leaves it room. */
 .changes-toggle { grid-area: main; z-index: 1; place-self: start end; margin: 19px 19px 0 0; }
 .changes-button .tx { display: flex; gap: 5px; }
-.changes-button[aria-current] { background: var(--raised); }
+:is(.changes-button, .crew-button)[aria-current] { background: var(--raised); }
 :is(.changes-button, .file-chip, .file) :is(.add, .del) { font: 11px/16px var(--mono); }
 .app > [data-router-outlet] { --toggle: calc(42px + min(var(--counts), 1) * 8.3px + max(var(--counts) - 1, 0) * 5px + var(--digits) * 6.7px); }
 
@@ -369,7 +369,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 /* Two threads need the room the Changes panel takes, so it moves into its drawer. The drawer
  * needs JavaScript, so without it the panel stays where it is. */
 @media (scripting: enabled) {
-  .app:has(.panes[data-split]) > .changes { display: none; }
+  .app:has(.panes[data-split]) > .changes, .panes[data-split] > .crew-panel { display: none; }
 }
 @media (min-width: 1181px) {
   .app:has(> .changes):not(:has(.panes[data-split])) > [data-router-outlet] { margin-right: 0; border-right: 0; border-radius: var(--outer) 0 0 var(--outer); }
@@ -408,7 +408,13 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 }
 
 .thread-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 48px; padding: 9px 10px 9px 20px; }
-.thread-head > :is(h1, h2) { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 68px); overflow: hidden; font-size: 13px; font-weight: 600; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.thread-title { display: flex; flex: 1 1 0; align-items: center; gap: 4px; min-width: 0; }
+.thread-title > .octicon { flex: none; color: var(--text3); }
+.thread-title > .lead-link { flex: 0 1 auto; max-width: 45%; margin-left: -8px; font-weight: 400; }
+.lead-link .tx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crew-button { flex: none; }
+.thread-head > :is(h1, h2) { flex: 1; }
+:is(.thread-head, .thread-title) > :is(h1, h2) { min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
 /* The last thing in the row leaves room for the button that opens Changes. */
 .panes:not([data-split]) .thread-head, .panes[data-split] > [data-pane="side"] > .thread-head { padding-right: var(--toggle); }
 
@@ -541,6 +547,10 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .note-head .go { display: flex; align-items: center; gap: 6px; }
 .note-head:hover .go { color: var(--text2); }
 .note > .reply { padding: 8px 0 0 25px; }
+.note dl { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 8px 12px; margin: 8px 0 0 25px; }
+.note dt { color: var(--text3); font-size: 11px; line-height: 20px; }
+.note dd { margin: 0; }
+.note dd > .reply > :last-child { margin-bottom: 0; }
 .brief { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .started { color: var(--text3); }
 .started :is(a, strong) { color: var(--text2); font-weight: 500; text-decoration: none; }
@@ -855,11 +865,48 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .step-mark .dot { width: 8px; height: 8px; border: 1px solid var(--text3); border-radius: 50%; background: none; }
 .merge-steps + .dock-acts, .merge-steps ~ form .dock-acts { padding-top: 6px; }
 
+/* ---------------------------------------------------------------- Crew */
+
+.crew-panel { display: flex; flex: 0 0 372px; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--line); }
+/* The changes button stays in the thread's toolbar, left of the panel. */
+@media (min-width: 1181px) { .app:has(.panes:not([data-split]) > .crew-panel) > .changes-toggle { margin-right: 391px; } }
+.crew-row { display: flex; align-items: flex-start; gap: 9px; min-height: 46px; padding: 6px 8px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
+.crew-row:hover { background: var(--raised); }
+.crew-row > .glyph { margin-top: 2px; }
+.crew-row .words { flex: 1; min-width: 0; }
+.crew-row :is(.title, .why) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crew-row .title { flex: 1; min-width: 0; font-weight: 500; }
+.crew-row .why { min-height: 16px; color: var(--text2); font-size: 11px; line-height: 16px; }
+.panel-body > .crew-row .title { font-weight: 600; }
+.crew-top { display: flex; align-items: center; gap: 8px; }
+.crew-state { display: flex; flex: none; align-items: center; gap: 6px; color: var(--text3); font-size: 11px; line-height: 16px; }
+.crew-state[data-tone="merged"] { color: var(--text2); }
+.crew-state:is([data-tone="merged"], [data-tone="accent"]) .octicon { color: var(--accent-text); }
+.crew-state[data-tone="fault"] { gap: 9px; color: var(--fault); font-weight: 500; }
+.crew-state[data-tone="accent"] { color: var(--accent-text); font-weight: 500; }
+.panel-body > .helpers { margin: 0; padding: 0; list-style: none; }
+.helpers li:has(> .crew-row) { --turn: 16px; }
+.helpers .crew-row { min-height: 50px; padding-left: 34px; }
+.messages { padding: 14px 8px 0; }
+.messages h3 { margin: 0; padding-bottom: 2px; color: var(--text3); font: 500 11px/16px var(--sans); }
+.messages ol { margin: 0; padding: 0; list-style: none; }
+.messages a { display: block; margin-inline: -8px; padding: 8px; border-radius: var(--inner); color: var(--text2); text-decoration: none; }
+.messages a:hover { background: var(--raised); }
+.message-head { display: flex; align-items: center; gap: 6px; margin-bottom: 1px; color: var(--text3); font-size: 11px; line-height: 16px; }
+.message-head b { min-width: 0; overflow: hidden; color: var(--text2); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.message-head :is(.octicon, time) { flex: none; }
+.message-head time { margin-left: auto; }
+.message-text { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+
 /* ---------------------------------------------------------------- Changes */
 
 .changes { display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
 .panel-head { display: flex; flex: none; align-items: center; gap: 8px; height: 48px; padding: 0 10px 0 20px; color: var(--text3); }
 .panel-head h2 { color: var(--text); font-size: 13px; font-weight: 600; }
+.panel-head[data-tabs] { padding-left: 12px; }
+.panel-head nav { display: flex; gap: 2px; }
+.panel-head nav a { outline-offset: -2px; }
+.panel-head nav [aria-current] { color: var(--text); background: var(--raised); }
 .panel-body { flex: 1; min-height: 0; padding: 0 10px 10px; overflow-y: auto; }
 .panel-body > p { padding: 8px 10px; color: var(--text3); }
 .files { margin: 0; padding: 0; list-style: none; }
@@ -913,7 +960,7 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 /* ---------------------------------------------------------------- Narrow screens */
 
 @media (max-width: 1180px) and (scripting: enabled) {
-  .app > .changes { display: none; }
+  .app > .changes, .crew-panel { display: none; }
 }
 
 @media (max-width: 760px) {
@@ -947,7 +994,6 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .hint { display: none; }
   /* One 16px edge for the title, the messages and the composer. */
   .thread-head { padding-inline: 16px 6px !important; }
-  .panes:not([data-split]) .thread-head > :is(h1, h2) { max-width: calc(100% - 104px); }
   .panes > [data-pane="side"] > .empty { padding-inline: 16px; }
   .conversation, .composer-area { padding-inline: 16px; }
   .conversation { padding-block: 16px; }
@@ -968,6 +1014,8 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 
 /* A narrow thread, on a phone or beside another: each step's label gets the row's full width. */
 @container thread (max-width: 600px) {
+  .lead-link .tx { display: none; }
+  .thread-title > .lead-link { flex: none; }
   .results li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; row-gap: 1px; }
   .results li > div { display: contents; }
   .results li p { grid-column: 2 / -1; grid-row: 2; }

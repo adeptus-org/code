@@ -80,6 +80,9 @@ Also on the boards and not recorded, so left out:
 23. **An approval keeps the line that says why it was held back**, such as "This deploys."
 24. **"It resets at 16:40" is missing** from a usage limit, because no agent reports the time in a form the app keeps (question 4).
 25. **"Fix it and merge" becomes "Try the merge again"** when there is nothing for the helper to fix. Both build, even if the helper last made a plan, and the commander hears the result.
+26. **The crew's tab stays open when you follow a link in it**, unlike Changes, so a person can go through the crew. A link to a message opens the turn that it started, through `#turn-2` in the address.
+27. **A helper's line says what its tool does**, such as "Editing theme.ts", or a command in the agent's own words. The boards' longer sentences, such as "Applying the theme before the first paint", aren't recorded.
+28. **The crew panel lists messages sent to a thread, not jobs or results.** The tree already shows those. A message still waiting for a busy thread shows once that thread reads it.
 
 ## Approving a command
 

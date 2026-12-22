@@ -118,7 +118,15 @@ live("returns each helper's result once, to a busy or an idle thread, for as man
     const opened = yield* Option.getOrThrow(turns.open(lead))
     expect(opened.asked).toEqual({ _tag: "Results", results: [{ thread: builder.id, turn: 6, ok: true, said: "round 5" }] })
     expect(opened.others.map(({ title }) => title).sort()).toEqual(["Build it", "Plan it"])
-    expect((yield* Option.getOrThrow(turns.open(builder.id))).asked).toEqual({ _tag: "Notes", notes: [{ thread: lead, at: expect.any(Number), text: "Fix check 5" }] })
+    expect((yield* Option.getOrThrow(turns.open(builder.id))).asked).toEqual({ _tag: "Notes", notes: [{ thread: lead, turn: 7, at: expect.any(Number), text: "Fix check 5" }] })
+
+    // Either thread shows the same crew, without the jobs its helpers started with.
+    const crew = Option.getOrThrow(yield* turns.crew(builder.id))
+    expect([crew.lead.id, ...crew.helpers.map(({ title }) => title)]).toEqual([lead, "Plan it", "Build it"])
+    expect(crew.messages.map(({ from, to, turn, text }) => [from, to, turn, text])).toEqual([1, 2, 3, 4, 5].map((n) => [lead, builder.id, n + 1, `Fix check ${n}`]))
+    expect(yield* turns.crew(lead)).toEqual(Option.some(crew))
+    yield* turns.remove(lead)
+    expect(yield* turns.crew(builder.id)).toEqual(Option.none())
   }))
 
 live("reports a helper that failed or that a person stopped", () =>

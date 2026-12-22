@@ -151,7 +151,7 @@ export const threadServices = Layer.mergeAll(
       const read = (key: string) => Option.match(turns.open(key), { onNone: () => Effect.succeed(null), onSome: Effect.orDie })
       const thread = yield* read(id)
       const beside = other === undefined || other === id ? null : yield* read(other)
-      return { ...repository, ...(thread ?? { id: null }), beside }
+      return { ...repository, ...(thread ?? { id: null }), beside, crew: Option.getOrNull(yield* turns.crew(id)) }
     }),
   ),
 )
