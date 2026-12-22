@@ -2,6 +2,7 @@ import { createInterface } from "node:readline"
 import { Effect, Option, Queue, Schema, Stream } from "effect"
 import { agentProcess, clip, resultBlocks } from "./agent.server"
 import { codexBrowser } from "./browser.server"
+import type { Ask } from "./threads"
 import type { Choice, TurnEvent } from "./turn"
 
 const optionalText = Schema.optional(Schema.NullOr(Schema.String))
@@ -9,6 +10,7 @@ const Item = Schema.Struct({
   id: Schema.String, type: Schema.String, text: optionalText, command: optionalText, status: optionalText,
   aggregatedOutput: optionalText, server: optionalText, tool: optionalText, arguments: Schema.optional(Schema.Unknown),
   result: Schema.optional(Schema.Unknown), changes: Schema.optional(Schema.Unknown), error: Schema.optional(Schema.Unknown),
+  questions: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ title: Schema.String, options: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))) })))),
 })
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   id: Schema.optional(Schema.Union([Schema.Number, Schema.String])),
@@ -43,6 +45,17 @@ const toolEvent = (item: typeof Item.Type, completed: boolean): TurnEvent | unde
   const name = type === "commandExecution" ? "Bash" : type === "fileChange" ? "Edit" : `mcp__${item.server}__${item.tool}`
   const input = clip(JSON.stringify(command ? { command } : changes ?? item.arguments ?? {}, null, 2))
   return { _tag: "tool", id, name, detail: (command ?? input).slice(0, 120), input }
+}
+
+/** What the agent asked with Codex's own question tool, which it sometimes picks over `ask_user`.
+ * Codex has it put the recommended option first. */
+const askEvent = ({ questions, text }: typeof Item.Type): ({ readonly _tag: "ask" } & Ask) | undefined => {
+  const [first, ...more] = questions ?? []
+  if (!first) return
+  // The inbox takes one answer, so several questions are answered together.
+  if (more.length) return { _tag: "ask", question: text || [first, ...more].map(({ title }) => title).join("\n"), recommended: "Go with what you recommend for each.", others: [] }
+  const [recommended = "Decide this yourself.", ...others] = (first.options ?? []).map((option) => option.replace(/\s*\(recommended\)/i, ""))
+  return { _tag: "ask", question: first.title, recommended, others }
 }
 
 /** `.codex/rules` lets some commands out of the sandbox, whatever the turn's mode. Codex reads a
@@ -154,6 +167,8 @@ export const codexTurn = (
           emit({ _tag: "text-start" })
           emit({ _tag: "text", text: item.text })
         }
+        const ask = method === "item/completed" ? askEvent(item) : undefined
+        if (ask) emit(ask)
       } else if (method === "turn/completed" && turn) {
         if (turn.status !== "completed") return fail(clip(turn.error?.message ?? "Codex interrupted the turn."))
         emit({ _tag: "done", ok: true, ms: turn.durationMs ?? 0, tokens })

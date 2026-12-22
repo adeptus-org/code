@@ -281,6 +281,17 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       yield* SubscriptionRef.update(log, (was) => ({ ...was, entries: [...was.entries, entry] }))
     })
 
+    /** Puts a question from thread `id`'s agent in the user's inbox. A helper's goes to its lead,
+     * which gets it with the reply. Answers whether it replaced an open one. */
+    const putQuestion = Effect.fnUntraced(function* (id: string, run: Run, { question, recommended, others }: Ask) {
+      const { entries } = yield* current(run)
+      const lead = parentOf(entries)
+      if (lead !== undefined && runs.has(lead)) return yield* Effect.fail("The thread that gave you this job decides, not the user. Put the question in your final reply.")
+      yield* append(id, run, { _tag: "ask", question, recommended, others })
+      yield* changed
+      return askOf(entries) !== undefined
+    })
+
     /** The threads `entries`' agent created that are still here. */
     const childrenOf = (entries: ReadonlyArray<Entry>) =>
       Effect.forEach(
@@ -463,7 +474,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const work = Effect.matchEffect(opened, {
         onFailure: (reason) => append(id, run, { _tag: "failed", reason }),
         onSuccess: (notes) =>
-          Stream.runForEach(streamOf(continuation(before, provider, [...notes, prompt].join("\n\n"))), (event) => append(id, run, event)),
+          Stream.runForEach(streamOf(continuation(before, provider, [...notes, prompt].join("\n\n"))), (event) => event._tag === "ask" ? Effect.ignore(putQuestion(id, run, event)) : append(id, run, event)),
       })
       return Effect.suspend(() => {
         tokens.set(token, id)
@@ -841,13 +852,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** Puts a question from the agent of a running turn, holding `token`, in the user's inbox. */
     const ask = Effect.fn("Turns.ask")(function* (token: string, question: Ask) {
       const from = yield* caller(token)
-      const run = runs.get(from)!
-      const { entries } = yield* current(run)
-      const lead = parentOf(entries)
-      if (lead !== undefined && runs.has(lead)) return yield* Effect.fail("The thread that gave you this job decides, not the user. Put the question in your final reply.")
-      const replaced = askOf(entries) !== undefined
-      yield* append(from, run, { _tag: "ask", ...question })
-      yield* changed
+      const replaced = yield* putQuestion(from, runs.get(from)!, question)
       return (replaced ? "This replaced your earlier question. " : "") +
         "The question is in the user's inbox. Their answer arrives as your next prompt, so finish what doesn't depend on it, then end your turn. Don't wait or poll."
     })

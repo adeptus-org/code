@@ -40,6 +40,14 @@ const run = (scenario: string) => codexTurn(
       if (method !== 'turn/start' || params.input[0].text !== 'review' || params.effort !== 'xhigh' || routed !== (scenario === 'delivery')) process.exit(1)
       result({})
       const notify = (method, data) => send({method,params:{threadId:'saved', ...data}})
+      if (scenario.startsWith('ask')) {
+        const colour = {title:'Which colour?', options:['Blue (Recommended)','Green']}
+        const questions = scenario === 'ask' ? [colour] : scenario === 'ask-open' ? [{title:'Which name?', options:null}] : [colour, {title:'Which name?'}]
+        const item = {type:'agentMessage',id:'q',text:'As Codex words it',delivery:'async',questions}
+        notify('item/started',{item})
+        notify('item/completed',{item})
+        return notify('turn/completed',{turn:{status:'completed', durationMs:450}})
+      }
       if (scenario === 'limit') return notify('turn/completed',{turn:{status:'failed',error:{message:'Usage limit reached'}}})
       const item = {type:'commandExecution',id:'a',command:'pwd'}
       notify('item/started',{item})
@@ -60,6 +68,16 @@ it.live("resumes a ChatGPT session with read-only tools and emits streamed text 
       { _tag: "tool-done", id: "a", ok: true, output: "home" },
       { _tag: "text-start" }, { _tag: "text", text: "yes" }, { _tag: "done", ok: true, ms: 450, tokens: 130 },
     ])
+  }),
+)
+
+it.live("reports a question asked with Codex's own tool, with the option it recommends", () =>
+  Effect.gen(function* () {
+    const asked = (scenario: string) => Effect.map(run(scenario), (events) => events.filter(({ _tag }) => _tag === "text" || _tag === "ask"))
+    const text = { _tag: "text", text: "As Codex words it" }
+    expect(yield* asked("ask")).toEqual([text, { _tag: "ask", question: "Which colour?", recommended: "Blue", others: ["Green"] }])
+    expect(yield* asked("ask-open")).toEqual([text, { _tag: "ask", question: "Which name?", recommended: "Decide this yourself.", others: [] }])
+    expect(yield* asked("ask-two")).toEqual([text, { _tag: "ask", question: text.text, recommended: "Go with what you recommend for each.", others: [] }])
   }),
 )
 
