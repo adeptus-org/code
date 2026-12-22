@@ -10,7 +10,7 @@ import { agentHeader, continuation } from "./history.server"
 import { previewLine } from "./markdown"
 import { WorkingTree } from "./tree.server"
 import { feeds, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
-import { defaultEffort, providerOf, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
+import { defaultEffort, lesserMode, providerOf, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
 import { branchOf, makeWorktrees, resolveMarkers, type Worktrees } from "./worktree.server"
 
 interface Log {
@@ -87,7 +87,7 @@ const landedOf = (entries: ReadonlyArray<Entry>) => {
 const unlanded = (entries: ReadonlyArray<Entry>) => {
   const asked = promptsOf(entries).at(-1)
   const last = lastTurnEntry(entries)?.event
-  return asked?.worktree === true && asked.mode === "build" && last?._tag === "done" && last.ok && landedOf(entries) === undefined
+  return asked?.worktree === true && asked.mode !== "plan" && last?._tag === "done" && last.ok && landedOf(entries) === undefined
 }
 const landedNote = (entries: ReadonlyArray<Entry>) => {
   const landed = landedOf(entries)
@@ -487,7 +487,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const batch = inbox.splice(0)
         return Option.some<Request>({
           prompt: batch.map(({ prompt }) => prompt).join("\n\n"),
-          choice: { model: request.choice.model, effort: request.choice.effort, mode: batch.some(({ mode }) => mode === "plan") ? "plan" : request.choice.mode },
+          choice: { model: request.choice.model, effort: request.choice.effort, mode: batch.map(({ mode }) => mode).reduce(lesserMode) },
           hops: Math.max(...batch.map(({ hops }) => hops)),
           forwarded: true,
           parent: batch.find(({ parent }) => parent)?.parent,
@@ -754,7 +754,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         ),
         Match.exhaustive,
       )
-      const mode = by === "agent" && sender.mode === "plan" ? "plan" : receiver.mode
+      // An agent can't have another thread do what it may not do itself.
+      const mode = by === "agent" ? lesserMode(sender.mode, receiver.mode) : receiver.mode
       const inbox = runs.get(to)?.inbox
       if (by === "agent" && inbox) {
         inbox.push({ prompt, from, hops, mode, parent })
@@ -790,7 +791,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       yield* allowJob(from)
       const id = crypto.randomUUID()
       // Only builders need one: a thread that just reads works from the main checkout.
-      const worktree = worktrees !== undefined && (mode ?? "build") === "build"
+      const worktree = worktrees !== undefined && mode !== "plan"
       if (worktree) yield* worktrees.open(id)
       // The parent's note comes first: a restart between the two finds no thread, not a lost one.
       yield* append(from, run, { _tag: "child", thread: id })
@@ -799,7 +800,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       yield* begin(id, child, {
         prompt: jobPrompt(from, brief, worktree),
         worktree,
-        choice: { model: model ?? asked.model, mode: mode ?? "build", effort: effort ?? asked.effort ?? defaultEffort },
+        choice: { model: model ?? asked.model, mode: mode ?? asked.mode, effort: effort ?? asked.effort ?? defaultEffort },
         hops: run.hops ?? 0,
         forwarded: true,
         parent: from,

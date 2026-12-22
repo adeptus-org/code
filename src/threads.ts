@@ -7,9 +7,12 @@ import { Query } from "@adeptus/core"
 export const ThreadState = Schema.Literals(["running", "done", "failed", "stopped"])
 export type ThreadState = typeof ThreadState.Type
 
-/** How a turn may work: plan reads and runs read-only commands; build may also edit files. */
-export const Mode = Schema.Literals(["plan", "build"])
+/** How a turn may work, from least to most: plan reads and runs read-only commands; build also
+ * edits files and runs what the agent's own automatic review lets through; full runs anything. */
+export const Mode = Schema.Literals(["plan", "build", "full"])
 export type Mode = typeof Mode.Type
+/** The mode of the two that allows less. */
+export const lesserMode = (a: Mode, b: Mode): Mode => Mode.literals.find((mode) => mode === a || mode === b)!
 /** The existing default always refers to Claude Code, including in legacy logs. "opus" is
  * kept only so older logs still read; both it and "default" now run as Opus 5.6. */
 export const Model = Schema.Literals(["default", "claude-opus-5-6", "opus", "sonnet", "haiku", "gpt-6.3-astra", "gpt-6.2-sol"])

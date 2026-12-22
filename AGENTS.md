@@ -30,6 +30,16 @@ When the intake thread reports that a fix has landed, update Adeptus, remove the
 
 After a change that users can see, such as a page, layout, style, or copy change, message the QA thread, https://ampcode.com/threads/T-01a28ee4-e080-7640-9a89-42ba8c28ed2b, with send_thread_message. Say what changed, which URLs show it, and your own thread URL. That thread checks it in a browser, fixes visual problems, and keeps `design/harness.pen` in sync.
 
+## Leading work in Adeptus Code
+
+These rules are for a thread of this app that a person started and that gives work to other threads with `create_thread`. Felipe has agreed to them, so don't ask him again for what they allow.
+
+- Decide yourself what to build next from `ROADMAP.md`, how to split it, and what goes back to a builder.
+- Push `main` to `origin` with a plain `git push origin main` once `npm run typecheck` and `npm test` pass on it and a QA thread has passed the change. Tell Felipe what you pushed.
+- Ask Felipe first about: deploying or publishing, deleting data or branches you didn't make, a force-push or other rewrite of pushed history, anything that costs money, passwords and accounts, and changes to the Adeptus framework itself.
+- Stop and ask him when QA fails the same change three times.
+- A thread that another thread created never pushes. It commits, and the server merges its work.
+
 ## Commands
 
 | Command | What it does |

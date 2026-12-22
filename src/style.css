@@ -1157,6 +1157,9 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--bad-soft); 
   color: var(--accent-text);
 }
 
+/* Full access has no review, so it stands out. */
+:is(.mode[aria-checked="true"], .mode-name)[data-mode="full"] { color: var(--warn-text); }
+
 .mode:focus-visible,
 .model-trigger:focus-visible {
   outline: 2px solid var(--accent);
