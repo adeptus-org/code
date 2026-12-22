@@ -1555,13 +1555,20 @@ button.file:hover {
   .step .label { grid-column: 1 / -1; }
 }
 
-/* The smallest phones and a split on a tablet: names matter more than chevrons and the project. */
+/* A phone, or a split at 1024px: the three modes and a long model name share one row with Send. */
+@container thread (max-width: 400px) {
+  .controls { gap: 3px; }
+  .mode, .model-trigger { padding-inline: 4px; }
+}
+@container thread (max-width: 360px) {
+  .model-trigger::after { display: none; }
+}
+
+/* The smallest phones and a split on a tablet: names matter more than the project. */
 @container thread (max-width: 340px) {
   .crumb { display: none; }
   /* The title gives way, so the ⋯ menu stays in the header's one row. */
   .thread-head > :is(h1, h2) { min-width: 0; }
-  .mode, .model-trigger { padding-inline: 4px; }
-  .model-trigger::after { display: none; }
 }
 
 /* Under a pane's finished reply, when another thread is open beside it. */
@@ -1582,7 +1589,9 @@ button.file:hover {
 .plan h2 { display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 600; }
 .plan a, .connect-link { color: var(--accent-text); }
 .plan .paste { display: flex; gap: 8px; }
-.plan .paste input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); background: var(--bg); font: inherit; }
+.plan .paste input { flex: 1; width: 0; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); background: var(--bg); font: inherit; }
+/* 16px, or iOS Safari zooms into the field. */
+@media (max-width: 760px), (pointer: coarse) { .plan .paste input { font-size: 16px; } }
 .plan-state { color: var(--text2); font-size: 12px; font-weight: 500; }
 .plan[data-state="connected"] .plan-state { color: var(--accent-text); }
 .plan[data-state="connecting"] .plan-state { color: var(--warn-text); }

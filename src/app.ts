@@ -1524,7 +1524,8 @@ const planCard = (provider: Provider) =>
       const pending = started._tag === "Pending" && started.input.provider === provider
       const refusal = started._tag === "Refused" && started.input.provider === provider ? started.error : ""
       const issues = Form.field(finished, { name: "code", id: provider + "-code" })
-      const unsent = provider === "claude" && account.paste && finished._tag === "Refused" ? finished.error : ""
+      // Both cards follow the code's form, and only the one that asks for the code shows its errors.
+      const unsent = !account.paste ? "" : finished._tag === "Refused" ? finished.error : issues.issues.map(({ message }) => message).join(" ")
       const named = ui.el("input", { type: "hidden", name: "provider", value: provider })
       const start = (label: string) =>
         ui.el("form", { method: "post" }, named, go.render({ disabled: pending, focusableWhenDisabled: true }, () => Button.Root(ui, go, { attrs: { class: "primary", ...intents.connect } }, pending ? "Opening…" : label)))
@@ -1550,7 +1551,7 @@ const planCard = (provider: Provider) =>
         ui.el("h2", { id: provider + "-plan" }, name, ui.el("span", { class: "plan-state", role: "status" },
           { missing: "Not installed", disconnected: "Not connected", connecting: "Waiting for you", connected: "Connected" }[account.state])),
         ...steps,
-        ui.el("p", { class: "plan-error", role: "status" }, refusal || unsent || issues.issues.map(({ message }) => message).join(" ") || account.error || ""),
+        ui.el("p", { class: "plan-error", role: "status" }, refusal || unsent || account.error || ""),
       )
     },
   )
