@@ -244,9 +244,10 @@ for (const provider of ["claude", "codex"]) writeFileSync(join(bin, provider), a
 
 // ---------------------------------------------------------------- The server
 
+// HARNESS_HOSTS, such as "192.168.1.20:5310", also opens it to a phone at that address.
 const env = { ...process.env, ADEPTUS_CODE_THREADS: threads, PATH: bin + delimiter + process.env.PATH }
 delete env.PORT
-const server = spawn(join(root, "node_modules/.bin/vp"), ["dev", "--port", port, "--strictPort"], { cwd: root, env, stdio: "inherit" })
+const server = spawn(join(root, "node_modules/.bin/vp"), ["dev", "--port", port, "--strictPort", ...(env.HARNESS_HOSTS ? ["--host", "0.0.0.0"] : [])], { cwd: root, env, stdio: "inherit" })
 const end = () => server.kill("SIGTERM")
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, end)
 server.on("close", (code) => process.exit(code ?? 0))
