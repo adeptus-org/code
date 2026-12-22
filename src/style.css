@@ -114,11 +114,10 @@ button {
 
 /* The panel's button sits at the end of the page's toolbar, which leaves it room. */
 .changes-toggle { grid-area: main; z-index: 1; place-self: start end; margin: 19px 19px 0 0; }
-.changes-button { padding: 0 6px; color: var(--text2); }
+.changes-button .tx { display: flex; gap: 5px; }
 .changes-button[aria-current] { background: var(--raised); }
 :is(.changes-button, .file-chip, .file) :is(.add, .del) { font: 11px/16px var(--mono); }
-.app > [data-router-outlet] { --toggle: 66px; }
-.app:has(.changes-button .add):has(.changes-button .del) > [data-router-outlet] { --toggle: 96px; }
+.app > [data-router-outlet] { --toggle: calc(42px + min(var(--counts), 1) * 8.3px + max(var(--counts) - 1, 0) * 5px + var(--digits) * 6.7px); }
 
 /* Only a phone has it. */
 .topbar { align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--sunken); }
@@ -293,7 +292,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 
 /* The threads a commander started, each on a branch of the line that comes down from its icon.
  * Without JavaScript nothing could open them, so they all show. */
-.crew:has(> .helpers:not([data-closed])) { margin-bottom: 4px; }
+.crew:has(> .helpers:not([data-closed])) { padding-bottom: 4px; }
 @media (scripting: enabled) { .helpers[data-closed] { display: none; } }
 .helpers li { position: relative; --line-x: 16px; --turn: 15px; }
 .helpers li:has([data-need]) { --turn: 16px; }
@@ -328,7 +327,8 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .fact { display: flex; align-items: center; gap: 10px; min-height: 24px; }
 .fact > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fact > .octicon { color: var(--text3); }
-.fact :is(.add, .del) { margin-left: 6px; font: 11px/16px var(--mono); }
+.fact :is(.add, .del) { margin-left: 8px; font: 11px/16px var(--mono); }
+.fact .add + .del { margin-left: 5px; }
 .add { color: var(--accent-text); }
 .del { color: var(--fault); }
 .card-end { display: flex; gap: 10px; padding: 10px 16px; border-top: 1px solid var(--line); }
@@ -341,6 +341,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .card-end code { display: block; overflow: hidden; color: var(--text3); font-family: var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .card-actions { display: flex; gap: 2px; padding: 8px; border-top: 1px solid var(--line); }
 .card-actions .picker { font-weight: 400; }
+:is(.card-actions, .changes-button) .ico { color: inherit; }
 
 /* ---------------------------------------------------------------- Thread */
 
@@ -367,10 +368,8 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 
 /* Two threads need the room the Changes panel takes, so it moves into its drawer. The drawer
  * needs JavaScript, so without it the panel stays where it is. */
-.changes-host { display: none; }
 @media (scripting: enabled) {
-  .app:has(.panes[data-split]) > .changes, .app:has(.panes[data-split]) .changes-toggle > a { display: none; }
-  .app:has(.panes[data-split]) .changes-host { display: block; }
+  .app:has(.panes[data-split]) > .changes { display: none; }
 }
 @media (min-width: 1181px) {
   .app:has(> .changes):not(:has(.panes[data-split])) > [data-router-outlet] { margin-right: 0; border-right: 0; border-radius: var(--outer) 0 0 var(--outer); }
@@ -535,7 +534,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .user-message > code { display: block; margin-top: 6px; color: var(--text2); font: 12px/18px var(--mono); }
 
 /* What another thread wrote: who, when, and only their words. */
-.notes-in { display: grid; gap: 14px; }
+.notes-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .note { padding: 12px 16px 14px; border: 1px solid var(--line); border-radius: var(--outer); }
 .note-head { display: flex; align-items: center; gap: 9px; color: var(--text); text-decoration: none; }
 .note-head strong { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
@@ -543,7 +542,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .note-head .go { display: flex; align-items: center; gap: 6px; }
 .note-head:hover .go { color: var(--text2); }
 .note > .reply { padding: 8px 0 0 25px; }
-.brief { display: grid; gap: 14px; }
+.brief { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .started { color: var(--text3); }
 .started :is(a, strong) { color: var(--text2); font-weight: 500; text-decoration: none; }
 .started a:hover, .results a:hover { text-decoration: underline; }
@@ -559,7 +558,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .results li :is(a, strong) { color: var(--text); font-weight: 500; text-decoration: none; }
 .results li p { margin-top: 1px; color: var(--text2); }
 .result-end { display: flex; flex: none; align-items: center; gap: 6px; padding-top: 1px; color: var(--text2); font-weight: 500; }
-.result-end code { margin-left: 2px; color: var(--text3); font: 11px var(--mono); }
+.result-end code { margin-left: 2px; color: var(--text3); font: 500 11px var(--mono); }
 .result-end[data-tone="accent"] .octicon { color: var(--accent-text); }
 .result-end[data-tone="fault"] { gap: 9px; color: var(--fault); }
 
@@ -654,9 +653,11 @@ details[open] > summary.group .octicon { rotate: 90deg; }
  * the way to its answer. */
 .notes { margin-bottom: 14px; }
 .turn-tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-:is(.trace, .notes) > summary { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; min-height: 24px; border-radius: 5px; color: var(--text3); list-style: none; cursor: pointer; }
+/* A sentence of two lines keeps its chevron and its time on the first. */
+:is(.trace, .notes) > summary { display: flex; align-items: baseline; gap: 8px; width: fit-content; max-width: 100%; padding-block: 2.25px; border-radius: 5px; color: var(--text3); list-style: none; cursor: pointer; }
 :is(.trace, .notes) > summary::-webkit-details-marker { display: none; }
 :is(.trace, .notes) > summary:hover { color: var(--text2); }
+:is(.trace, .notes) > summary > .octicon { flex: none; align-self: flex-start; margin-top: 3.75px; }
 :is(.trace, .notes) > summary small { flex: none; font-size: 11px; }
 :is(.trace, .notes)[open] > summary > .octicon { rotate: 90deg; }
 :is(.trace, .notes)[open] > summary { margin-bottom: 8px; }
@@ -664,12 +665,14 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .outcome { color: var(--fault); overflow-wrap: anywhere; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .chips > li { max-width: 100%; }
-.file-chip { --py: 6px; --px: 12px; --rn: 9; --pill: 16; display: flex; align-items: center; gap: 7px; max-width: 100%; padding: 5px 10px; border: 1px solid var(--line); border-radius: var(--inner); text-decoration: none; }
+.file-chip { --py: 6px; --px: 12px; --rn: 9; --pill: 16; display: flex; align-items: center; gap: max(var(--py), calc(var(--px) - (1lh - 1cap) / 2)); max-width: 100%; padding: var(--py) var(--px); border: 1px solid var(--line); border-radius: var(--inner); line-height: 20px; text-decoration: none; }
 .file-chip:hover { background: var(--raised); }
-.file-chip > * { margin: 0; }
+.file-chip > :first-child { margin-inline-start: var(--edge); }
+.file-chip > :last-child { margin-inline-end: var(--edge); }
+.file-chip .file-name small { font-size: inherit; }
 .file-chip .ico { color: var(--text3); }
 .file-chip .tx { display: flex; flex: none; gap: 5px; }
-.file-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.file-name { display: flex; align-items: baseline; gap: 3.5px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .file-name > span { overflow: hidden; font-weight: 500; text-overflow: ellipsis; }
 .file-name small { flex: 0 1000 auto; min-width: 0; overflow: hidden; color: var(--text3); font-size: 11px; text-overflow: ellipsis; }
 .caption { font-size: 13px; font-style: italic; color: var(--text3); margin: 4px 0; overflow-wrap: anywhere; }
@@ -964,7 +967,7 @@ button.send[aria-disabled="true"] {
 .panel-body { flex: 1; min-height: 0; padding: 0 10px 10px; overflow-y: auto; }
 .panel-body > p { padding: 8px 10px; color: var(--text3); }
 .files { margin: 0; padding: 0; list-style: none; }
-button.file { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--inner); color: var(--text); background: transparent; text-align: start; cursor: pointer; }
+button.file { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--inner); color: var(--text); background: transparent; text-align: start; cursor: pointer; }
 button.file:hover { background: var(--raised); }
 button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 .file-mark[data-new] { color: var(--accent-text); }
@@ -973,7 +976,7 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 .diff { margin: 2px 10px 8px; padding: 6px 0; overflow: hidden; border-radius: var(--inner); background: var(--sunken); font: 12px/1.65 var(--mono); }
 .diff > p { padding: 4px 12px; color: var(--text3); }
 .diff .line { display: grid; grid-template-columns: 34px 14px minmax(0, 1fr); padding-right: 12px; color: var(--text2); white-space: pre-wrap; overflow-wrap: anywhere; }
-.diff .number { padding-right: 10px; color: var(--text2); font-size: 11px; line-height: 20px; text-align: right; user-select: none; }
+.diff .number { padding-right: 10px; color: var(--text2); font-size: 11px; text-align: right; user-select: none; }
 .diff .sign { user-select: none; }
 .diff .line[data-sign="+"] { color: var(--text); background: var(--accent-soft); }
 .diff .line[data-sign="+"] .sign { color: var(--accent-text); }
@@ -1014,8 +1017,7 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 /* ---------------------------------------------------------------- Narrow screens */
 
 @media (max-width: 1180px) and (scripting: enabled) {
-  .app > .changes, .changes-toggle > a { display: none; }
-  .changes-host { display: block; }
+  .app > .changes { display: none; }
 }
 
 @media (max-width: 760px) {
@@ -1028,8 +1030,15 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .app > .sidebar { display: none; }
   button.file { min-height: 44px; }
   .reply-end { margin-left: -15px; }
+  .reply-end .icon-button { margin-right: -8px; }
+  .changes-button { min-width: 44px; justify-content: center; }
+  .pane-tabs button, .file-chip { min-height: 44px; }
+  /* Tall enough for a finger, in the room that the gaps around it already leave. */
+  :is(.trace, .notes) > summary { margin-block: -10px; padding-block: 12.25px; }
+  :is(.trace, .notes) > summary > .octicon { margin-top: 3.75px; }
+  :is(.trace, .notes)[open] > summary { margin-bottom: -2px; }
   .app > .topbar { display: flex; }
-  .app > [data-router-outlet] { margin: 0; border: 0; border-radius: 0; --toggle: 10px !important; }
+  .app > [data-router-outlet] { margin: 0; border: 0; border-radius: 0; --toggle: 10px; }
   .changes-toggle { grid-area: top; align-self: center; margin: 0 16px 0 0 !important; }
   .thread-link, .helpers .thread-link, .helpers .thread-link[data-need] { min-height: 48px; }
   .helpers li { --turn: 24px; }

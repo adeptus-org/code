@@ -54,7 +54,10 @@ export const Palette = Page.component({
   }
   const act = Effect.suspend(() => {
     if (!chosen) return Effect.void
-    if (chosen !== "focus" && !chosen.startsWith("@")) return nav.go(chosen)
+    if (chosen !== "focus" && !chosen.startsWith("@")) return Effect.andThen(nav.go(chosen), Effect.sync(() => {
+      // Opening beside takes away the button that had focus, so it goes to the thread that opened.
+      if (chosen.includes("with=")) document.querySelector<HTMLElement>('[data-pane="side"] h2')?.focus()
+    }))
     const prompt = target?.isConnected ? target : composer()
     prompt?.focus()
     if (prompt && chosen.startsWith("@")) {

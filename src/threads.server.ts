@@ -55,6 +55,7 @@ const tracked = Effect.fnUntraced(function* (cwd: string, base: string) {
         lines: lines.slice(0, lineLimit),
         cut: lines.length > lineLimit,
         created: /^new file mode/m.test(patch.slice(0, 400)),
+        deleted: /^deleted file mode/m.test(patch.slice(0, 400)),
       } satisfies FileChange
     }),
   )

@@ -126,6 +126,8 @@
 
 /* A branch with a cross at its corner. The cross covers what is behind it. */
 .not-merged { position: relative; display: block; flex: none; width: 14px; height: 14px; color: var(--fault); }
+.not-merged > .octicon { display: block; width: 100%; height: 100%; }
+:is(.card-end, .result-end) > .not-merged { width: 16px; height: 16px; }
 .not-merged > span { position: absolute; right: -4px; bottom: -4px; padding: 1px; border-radius: 50%; background: var(--behind, var(--bg)); }
 .tile > .not-merged { --behind: var(--fault-soft); transform: translate(-1.93px, -1.64px); }
 

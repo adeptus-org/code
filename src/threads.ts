@@ -145,6 +145,7 @@ export const FileChange = Schema.Struct({
   cut: Schema.Boolean,
   /** True for a file the last commit doesn't have. */
   created: Schema.optional(Schema.Boolean),
+  deleted: Schema.optional(Schema.Boolean),
 })
 export type FileChange = typeof FileChange.Type
 

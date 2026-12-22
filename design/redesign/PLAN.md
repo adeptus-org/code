@@ -49,6 +49,7 @@ Also on the boards and not recorded, so left out:
 - **When a usage limit resets** ("Codex is back at 16:40"): the sidebar footer, the phone's model list and the failure text. A failure shows the agent's own words.
 - **What a thread in the sidebar is doing now** ("Testing"). The row says Working. The crew panel does show it, from the log, while it is open.
 - **Changes per thread in the main checkout.** Those threads share one set of files, so their toolbar counts the checkout's changes, as the panel does. The hover card shows changes only for a helper with its own worktree.
+- **"Open full diff"** in the Changes panel's header. The app has no page that shows only a diff. The panel shows each file's diff, and says so when it cut a long one.
 - **A question's title and its explanation as two fields.** An agent writes one text, so the dock shows one.
 
 ## Where the spec and the app disagree
@@ -72,6 +73,7 @@ Also on the boards and not recorded, so left out:
 16. **Two threads with the same name** had a second line with the words that differ. A row is now one line, so they differ by time, and by the last message in the card.
 17. **The card needs a mouse or a keyboard, and JavaScript.** Without those, each row keeps its "Open beside" link, and every crew shows open where nothing could open it.
 18. **A crew also opens while one of its helpers is on screen**, or no row in the sidebar would be marked as the open thread.
+19. **"Inactive" is 11px**, like the other group headings and as SPEC.md sets labels. The board draws it at 13px, because its style for buttons overrides the heading's.
 
 ## Approving a command
 

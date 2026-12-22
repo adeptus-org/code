@@ -47,16 +47,17 @@ export type Asked = typeof Asked.Type
 
 // The formats of logs written before a prompt recorded its messages. Each includes the server's own
 // next line, so an agent that only mentions the header doesn't start a new message.
-const fromAgents = new RegExp(`^${agentHeader.replace(".", "\\.")}([\\w-]+)\\n(?:If asked to reply, use send_message|Do this in your own thread\\.)[^\\n]*\\n\\n`, "gm")
-const fromNamedAgent = /^A message from the agent of the thread "(.+)" \(id ([\w-]+)\), sent with the send_message tool[^\n]*\n\n/
+const fromAgents = new RegExp(`^${agentHeader.replace(".", "\\.")}(?<thread>[\\w-]+)\\n(?:If asked to reply, use send_message|Do this in your own thread\\.)[^\\n]*\\n\\n`, "gm")
+const fromNamedAgents = /^A message from the agent of the thread "(?<name>.+)" \(id (?<thread>[\w-]+)\), sent with the send_message tool[^\n]*\n\n/gm
 const fromBeside = /^A message from the thread "(.+)", which is open beside this one:\n\n/
 
 const legacyNotes = (text: string): ReadonlyArray<Note> => {
-  const heads = [...text.matchAll(fromAgents)]
-  if (heads[0]?.index === 0)
-    return heads.map((head, i) => ({ thread: head[1]!, text: text.slice(head.index + head[0].length, heads[i + 1]?.index).trim() }))
-  const [named, name, thread] = fromNamedAgent.exec(text) ?? []
-  if (named !== undefined) return [{ name: name!, thread: thread!, text: text.slice(named.length) }]
+  for (const header of [fromAgents, fromNamedAgents]) {
+    // Messages that waited for a busy thread went out as one prompt, each with its header.
+    const heads = [...text.matchAll(header)]
+    if (heads[0]?.index === 0)
+      return heads.map((head, i) => ({ ...head.groups, text: text.slice(head.index + head[0].length, heads[i + 1]?.index).trim() }))
+  }
   const [beside, title] = fromBeside.exec(text) ?? []
   return beside === undefined ? [] : [{ name: title!, text: text.slice(beside.length) }]
 }

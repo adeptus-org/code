@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Match, Option, Schema, SubscriptionRef } from "effect"
+import { Context, Effect, Layer, Match, Option, Schema, Stream, SubscriptionRef } from "effect"
 import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { Button } from "@adeptus/ui/button"
@@ -493,11 +493,12 @@ const ThreadLink = Page.component(
   },
 )
 
+const linesOf = (files: ReadonlyArray<FileChange>, key: "added" | "removed") => files.reduce((total, file) => total + file[key], 0)
 /** How many lines `files` gained and lost. */
-const changeCount = (ui: Page.TemplateUI, files: ReadonlyArray<FileChange>) => {
-  const sum = (key: "added" | "removed") => files.reduce((total, file) => total + file[key], 0)
-  return counted(ui, sum("added"), sum("removed"))
-}
+const changeCount = (ui: Page.TemplateUI, files: ReadonlyArray<FileChange>) => counted(ui, linesOf(files, "added"), linesOf(files, "removed"))
+/** How many characters those counts take, signs included. */
+const changeDigits = (files: ReadonlyArray<FileChange>) =>
+  [linesOf(files, "added"), linesOf(files, "removed")].reduce((total, lines) => total + (lines ? String(lines).length + 1 : 0), 0)
 const counted = (ui: Page.TemplateUI, added: number, removed: number) => [
   ...(added ? [ui.el("span", { class: "add" }, `+${added}`)] : []),
   ...(removed ? [ui.el("span", { class: "del" }, `−${removed}`)] : []),
@@ -673,18 +674,46 @@ const mergeStatus = (ui: Page.TemplateUI, { branch, state, detail }: Worktree) =
   )
 
 const fileCount = (files: ReadonlyArray<FileChange>) => (files.length ? plural(files.length, "file") : "")
-const changesLabel = (files: ReadonlyArray<FileChange>) => "Changes" + (files.length ? ", " + fileCount(files) : "")
-const changesMark = (ui: Page.TemplateUI, files: ReadonlyArray<FileChange>) => [icon(ui, "fileDiff"), ...changeCount(ui, files)]
+/** Closes a drawer that the URL opened. It goes Back when the page without it is the entry before, so
+ * Back never reopens it, and replaces the URL otherwise, as after opening a shared link. */
+const closeTo = (nav: Navigator["Service"], closed: string) => Effect.suspend(() => {
+  const before = nav.urlAt(-1)
+  return Option.isSome(before) && before.value.pathname + before.value.search === closed
+    ? nav.back
+    : nav.go(closed, { history: "replace" })
+})
 
+const changesLabel = (files: ReadonlyArray<FileChange>) => "Changes" + (files.length ? ", " + fileCount(files) : "")
+
+/** Whether the window is too narrow for the Changes panel to sit beside the page. The server can't
+ * know, and a page without JavaScript never does, so there the panel stays and no drawer covers it. */
+class Narrow extends Context.Service<Narrow, SubscriptionRef.SubscriptionRef<boolean | undefined>>()("harness/Narrow") {
+  static readonly layer = Layer.effect(Narrow, SubscriptionRef.make<boolean | undefined>(undefined))
+}
+const followNarrow = Page.ref<HTMLElement>()(() => Effect.flatMap(Narrow, (narrow) => {
+  const query = matchMedia("(max-width: 1180px)")
+  return Stream.fromEventListener(query, "change").pipe(
+    Stream.map(() => query.matches),
+    Stream.prepend([query.matches]),
+    Stream.runForEach((matches) => SubscriptionRef.set(narrow, matches)),
+  )
+}))
+
+/** The Changes panel where it has no room beside the page. The URL opens it, as it does the panel. */
 const ChangesDrawer = Page.component(
-  { state: () => ({ open: false, drawer: Drawer.local({ id: "changes-drawer", side: "end" }) }) },
-  (props: ChangesProps, _services, ui) => {
-    const { open, drawer } = ui.state.value
-    return drawer.render({ open, onOpenChange: (next) => ui.state.update((s) => ({ ...s, open: next })) }, () =>
+  {
+    uses: { nav: Navigator, status: RouterStatus, narrow: Narrow },
+    follows: ({ status, narrow }) => ({ page: status.page, narrow }),
+    state: () => ({ drawer: Drawer.local({ id: "changes-drawer", side: "end" }) }),
+  },
+  (props: ChangesProps & { readonly shown: boolean; readonly closed: string; readonly thread: string | undefined }, { nav }, ui, { page, narrow }) => {
+    const { drawer } = ui.state.value
+    const beside = new URLSearchParams(page.href.split("?")[1]).get("with")
+    const open = props.shown && narrow !== undefined && (narrow || (beside !== null && beside !== props.thread))
+    return drawer.render({ open, onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)) }, () =>
       ui.el(
         "div",
-        { class: "drawer-host changes-host" },
-        Drawer.Trigger(ui, drawer, { attrs: { class: "icon-button changes-button", "aria-label": changesLabel(props.files) } }, ...changesMark(ui, props.files)),
+        { class: "drawer-host", ref: followNarrow() },
         Drawer.Backdrop(ui, drawer, { attrs: { class: "drawer-backdrop" } }),
         Drawer.Viewport(
           ui,
@@ -693,7 +722,7 @@ const ChangesDrawer = Page.component(
           Drawer.Content(
             ui,
             drawer,
-            { attrs: { class: "drawer changes" } },
+            { slotProps: { finalFocus: ".changes-button" }, attrs: { class: "drawer changes" } },
             ui.el(
               "div",
               { class: "panel-head" },
@@ -921,8 +950,7 @@ const History = Page.component(
           { key: index, class: "exchange" },
           drawPrompt(ui, exchange.asked, { others, starts: index === 0, began: exchange.began }),
           ui.el("div", { class: "agent-message" },
-            drawTrace(ui, exchange, links), drawReply(ui, exchange.reply, false),
-            ...(exchange.reply.join("").trim() ? [ReplyEnd(ui, { id: `${links.pane}-copy-${index}`, text: exchange.reply.join("\n\n").trim(), at: endOf(exchange.began, exchange.elapsed) })] : [])),
+            drawTrace(ui, exchange, links), drawReply(ui, exchange.reply, false)),
         ),
       ),
     ),
@@ -1006,9 +1034,7 @@ const Trace = Page.component(
   (links: StepLinks, _services, ui, turn) => drawTrace(ui, turn, links),
 )
 
-/** One step's full input and result, in a drawer opened by the page's `?step=`. Closing it goes
- * Back when the thread without the step is the entry before, so Back never reopens it, and
- * replaces the URL otherwise, as after opening a shared link. */
+/** One step's full input and result, in a drawer opened by the page's `?step=`. */
 const StepInspector = Page.component(
   {
     uses: { turn: Turn, beside: SideTurn, nav: Navigator },
@@ -1033,15 +1059,9 @@ const StepInspector = Page.component(
     const main = history.flatMap(exchange => exchange.steps).concat(steps).find(s => s.id === props.open)
     const step = main ?? sideHistory.flatMap(exchange => exchange.steps).concat(sideSteps).find(s => s.id === props.open)
     const info = step && describeStep(step)
-    const close = Effect.suspend(() => {
-      const before = nav.urlAt(-1)
-      return Option.isSome(before) && before.value.pathname + before.value.search === props.closed
-        ? nav.back
-        : nav.go(props.closed, { history: "replace" })
-    })
     // The log arrives after the page, so a step not found yet may still be on its way.
     const reading = [status, sideStatus].some(({ _tag }) => _tag === "Connecting" || _tag === "Running")
-    return drawer.render({ open: props.open !== undefined, onOpenChange: (next) => (next ? Effect.void : close) }, () =>
+    return drawer.render({ open: props.open !== undefined, onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)) }, () =>
       ui.el(
         "div",
         { class: "drawer-host inspector-host" },
@@ -1432,7 +1452,7 @@ const ChangedFile = Page.component(
       button.render({}, () => Button.Root(ui, button, {
         attrs: { class: "file", title: file.path, "aria-expanded": String(open), "aria-controls": id + "-diff", on: { click: () => ui.state.update((s) => ({ ...s, open: !open })) } },
       },
-        ui.el("span", { class: "file-mark", ...(file.created && { "data-new": "" }) }, icon(ui, file.created ? "fileAdded" : "fileDiff", { label: file.created ? "New file" : "Changed file" })),
+        ui.el("span", { class: "file-mark", ...(file.created && { "data-new": "" }) }, icon(ui, file.created ? "fileAdded" : "fileDiff", { label: file.created ? "New file" : file.deleted ? "Deleted file" : "Changed file" })),
         fileName(ui, file.path), ui.el("span", { class: "spacer" }), ...counted(ui, file.added, file.removed),
         icon(ui, open ? "chevronDown" : "chevronRight", { size: 12 }))),
       ui.el("div", { id: id + "-diff", class: "diff", role: "group", "aria-label": "Diff of " + file.path, hidden: !open }, ...(!open ? [] : [
@@ -2185,7 +2205,7 @@ export const shell = App.layout({
   query: () => Route.query(Workspace, {}),
   // Opens the Changes panel beside the page. Links to another thread leave it out.
   search: { panel: Schema.optional(Schema.Literals(["changes"])) },
-  provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer),
+  provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Narrow.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
   actions: { commit },
   pages: [newThread, connectPage, inboxPage, threadPage],
@@ -2214,11 +2234,13 @@ export const shell = App.layout({
     const read = worktree ? page.data.builders.find(({ thread }) => thread === open)?.files : page.data.files
     const files = read ?? []
     const unread = read === undefined
+    const counts = changeCount(ui, files)
     const shown = page.search.panel === "changes"
     const closed = page.hrefSelf({ search: {} })
     return ui.el(
       "div",
-      { class: "app", ref: followServer(page.data.versions) },
+      // The page's toolbar leaves room for the button, whose counts are in a font of one width.
+      { class: "app", style: `--counts: ${counts.length}; --digits: ${changeDigits(files)}`, ref: followServer(page.data.versions) },
       Palette(ui, { ...threads, paths: page.data.paths }),
       ui.el("nav", { class: "sidebar", "aria-label": "Threads", ref: rememberCrews() }, Brand(ui, threads), ThreadList(ui, threads)),
       // Narrow screens hide the sidebar or the Changes panel; this bar opens each in a drawer.
@@ -2231,15 +2253,16 @@ export const shell = App.layout({
       ui.el(
         "div",
         { class: "changes-toggle" },
-        ui.el("a", { class: "icon-button changes-button", href: shown ? closed : page.hrefSelf({ search: { panel: "changes" } }), "aria-label": changesLabel(files), ...(shown && { "aria-current": "true" }) }, ...changesMark(ui, files)),
-        ChangesDrawer(ui, { files, unread, worktree, branch: page.data.branch, intent: page.intent("commit") }),
+        ui.el("a", { class: "picker changes-button", href: shown ? closed : page.hrefSelf({ search: { panel: "changes" } }), "aria-label": changesLabel(files), ...(shown && { "aria-current": "true" }) }, ico(ui, "fileDiff"), ...(counts.length ? [tx(ui, ...counts)] : [])),
+        ChangesDrawer(ui, { shown, closed, thread: open, files, unread, worktree, branch: page.data.branch, intent: page.intent("commit") }),
       ),
       ui.outlet(),
       ...(shown ? [ui.el(
         "aside",
         { class: "changes", "aria-label": "Changes" },
         ui.el("div", { class: "panel-head" }, ui.el("h2", {}, "Changes"), ui.el("span", {}, fileCount(files)), ui.el("span", { class: "spacer" }),
-          ui.el("a", { class: "icon-button", href: closed, "aria-label": "Close changes" }, icon(ui, "x"))),
+          // The panel goes with its button, so focus moves to the one that opens it.
+          ui.el("a", { class: "icon-button", href: closed, "aria-label": "Close changes", on: { click: () => Effect.sync(() => document.querySelector<HTMLElement>(".changes-button")?.focus()) } }, icon(ui, "x"))),
         // The diff scrolls; the commit form stays below it.
         ChangesPanel(ui, { at: "panel-", files, unread }),
         worktree ? mergeStatus(ui, worktree) : PanelCommit(ui, { intent: page.intent("commit"), branch: page.data.branch, files: files.length }),

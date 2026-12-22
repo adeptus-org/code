@@ -13,8 +13,9 @@ it("shows only the words of a message that an older log keeps with its header", 
     { thread: a, text: "What is it called?\n\nThe field, I mean." },
     { thread: b, text: "Test a reload." },
   ] })
-  expect(readPrompt({ text: `A message from the agent of the thread "Say "hi"" (id ${a}), sent with the send_message tool. If it asks, answer.\n\nPong`, forwarded: true }))
-    .toEqual({ _tag: "Notes", notes: [{ thread: a, name: 'Say "hi"', text: "Pong" }] })
+  const named = (name: string, id: string) => `A message from the agent of the thread "${name}" (id ${id}), sent with the send_message tool. If it asks, answer.\n\n`
+  expect(readPrompt({ text: named('Say "hi"', a) + "Pong\n\n" + named("Right", b) + "Plum", forwarded: true }))
+    .toEqual({ _tag: "Notes", notes: [{ thread: a, name: 'Say "hi"', text: "Pong" }, { thread: b, name: "Right", text: "Plum" }] })
   expect(readPrompt({ text: 'A message from the thread "Left", which is open beside this one:\n\nPear' })).toEqual({ _tag: "Notes", notes: [{ name: "Left", text: "Pear" }] })
 })
 
