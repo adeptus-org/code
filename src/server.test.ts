@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import { expect, it } from "@effect/vitest"
 import { ServerActions } from "@adeptus/core/server"
 import { Testing } from "@adeptus/core/testing"
+import { options } from "./app.server"
 import { app, stop, stopBeside, threadPage } from "./app"
 import { fakeThreads } from "./threads.fake"
 
@@ -9,8 +10,10 @@ it.effect("says why a Stop was refused, in the header of the pane it was pressed
   Effect.gen(function* () {
     let gone = true
     const answer = (reason: string) => Effect.suspend(() => (gone ? Effect.fail(reason) : Effect.void))
+    const removed = new Set<string>()
     const server = yield* Testing.server(app, {
-      services: fakeThreads,
+      ...options,
+      services: fakeThreads(removed),
       actions: [
         ServerActions.bind(threadPage, "stop", stop, () => answer("The main turn is gone.")),
         ServerActions.bind(threadPage, "stopBeside", stopBeside, () => answer("The turn beside is gone."), { fields: ["thread"] }),
@@ -30,6 +33,13 @@ it.effect("says why a Stop was refused, in the header of the pane it was pressed
     expect(yield* said(beside)).toEqual([[], ["Not stopped: The turn beside is gone."]])
     // A refusal for a thread that was beside before isn't shown on the one there now.
     expect(yield* said(yield* server.submit(pair, "stopBeside", { thread: "c3" }))).toEqual([[], []])
+    // Either thread can disappear while the same pair is open. Only the survivor has a Stop.
+    removed.add("a1")
+    expect(yield* said(yield* server.submit(pair, "stopBeside", { thread: "b2" }))).toEqual([[], ["Not stopped: The turn beside is gone."]])
+    removed.clear()
+    removed.add("b2")
+    expect(yield* said(yield* server.submit(pair, "stop", {}))).toEqual([["Not stopped: The main turn is gone."], []])
+    removed.clear()
     // A Stop that works leaves nothing said.
     gone = false
     expect((yield* server.submit(pair, "stop", {})).status).toBe(303)
@@ -40,7 +50,7 @@ it.effect("says why a Stop was refused, in the header of the pane it was pressed
 // The server answers in process, as the built server entry does, without a port.
 it.effect("renders a thread with its sidebar on the server, and a 404 for a missing one", () =>
   Effect.gen(function* () {
-    const server = yield* Testing.server(app, { services: fakeThreads })
+    const server = yield* Testing.server(app, { ...options, services: fakeThreads() })
     const response = yield* server.fetch("/t/a1")
     expect(response.status).toBe(200)
     const html = yield* Effect.promise(() => response.text())
@@ -80,6 +90,14 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(split).toMatch(/data-pane="side"[^>]*>.*Thread not found/s)
     expect(split).not.toContain('value="sendBeside"')
     expect(split).not.toContain("Swap threads")
+    expect(split).toContain("This thread was deleted")
+    expect(split).toContain('value="reply"')
+    expect(split).not.toContain('value="replyBeside"')
+    const missingMain = yield* text("/t/gone?with=b2")
+    expect(missingMain).toContain("This thread was deleted")
+    expect(missingMain).not.toContain('value="reply"')
+    expect(missingMain).not.toContain('value="sendBack"')
+    expect(missingMain).toContain('value="replyBeside"')
     const pair = yield* text("/t/a1?with=b2")
     // Chromium inspects the server HTML before Field can wire up its nested controls.
     const labels = [...pair.matchAll(/<label\b[^>]*>/g)]

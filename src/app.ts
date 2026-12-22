@@ -1395,6 +1395,8 @@ const decodeDraft = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Stru
   submitted: Schema.optional(Schema.String),
 })))
 
+// If session storage is unavailable, still let the reader copy a draft on deletion.
+const unsavedDrafts = new Map<string, string>()
 const keepDraft = Page.ref<HTMLElement, Pick<ThreadSummary, "id" | "turns" | "latest"> & Choice & {
   restore: (choice: Choice) => Effect.Effect<void>
 }>()(
@@ -1405,7 +1407,9 @@ const keepDraft = Page.ref<HTMLElement, Pick<ThreadSummary, "id" | "turns" | "la
     let submitted = saved?.submitted
     const write = () => {
       if (submitted && !field.value.startsWith(submitted)) submitted = undefined
-      saveStored(key, field.value && JSON.stringify({ text: field.value, mode, model, effort, turns, submitted }))
+      const result = saveStored(key, field.value && JSON.stringify({ text: field.value, mode, model, effort, turns, submitted }))
+      if (Option.isNone(result)) unsavedDrafts.set(id, field.value)
+      else unsavedDrafts.delete(id)
     }
     const differs = (choice: Choice) => mode !== choice.mode || model !== choice.model || effort !== choice.effort
     // The user can keep typing while the server accepts the prefix sent with Cmd+Enter.
@@ -1553,7 +1557,7 @@ const SidePane = (
     readonly reply: Intent<"replyBeside">
     readonly stop: Intent<"stopBeside">
     /** The page's own thread, which this pane's reply can be sent to. */
-    readonly main: string
+    readonly main: string | null
     readonly sendBack: Intent<"sendBack">
   },
 ) => {
@@ -1562,14 +1566,14 @@ const SidePane = (
   return ui.el(
     "section",
     { ...sideAttrs, key: props.key, ref: watch({ pane: "side", id: thread.id, turns: thread.turns }) },
-    sideHead(ui, { title: titleOf(thread.title), close: props.close, open: props.open, swap: pairHref(thread.id, props.main), stop: sideStop(ui, thread, props.stop) }),
+    sideHead(ui, { title: titleOf(thread.title), close: props.close, open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }), stop: sideStop(ui, thread, props.stop) }),
     ui.el(
       "div",
       { class: "conversation", ref: followNewest() },
       History(ui, props.links),
       Asked(ui, { pane: "side", latest: thread.latest }),
       ui.el("div", { class: "agent-message" }, Author(ui, { pane: "side", mode: thread.mode, model: thread.model, effort: thread.effort }), Trace(ui, props.links), Reply(ui, { pane: "side" })),
-      SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, finished: thread.state === "done" }),
+      ...(props.main === null ? [] : [SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, finished: thread.state === "done" })]),
     ),
     ui.el(
       "form",
@@ -1596,17 +1600,32 @@ const PaneTabs = Page.component({ state: (): Pane => "main" }, (_: {}, _services
   ),
 )
 
-const missingThreadHelp = "Check the link or open another thread from the thread list."
-// ADEPTUS-WORKAROUND: screens.error has no head. Wait until the outlet restores the previous title.
-const missingThreadTitle = Page.ref<HTMLHeadingElement>()((heading) =>
+const missingNotice = Page.ref<HTMLElement, { pane: Pane; id: string }>()((node, { pane, id }) =>
   Effect.gen(function* () {
-    yield* Effect.sleep(0)
-    heading.ownerDocument.title = "Thread not found · Adeptus Code"
+    if (yield* (yield* turnIn(pane)).missing(id)) node.textContent = "This thread was deleted."
   }),
 )
 
-// The page reads the turn while it is open. The turn runs on the server until it ends or
-// someone stops it, so leaving and coming back shows it again from the start.
+const showDraft = Page.ref<HTMLElement, { id: string }>()((node, { id }) => Effect.sync(() => {
+  const draft = Option.getOrUndefined(Option.flatMap(readStored("adeptus-code:draft:" + id), decodeDraft))
+  const text = unsavedDrafts.get(id) ?? draft?.text
+  node.hidden = !text
+  node.textContent = text ? "Unsent draft — copy it before leaving this page.\n\n" + text : ""
+}))
+
+const missingPane = (ui: Page.TemplateUI, id: string, close?: string) =>
+  ui.el(
+    "section",
+    close === undefined ? { class: "thread", "data-pane": "main", "aria-label": "Thread" } : sideAttrs,
+    close === undefined
+      ? ui.el("header", { class: "thread-head" }, ui.el("h1", focusHere, "Thread not found"))
+      : sideHead(ui, { title: "Thread not found", close }),
+    ui.el("div", { class: "conversation" },
+      ui.el("p", { role: "status", ref: missingNotice({ pane: close === undefined ? "main" : "side", id }) }, "This thread was deleted or the link is incorrect."),
+      ui.el("div", { class: "user-message", hidden: true, ref: showDraft({ id }) }),
+    ),
+  )
+
 export const threadPage = Page.define({
   path: "/t/:id",
   params: { id: Schema.String },
@@ -1630,24 +1649,14 @@ export const threadPage = Page.define({
     stopBeside: action({ ...stopBeside }),
     sendBeside: action({ ...sendBeside }),
     sendBack: action({ ...sendBack }),
-    rename: action({ ...rename, optimistic: ({ data, input }) => ({ ...data, title: input.title }) }),
+    rename: action({ ...rename, optimistic: ({ data, input }) => data.id === null ? data : ({ ...data, title: input.title }) }),
     remove: action({ ...remove }),
   }),
   // ADEPTUS-WORKAROUND: with `actions` as a callback, an unannotated `head` parameter stops
   // Page.define from inferring the page, and every action fails to type-check.
-  head: (page: { readonly data: ThreadView }) => ({ title: (page.data.state === "running" ? "● " : "") + titleOf(page.data.title) + " · Adeptus Code" }),
+  head: (page: { readonly data: ThreadView }) => ({ title: page.data.id === null ? "Thread not found · Adeptus Code" : (page.data.state === "running" ? "● " : "") + titleOf(page.data.title) + " · Adeptus Code" }),
   screens: {
-    error: (_, ui) =>
-      ui.el(
-        "div",
-        { class: "thread fresh" },
-        ui.el(
-          "div",
-          { class: "welcome" },
-          ui.el("h1", { ...focusHere, ref: missingThreadTitle() }, "Thread not found"),
-          ui.el("p", {}, missingThreadHelp),
-        ),
-      ),
+    error: (_, ui) => ui.el("div", { class: "thread fresh" }, ui.el("h1", focusHere, "Could not load this thread. Try again.")),
   },
   view: (page, ui) => {
     // The thread beside stays open through this page's own links.
@@ -1657,7 +1666,7 @@ export const threadPage = Page.define({
     // Closing the thread beside also closes its step, if one is open.
     const alone = page.hrefSelf({ search: {} })
     const links = (pane: Pane): StepLinks => ({ pane, href: (step) => page.hrefSelf({ search: { ...keep, step } }), open: page.search.step })
-    const main = ui.el(
+    const main = page.data.id === null ? missingPane(ui, page.params.id) : ui.el(
       "section",
       { class: "thread", "data-pane": "main", "aria-label": "Thread", ref: watch({ pane: "main", id: page.params.id, turns: page.data.turns }) },
       ui.el(
@@ -1716,19 +1725,14 @@ export const threadPage = Page.define({
     return ui.el(
       "div",
       { class: "panes", ...(side === undefined ? {} : { "data-split": "" }),
-        ...(page.data.beside === null ? {} : { ref: rememberPair({ main: page.params.id, side: page.data.beside.id }) }) },
+        ...(page.data.id === null || page.data.beside === null ? {} : { ref: rememberPair({ main: page.params.id, side: page.data.beside.id }) }) },
       ...(side === undefined
         ? [main]
         : [
             PaneTabs(ui, { key: "tabs:" + side }),
             main,
             page.data.beside === null
-              ? ui.el(
-                  "section",
-                  sideAttrs,
-                  sideHead(ui, { title: "Thread not found", close: alone }),
-                  ui.el("p", { class: "empty" }, missingThreadHelp),
-                )
+              ? missingPane(ui, side, alone)
               : SidePane(ui, {
                   providers: page.data.providers,
                   key: page.data.beside.id,
@@ -1738,7 +1742,7 @@ export const threadPage = Page.define({
                   open: threadHref(page.data.beside.id),
                   reply: page.intent("replyBeside"),
                   stop: page.intent("stopBeside"),
-                  main: page.params.id,
+                  main: page.data.id,
                   sendBack: page.intent("sendBack"),
                 }),
           ]),
