@@ -1,11 +1,31 @@
 // The copy of Adeptus Code to work in: `npm run stable`. It builds the last commit into a folder
 // of its own and serves it for this repository, so editing, building or restarting the dev server
 // never ends its turns. Running it again replaces the running copy with a new build.
-import { execFileSync, spawn } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { setTimeout as sleep } from "node:timers/promises"
+
+/** Serves the build in `release`, keeping its threads in `threads`. */
+const start = async (release, threads, port) => {
+  process.env.ADEPTUS_CODE_THREADS = threads
+  const { serve } = await import("@adeptus/core/node")
+  const entry = await import(pathToFileURL(join(release, "dist/server/entry.server.js")).href)
+  const server = await serve(entry, { clientDir: join(release, "dist/client"), port, shutdownTimeout: 1000 })
+  return { entry, server }
+}
+const openPage = async (port) => {
+  const page = await fetch(`http://localhost:${port}/`, { headers: { accept: "text/html" } })
+  await page.text()
+  return page.ok
+}
+
+// The script runs itself like this to try a new build, with no threads, on any free port.
+if (process.argv[2] === "--try") {
+  const { server } = await start(process.argv[3], join(process.argv[3], "trial"), 0)
+  process.exit((await openPage(server.port)) ? 0 : 1)
+}
 
 // Agents inherit this mark, so one can't replace the copy that is running it.
 const mark = "ADEPTUS_CODE_STABLE"
@@ -46,7 +66,22 @@ const running = (pid) => {
     return false
   }
 }
+const refuse = (reason) => {
+  rmSync(release, { recursive: true, force: true })
+  console.error(reason)
+  process.exit(1)
+}
 const previous = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : 0
+// Everything that can go wrong is found out while the old copy still runs.
+const trial = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--try", release], {
+  env: { ...process.env, [mark]: "1" }, stdio: ["ignore", "ignore", "inherit"], timeout: 60_000,
+})
+if (trial.status !== 0) refuse("The new build does not start, so the running copy was left alone.")
+rmSync(join(release, "trial"), { recursive: true, force: true })
+const { stdout: holders } = spawnSync("lsof", ["-t", `-iTCP:${port}`, "-sTCP:LISTEN"], { encoding: "utf8" })
+const holder = (holders ?? "").split("\n").filter(Boolean).find((pid) => Number(pid) !== previous)
+if (holder) refuse(`Port ${port} is used by another program (pid ${holder}). Set PORT to use another one.`)
+
 if (previous && running(previous)) {
   process.kill(previous, "SIGTERM")
   for (let tries = 0; running(previous); tries++) {
@@ -63,10 +98,7 @@ for (const name of readdirSync(home)) {
 
 process.env[mark] = "1"
 delete process.env.PORT
-process.env.ADEPTUS_CODE_THREADS = join(home, "threads")
-const { serve } = await import("@adeptus/core/node")
-const entry = await import(pathToFileURL(join(release, "dist/server/entry.server.js")).href)
-const server = await serve(entry, { clientDir: join(release, "dist/client"), port, shutdownTimeout: 1000 })
+const { entry, server } = await start(release, join(home, "threads"), port)
 writeFileSync(pidFile, String(process.pid))
 
 let closing = false
@@ -82,5 +114,5 @@ process.on("SIGTERM", close)
 process.on("SIGINT", close)
 
 // The first request resumes work that the last run left waiting, so don't wait for a browser.
-await fetch(`http://localhost:${port}/`, { headers: { accept: "text/html" } }).then((response) => response.text(), console.error)
+await openPage(port).catch(console.error)
 console.log(`Adeptus Code ${commit} is running at http://localhost:${port}`)

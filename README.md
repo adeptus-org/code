@@ -30,5 +30,6 @@ own threads, and works on this repository. Editing `src/`, building or restartin
 doesn't end its turns.
 
 To update it, commit and run the command again. Running turns stop, and waiting threads continue as
-soon as the new copy starts. If the build fails, the old copy keeps running. Set `PORT` to use
+soon as the new copy starts. If the new version fails to build
+or start, the old copy keeps running. Set `PORT` to use
 another port.

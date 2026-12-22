@@ -15,6 +15,9 @@ export default defineConfig({
     ssr: { noExternal: [/^@adeptus\//] },
     optimizeDeps: { force: true },
   }),
+  // The stable copy builds in here. Vite would reload the app, and end its turns, for each build's
+  // tsconfig.json.
+  server: { watch: { ignored: ["**/.adeptus-code/**"] } },
   plugins: [
     adeptus({ devtools: true }),
   ],
