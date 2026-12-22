@@ -200,14 +200,13 @@ export const claudeTurn = (
       child.stderr.on("data", (chunk) => (stderr = (stderr + chunk).slice(-2000)))
       child.on("error", (error) => fail("Could not start " + file + ": " + error.message))
       let tasks = 0
-      let started = false
       // The results so far as one, and whether the CLI is past the last of them.
       let result: Done | undefined
       let waiting = false
-      const finish = () => {
+      const finish = (left?: number) => {
         if (finished || result === undefined) return
         finished = true
-        Queue.offerUnsafe(queue, result)
+        Queue.offerUnsafe(queue, left ? { ...result, left } : result)
         Queue.endUnsafe(queue)
       }
       const timer = yield* FiberHandle.make()
@@ -220,13 +219,11 @@ export const claudeTurn = (
           if (e._tag === "done") {
             // The cost already counts the results before it.
             result = { ...e, ms: e.ms + (result?.ms ?? 0), turns: plus(result?.turns, e.turns), tokens: plus(result?.tokens, e.tokens) }
-            runTimer(Effect.andThen(Effect.sleep(tasks > 0 ? linger.tasks : linger.exit), Effect.sync(finish)))
+            if (tasks > 0) Queue.offerUnsafe(queue, { _tag: "waiting", tasks })
+            runTimer(Effect.andThen(Effect.sleep(tasks > 0 ? linger.tasks : linger.exit), Effect.sync(() => finish(tasks))))
             continue
           }
           runTimer(Effect.void)
-          // The CLI starts over each time a background task wakes it, but it is still one turn.
-          if (e._tag === "start" && started) continue
-          started ||= e._tag === "start"
           Queue.offerUnsafe(queue, e)
         }
       })

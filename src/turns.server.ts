@@ -11,7 +11,7 @@ import { codexTurn } from "./codex.server"
 import { agentHeader, continuation } from "./history.server"
 import { previewLine } from "./markdown"
 import { WorkingTree } from "./tree.server"
-import { feeds, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
+import { backgroundCommands, feeds, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
 import { defaultEffort, lesserMode, providerOf, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
 import { branchOf, makeWorktrees, resolveMarkers, type Worktrees } from "./worktree.server"
 
@@ -309,7 +309,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           const due = promptsOf(turn)[0]?.parent === id && state !== "running" &&
             reasonOf(turn) !== cancelled && (given.get(key(thread, index + 1)) ?? 0) < 2
           if (!due) return []
-          const outcome = state === "done" ? "finished" : "did not finish: " + (reasonOf(turn) ?? "the agent reported an error.")
+          const last = lastTurnEntry(turn)?.event
+          const left = last?._tag === "done" && last.left ? `. It ended with ${backgroundCommands(last.left)} still running, which the server stopped.` : ""
+          const outcome = state === "done" ? "finished" + left : "did not finish: " + (reasonOf(turn) ?? "the agent reported an error.")
           const reply = clip(lastReply({ entries: turn, over: true })) || "(It wrote no reply.)"
           return [{ thread, turn: index + 1, text: `"${nameOf(log.entries)}" (thread ${thread}) ${outcome}\n\n${reply}${landedNote(turn)}` }]
         }),
@@ -398,6 +400,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         SubscriptionRef.changes(readers).pipe(Stream.filter(ready), Stream.take(1), Stream.runDrain)
       // Ends once nobody has read the turn for `idleAfter`. A reader who comes back in time resets it.
       // Work between threads runs unwatched: a job for another thread, and a thread that gives them.
+      // So does the wait for background commands, which has a limit of its own.
       const forgotten = Effect.gen(function* () {
         while (true) {
           yield* until((count) => count === 0)
@@ -406,7 +409,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
             Effect.as(until((count) => count > 0), false),
           )
           const { entries } = yield* SubscriptionRef.get(log)
-          if (idle && !parent && !entries.some(({ event }) => event._tag === "child")) return
+          if (idle && !parent && lastTurnEntry(entries)?.event._tag !== "waiting" && !entries.some(({ event }) => event._tag === "child")) return
         }
       })
       const token = crypto.randomUUID()
@@ -722,7 +725,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const jobPrompt = (from: string, text: string, worktree = false) =>
       `${agentHeader}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message.` +
       (worktree
-        ? " You work in your own git worktree, on your own branch. Commit your work with git add and git commit before your turn ends. The server then merges it, runs the checks and moves the main branch, so don't merge or push yourself. Don't add or upgrade packages: node_modules is shared. If you start a dev server, give it a free port of its own, since the usual one belongs to the main checkout. Start it as a command by itself, with nothing chained, piped or set in front, or a sandbox can crash it with EMFILE. Stop it before your turn ends: your work isn't merged while it runs."
+        ? " You work in your own git worktree, on your own branch. Commit your work with git add and git commit before your turn ends. The server then merges it, runs the checks and moves the main branch, so don't merge or push yourself. Don't add or upgrade packages: node_modules is shared. If you start a dev server, give it a free port of its own, since the usual one belongs to the main checkout. Start it as a command by itself, with nothing chained, piped or set in front, or a sandbox can crash it with EMFILE. Run it with your shell tool's own background option or session, never with nohup or &, which the server can't stop. Stop it before your turn ends: your work isn't merged while it runs."
         : "") + `\n\n${text}`
     const jobSent = "The thread is working. Its result arrives as your next prompt, so end your turn when you have nothing else to do. Don't wait or poll."
 

@@ -49,8 +49,13 @@ export const TurnEvent = Schema.Union([
   // they were kept read as empty.
   Schema.TaggedStruct("tool", { id: Schema.String, name: Schema.String, detail: Schema.String, input: kept }),
   Schema.TaggedStruct("tool-done", { id: Schema.String, ok: Schema.Boolean, output: kept }),
+  // The agent has answered, but stays for the commands it left running in the background. It
+  // continues with another `start` when one ends.
+  Schema.TaggedStruct("waiting", { tasks: Schema.Number }),
   Schema.TaggedStruct("done", {
     ok: Schema.Boolean,
+    // How many background commands were stopped with the turn, because they ran for too long.
+    left: Schema.optional(Schema.Number),
     ms: Schema.Number,
     turns: Schema.optional(Schema.Number),
     tokens: Schema.optional(Schema.Number),
@@ -66,7 +71,9 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("child", { thread: Schema.String }),
 ])
 export type TurnEvent = typeof TurnEvent.Type
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "done", "failed", "landed", "title", "child"] as const
+
+export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -95,8 +102,8 @@ export interface Step {
 
 export type Status =
   | { readonly _tag: "Connecting" }
-  | { readonly _tag: "Running"; readonly model: string }
-  | { readonly _tag: "Done"; readonly ok: boolean; readonly ms: number; readonly turns?: number; readonly tokens?: number; readonly cost?: number }
+  | { readonly _tag: "Running"; readonly model: string; readonly waiting?: number }
+  | { readonly _tag: "Done"; readonly ok: boolean; readonly left?: number; readonly ms: number; readonly turns?: number; readonly tokens?: number; readonly cost?: number }
   | { readonly _tag: "Failed"; readonly reason: string }
 
 const decode = Schema.decodeUnknownOption(wire)
@@ -268,6 +275,8 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
             ),
           ),
         )
+      case "waiting":
+        return Effect.flatMap(SubscriptionRef.get(model), (model) => SubscriptionRef.set(status, { _tag: "Running", model, waiting: event.tasks }))
       case "done": {
         const { _tag, cost: total, ...result } = event
         // Claude reports cumulative API-equivalent cost, including on replay of old logs.

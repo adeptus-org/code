@@ -102,6 +102,8 @@ it.live("stays one turn while a background command runs, and goes on when it end
     expect(events).toEqual([
       { _tag: "start", provider: "claude", model: "m", session: "s" },
       { _tag: "text", text: "Waiting" },
+      { _tag: "waiting", tasks: 1 },
+      { _tag: "start", provider: "claude", model: "m", session: "s" },
       { _tag: "text", text: "Passed" },
       { _tag: "done", ok: true, ms: 20, turns: 2, cost: 3 },
     ])
@@ -114,7 +116,8 @@ it.live("ends a turn that left a server running, and stops the server", () =>
       const server = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"])
       console.log(JSON.stringify({ type: "system", subtype: "init", model: process.pid + "," + server.pid, session_id: "s" }))
       ${says(background({ task_id: "a" }), result(1))}`), 200, { exit: "30 seconds", tasks: "300 millis" })).pipe(Effect.timeout("20 seconds"))
-    expect(events.map(({ _tag }) => _tag)).toEqual(["start", "done"])
+    expect(events.map(({ _tag }) => _tag)).toEqual(["start", "waiting", "done"])
+    expect(events.at(-1)).toMatchObject({ ok: true, left: 1 })
     const [start] = events
     expect(yield* gone(...(start?._tag === "start" ? start.model.split(",").map(Number) : []))).toBe(true)
   }),
@@ -686,6 +689,19 @@ it.live("stops a turn nobody is reading, but not while someone reads it", () =>
     expect(yield* gone(...watched.pids)).toBe(true)
     // It ran on while read, so it stopped only a limit after the reader left.
     expect(watched.last.at).toBeGreaterThan(1)
+  }),
+)
+
+it.live("finishes a turn that waits for a background command with nobody watching", () =>
+  Effect.gen(function* () {
+    // The command ends well after the limit for a turn nobody reads.
+    const turns = yield* makeTurns({ idleAfter: "2 seconds", grace: 200, command: fake(`
+      ${says(init, background({ task_id: "a" }), say("Answer"), result(1))}
+      setTimeout(() => { ${says(background())}; process.exit(0) }, 4500)`) })
+    const id = yield* turns.start("hello", plan)
+    const ended = yield* Option.getOrThrow(turns.get(id)).pipe(
+      Effect.delay("10 millis"), Effect.repeat({ until: ({ state }) => state !== "running" }), Effect.timeout("20 seconds"))
+    expect(ended.state).toBe("done")
   }),
 )
 

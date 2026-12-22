@@ -12,7 +12,7 @@ import { Select } from "@adeptus/ui/select"
 import { markdown } from "./markdown"
 import { Palette } from "./palette"
 import { describeStep, editPreviews } from "./step"
-import { Choice, LiveFeed, SideTurn, Turn, type Pane, type Status, type Step, type TurnState } from "./turn"
+import { backgroundCommands, Choice, LiveFeed, SideTurn, Turn, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
   CommitRefused,
   defaultEffort,
@@ -607,7 +607,7 @@ const took = (ms: number) => {
 /** Why a turn didn't end well, which its trace shows. */
 const problem = (status: Status): string =>
   Match.value(status).pipe(
-    Match.tag("Done", ({ ok }) => (ok ? "" : "Ended with an error")),
+    Match.tag("Done", ({ ok, left }) => (!ok ? "Ended with an error" : left ? `Stopped ${backgroundCommands(left)} that ran too long` : "")),
     Match.tag("Failed", ({ reason }) => reason),
     Match.orElse(() => ""),
   )
@@ -627,7 +627,7 @@ const Progress = Page.component(
     const waiting = merge === "merging" ? "Checking and merging…" : waitingFor({ ...thread, state })
     const held = unmerged({ ...thread, state })
     const label = waiting || (held && "Finished, but not merged") || Match.value(state).pipe(
-      Match.when("running", () => "Working…"),
+      Match.when("running", () => (prompt && status._tag === "Running" && status.waiting ? `Waiting for ${backgroundCommands(status.waiting)}` : "Working…")),
       Match.when("done", () => (prompt && status._tag === "Done" ? `Finished in ${took(status.ms)}` : "Finished")),
       Match.when("stopped", () => "Stopped"),
       Match.when("failed", () => "Turn failed"),
