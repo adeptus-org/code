@@ -378,19 +378,16 @@ const serverChanges = (initial: Versions) => {
   ).pipe(Stream.retry(backoff))
 }
 
-// The feed says a thread changed only once, and an invalidation doesn't say that its reload failed,
-// which would leave a deleted thread on screen. `get` waits for the reload and does say so, so
-// both are asked for again until the server can be read.
-const refreshThreads = Workspace.invalidate({}).pipe(
-  Effect.andThen(Thread.invalidateAll),
-  Effect.andThen(Workspace.get({})),
-  Effect.retry(backoff),
-  Effect.ignore,
-)
+/** What a thread page reads: its thread, and the one beside it. */
+type Shown = typeof Thread.args.Type
 
 /** Keeps the shell's reads current: the thread list, so a turn that ends after you left its page
  * still shows it, and the Changes panel, which follows edits as Claude Code makes them. */
-export class LiveFeed extends Context.Service<LiveFeed, { readonly watch: (versions: Versions) => Effect.Effect<void> }>()("harness/LiveFeed") {
+export class LiveFeed extends Context.Service<LiveFeed, {
+  readonly watch: (versions: Versions) => Effect.Effect<void>
+  /** Says which read the open thread page draws, while the scope lasts. */
+  readonly show: (read: Shown) => Effect.Effect<void, never, Scope.Scope>
+}>()("harness/LiveFeed") {
   // Given with the layout's `provides`, so it lives as long as the shell. Built during server
   // rendering too, where it only waits: the layout's ref starts it in the browser. The
   // listener runs in this layer's scope, which can refresh the layout's queries.
@@ -398,6 +395,20 @@ export class LiveFeed extends Context.Service<LiveFeed, { readonly watch: (versi
     LiveFeed,
     Effect.gen(function* () {
       const started = yield* Deferred.make<Versions>()
+      const shown = yield* Ref.make<Shown | undefined>(undefined)
+      const checking = yield* FiberHandle.make()
+      // ADEPTUS-WORKAROUND: a reload that an invalidation starts only logs its failure, and the feed
+      // says a thread changed only once, so a deleted thread could stay on screen. `get` does fail,
+      // and what it reads reaches the screen. By now a reload that worked is still fresh, so `get`
+      // asks the server only when one failed. Each try reads the thread on screen then, if any.
+      const check = Effect.all([
+        Effect.retry(Workspace.get({}), backoff),
+        Ref.get(shown).pipe(Effect.flatMap((read) => read ? Effect.asVoid(Thread.get(read)) : Effect.void), Effect.retry(backoff)),
+      ], { concurrency: "unbounded", discard: true }).pipe(Effect.delay("500 millis"), Effect.ignore)
+      const refreshThreads = Effect.ignore(Workspace.invalidate({})).pipe(
+        Effect.andThen(Thread.invalidateAll),
+        Effect.andThen(FiberHandle.run(checking, check)),
+      )
       yield* Deferred.await(started).pipe(
         Effect.flatMap((versions) =>
           // The shell reads threads, branch and changes in one query, so either feed reloads it.
@@ -414,7 +425,14 @@ export class LiveFeed extends Context.Service<LiveFeed, { readonly watch: (versi
         ),
         Effect.forkScoped,
       )
-      return { watch: (versions: Versions) => Effect.asVoid(Deferred.succeed(started, versions)) }
+      return {
+        watch: (versions: Versions) => Effect.asVoid(Deferred.succeed(started, versions)),
+        show: (read: Shown) => Effect.asVoid(Effect.acquireRelease(
+          Ref.set(shown, read),
+          // The next page may have said its own already.
+          () => Ref.update(shown, (now) => now === read ? undefined : now),
+        )),
+      }
     }),
   )
 }

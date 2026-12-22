@@ -1,7 +1,8 @@
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, Exit, Layer, Scope } from "effect"
 import { expect, it } from "@effect/vitest"
 import { Testing } from "@adeptus/core/testing"
 import { Store } from "@adeptus/core/advanced"
+import * as Cache from "@adeptus/core/cache"
 import { TestClock } from "effect/testing"
 import { Thread } from "./threads"
 import { vi } from "vitest"
@@ -48,7 +49,7 @@ it.effect("refreshes either deleted pane in place even with a stale sidebar", ()
   }),
 )
 
-it.effect("shows a deletion the feed announced once a failed refresh can be read again", () =>
+it.effect("shows a deletion the feed announced once, whichever of its reads failed", () =>
   Effect.gen(function* () {
     const opened: Source[] = []
     class Source extends EventTarget {
@@ -57,27 +58,66 @@ it.effect("shows a deletion the feed announced once a failed refresh can be read
     }
     yield* Effect.acquireRelease(Effect.sync(() => vi.stubGlobal("EventSource", Source)), () => Effect.sync(() => vi.unstubAllGlobals()))
     const removed = new Set<string>()
-    let offline = false
-    const failed = new Set<string>()
-    const services = fakeThreads(removed, thread, (path) => offline && !!failed.add(path))
-    const router = yield* Testing.router(app, { services })
-    yield* router.navigate("/t/a1?with=b2")
+    let offline: ReadonlyArray<string> = []
+    const reads: string[] = []
+    const services = fakeThreads(removed, thread, (path) => (reads.push(path), offline.includes(path)))
+    // The browser's own cache, which keeps what it reads.
+    const router = yield* Testing.router(app, { services: Layer.merge(services, Store.ports(Cache.memory)) })
     const feed = yield* Layer.build(LiveFeed.layer.pipe(Layer.provide(services))).pipe(
       Effect.map((context) => Context.get(context, LiveFeed)), Store.provide(router.store))
     yield* feed.watch({ threads: 0, tree: 0, accounts: 0 })
     yield* TestClock.adjust(0)
-    // The deletion's one event arrives, but the reads it asks for don't get through.
-    offline = true
-    removed.add("a1")
-    opened[0]!.dispatchEvent(new MessageEvent("threads", { data: "1" }))
-    yield* TestClock.adjust(1)
-    yield* TestClock.adjust(1)
-    expect([...failed].sort()).toEqual(["/_data/thread", "/_data/workspace"])
-    expect((yield* router.state).screen).toMatchObject({ data: { id: "a1", beside: { id: "b2" } } })
-    offline = false
-    yield* TestClock.adjust("500 millis")
-    yield* TestClock.adjust(1)
-    expect((yield* router.state).screen).toMatchObject({ _tag: "Ready", href: "/t/a1?with=b2", data: { id: null, beside: { id: "b2" } } })
+    let version = 0
+    const remove = (id: string) => Effect.gen(function* () {
+      removed.add(id)
+      reads.length = 0
+      opened[0]!.dispatchEvent(new MessageEvent("threads", { data: String(++version) }))
+      // Several turns for the reads to start and end, well before they are checked.
+      for (let turn = 0; turn < 10; turn++) yield* TestClock.adjust(1)
+    })
+    const href = "/t/a1?with=b2"
+    // The router draws what it kept, then reads it again.
+    const open = Effect.gen(function* () {
+      removed.clear()
+      yield* TestClock.adjust("1 minute")
+      yield* router.navigate("/")
+      yield* router.navigate(href)
+      yield* TestClock.adjust("1 second")
+      const page = yield* Scope.make()
+      yield* feed.show({ id: "a1", with: "b2" }).pipe(Scope.provide(page))
+      return page
+    })
+    const both = ["/_data/thread", "/_data/workspace"]
+    for (const [failing, id] of [[["/_data/thread"], "a1"], [["/_data/thread"], "b2"], [["/_data/workspace"], "a1"], [both, "b2"], [[], "a1"]] as const) {
+      const page = yield* open
+      expect((yield* router.state).screen).toMatchObject({ data: { id: "a1", beside: { id: "b2" } } })
+      offline = failing
+      yield* remove(id)
+      expect(reads.toSorted()).toEqual(both)
+      yield* TestClock.adjust("2 seconds")
+      // Only a read that failed is asked for again.
+      expect(new Set(reads.slice(2))).toEqual(new Set(failing))
+      offline = []
+      yield* TestClock.adjust("15 seconds")
+      expect((yield* router.state).screen).toMatchObject({
+        _tag: "Ready", href, data: id === "a1" ? { id: null, beside: { id: "b2" } } : { id: "a1", beside: null },
+      })
+      reads.length = 0
+      yield* TestClock.adjust("1 minute")
+      expect(reads).toEqual([])
+      yield* Scope.close(page, Exit.void)
+    }
+    // Leaving the page during an outage ends the retries for its thread.
+    const page = yield* open
+    offline = ["/_data/thread"]
+    yield* remove("a1")
+    yield* TestClock.adjust("2 seconds")
+    expect(reads.length).toBeGreaterThan(2)
+    yield* router.navigate("/")
+    yield* Scope.close(page, Exit.void)
+    reads.length = 0
+    yield* TestClock.adjust("1 minute")
+    expect(reads).toEqual([])
   }),
 )
 

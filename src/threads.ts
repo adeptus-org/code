@@ -102,6 +102,8 @@ export type ThreadView = typeof ThreadView.Type
 
 export class Thread extends Query.Service<Thread>()("harness/Thread", {
   args: { id: Schema.String, with: Schema.optional(Schema.String) },
+  // Long enough for the live feed to check that a reload worked without reading again.
+  staleTime: "5 seconds",
   success: ThreadView,
   error: Query.TransportError,
 }) {}

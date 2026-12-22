@@ -1480,8 +1480,13 @@ const keepDraft = Page.ref<HTMLElement, Pick<ThreadSummary, "id" | "turns" | "la
   }),
 )
 
-const rememberPair = Page.ref<HTMLElement, { main: string; side: string }>()((_, { main, side }) =>
-  Effect.sync(() => saveStored(lastPair, JSON.stringify([main, side]))),
+/** Tells the live feed which read is on screen, so it can ask again for one that failed, and
+ * remembers the last pair whose threads both exist. */
+const openPanes = Page.ref<HTMLElement, { readonly id: string; readonly with: string | undefined; readonly pair: boolean }>()(
+  (_, { id, with: side, pair }) => Effect.gen(function* () {
+    if (pair) saveStored(lastPair, JSON.stringify([id, side]))
+    yield* (yield* LiveFeed).show({ id, with: side })
+  }),
 )
 const pairHref = (main: string, side: string): string => app.href(threadPage, { id: main }, { search: { with: side } })
 const readPair = Page.ref<HTMLElement, { show: (href: string) => Effect.Effect<void> }>()((_, { show }) =>
@@ -1974,7 +1979,7 @@ export const threadPage = Page.define({
     return ui.el(
       "div",
       { class: "panes", ...(side === undefined ? {} : { "data-split": "" }),
-        ...(page.data.id === null || page.data.beside === null ? {} : { ref: rememberPair({ main: page.params.id, side: page.data.beside.id }) }) },
+        ref: openPanes({ id: page.params.id, with: page.search.with, pair: page.data.id !== null && page.data.beside !== null }) },
       ...(side === undefined
         ? [main]
         : [
