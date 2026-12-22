@@ -1,9 +1,51 @@
 import { Effect } from "effect"
 import { expect, it } from "@effect/vitest"
+import { ServerActions } from "@adeptus/core/server"
 import { Testing } from "@adeptus/core/testing"
 import { options } from "./app.server"
-import { app } from "./app"
+import { app, stop, stopBeside, threadPage } from "./app"
 import { fakeThreads } from "./threads.fake"
+
+it.effect("says why a Stop was refused, in the header of the pane it was pressed in", () =>
+  Effect.gen(function* () {
+    let gone = true
+    const answer = (reason: string) => Effect.suspend(() => (gone ? Effect.fail(reason) : Effect.void))
+    const removed = new Set<string>()
+    const server = yield* Testing.server(app, {
+      ...options,
+      services: fakeThreads(removed),
+      actions: [
+        ServerActions.bind(threadPage, "stop", stop, () => answer("The main turn is gone.")),
+        ServerActions.bind(threadPage, "stopBeside", stopBeside, () => answer("The turn beside is gone."), { fields: ["thread"] }),
+      ],
+    })
+    const pair = "/t/a1?with=b2"
+    // What each pane's header announces, the main pane's first.
+    const said = (response: Response) =>
+      Effect.map(Effect.promise(() => response.text()), (html) =>
+        [...html.matchAll(/<header class="thread-head">.*?<\/header>/gs)].map(([header]) =>
+          [...header.matchAll(/role="status"[^>]*>([^<]+)</g)].map(([, text]) => text)))
+    const main = yield* server.submit(pair, "stop", {})
+    expect(main.status).toBe(422)
+    expect(yield* said(main)).toEqual([["Not stopped: The main turn is gone."], []])
+    const beside = yield* server.submit(pair, "stopBeside", { thread: "b2" })
+    expect(beside.status).toBe(422)
+    expect(yield* said(beside)).toEqual([[], ["Not stopped: The turn beside is gone."]])
+    // A refusal for a thread that was beside before isn't shown on the one there now.
+    expect(yield* said(yield* server.submit(pair, "stopBeside", { thread: "c3" }))).toEqual([[], []])
+    // Either thread can disappear while the same pair is open. Only the survivor has a Stop.
+    removed.add("a1")
+    expect(yield* said(yield* server.submit(pair, "stopBeside", { thread: "b2" }))).toEqual([[], ["Not stopped: The turn beside is gone."]])
+    removed.clear()
+    removed.add("b2")
+    expect(yield* said(yield* server.submit(pair, "stop", {}))).toEqual([["Not stopped: The main turn is gone."], []])
+    removed.clear()
+    // A Stop that works leaves nothing said.
+    gone = false
+    expect((yield* server.submit(pair, "stop", {})).status).toBe(303)
+    expect(yield* said(yield* server.fetch(pair))).toEqual([[], []])
+  }),
+)
 
 // The server answers in process, as the built server entry does, without a port.
 it.effect("renders a thread with its sidebar on the server, and a 404 for a missing one", () =>

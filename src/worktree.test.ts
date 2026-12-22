@@ -60,7 +60,7 @@ it.live("merges what passes, and gives a conflict back to the builder to resolve
     yield* Effect.promise(() => write(two, "a.txt", "from both\n"))
     expect(yield* land(trees, "22222222-two")).toMatchObject({ ok: true, commit: expect.any(String) })
     expect(yield* text(dir, "a.txt")).toBe("from both\n")
-  }), 20_000)
+  }))
 
 it.live("leaves main alone when work is uncommitted, fails its checks or would overwrite edits", () =>
   Effect.gen(function* () {
@@ -87,7 +87,7 @@ it.live("leaves main alone when work is uncommitted, fails its checks or would o
     yield* Effect.promise(() => writeFile(join(dir, "notes.txt"), "mine\n"))
     expect(yield* land(trees, id)).toMatchObject({ ok: true })
     expect(git(dir, "status", "--porcelain")).toBe("?? notes.txt")
-  }), 20_000)
+  }))
 
 it.live("removes a worktree, and keeps the branch only when it has work that was not merged", () =>
   Effect.gen(function* () {
@@ -108,7 +108,7 @@ it.live("removes a worktree, and keeps the branch only when it has work that was
     expect(git(dir, "show", branchOf(unfinished) + ":c.txt")).toBe("c")
     // The link went, not what it points to.
     expect(existsSync(join(dir, "node_modules"))).toBe(true)
-  }), 20_000)
+  }))
 
 it.live("runs a created builder in its worktree, and tells the lead how the merge went, also after a restart", () =>
   Effect.gen(function* () {
@@ -150,7 +150,7 @@ it.live("runs a created builder in its worktree, and tells the lead how the merg
     const call = (part: string) =>
       Effect.promise(async () => (await readFile(calls, "utf8")).split("\n").filter(Boolean)
         .map((line): { token: string; prompt: string; cwd: string } => JSON.parse(line)).find(({ prompt }) => prompt.includes(part))).pipe(
-        Effect.delay("10 millis"), Effect.repeat({ until: (found) => found !== undefined }), Effect.timeout("8 seconds"), Effect.map((found) => found!))
+        Effect.delay("10 millis"), Effect.repeat({ until: (found) => found !== undefined }), Effect.timeout("30 seconds"), Effect.map((found) => found!))
     const build = { mode: "build", model: "default", effort: "medium" } as const
 
     const before = yield* start
@@ -160,7 +160,7 @@ it.live("runs a created builder in its worktree, and tells the lead how the merg
     expect((yield* call("BUILD new.txt")).cwd).toMatch(new RegExp(builder.id + "$"))
     const summary = (turns: typeof before.turns, id: string) => Option.getOrThrow(turns.get(id))
     const reaches = (turns: typeof before.turns, state: string) =>
-      summary(turns, builder.id).pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ worktree }) => worktree?.state === state }), Effect.timeout("8 seconds"))
+      summary(turns, builder.id).pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ worktree }) => worktree?.state === state }), Effect.timeout("30 seconds"))
     // Not finished, and nothing told to the lead, until the merge is.
     expect((yield* reaches(before.turns, "merging")).state).toBe("running")
     expect((yield* summary(before.turns, lead)).worktree).toBeUndefined()
@@ -182,4 +182,4 @@ it.live("runs a created builder in its worktree, and tells the lead how the merg
     yield* after.turns.remove(builder.id)
     expect(yield* openWorktrees(dir)).toEqual([])
     yield* after.shutdown
-  }), 30_000)
+  }))

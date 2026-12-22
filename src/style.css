@@ -605,6 +605,7 @@ nav.sidebar .project {
 /* Its buttons sit in the header's row; a refusal wraps onto a line of its own below it. */
 .thread-actions { display: contents; }
 .thread-actions > div { display: contents; }
+.thread-head form:has(> .stop), .thread-head .stop { display: contents; }
 .thread-head { flex-wrap: wrap; row-gap: 4px; }
 .thread-actions button,
 .thread-actions a { flex: none; }
@@ -744,7 +745,7 @@ button.primary:focus-visible {
 }
 
 .crumb { color: var(--text3); font-weight: 400; }
-.thread-head:has(.quiet) .copy-link, .thread-head form:has(.stop:empty) { display: none; }
+.thread-head:has(.quiet) .copy-link { display: none; }
 .pane-actions { position: relative; }
 .pane-actions summary { list-style: none; cursor: pointer; font-size: 16px; padding: 4px 8px; border-radius: 6px; }
 .pane-actions summary:hover, .pane-actions[open] summary { background: var(--sunken); }

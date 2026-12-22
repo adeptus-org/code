@@ -1135,18 +1135,28 @@ const SendBack = sendOver("side")
 const stopButton = (pane: Pane) =>
   Page.component(
     {
-      uses: panes,
-      follows: (turns) => ({ status: turns[pane].status }),
+      uses: { ...panes, router: RouterStatus },
+      follows: (services) => ({ status: services[pane].status, sent: services.router.form(pane === "main" ? stop : stopBeside) }),
       state: () => ({ submit: Button.local({ id: pane === "main" ? "stop-turn" : "side-stop-turn", type: "submit" }) }),
     },
-    ({ intent, helpers = 0 }: { readonly intent: Intent<"stop" | "stopBeside">; readonly helpers?: number }, _services, ui, { status }) => {
+    (
+      { intent, thread, helpers = 0 }: { readonly intent: Intent<"stop" | "stopBeside">; readonly thread: string; readonly helpers?: number },
+      _services,
+      ui,
+      { status, sent },
+    ) => {
     const { submit } = ui.state.value
     // A thread waiting for its helpers can be stopped too, which stops them.
     const running = status._tag === "Connecting" || status._tag === "Running" || helpers > 0
+    // The router keeps a result by the page's path, so one for a thread that was beside before
+    // is still here. The side pane's form names its thread; the main pane's is the path's own.
+    const reason = sent._tag === "Refused" ? sent.error : sent._tag === "Failed" ? sent.message : ""
+    const other = "input" in sent && sent.input.thread !== undefined && sent.input.thread !== thread
     return ui.el(
       "div",
       { class: "stop" },
       ui.when(running, () => submit.render({}, () => Button.Root(ui, submit, { attrs: { class: "quiet", ...intent } }, "Stop"))),
+      ui.el("span", { class: "thread-said", role: "status" }, reason && !other ? "Not stopped: " + reason : ""),
     )
   },
   )
@@ -1481,7 +1491,7 @@ const threadHref = (id: string) => "/t/" + encodeURIComponent(id)
 const threadField = (ui: Page.TemplateUI, id: string) => ui.el("input", { type: "hidden", name: "thread", value: id })
 
 const sideStop = (ui: Page.TemplateUI, { id, helpers }: ThreadSummary, intent: Intent<"stopBeside">) =>
-  ui.el("form", { method: "post" }, threadField(ui, id), SideStop(ui, { intent, helpers }))
+  ui.el("form", { method: "post" }, threadField(ui, id), SideStop(ui, { intent, thread: id, helpers }))
 
 const CopyLink = Page.component(
   { state: () => ({ button: Button.local({ id: "copy-thread" }), label: "Copy link" }) },
@@ -1664,7 +1674,7 @@ export const threadPage = Page.define({
         { class: "thread-head" },
         ui.el("h1", focusHere, ui.el("span", { class: "crumb" }, page.data.project + " / "), titleOf(page.data.title)),
         ui.el("span", { class: "spacer" }),
-        ui.el("form", { method: "post" }, StopTurn(ui, { intent: page.intent("stop"), helpers: page.data.helpers })),
+        ui.el("form", { method: "post" }, StopTurn(ui, { intent: page.intent("stop"), thread: page.params.id, helpers: page.data.helpers })),
         CopyLink(ui, { key: closed }),
         paneActions(ui, "main", ...(page.data.beside ? [
           ui.el("a", { class: "plain", href: pairHref(page.data.beside.id, page.data.id) }, "Swap sides"),
@@ -1749,12 +1759,18 @@ const followServer = Page.ref<HTMLElement, Versions>()((_, versions) => Effect.f
 const fitScreen = Page.ref<HTMLElement>()((element, _, signal) => Effect.sync(() => {
   const screen = window.visualViewport
   if (!screen) return
-  const fit = () => {
+  const fit = (event?: Event) => {
     if (screen.scale > 1.01) return
     const { style } = element.ownerDocument.documentElement
     // On a phone held sideways the keyboard leaves less room than the headers and the composer
     // need. The app keeps its full height there, and the browser scrolls to the text being typed.
-    if (screen.height < 260) return style.removeProperty("--screen")
+    if (screen.height < 260) {
+      style.removeProperty("--screen")
+      // Turning the phone with the keyboard open doesn't make it scroll, so do that here. Not on a
+      // scroll, which would pull back a reader who moves away from the field.
+      if (event?.type === "resize") requestAnimationFrame(() => element.ownerDocument.activeElement?.scrollIntoView({ block: "nearest" }))
+      return
+    }
     style.setProperty("--screen", screen.height + "px")
     // iOS scrolls the page to show a focused field, which now fits without that.
     window.scrollTo(0, 0)
