@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Changes</title>
+<style>@font-face{font-family:'JetBrains Mono';src:url(../fonts/JetBrainsMono.woff2);font-weight:100 800}
+
+@font-face{font-family:Allo;font-weight:400;font-style:normal;font-display:swap;src:url(../fonts/Allo-Regular.woff2) format("woff2")}
+@font-face{font-family:Allo;font-weight:500;font-style:normal;font-display:swap;src:url(../fonts/Allo-Medium.woff2) format("woff2")}
+@font-face{font-family:Allo;font-weight:600;font-style:normal;font-display:swap;src:url(../fonts/Allo-SemiBold.woff2) format("woff2")}
+@font-face{font-family:Allo;font-weight:700;font-style:normal;font-display:swap;src:url(../fonts/Allo-Bold.woff2) format("woff2")}
+body{margin:0}
+.lt{--bg:#f8fbf8;--raised:#ffffff;--sunken:#f0f4f0;--line:#dce1dc;--text:#1a201a;--text2:#4b524b;--text3:#6b716a;--accent:#46661a;--accent-text:#405d1a;--accent-soft:#e5eed8;--on-accent:#ffffff;--fault:#8a3d4c;--fault-soft:#f5e5e8;--codex:#47698a;--sh:0 1px 2px rgba(26,32,26,.06), 0 12px 32px rgba(26,32,26,.12);--plain:var(--raised);--ring:var(--line)}
+.dk{--bg:#0e100e;--raised:#171a17;--sunken:#090b09;--line:#282d28;--text:#e9f1e9;--text2:#b2bab2;--text3:#888e88;--accent:#97ca5d;--accent-text:#a8d578;--accent-soft:#1f2b13;--on-accent:#0d100d;--fault:#e3a5ae;--fault-soft:#331f24;--codex:#8fb0cb;--sh:0 1px 2px rgba(9,11,9,.5), 0 16px 40px rgba(9,11,9,.65);--plain:var(--line);--ring:transparent}
+.ui{font:13px/1.5 Allo,Inter,system-ui,sans-serif;color:var(--text)}
+.ui,.ui *{box-sizing:border-box}
+.ui{--ro:18px;--ri:9px}.ui.ph{--ro:24px;--ri:15px}
+.ui p,.ui h1,.ui h2,.ui h3,.ui ul{margin:0}
+.ui a{color:inherit;text-decoration:none}
+.ui button,.ui input,.ui textarea{font:inherit;color:inherit;margin:0;letter-spacing:inherit}
+:where(.ui) button{cursor:pointer;border:0;background:transparent;padding:0;text-align:left}
+.ui input::placeholder,.ui textarea::placeholder{color:var(--text3);opacity:1}
+.ui :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ui input:focus-visible,.ui textarea:focus-visible{outline:0}
+.r{display:flex;align-items:center}
+.c{display:flex;flex-direction:column}
+.sp{flex:1 1 0}
+.t2,.ui button.t2{color:var(--text2)}.t3,.ui button.t3{color:var(--text3)}
+.s11{font-size:11px;line-height:16px}
+.w5{font-weight:500}.w6{font-weight:600}
+.el{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ui .mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-ligatures:none}
+.ib{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:var(--ri);color:var(--text3);flex:none}
+.ui .ib{color:var(--text3)}
+.ui .ib:hover,.row:hover{background:var(--raised)}
+.row{display:flex;align-items:center;gap:9px;min-height:32px;padding:0 8px;border-radius:var(--ri)}
+.row2{min-height:46px;align-items:flex-start;padding-top:6px;padding-bottom:6px}
+.ui .sel{background:var(--raised)}
+.gl{flex:none;width:16px;height:16px;display:flex}
+.gh,.ui button.gh{color:var(--text3)}
+.tk{display:inline-block;max-width:100%}
+.gh{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;margin-top:14px;font-size:11px;font-weight:500;color:var(--text3)}
+.surf{background:var(--bg);border:1px solid var(--line);border-radius:var(--ro);overflow:hidden}
+.pill{display:inline-flex;align-items:center;height:28px;border-radius:var(--ri);font-weight:500;flex:none;white-space:nowrap}
+.ui .pill{color:var(--text2)}
+.ui .pill:hover{background:var(--sunken)}
+.ui .bt{display:inline-flex;align-items:center;justify-content:center;height:32px;border-radius:var(--ri);font-weight:600;white-space:nowrap;flex:none;color:var(--text)}
+.ui .bt,.act{--hi:oklab(from var(--c) calc(l + .1) a b);--lo:oklab(from var(--c) calc(l - .15) a b);background-color:var(--c);background-image:linear-gradient(var(--c) 50%,oklab(from var(--c) calc(l + .01) a b));box-shadow:inset 0 -.5px .5px var(--lo),inset 0 1px .5px var(--hi);transform-origin:bottom}
+.ui .bt{--c:var(--plain)}
+.ui .bt:not(.pri){box-shadow:inset 0 0 0 1px var(--ring),inset 0 -1.5px .5px var(--lo),inset 0 1px .5px var(--hi)}
+.ui .bt .kb{border-color:color-mix(in srgb,var(--text3) 45%,transparent);color:var(--text2)}
+.ui .pri{--c:var(--accent);color:var(--on-accent)}
+.ui .bt:hover,.act:hover{background-image:linear-gradient(oklab(from var(--c) calc(l + .02) a b),oklab(from var(--c) calc(l + .03) a b))}
+.ui .bt:active,.act:active,.ui .bt.down,.act.down{background-image:linear-gradient(oklab(from var(--c) calc(l - .02) a b) 60%,oklab(from var(--c) calc(l + .02) a b));box-shadow:inset 0 .5px .5px var(--lo);scale:.99 .97}
+.ui .bt:active:not(.pri),.ui .bt.down:not(.pri){box-shadow:inset 0 0 0 1px var(--ring),inset 0 1.5px .5px var(--lo)}
+.dock{border:1px solid var(--line);border-radius:var(--ro);background:var(--raised);box-shadow:var(--sh);overflow:hidden}
+.act{display:inline-flex;align-items:stretch;height:32px;border-radius:var(--ri);overflow:hidden;--c:var(--accent);color:var(--on-accent);font-weight:600;flex:none}
+.ui .act button{display:inline-flex;align-items:center;color:inherit}
+.ui .act button+button{box-shadow:inset 1px 0 0 var(--lo)}
+.act button:not(:last-child)>.tx:last-child{--edge:0px}
+.ui .act.stop{--c:var(--line);color:var(--text)}
+.ph .act{height:44px}
+.ui .snd{display:inline-flex;height:30px;border-radius:var(--ri);font-weight:600;color:var(--text3);flex:none}
+.ph .ui .snd,.ui.ph .snd{height:44px}
+.kb{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border:1px solid var(--line);border-radius:4.5px;font-size:11px;line-height:1;color:var(--text3);font-weight:500}
+.cmd{border-radius:var(--ri);background:var(--sunken);padding:10px 12px;font:12px/1.6 "JetBrains Mono",ui-monospace,monospace;font-variant-ligatures:none;white-space:pre-wrap;overflow-wrap:anywhere}
+.opt{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:7px 10px;border-radius:var(--ri)}
+.ui .opt:hover{background:var(--sunken)}
+.say{align-self:flex-end;max-width:80%;border-radius:var(--ro);background:var(--raised);padding:9px 14px}
+.tb{border-collapse:separate;border-spacing:0;width:100%;word-break:normal;overflow-wrap:normal}
+.tb th,.tb td{text-align:left;padding:7px 12px 7px 0;border-bottom:1px solid var(--line);font-weight:400}
+.tb th{font-size:11px;font-weight:500;color:var(--text3)}
+.tb tbody tr:last-child td{border-bottom:0}
+.cd{border-radius:var(--ri);background:var(--sunken);padding:12px 14px;font:12px/1.7 "JetBrains Mono",ui-monospace,monospace;font-variant-ligatures:none;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}
+.lt .cd,.lt .cmd{background:var(--sunken)}
+.icd{border-radius:5px;background:var(--raised);padding:2px 5px;font:12px "JetBrains Mono",ui-monospace,monospace;color:var(--text)}
+.dl{display:grid;grid-template-columns:34px 14px minmax(0,1fr);padding:0 12px 0 0;font:12px/1.65 "JetBrains Mono",ui-monospace,monospace;font-variant-ligatures:none;overflow-wrap:anywhere;background:var(--accent-soft)}
+.dl span:first-child{color:var(--text2);text-align:right;padding-right:10px;font-size:11px}
+.lb{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:4px;border:1px solid currentColor;font:600 9px/1 Allo,sans-serif;flex:none}
+.ph .row{min-height:48px;padding:0 16px;border-radius:0;gap:12px}
+.ph .row2{min-height:58px;padding-top:10px;padding-bottom:10px}
+.ph .gh{padding:0 16px;margin-top:10px;height:32px}
+.ph .ib{width:44px;height:44px;border-radius:50%}
+.ui.ph .bt,.ph .ui .bt{height:44px}
+.fit{--py:6px;--px:12px;--rn:9;--pill:16}
+.pill.fit{--py:4px;--px:7px;--pill:14}.snd.fit{--py:5px;--px:7px;--pill:15}
+.ph .fit{--py:12px;--px:16px;--rn:15;--pill:22}.ph .pill.fit,.ph .snd.fit{--px:8px}
+.ui .fit{line-height:20px;padding:var(--py) var(--px);gap:max(var(--py),calc(var(--px) - (1lh - 1cap) / 2))}
+.ico{display:inline-flex;align-items:center;justify-content:center;flex:none;width:1lh;height:1lh;--edge:calc(var(--py) - var(--px))}
+.tx{--edge:calc(var(--rn) * var(--rn) / var(--pill) * (1 - pi / 4) * 1px)}
+.fit>:first-child{margin-inline-start:var(--edge)}
+.fit>:last-child{margin-inline-end:var(--edge)}
+.fit.wide>*{margin-inline:0}
+.crew{position:relative;margin-bottom:4px}
+.kid{position:relative;--gx:16px;min-height:30px;padding-left:34px}
+.kid::before,.kid::after{content:"";position:absolute;left:var(--gx);border:0 solid color-mix(in srgb,var(--text3) 55%,transparent)}
+.kid::before{top:0;height:15px;width:12px;border-left-width:1px;border-bottom-width:1px;border-bottom-left-radius:8px}
+.kid:not(:last-child)::after{top:0;bottom:0;border-left-width:1px}
+.kid.row2::before{height:16px}
+.ph .kid{--gx:24px;min-height:44px;padding-left:46px}.ph .kid::before{height:22px;width:16px}
+.ph .kid.row2::before{height:20px}
+.ph .opt{min-height:48px;padding:8px 14px}
+.ph .cmd{padding:12px 14px}
+@keyframes pulse{from{opacity:.35}to{opacity:1}}
+.live{animation:pulse 1s ease-in-out infinite alternate}
+@media (prefers-reduced-motion: reduce){.live{animation:none}.ui .bt:active,.act:active{scale:1}}
+</style></head>
+<body>
+<div class="ui dk ph" style="width: 390px; height: 844px; position: relative; overflow: hidden; display: flex; flex-direction: column; background: var(--bg)">
+<header style="display: grid; grid-template-columns: 76px minmax(0, 1fr) 76px; align-items: center; height: 60px; padding: 4px 6px 0; flex: none"><a href="NextPhoneHome.html" aria-label="All threads, 4 need you" class="r" style="height: 44px; padding-left: 6px; gap: 3px; color: var(--text2)"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 16 16" fill="currentColor" style="flex: none; display: block"><path d="M9.78 12.78a.75.75 0 0 1-1.06 0L4.47 8.53a.75.75 0 0 1 0-1.06l4.25-4.25a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042L6.06 8l3.72 3.72a.75.75 0 0 1 0 1.06Z"></path></svg><span class="s11 w6" style="min-width: 20px; height: 20px; line-height: 20px; border-radius: 10px; text-align: center; background: var(--accent-soft); color: var(--accent-text)">4</span></a><div class="c" style="align-items: center; min-width: 0"><h1 class="el w6" style="font-size: 14px; line-height: 19px; max-width: 100%">Route Codex inbox replies</h1><span class="s11 t3">Finished in 8 s</span></div><div class="r" style="justify-content: flex-end"><a href="NextPhoneChanges.html" class="r" aria-label="Changes" style="height: 44px; padding: 0 10px"><span class="r mono s11" style="gap: 5px"><span style="color: var(--accent-text)">+7</span></span></a></div></header><main class="c t2" style="padding: 12px 16px; gap: 14px"><p>Queued replies now go to the thread that sent them.</p><table class="tb"><thead><tr><th scope="col" style="width: 46%">Case</th><th scope="col" style="width: 27%">Before</th><th scope="col" style="width: 27%">After</th></tr></thead><tbody><tr><td>Reply to a running thread</td><td>Correct</td><td>Correct</td></tr><tr><td>Reply to a queued turn</td><td>Wrong thread</td><td>Correct</td></tr><tr><td>Unknown sender</td><td>Accepted</td><td>Refused</td></tr></tbody></table></main><a href="NextPhoneThread.html" aria-label="Close" style="position: absolute; inset: 0; background: var(--sunken); opacity: .8"></a><section role="dialog" aria-modal="true" class="c" style="position: absolute; left: 0; right: 0; bottom: 0; top: 96px; background: var(--raised); border-top: 1px solid var(--line); border-radius: 24px 24px 0 0; padding-bottom: 20px"><span aria-hidden="true" style="align-self: center; width: 36px; height: 4px; border-radius: 2px; background: var(--line); margin: 8px 0 4px; flex: none"></span><div class="r" style="padding: 4px 8px 4px 16px; gap: 8px"><h2 class="w6" style="font-size: 16px">Changes</h2><span class="t3">2 files</span><span class="sp"></span><a href="NextPhoneThread.html" class="ib" aria-label="Close"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" style="flex: none; display: block"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"></path></svg></a></div><div class="c" style="padding: 0 6px"><a href="#" class="row" style="min-height: 36px; padding: 0 10px"><svg role="img" aria-label="New file" width="16" height="16" viewBox="0 0 16 16" fill="var(--accent-text)" style="flex: none; display: block"><path d="M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V4.664a.25.25 0 0 0-.073-.177l-2.914-2.914a.25.25 0 0 0-.177-.073Zm4.48 3.758a.75.75 0 0 1 .755.745l.01 1.497h1.497a.75.75 0 0 1 0 1.5H9v1.507a.75.75 0 0 1-1.5 0V9.005l-1.502.01a.75.75 0 0 1-.01-1.5l1.507-.01-.01-1.492a.75.75 0 0 1 .745-.755Z"></path></svg><span class="el sp"><span class="w5">settings.md</span> <span class="t3 s11">docs</span></span><span class="r mono s11" style="gap: 5px"><span style="color: var(--accent-text)">+3</span></span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="var(--text3)" style="flex: none; display: block"><path d="M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z"></path></svg></a><div style="margin: 2px 10px 8px; border-radius: var(--ri); overflow: hidden; padding: 6px 0; background: var(--accent-soft)"><div class="dl"><span>1</span><span style="color: var(--accent-text)">+</span><span># Settings</span></div><div class="dl"><span>2</span><span style="color: var(--accent-text)">+</span><span></span></div><div class="dl"><span>3</span><span style="color: var(--accent-text)">+</span><span>Preferences are saved in this browser and survive a reload.</span></div></div><a href="#" class="row" style="min-height: 36px; padding: 0 10px"><svg role="img" aria-label="Changed file" width="16" height="16" viewBox="0 0 16 16" fill="var(--text3)" style="flex: none; display: block"><path d="M1 1.75C1 .784 1.784 0 2.75 0h7.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16H2.75A1.75 1.75 0 0 1 1 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V4.664a.25.25 0 0 0-.073-.177l-2.914-2.914a.25.25 0 0 0-.177-.073ZM8 3.25a.75.75 0 0 1 .75.75v1.5h1.5a.75.75 0 0 1 0 1.5h-1.5v1.5a.75.75 0 0 1-1.5 0V7h-1.5a.75.75 0 0 1 0-1.5h1.5V4A.75.75 0 0 1 8 3.25Zm-3 8a.75.75 0 0 1 .75-.75h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1-.75-.75Z"></path></svg><span class="el sp"><span class="w5">README.md</span> <span class="t3 s11"></span></span><span class="r mono s11" style="gap: 5px"><span style="color: var(--accent-text)">+4</span></span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="var(--text3)" style="flex: none; display: block"><path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"></path></svg></a></div><span class="sp"></span><form class="c" style="gap: 10px; padding: 0 16px"><input aria-label="Commit message" placeholder="Commit message" style="height: 48px; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--ri); background: var(--bg); font-size: 16px"><button type="button" class="bt pri fit wide"><span class="ico"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" style="flex: none; display: block"><path d="M11.93 8.5a4.002 4.002 0 0 1-7.86 0H.75a.75.75 0 0 1 0-1.5h3.32a4.002 4.002 0 0 1 7.86 0h3.32a.75.75 0 0 1 0 1.5Zm-1.43-.75a2.5 2.5 0 1 0-5 0 2.5 2.5 0 0 0 5 0Z"></path></svg></span><span class="tx">Commit 2 files</span></button></form></section>
+</div>
+</body></html>

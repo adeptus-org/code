@@ -1,0 +1,110 @@
+# Redesign plan
+
+How `SPEC.md` lands in this app: what each board changes, what the app doesn't record, where the two disagree, and what each commit holds. `SPEC.md` wins over this file.
+
+## How the app works today
+
+- **Styling.** One hand-written `src/style.css`, with tokens as custom properties. Dark follows the system (`prefers-color-scheme`); there is no theme setting, and this plan adds none.
+- **Views.** `src/app.ts` holds the pages and components. State that can be shared is in the URL (`?with=`, `?step=`, `?manage=`), so pages also work without JavaScript. Controls come from `@adeptus/ui`.
+- **Thread list.** The `Workspace` query returns every recent thread as a `ThreadSummary`, plus the files changed in the main checkout and in each builder's worktree. `/api/events` tells the browser when to read again: when a turn starts or ends, and when files change.
+- **Transcript.** The page reads the thread's log over `/api/turns/:id/events` into the `Turn` service. A second reader, `SideTurn`, serves the thread open beside it.
+- **Questions and approvals.** An `ask` entry in the log. `/inbox` answers one through `answer`, which checks that the question is still the open one and sends a helper's result on to its commander. **Any ordinary message in the thread also closes it**, without approving anything. Only the server sets `ask.command`, and only the exact recommended text approves it.
+- **Merges.** A helper in Build works in its own git worktree. After its turn, the server runs `npm run typecheck` and `npm test`, then fast-forwards the main branch. The log gets one `landed` entry: merged with a hash, nothing to merge, or held back with a reason.
+- **Threads talking.** A commander starts helpers with `create_thread`. A helper's reply returns to the commander by itself. Any agent can also message any thread with `send_message`, at most 3 in a row before a person writes again. **Helpers really can message each other directly**, so the crew panel and the map draw those messages. Helpers can't start helpers, so there is one level.
+
+## Boards
+
+| Board | Components | Work |
+| --- | --- | --- |
+| NextPalette, NextCraft, NextRules | `src/tokens.css`, `src/style.css` | Replace the tokens and drop the tool, ok, warn and bad colors. Add the button, corner and padding formulas |
+| NextIcons | `src/icons.ts`, `glyph` | Add the Octicons and the tile. Keep the app's gear and goggles, and change their colors and resting opacity |
+| Sidebar in every board | `Brand`, `ThreadList`, `ThreadLink`, `familiesOf` | Replace. Grouping becomes a pure function in `src/groups.ts` |
+| NextThread | `threadPage` header, `drawTrace`, `drawReply`, `History`, `ChangesPanel`, `commitForm` | Change. The panel becomes a slot that opens and closes |
+| NextHover | `ThreadLink`; new `ThreadCard`, `HelperResults` | Add |
+| NextDocks, NextApproval, NextMerge | `Composer`, `Progress`, `StopTurn`, `mergeStatus`, `InboxItem` | One `Dock` replaces the first four in a thread. `InboxItem` stays for `/inbox` |
+| NextCrew | New `CrewPanel` and `Crew` query | Add |
+| NextHelper | Header; new `ExchangeCard` | Change and add |
+| NextCrewMap | New `CrewMap` | Add |
+| NextPhoneHome | `newThread` page, `ThreadsDrawer`, top bar | Replace the drawer and top bar on phones |
+| NextPhoneThread, Approval, Question, Merge | The same header and dock at phone size | Change |
+| NextPhoneChanges, Details, Crew | New `Sheet` around `ChangesPanel`, `ThreadCard` and `CrewPanel` | Add |
+| NextPhoneNew | `newThread` page | Change at phone size |
+
+## What section 8 needs
+
+| Needed | Recorded today | What I do |
+| --- | --- | --- |
+| Who started a thread, and when | Yes: `prompt.parent` and the time of its first prompt | Use it |
+| When a helper worked | Yes: each turn's start and end | Use it |
+| When a helper waited, and why | Partly: waiting for background commands, or, for a commander, for its helpers. A turn that hasn't started yet has a prompt and no `start`, which covers both a full queue and a slow start | Show the first two as Waiting, and the third as "Starting" |
+| **Which thread a helper waits for** | **No.** An agent that needs another's work ends its turn and says so in words | Leave it out. No "Waits for Saved preferences" |
+| Merge state, time and hash | Yes: `landed` | Use it |
+| Failed check and its first error | Partly: the reason names the check and keeps the last 3,000 characters of its output, so the first error can be gone | Record the check and its first error as optional fields on new `landed` entries. For older ones, show the kept text without calling it the first error |
+| **Which check is running, and how long each took** | **No** | While checking, list both checks without marking one as running. No times on checks |
+| Message sender, receiver, time and text | The sender is an ID inside the prompt's text. Messages to a busy thread are joined into one prompt, without their times. A reply a person forwards has only the sender's name | Record an optional `from` list on new prompts, with each message's thread, turn, time and text. In old logs, name a sender only when the text has exactly one. No old log is rewritten |
+| **The message it answers** | **No** | A commander's job and its result are already paired. Between other threads this is **inferred**: the first message sent back to the asker from the turn its question started. Anything else shows as a message of its own, never as an answer |
+
+Also on the boards and not recorded, so left out:
+
+- **When a usage limit resets** ("Codex is back at 16:40"): the sidebar footer, the phone's model list and the failure text. A failure shows the agent's own words.
+- **What a thread in the sidebar is doing now** ("Testing"). The row says Working. The crew panel does show it, from the log, while it is open.
+- **Changes per thread in the main checkout.** Those threads share one set of files, so their toolbar counts the checkout's changes, as the panel does. The hover card shows changes only for a helper with its own worktree.
+- **A question's title and its explanation as two fields.** An agent writes one text, so the dock shows one.
+
+## Where the spec and the app disagree
+
+1. **A helper's trouble needs the person.** Today a failed helper is left to its commander, on purpose. The boards count one under Needs you even while its commander looks at it. The sidebar follows the boards, through its own rule in `src/groups.ts`. `needsYou` and `/inbox` keep theirs. A helper leaves the group when its work is sent back or it goes inactive. See question 2.
+2. **"Merge into Ship the settings page."** Work is merged into the main branch, not into the commander. The dock says "Merge into main", with the real branch.
+3. **"Add something while it works."** The server refuses a message during a turn. The field still takes a draft, which is kept, and its placeholder doesn't promise more. See question 3.
+4. **Some docks on the board lack a control the app has.** None is removed. Merged is a strip above the message box, so a merged helper can still get a follow-up. Checking keeps Stop. Turn failed keeps the model picker, since changing models is the way on after a usage limit. A commander waiting for its helpers keeps both its message box and a Stop, in the strip above it.
+5. **The home screen on phones is the thread list, but `/` is New thread.** `/` keeps both: a phone shows the list, and `/?new=1` shows the form. Wider screens show the form at either address.
+6. **Enter sends.** Today it is ⌘↵, which keeps working. Shift+Enter makes a new line. On touch keyboards Return makes a new line, since those have no Shift+Enter.
+7. **Keys 1 to 3.** An agent can offer four answers, so a fourth gets key 4. In a split view the keys work only in the pane that has focus. Approvals have stricter rules, below.
+8. **The project name has a chevron.** The app opens one project, so there is nothing to switch to and no chevron.
+9. **Model, mode, cost and token counts leave the transcript.** The opened step list still shows them for each turn, because a thread can change models between turns.
+10. **Copy link and Stop leave the header.** Copy link goes into the menu, Stop into the dock.
+11. **"Open beside" is in the toolbar.** It opens the search palette, set to open its pick beside. The row's own button moves into the hover card.
+12. **The Changes panel was always open on wide screens.** It now opens from the toolbar through `?panel=changes`, which the shell reads, so a link and Back work, and so does a page without JavaScript. It closes when you go to another thread. New thread keeps the button too.
+13. **Text written for agents.** Prompts between threads, and those that carry an approval, hold IDs and instructions. The transcript shows only the message inside, or "Approved" and the command.
+14. **Allo.** The app ships a 954 KB variable font. The design's three weights are 80 KB each and replace it. Japanese and Cyrillic keep the system font.
+
+15. **A merge can be held back for reasons other than a check**: a conflict, uncommitted files, or a main checkout that isn't ready. The list of checks shows only for a failed check. Other reasons show in words, and "Fix it and merge" shows only when the helper can fix it.
+
+## Approving a command
+
+- Every control in a question or an approval posts `answer` with the thread, the question and the command, never `reply`.
+- The whole command shows, wrapped. When the dock is taller than the thread, the whole dock scrolls from its top. The buttons come after the command and never stick to the screen, so reaching them means passing all of it. This holds on phones and without JavaScript.
+- If the message box had focus when the approval appears, focus goes to the dock's own text field, so a key being typed can't approve.
+- A key counts only when it is pressed fresh, without a modifier, after that command has been on screen for a moment, with the whole command and its button in view, and in the focused pane.
+
+## Which dock shows
+
+The first that applies: working, then approval or question, failed, checking, not merged, and the message box, with a strip for merged or for waiting helpers. A question asked during a turn shows once the turn ends. Esc stops a turn only when nothing else is open to close.
+
+## Commits
+
+Each leaves typecheck, lint, tests and the app working.
+
+1. **Tokens.** `src/tokens.css` is the only file with hex values, and a test checks that. Fonts, type scale, corners, and `src/icons.ts` from `@primer/octicons` (one SVG file per icon, since its main module puts every icon in the bundle).
+2. **Parts.** Styles for button, split button, icon button, tile, dock frame, panel, sheet and hover card, over the controls `@adeptus/ui` already has. `src/parts.ts` holds only what those lack. Existing screens move to them where they already have the same control.
+3. **Sidebar.** `src/groups.ts` with tests, then the rows, crew tree and hover card. Threads get the fields these need: why a turn failed, tokens and time worked.
+4. **Thread.** First the data: `from` on prompts and the merge result of each turn. Then the toolbar, one-sentence steps, messages without agent text, helper results and the Changes panel with line numbers. The panel opens as a drawer below 1181px and in a split view, as today.
+5. **Dock.** All the states, with the rules above. The "needs you" link to the Inbox goes away here, once the dock can answer. `/inbox` keeps working.
+6. **Crew.** The `Crew` query, read again every few seconds while its panel is open, then the panel, helper title and exchange card. The crew button appears here.
+7. **Crew map**, as a commit of its own.
+8. **Phone.** List as home, header, sheets, long press, New thread. Every "New thread" link goes to `/?new=1`. "Connect your plans" and "Reopen last pair" stay on the list.
+9. **The rest.** Split view, dialogs, plan connection, step details, palette, tablet and narrow phones get the new styles in their current layout.
+
+**Fixture.** `npm run fixture` copies this checkout to a temporary folder and starts a dev server there with the boards' threads. Stand-ins for Claude Code and Codex make threads really run, message each other and merge. It never touches your threads, files or Git history.
+
+**The branch is in its own worktree**, `../adeptus-code-redesign`. Builders can merge only while the main checkout is on `main`, so switching it would stop them.
+
+## Questions for Felipe
+
+None of these blocks a step: each has a default that changes nothing about how agents run.
+
+1. **When you press "Fix it and merge", should the commander hear how it went?** Today a message you send to a helper isn't reported back, so the commander would go on believing the work wasn't merged. Recommended: yes. Until then the button sends an ordinary message.
+2. **Should a helper in trouble count as "Needs you" while its commander is still dealing with it?** The boards say yes, and so does the sidebar for now. Recommended: count it only once the commander is idle, so you aren't called for what it fixes itself.
+3. **Should a message sent during a turn wait and go out when the turn ends?** Recommended: yes, after the redesign. The server already queues messages between agents that way. Until then the text stays in the box as a draft.
+4. **Should the app read usage limits from Claude and Codex, to show when a plan is back?** Recommended: later, as its own feature.
+5. **Should a helper be able to say which thread it waits for?** It needs a new tool for agents. Recommended: only if the crew map feels incomplete without it.
