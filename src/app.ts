@@ -977,7 +977,9 @@ const ThreadActions = Page.component(
             Dialog.Title(ui, naming, {}, "Rename thread"),
             ui.el(
               "form",
-              { method: "post", action: props.closed, class: "dialog-form", on: { submit: () => close } },
+              // ADEPTUS-WORKAROUND: a closed dialog can stay in the page, hidden, with what was typed
+              // in it. The key gives each opening a new field with the current name.
+              { key: props.manage ?? "closed", method: "post", action: props.closed, class: "dialog-form", on: { submit: () => close } },
               field.render({}, () =>
                 Field.Root(
                   ui,
@@ -993,7 +995,9 @@ const ThreadActions = Page.component(
                 "div",
                 { class: "dialog-buttons" },
                 cancel(),
-                save.render({}, () => Button.Root(ui, save, { attrs: { class: "primary", ...props.rename } }, "Save")),
+                save.render({ disabled: renamed._tag === "Pending", focusableWhenDisabled: true }, () =>
+                  Button.Root(ui, save, { attrs: { class: "primary", ...props.rename } }, "Save"),
+                ),
               ),
             ),
           ),

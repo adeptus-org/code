@@ -87,7 +87,7 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(html).not.toContain('class="dialog"')
     const text = (path: string) => Effect.flatMap(server.fetch(path), (r) => Effect.promise(() => r.text()))
     const renaming = yield* text("/t/a1?manage=rename")
-    expect(renaming).toMatch(/<form method="post" action="\/t\/a1" class="dialog-form">/)
+    expect(renaming).toMatch(/<form method="post" action="\/t\/a1" class="dialog-form"/)
     expect(renaming).toMatch(/<input[^>]*name="title"[^>]*value="What does src\/app.ts do\?"/)
     const deleting = yield* text("/t/a1?manage=delete")
     expect(deleting).toMatch(/<form method="post" action="\/t\/a1" class="dialog-buttons">.*name="intent" value="remove"/s)
