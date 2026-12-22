@@ -2,6 +2,7 @@ import { execFile } from "node:child_process"
 import { createInterface } from "node:readline"
 import { Effect, Option, Queue, Schema, Stream } from "effect"
 import { agentProcess, clip, resultBlocks } from "./agent.server"
+import { pinnedModel } from "./threads"
 import type { Choice, TurnEvent } from "./turn"
 
 // The lines of `claude -p --output-format stream-json` the page uses, trimmed to the fields it
@@ -124,13 +125,15 @@ export const claudeCommand = [
  * own sandbox and takes the rest from `.codex/rules/checks.rules`; keep the two in step. */
 const checks = ["npm run typecheck", "npm test", "npm test *", "npm run build", "git add *", "git commit *"]
 
-/** The CLI flags for a turn's mode and model. Build accepts file edits and `checks` without asking;
- * any other command that needs approval is refused, since nobody is there to approve it. */
-export const choiceArgs = ({ mode, model }: Choice): ReadonlyArray<string> => [
+/** The CLI flags for a turn's mode, model and effort. Build accepts file edits and `checks` without
+ * asking; any other command that needs approval is refused, since nobody is there to approve it.
+ * The model is always pinned, so "default" and the retired "opus" alias can't drift to another Opus. */
+export const choiceArgs = ({ mode, model, effort }: Choice): ReadonlyArray<string> => [
   "--permission-mode",
   mode === "plan" ? "plan" : "acceptEdits",
   ...(mode === "plan" ? [] : ["--allowedTools", checks.map((command) => `Bash(${command})`).join(",")]),
-  ...(model === "default" ? [] : ["--model", model]),
+  "--model", pinnedModel(model),
+  "--effort", effort,
 ]
 
 const subscription = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({

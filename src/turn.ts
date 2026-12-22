@@ -1,15 +1,17 @@
 import { Cause, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
-import { Mode, Model, Thread, Workspace, type Versions } from "./threads"
+import { defaultEffort, Effort, Mode, Model, Thread, Workspace, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
 export const Choice = {
   mode: Mode.pipe(Schema.withDecodingDefaultKey(Effect.succeed("plan" as const))),
   model: Model.pipe(Schema.withDecodingDefaultKey(Effect.succeed("default" as const))),
+  effort: Effort.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultEffort))),
 }
 export interface Choice {
   readonly mode: Mode
   readonly model: Model
+  readonly effort: Effort
 }
 
 const kept = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("")))
@@ -130,6 +132,7 @@ export interface Exchange {
   readonly began?: number
   readonly prompt: string
   readonly mode: Mode
+  readonly effort: Effort
   readonly status: Status
   readonly steps: ReadonlyArray<Step>
   readonly reply: ReadonlyArray<string>
@@ -146,6 +149,8 @@ export interface TurnState {
   readonly prompt: SubscriptionRef.SubscriptionRef<string>
   /** The mode the newest turn runs in. */
   readonly mode: SubscriptionRef.SubscriptionRef<Mode>
+  /** The effort the newest turn was asked to run at. */
+  readonly effort: SubscriptionRef.SubscriptionRef<Effort>
   readonly status: SubscriptionRef.SubscriptionRef<Status>
   readonly steps: SubscriptionRef.SubscriptionRef<ReadonlyArray<Step>>
   readonly reply: SubscriptionRef.SubscriptionRef<ReadonlyArray<string>>
@@ -169,6 +174,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
   let session: string | undefined
   const prompt = yield* SubscriptionRef.make("")
   const mode = yield* SubscriptionRef.make<Mode>("plan")
+  const effort = yield* SubscriptionRef.make<Effort>(defaultEffort)
   const status = yield* SubscriptionRef.make<Status>({ _tag: "Connecting" })
   const steps = yield* SubscriptionRef.make<ReadonlyArray<Step>>([])
   const reply = yield* SubscriptionRef.make<ReadonlyArray<string>>([])
@@ -186,7 +192,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
     )
 
   // Clears the newest turn's parts, keeping them in history first when they hold a turn.
-  const next = (asked: string, asMode: Mode, requested: Model = "default", start?: number) =>
+  const next = (asked: string, asMode: Mode, requested: Model = "default", atEffort: Effort = defaultEffort, start?: number) =>
     Effect.gen(function* () {
       const was = yield* SubscriptionRef.get(prompt)
       if (was) {
@@ -194,6 +200,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
           began: yield* SubscriptionRef.get(began),
           prompt: was,
           mode: yield* SubscriptionRef.get(mode),
+          effort: yield* SubscriptionRef.get(effort),
           status: yield* SubscriptionRef.get(status),
           steps: yield* SubscriptionRef.get(steps),
           reply: yield* SubscriptionRef.get(reply),
@@ -207,6 +214,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       yield* SubscriptionRef.set(began, start)
       yield* SubscriptionRef.set(prompt, asked)
       yield* SubscriptionRef.set(mode, asMode)
+      yield* SubscriptionRef.set(effort, atEffort)
       yield* SubscriptionRef.set(status, { _tag: "Connecting" })
       yield* SubscriptionRef.set(steps, [])
       yield* SubscriptionRef.set(reply, [])
@@ -217,7 +225,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
   const apply = ({ at, event, began: start }: Entry): Effect.Effect<void> => {
     switch (event._tag) {
       case "prompt":
-        return next(event.text, event.mode, event.model, start)
+        return next(event.text, event.mode, event.model, event.effort, start)
       case "start":
         session = event.provider === "claude" ? event.session : undefined
         return Effect.andThen(SubscriptionRef.set(model, event.model), SubscriptionRef.set(status, { _tag: "Running", model: event.model }))
@@ -305,7 +313,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       yield* resume(id, turns)
     })
 
-  return { history, began, prompt, mode, status, steps, reply, model, elapsed, watch, apply }
+  return { history, began, prompt, mode, effort, status, steps, reply, model, elapsed, watch, apply }
 })
 
 export class Turn extends Context.Service<Turn, TurnState>()("harness/Turn") {

@@ -4,7 +4,7 @@ import { codexTurn } from "./codex.server"
 
 // Exercise the stdio boundary, including the order of login, permission checks and prompt delivery.
 const run = (scenario: string) => codexTurn(
-  "review", { mode: scenario === "build" || scenario === "delivery" ? "build" : "plan", model: "gpt-6.2-sol" }, Option.some("saved"),
+  "review", { mode: scenario === "build" || scenario === "delivery" ? "build" : "plan", model: "gpt-6.2-sol", effort: "max" }, Option.some("saved"),
   { url: "http://localhost/api/mcp", token: "fixture", replyTo: scenario === "build" ? undefined : ["verified-sender"] },
   [process.execPath, "-e", `
     const scenario = process.argv[1]
@@ -31,7 +31,8 @@ const run = (scenario: string) => codexTurn(
         routed = true
         return result({})
       }
-      if (method !== 'turn/start' || params.input[0].text !== 'review' || routed !== (scenario === 'delivery')) process.exit(1)
+      // The turn asks for max, which Codex doesn't have, so it starts at xhigh.
+      if (method !== 'turn/start' || params.input[0].text !== 'review' || params.effort !== 'xhigh' || routed !== (scenario === 'delivery')) process.exit(1)
       result({})
       const notify = (method, data) => send({method,params:{threadId:'saved', ...data}})
       if (scenario === 'limit') return notify('turn/completed',{turn:{status:'failed',error:{message:'Usage limit reached'}}})

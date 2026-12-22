@@ -50,7 +50,7 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     const pair = yield* text("/t/a1?with=b2")
     // Chromium inspects the server HTML before Field can wire up its nested controls.
     const labels = [...pair.matchAll(/<label\b[^>]*>/g)]
-    expect(labels).toHaveLength(5)
+    expect(labels).toHaveLength(7)
     for (const [label] of labels) {
       const target = label.match(/\bfor="([^"]+)"/)?.[1]
       expect(target).toBeDefined()

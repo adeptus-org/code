@@ -10,10 +10,18 @@ export type ThreadState = typeof ThreadState.Type
 /** How a turn may work: plan reads and runs read-only commands; build may also edit files. */
 export const Mode = Schema.Literals(["plan", "build"])
 export type Mode = typeof Mode.Type
-/** The existing default always refers to Claude Code, including in legacy logs. */
-export const Model = Schema.Literals(["default", "opus", "sonnet", "haiku", "gpt-6.3-astra", "gpt-6.2-sol"])
+/** The existing default always refers to Claude Code, including in legacy logs. "opus" is
+ * kept only so older logs still read; both it and "default" now run as Opus 5.6. */
+export const Model = Schema.Literals(["default", "claude-opus-5-6", "opus", "sonnet", "haiku", "gpt-6.3-astra", "gpt-6.2-sol"])
 export type Model = typeof Model.Type
 export const providerOf = (model: string) => model.startsWith("gpt-") ? "codex" : "claude"
+/** The Opus a turn runs on when it asks for the default, or for the retired "opus" alias. */
+export const defaultOpus = "claude-opus-5-6" as const
+export const pinnedModel = (model: Model): Model => model === "default" || model === "opus" ? defaultOpus : model
+/** How hard the agent thinks. Codex stops at xhigh, so it runs "max" as xhigh. */
+export const Effort = Schema.Literals(["low", "medium", "high", "xhigh", "max"])
+export type Effort = typeof Effort.Type
+export const defaultEffort = "medium" as const
 
 export const ThreadSummary = Schema.Struct({
   id: Schema.String,
@@ -35,6 +43,7 @@ export const ThreadSummary = Schema.Struct({
   /** How the newest turn ran, which a follow-up starts from. */
   mode: Mode,
   model: Model,
+  effort: Effort,
 })
 export type ThreadSummary = typeof ThreadSummary.Type
 

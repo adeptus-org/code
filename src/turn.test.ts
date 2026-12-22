@@ -1,8 +1,14 @@
-import { Effect, SubscriptionRef } from "effect"
+import { Effect, Schema, SubscriptionRef } from "effect"
 import { TestClock } from "effect/testing"
 import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
-import { Turn, type TurnEvent } from "./turn"
+import { Turn, TurnEvent } from "./turn"
+
+it("reads a prompt logged before turns had an effort as medium", () => {
+  const decode = Schema.decodeUnknownSync(TurnEvent)
+  expect(decode({ _tag: "prompt", text: "Old", mode: "build", model: "opus" })).toMatchObject({ model: "opus", effort: "medium" })
+  expect(decode({ _tag: "prompt", text: "New", mode: "build", model: "claude-opus-5-6", effort: "max" })).toMatchObject({ effort: "max" })
+})
 
 it.effect("resumes after a refused reconnect without counting the failure as a log entry", () =>
   Effect.gen(function* () {
@@ -22,7 +28,7 @@ it.effect("resumes after a refused reconnect without counting the failure as a l
     yield* turn.watch("a", 1)
     yield* TestClock.adjust(0)
     const first = opened[0]!
-    first.emit({ _tag: "prompt", text: "Hello", mode: "plan", model: "default" })
+    first.emit({ _tag: "prompt", text: "Hello", mode: "plan", model: "default", effort: "medium" })
     first.emit({ _tag: "text", text: "one" })
     first.close()
     first.onerror!()
@@ -60,7 +66,7 @@ it.effect("displays only the increase in Claude cost for the resumed session", (
   Effect.gen(function* () {
     const turn = yield* Turn
     for (const [session, cost, expected] of [["a", 0.28, 0.28], ["b", 0.09, 0.09], ["a", 0.29, 0.01]] as const) {
-      yield* turn.apply({ at: 0, event: { _tag: "prompt", text: "Hi", mode: "plan", model: "opus" } })
+      yield* turn.apply({ at: 0, event: { _tag: "prompt", text: "Hi", mode: "plan", model: "opus", effort: "medium" } })
       yield* turn.apply({ at: 1, event: { _tag: "start", provider: "claude", session, model: "opus" } })
       yield* turn.apply({ at: 2, event: { _tag: "done", ok: true, ms: 2000, cost } })
       const status = yield* SubscriptionRef.get(turn.status)
@@ -73,7 +79,7 @@ it.effect("draws a turn from its events", () =>
   Effect.gen(function* () {
     const turn = yield* Turn
     const events: Array<TurnEvent> = [
-      { _tag: "prompt", text: "Read it", mode: "build", model: "sonnet" },
+      { _tag: "prompt", text: "Read it", mode: "build", model: "sonnet", effort: "high" },
       { _tag: "start", provider: "claude", model: "claude-opus-5-5", session: "s" },
       { _tag: "text-start" },
       { _tag: "text", text: "I'll read " },
@@ -111,10 +117,11 @@ it.effect("draws a turn from its events", () =>
     expect(yield* SubscriptionRef.get(turn.elapsed)).toBe(10)
 
     // A follow-up keeps the ended turn as it was and starts the newest one empty.
-    yield* turn.apply({ at: 0, event: { _tag: "prompt", text: "And the tests?", mode: "plan", model: "default" } })
+    yield* turn.apply({ at: 0, event: { _tag: "prompt", text: "And the tests?", mode: "plan", model: "default", effort: "low" } })
     const [first, ...more] = yield* SubscriptionRef.get(turn.history)
     expect(more).toEqual([])
-    expect(first).toMatchObject({ prompt: "Read it", mode: "build", status: { _tag: "Failed", reason: "boom" }, reply: ["I'll read the file.", "Done."], elapsed: 10 })
+    expect(yield* SubscriptionRef.get(turn.effort)).toBe("low")
+    expect(first).toMatchObject({ prompt: "Read it", mode: "build", effort: "high", status: { _tag: "Failed", reason: "boom" }, reply: ["I'll read the file.", "Done."], elapsed: 10 })
     expect(first!.steps).toHaveLength(2)
     expect(yield* SubscriptionRef.get(turn.prompt)).toBe("And the tests?")
     expect(yield* SubscriptionRef.get(turn.mode)).toBe("plan")

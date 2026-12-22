@@ -5,7 +5,7 @@ import { continuation } from "./history.server"
 import type { Entry, TurnEvent } from "./turn"
 
 const log = (...events: TurnEvent[]): Entry[] => events.map((event) => ({ at: 0, event }))
-const ask = (text: string): TurnEvent => ({ _tag: "prompt", text, mode: "plan", model: "default" })
+const ask = (text: string): TurnEvent => ({ _tag: "prompt", text, mode: "plan", model: "default", effort: "medium" })
 const claude = { _tag: "start", provider: "claude", session: "c1", model: "opus" } as const
 const codex = { _tag: "start", provider: "codex", session: "g1", model: "gpt" } as const
 const done = { _tag: "done", ok: true, ms: 25, turns: 1 } as const
@@ -15,7 +15,7 @@ it("keeps forwarded replies and agent messages separate from user decisions", ()
   const events = log(ask('A message from the thread "Review", which is open beside this one:\n\nDraft'),
     codex, done, ask('A message from the agent of the thread "Build" (id abc), sent with the send_message tool. Check this.'),
     codex, done, ask("Message from another agent. Sender ID:\nabc\nCheck this too."),
-    codex, done, { _tag: "prompt", text: "Message from another agent. Sender ID:\nabc\nCheck this too.", forwarded: false, mode: "plan", model: "default" },
+    codex, done, { _tag: "prompt", text: "Message from another agent. Sender ID:\nabc\nCheck this too.", forwarded: false, mode: "plan", model: "default", effort: "medium" },
     codex, done, ask("Use the second draft"), codex, done)
   const { input } = continuation(events, "claude", "Which draft did I choose?")
   const history = Schema.decodeSync(Schema.fromJsonString(Prompt.Prompt))(input.split("\n")[1]!)

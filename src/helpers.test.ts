@@ -11,7 +11,7 @@ interface Call {
   readonly token: string
   readonly prompt: string
 }
-const build = { mode: "build", model: "default" } as const
+const build = { mode: "build", model: "default", effort: "medium" } as const
 
 const setup = Effect.gen(function* () {
   const dir = yield* Effect.acquireRelease(

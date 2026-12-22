@@ -6,7 +6,7 @@ import { Duration, Effect, Layer, Option, Schedule, Stream, SubscriptionRef } fr
 import { expect, it } from "@effect/vitest"
 import { createServerEntry } from "@adeptus/core/server"
 import { app } from "./app"
-import { claudeTurn, toEvents } from "./claude.server"
+import { choiceArgs, claudeTurn, toEvents } from "./claude.server"
 import actions from "./turn.actions.server"
 import { services } from "./app.server"
 import { threadServices } from "./threads.server"
@@ -40,6 +40,16 @@ const lines = [
   { type: "result", subtype: "success", is_error: false, duration_ms: 5111, num_turns: 2, total_cost_usd: 0.22 },
 ].map((line) => JSON.stringify(line))
 
+it("pins Opus 5.6 for the default and the retired opus alias, and always sends the effort", () => {
+  const flags = (model: "default" | "opus" | "sonnet", effort: "medium" | "max") => {
+    const args = choiceArgs({ mode: "plan", model, effort })
+    return [args[args.indexOf("--model") + 1], args[args.indexOf("--effort") + 1]]
+  }
+  expect(flags("default", "medium")).toEqual(["claude-opus-5-6", "medium"])
+  expect(flags("opus", "max")).toEqual(["claude-opus-5-6", "max"])
+  expect(flags("sonnet", "medium")).toEqual(["sonnet", "medium"])
+})
+
 it("turns Claude Code's stream into the page's events", () => {
   expect([...lines, "not json", "null"].flatMap(toEvents)).toEqual([
     { _tag: "start", provider: "claude", model: "claude-opus-5-5", session: "s1" },
@@ -55,7 +65,7 @@ it("turns Claude Code's stream into the page's events", () => {
 
 // A stand-in for the CLI: a Node script that reads the prompt and acts as told.
 // "--" hands the arguments the server adds, such as --resume, to the script instead of Node.
-const plan = { mode: "plan", model: "default" } as const
+const plan = { mode: "plan", model: "default", effort: "medium" } as const
 const fake = (script: string) => [process.execPath, "-e", script, "--"]
 const turn = (script: string, grace?: number) => claudeTurn("hello", process.cwd(), fake(script), grace)
 const run = (script: string) => Stream.runCollect(turn(script))
@@ -230,8 +240,8 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
     const events = yield* get(entry, "/api/turns/" + id + "/events")
     expect(events.headers.get("content-type")).toContain("text/event-stream")
     expect(yield* read(events)).toEqual([
-      { id: "1", event: "prompt", data: { _tag: "prompt", text: "hello", forwarded: false, mode: "plan", model: "default" } },
-      { id: "2", event: "start", data: { _tag: "start", provider: "claude", model: "hello --permission-mode plan", session: "s" } },
+      { id: "1", event: "prompt", data: { _tag: "prompt", text: "hello", forwarded: false, mode: "plan", model: "default", effort: "medium" } },
+      { id: "2", event: "start", data: { _tag: "start", provider: "claude", model: "hello --permission-mode plan --model claude-opus-5-6 --effort medium", session: "s" } },
       { id: "3", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
     ])
     // A reconnecting browser gets only what it has not seen.
@@ -246,13 +256,13 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
     expect(yield* read(yield* get(entry, "/api/turns/" + id + "/events?after=1", { ...ours, "last-event-id": "3" }))).toEqual([])
 
     // A follow-up stays in the thread and continues the first turn's Claude session.
-    // It runs in the mode and on the model the composer posted.
-    const answered = yield* post(entry, "/t/" + id, "reply", { prompt: "  again  ", mode: "build", model: "haiku" })
+    // It runs in the mode, on the model and at the effort the composer posted.
+    const answered = yield* post(entry, "/t/" + id, "reply", { prompt: "  again  ", mode: "build", model: "haiku", effort: "high" })
     expect(answered.status).toBe(303)
     expect(answered.headers.get("location")).toBe("/t/" + id)
     expect(yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "3" }))).toEqual([
-      { id: "4", event: "prompt", data: { _tag: "prompt", text: "again", forwarded: false, mode: "build", model: "haiku" } },
-      { id: "5", event: "start", data: { _tag: "start", provider: "claude", model: "again --permission-mode acceptEdits --allowedTools Bash(npm run typecheck),Bash(npm test),Bash(npm test *),Bash(npm run build),Bash(git add *),Bash(git commit *) --model haiku", session: "s+" } },
+      { id: "4", event: "prompt", data: { _tag: "prompt", text: "again", forwarded: false, mode: "build", model: "haiku", effort: "high" } },
+      { id: "5", event: "start", data: { _tag: "start", provider: "claude", model: "again --permission-mode acceptEdits --allowedTools Bash(npm run typecheck),Bash(npm test),Bash(npm test *),Bash(npm run build),Bash(git add *),Bash(git commit *) --model haiku --effort high", session: "s+" } },
       { id: "6", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
     ])
 
@@ -265,8 +275,8 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
     expect(sideways.status).toBe(303)
     expect(sideways.headers.get("location")).toBe(pair)
     expect((yield* read(yield* get(entry, "/api/turns/" + beside + "/events", { ...ours, "last-event-id": "3" }))).map((e) => e.data)).toEqual([
-      { _tag: "prompt", text: "next", forwarded: false, mode: "plan", model: "default" },
-      { _tag: "start", provider: "claude", model: "next --permission-mode plan", session: "s+" },
+      { _tag: "prompt", text: "next", forwarded: false, mode: "plan", model: "default", effort: "medium" },
+      { _tag: "start", provider: "claude", model: "next --permission-mode plan --model claude-opus-5-6 --effort medium", session: "s+" },
       { _tag: "done", ok: true, ms: 1, turns: 1 },
     ])
     // The page's own thread has no new turn.
@@ -315,7 +325,7 @@ it.live("runs four turns at a time, one per thread, and Stop ends one and its pr
     expect((yield* post(entry, "/t/" + id, "stop")).status).toBe(303)
     const events = yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
     expect(events.map((e) => e.data)).toEqual([
-      { _tag: "prompt", text: "hello", forwarded: false, mode: "plan", model: "default" },
+      { _tag: "prompt", text: "hello", forwarded: false, mode: "plan", model: "default", effort: "medium" },
       { _tag: "start", provider: "claude", model: expect.any(String), session: "s" },
       { _tag: "failed", reason: "Stopped." },
     ])
@@ -385,6 +395,7 @@ it.live("sends one thread's newest reply to the thread beside, as its next follo
       text: 'A message from the thread "left", which is open beside this one:\n\ntfel',
       mode: "plan",
       model: "default",
+      effort: "medium",
     })
     // A thread can't message itself.
     expect((yield* post(entry, pair, "sendBack", { from: left, to: left })).status).toBe(422)

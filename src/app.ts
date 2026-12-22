@@ -15,12 +15,16 @@ import { describeStep, editPreviews } from "./step"
 import { Choice, LiveFeed, SideTurn, Turn, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
   CommitRefused,
+  defaultEffort,
+  defaultOpus,
   NothingToCommit,
+  pinnedModel,
   providerOf,
   Thread,
   threadEndpoint,
   Workspace,
   workspaceEndpoint,
+  type Effort,
   type FileChange,
   type Mode,
   type Model,
@@ -125,12 +129,20 @@ const modeOptions: ReadonlyArray<{ readonly value: Mode; readonly label: string;
   { value: "build", label: "Build", about: "Also edits files" },
 ]
 const modelOptions: ReadonlyArray<{ readonly value: Model; readonly label: string }> = [
-  { value: "opus", label: "Opus 5.5" },
+  { value: defaultOpus, label: "Opus 5.6" },
   { value: "sonnet", label: "Sonnet 5.5" },
   { value: "haiku", label: "Haiku 5.5" },
   { value: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
   { value: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
 ]
+const effortOptions: ReadonlyArray<{ readonly value: Effort; readonly label: string }> = [
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+  { value: "xhigh", label: "XHigh" },
+  { value: "max", label: "Max" },
+]
+const effortLabel = (effort: Effort) => effortOptions.find((option) => option.value === effort)!.label
 const modeLabel = (mode: Mode) => (mode === "plan" ? "plan mode" : "build mode")
 
 // Each control here belongs to one component, so it lives in that component's state with
@@ -149,11 +161,14 @@ const composer = (at: string) =>
         mode: null as Mode | null,
         model: null as Model | null,
         modelOpen: false,
+        effort: null as Effort | null,
+        effortOpen: false,
         setup: "",
         field: Field.local({ id: at + "prompt-field", name: "prompt" }),
         prompt: Textarea.local({ id: at + "prompt", autoResize: true, submitShortcut: "mod+enter" }),
         modes: SegmentedControl.local<Mode>({ id: at + "mode", value: "plan" }),
         models: Select.local({ id: at + "model", name: "model" }),
+        efforts: Select.local({ id: at + "effort", name: "effort" }),
         send: Button.local({ id: at + "send", type: "submit" }),
       }),
     },
@@ -165,11 +180,14 @@ const composer = (at: string) =>
     ) => {
       // The same composer starts a thread or answers in one; its form is the one it posts.
       const run = forms[props.intent.value]
-      const { field, prompt, modes, models, send, modelOpen } = ui.state.value
+      const { field, prompt, modes, models, efforts, send, modelOpen, effortOpen } = ui.state.value
       const mode = ui.state.value.mode ?? props.choice.mode
-      const chosen = ui.state.value.model ?? props.choice.model
-      const model = chosen === "default" ? "opus" : chosen
+      // A thread that last ran on "default" or the retired "opus" continues on Opus 5.6.
+      const model = pinnedModel(ui.state.value.model ?? props.choice.model)
       const provider = providerOf(model)
+      // Codex has no max, so a max carried over from a Claude thread shows as the xhigh it runs at.
+      const asked = ui.state.value.effort ?? props.choice.effort
+      const effort: Effort = provider === "codex" && asked === "max" ? "xhigh" : asked
       const setup = (id: string) => id === "claude" ? "Install Claude Code, run claude auth login and restart the server." : "Install Codex, run codex login and restart the server."
       const pending = run._tag === "Pending"
       const issues = Form.field(run, { name: "prompt", id: at + "prompt" })
@@ -179,7 +197,7 @@ const composer = (at: string) =>
         {
           class: "composer",
           ...(props.thread && { ref: keepDraft({
-            id: props.thread.id, turns: props.thread.turns, latest: props.thread.latest, mode, model,
+            id: props.thread.id, turns: props.thread.turns, latest: props.thread.latest, mode, model, effort,
             restore: (choice) => ui.state.update((s) => ({ ...s, ...choice })),
           }) }),
         },
@@ -237,7 +255,7 @@ const composer = (at: string) =>
                   ui,
                   models,
                   { attrs: { class: "model-trigger" } },
-                  Select.Value(ui, models, {}, ui.el("span", { class: "trigger-kind" }, provider === "claude" ? "Claude · " : "Codex · "), modelOptions.find((option) => option.value === model)!.label),
+                  Select.Value(ui, models, {}, ui.el("span", { class: "trigger-kind" }, provider === "claude" ? "Claude · " : "Codex · "), modelOptions.find((option) => option.value === model)?.label ?? modelName(model)),
                 ),
                 Select.Content(
                   ui,
@@ -249,12 +267,44 @@ const composer = (at: string) =>
                       ui.el("div", { class: "model-provider" }, name),
                       ...(props.providers[id] ? modelOptions.filter(o => providerOf(o.value) === id).map(({ value, label }) =>
                         Select.Item(ui, models, { slotProps: { value }, attrs: { class: "model-option" } }, label,
-                          ...(value === "opus" ? [ui.el("small", {}, "Default")] : [])),
+                          ...(value === defaultOpus ? [ui.el("small", {}, "Default")] : [])),
                       ) : [Select.Item(ui, models, { slotProps: { value: id }, attrs: { class: "model-option" } }, "Set up " + name)]),
                     )
                   }),
                 ),
                 Select.FormInput(ui, models),
+              ),
+          ),
+          efforts.render(
+            {
+              value: effort,
+              open: effortOpen,
+              onValueChange: (value) => ui.state.update((s) => ({ ...s, effort: (value as Effort | null) ?? s.effort })),
+              onOpenChange: (open) => ui.state.update((s) => ({ ...s, effortOpen: open })),
+            },
+            () =>
+              Select.Root(
+                ui,
+                efforts,
+                { attrs: { class: "model effort" } },
+                // ADEPTUS-WORKAROUND: Select.Label omits the native association with the trigger button.
+                Select.Label(ui, efforts, { attrs: { class: "visually-hidden", for: at + "effort-trigger" } }, "Effort"),
+                Select.Trigger(
+                  ui,
+                  efforts,
+                  { attrs: { class: "model-trigger", title: "How hard the agent thinks" } },
+                  Select.Value(ui, efforts, {}, ui.el("span", { class: "trigger-kind" }, "Effort · "), effortLabel(effort)),
+                ),
+                Select.Content(
+                  ui,
+                  efforts,
+                  { attrs: { class: "model-list" } },
+                  ...effortOptions.filter(({ value }) => provider === "claude" || value !== "max").map(({ value, label }) =>
+                    Select.Item(ui, efforts, { slotProps: { value }, attrs: { class: "model-option" } }, label,
+                      ...(value === defaultEffort ? [ui.el("small", {}, "Default")] : [])),
+                  ),
+                ),
+                Select.FormInput(ui, efforts),
               ),
           ),
           ui.el("span", { class: "spacer" }),
@@ -559,13 +609,16 @@ const Progress = Page.component(
   },
 )
 
-const drawAuthor = (ui: Page.TemplateUI, model: string, mode: Mode) =>
+const drawAuthor = (ui: Page.TemplateUI, model: string, mode: Mode, effort: Effort) =>
   ui.el(
     "p",
     { class: "author" },
     ui.el("span", { class: "dot", "data-tone": "accent" }),
     ui.el("strong", {}, model ? modelName(model) : "Claude Code"),
-    ui.el("span", { class: "via" }, providerOf(model) === "codex" ? "via Codex · ChatGPT plan · " : "via your Claude subscription · ", ui.el("span", { class: "mode-name", "data-mode": mode }, modeLabel(mode))),
+    ui.el("span", { class: "via" }, providerOf(model) === "codex" ? "via Codex · ChatGPT plan · " : "via your Claude subscription · ",
+      ui.el("span", { class: "mode-name", "data-mode": mode }, modeLabel(mode)),
+      // Codex runs max as xhigh, so that is what its line says.
+      " · " + effortLabel(providerOf(model) === "codex" && effort === "max" ? "xhigh" : effort).toLowerCase() + " effort"),
   )
 
 // No aria-live on a reply: it would re-announce it on every token. The progress line
@@ -591,9 +644,9 @@ const turnIn = (pane: Pane): Effect.Effect<TurnState, never, Turn | SideTurn> =>
 /** Who answers the newest turn. Until its log arrives, such as on the server, it is the mode
  * and model the thread's newest turn was asked to run with. */
 const Author = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, model: turns[pane].model, mode: turns[pane].mode }) },
-  (asked: Choice & { readonly pane: Pane }, _services, ui, { prompt, model, mode }) =>
-    prompt ? drawAuthor(ui, model, mode) : drawAuthor(ui, asked.model === "default" ? "" : asked.model, asked.mode),
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, model: turns[pane].model, mode: turns[pane].mode, effort: turns[pane].effort }) },
+  (asked: Choice & { readonly pane: Pane }, _services, ui, { prompt, model, mode, effort }) =>
+    prompt ? drawAuthor(ui, model, mode, effort) : drawAuthor(ui, pinnedModel(asked.model), asked.mode, asked.effort),
 )
 
 const Reply = Page.component(
@@ -626,7 +679,7 @@ const History = Page.component(
           { key: index, class: "exchange" },
           divider(ui, index, exchange.began),
           ui.el("div", { class: "user-message" }, exchange.prompt),
-          ui.el("div", { class: "agent-message" }, drawAuthor(ui, exchange.model, exchange.mode),
+          ui.el("div", { class: "agent-message" }, drawAuthor(ui, exchange.model, exchange.mode, exchange.effort),
             drawTrace(ui, exchange.steps, exchange.status, exchange.elapsed, links), drawReply(ui, exchange.reply, false)),
         ),
       ),
@@ -1303,15 +1356,16 @@ const decodeDraft = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Stru
 const keepDraft = Page.ref<HTMLElement, Pick<ThreadSummary, "id" | "turns" | "latest"> & Choice & {
   restore: (choice: Choice) => Effect.Effect<void>
 }>()(
-  (composer, { id, turns, latest, mode, model, restore }, _, signal) => Effect.gen(function* () {
+  (composer, { id, turns, latest, mode, model, effort, restore }, _, signal) => Effect.gen(function* () {
     const key = "adeptus-code:draft:" + id
     const field = composer.querySelector<HTMLTextAreaElement>('textarea[name="prompt"]')!
     const saved = Option.getOrUndefined(Option.flatMap(readStored(key), decodeDraft))
     let submitted = saved?.submitted
     const write = () => {
       if (submitted && !field.value.startsWith(submitted)) submitted = undefined
-      saveStored(key, field.value && JSON.stringify({ text: field.value, mode, model, turns, submitted }))
+      saveStored(key, field.value && JSON.stringify({ text: field.value, mode, model, effort, turns, submitted }))
     }
+    const differs = (choice: Choice) => mode !== choice.mode || model !== choice.model || effort !== choice.effort
     // The user can keep typing while the server accepts the prefix sent with Cmd+Enter.
     if (submitted && saved?.turns !== undefined && turns > saved.turns && latest === submitted.trim()) {
       if (!field.value) field.value = saved.text
@@ -1326,8 +1380,8 @@ const keepDraft = Page.ref<HTMLElement, Pick<ThreadSummary, "id" | "turns" | "la
         field.value = saved.text
         field.dispatchEvent(new Event("input", { bubbles: true }))
       }
-      if (mode !== saved.mode || model !== saved.model) return yield* restore({ mode: saved.mode, model: saved.model })
-    } else if (saved && (mode !== saved.mode || model !== saved.model)) {
+      if (differs(saved)) return yield* restore({ mode: saved.mode, model: saved.model, effort: saved.effort })
+    } else if (saved && differs(saved)) {
       write()
     }
     field.addEventListener("input", write, { signal })
@@ -1378,7 +1432,7 @@ export const newThread = Page.define({
         "form",
         { method: "post", class: "composer-area" },
         Composer(ui, { providers: page.data.providers, intent: page.intent("start"), placeholder: "What does src/app.ts do?",
-          choice: { mode: "plan", model: page.data.providers.claude ? "opus" : "gpt-6.3-astra" } }),
+          choice: { mode: "plan", model: page.data.providers.claude ? defaultOpus : "gpt-6.3-astra", effort: defaultEffort } }),
       ),
     ),
 })
@@ -1472,7 +1526,7 @@ const SidePane = (
       { class: "conversation", ref: followNewest() },
       History(ui, props.links),
       Asked(ui, { pane: "side", latest: thread.latest }),
-      ui.el("div", { class: "agent-message" }, Author(ui, { pane: "side", mode: thread.mode, model: thread.model }), Trace(ui, props.links), Reply(ui, { pane: "side" })),
+      ui.el("div", { class: "agent-message" }, Author(ui, { pane: "side", mode: thread.mode, model: thread.model, effort: thread.effort }), Trace(ui, props.links), Reply(ui, { pane: "side" })),
       SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, finished: thread.state === "done" }),
     ),
     ui.el(
@@ -1596,7 +1650,7 @@ export const threadPage = Page.define({
         ui.el(
           "div",
           { class: "agent-message" },
-          Author(ui, { pane: "main", mode: page.data.mode, model: page.data.model }),
+          Author(ui, { pane: "main", mode: page.data.mode, model: page.data.model, effort: page.data.effort }),
           Trace(ui, links("main")),
           Reply(ui, { pane: "main" }),
         ),

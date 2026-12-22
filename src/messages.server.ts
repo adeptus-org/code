@@ -1,7 +1,7 @@
 import { Effect, Layer, Option, Schema } from "effect"
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai"
 import { HttpServerRequest } from "effect/http"
-import { Mode, Model } from "./threads"
+import { Effort, Mode, Model } from "./threads"
 import { ServerOrigin, Turns } from "./turns.server"
 
 // The tools each turn's Claude Code CLI gets for talking to the other threads. The CLI sends
@@ -36,7 +36,8 @@ const CreateThread = Tool.make("create_thread", {
     brief: Schema.String.check(Schema.isNonEmpty()).annotate({
       description: "The job, written for an agent that has not seen this conversation: the goal, what is known, the limits, and what to report back.",
     }),
-    model: Schema.optionalKey(Model).annotate({ description: "The model to use: default, opus, sonnet and haiku are Claude, the others are Codex. Leave it out to use yours." }),
+    model: Schema.optionalKey(Model).annotate({ description: "The model to use: claude-opus-5-6, sonnet and haiku are Claude, the gpt- models are Codex. Leave it out to use yours." }),
+    effort: Schema.optionalKey(Effort).annotate({ description: "How hard the thread thinks, from low to max. Codex runs max as xhigh. Leave it out to use yours." }),
     mode: Schema.optionalKey(Mode).annotate({ description: "plan only reads; build can also edit files. Leave it out for build." }),
   }),
   success: Schema.Struct({ id: Schema.String, note: Schema.String }),

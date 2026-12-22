@@ -86,7 +86,9 @@ export const codexTurn = (
   child.on("error", () => fail("Could not start Codex. Install the Codex CLI and sign in with ChatGPT."))
   child.on("close", () => fail("Codex closed before the turn finished. Check your Codex installation and login."))
   const plan = choice.mode === "plan"
-  const startTurn = () => send("turn/start", 4, { threadId, input: [{ type: "text", text: prompt, text_elements: [] }] })
+  // Codex's reasoning efforts stop at xhigh, so a turn asked to run at max runs at xhigh.
+  const effort = choice.effort === "max" ? "xhigh" : choice.effort
+  const startTurn = () => send("turn/start", 4, { threadId, input: [{ type: "text", text: prompt, text_elements: [] }], effort })
   createInterface({ input: child.stdout }).on("line", (line) => {
     const rpc = Option.getOrUndefined(decode(line))
     if (!rpc || finished) return
