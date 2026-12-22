@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Duration, Effect, Layer, Option, Schedule, Stream, SubscriptionRef } from "effect"
@@ -801,6 +801,33 @@ it.live("keeps threads on disk, and ends a turn the server was running when it s
     // The stopped turn's end was written too, so the next restart reads the same.
     const lines = (yield* Effect.promise(() => readFile(join(dir, open + ".jsonl"), "utf8"))).trim().split("\n")
     expect(JSON.parse(lines.at(-1)!).event).toEqual({ _tag: "failed", reason: "Stopped when the server restarted." })
+  }),
+)
+
+it.live("keeps the other threads when one's file can't be read, and lists it again once it can", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
+      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    )
+    const log = (text: string) => [{ _tag: "prompt", text }, { _tag: "done", ok: true, ms: 2, turns: 1 }]
+      .map((event) => JSON.stringify({ at: 0, event }) + "\n").join("")
+    const child = JSON.stringify({ at: 0, event: { _tag: "child", thread: "bad" } }) + "\n"
+    const bad = join(dir, "bad.jsonl")
+    // A folder in the file's place can't be read by any user, and a link to nothing can't be looked up.
+    yield* Effect.promise(async () => {
+      await writeFile(join(dir, "good.jsonl"), log("good") + child)
+      await mkdir(bad)
+      await symlink(join(dir, "nowhere"), join(dir, "lost.jsonl"))
+    })
+    const turns = yield* makeTurns({ dir })
+    expect((yield* turns.list).map(({ id }) => id)).toEqual(["good"])
+    expect(yield* Effect.flip(turns.reply("bad", "Again", plan))).toContain("can't be read")
+    yield* Effect.promise(async () => {
+      await rm(bad, { recursive: true })
+      await writeFile(bad, log("bad"))
+    })
+    expect((yield* turns.list).map(({ id, prompt }) => id + " " + prompt).sort()).toEqual(["bad bad", "good good"])
   }),
 )
 

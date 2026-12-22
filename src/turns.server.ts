@@ -1,6 +1,6 @@
 import { appendFile, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Match, Option, Schema, Scope, Semaphore, Stream, SubscriptionRef } from "effect"
+import { Cache, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Match, Option, Schema, Scope, Semaphore, Stream, SubscriptionRef } from "effect"
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { Accounts } from "./accounts.server"
@@ -33,7 +33,8 @@ interface Request extends Pick<Prompt, "forwarded" | "parent" | "results" | "wor
 /** A thread: its turns share one log, each starting with a `prompt` entry. */
 interface Run {
   readonly modified?: number
-  readonly log: Effect.Effect<SubscriptionRef.SubscriptionRef<Log>>
+  /** Fails, with what to tell the reader, while the thread's file can't be read. */
+  readonly log: Effect.Effect<SubscriptionRef.SubscriptionRef<Log>, string>
   /** How many connections are reading the log now. */
   readonly readers: SubscriptionRef.SubscriptionRef<number>
   /** The latest turn, running or ended. */
@@ -239,38 +240,51 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     if (dir !== undefined) {
       const found = yield* Effect.promise(async () => {
         await mkdir(dir, { recursive: true })
-        const names = (await readdir(dir)).filter((name) => fileName.test(name))
-        const files = await Promise.all(names.map(async (name) => {
-          const file = join(dir, name)
-          const { atime, mtime, mtimeMs } = await stat(file)
-          return { id: name.match(fileName)![1]!, file, atime, mtime, mtimeMs }
-        }))
-        return files.sort((a, b) => a.mtimeMs - b.mtimeMs)
+        return (await readdir(dir)).filter((name) => fileName.test(name))
       })
-      for (const { id, file, atime, mtime } of found) {
-        // A deep link and its event stream share one load, even outside the recent list.
-        const load = Effect.promise(async () => {
-          const text = await readFile(file, "utf8")
+      const files = yield* Effect.forEach(found, (name) => {
+        const file = join(dir, name)
+        return Effect.tryPromise(() => stat(file)).pipe(
+          Effect.map(({ atime, mtime }) => [{ id: name.match(fileName)![1]!, file, atime, mtime }]),
+          Effect.catch((error) => Effect.as(Effect.logWarning("Could not find thread file " + file, error), [])),
+        )
+      }, { concurrency: 16 })
+      for (const { id, file, atime, mtime } of files.flat().sort((a, b) => a.mtime.getTime() - b.mtime.getTime())) {
+        const load = Effect.gen(function* () {
+          const text = yield* Effect.tryPromise(() => readFile(file, "utf8")).pipe(
+            Effect.tapError((error) => Effect.logWarning("Could not read thread file " + file, error)),
+            Effect.mapError(() => "This thread's file can't be read, so it can't continue. The server's log says why."),
+          )
           const entries = text.split("\n").flatMap((line) => Option.toArray(decodeEntry(line)))
           const last = lastTurnEntry(entries)
           const open = last !== undefined && last.event._tag !== "done" && last.event._tag !== "failed"
           if (open) entries.push({ at: last.at, event: { _tag: "failed", reason: restarted } })
           // Repair an interrupted append without rewriting intact legacy logs on every read.
           if (open || !text.endsWith("\n")) {
-            await writeFile(file, entries.map((entry) => encodeEntry(entry) + "\n").join(""))
-            await utimes(file, atime, mtime)
+            yield* disk("repair thread " + id, async () => {
+              await writeFile(file, entries.map((entry) => encodeEntry(entry) + "\n").join(""))
+              await utimes(file, atime, mtime)
+            })
           }
-          return entries
+          return yield* SubscriptionRef.make<Log>({ entries, over: true })
+        })
+        // A deep link and its event stream share one load, even outside the recent list. A failed
+        // one isn't kept, so the thread is back once its file can be read.
+        const logs = yield* Cache.makeWith((_file: string) => load, {
+          capacity: 1,
+          timeToLive: (exit) => Exit.isSuccess(exit) ? Duration.infinity : 0,
         })
         runs.set(id, {
           modified: mtime.getTime(),
-          log: yield* Effect.cached(Effect.flatMap(load, (entries) => SubscriptionRef.make<Log>({ entries, over: true }))),
+          log: Cache.get(logs, file),
           readers: yield* SubscriptionRef.make(0),
         })
       }
     }
 
     const current = (run: Run) => Effect.flatMap(run.log, SubscriptionRef.get)
+    /** For lists: a thread that can't be read is left out, not a reason to lose the others. */
+    const readable = <A>(read: Effect.Effect<A, string>) => Effect.map(Effect.option(read), Option.toArray)
 
     /** Adds an event to thread `id`'s log, timed from the start of its newest turn. */
     const append = Effect.fnUntraced(function* (id: string, run: Run, event: TurnEvent) {
@@ -296,13 +310,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
 
     /** The threads `entries`' agent created that are still here. */
     const childrenOf = (entries: ReadonlyArray<Entry>) =>
-      Effect.forEach(
+      Effect.map(Effect.forEach(
         entries.flatMap(({ event }) => {
           const run = event._tag === "child" ? runs.get(event.thread) : undefined
           return event._tag === "child" && run ? [{ id: event.thread, run }] : []
         }),
-        ({ id, run }) => Effect.map(current(run), (log) => ({ id, run, log })),
-      )
+        ({ id, run }) => readable(Effect.map(current(run), (log) => ({ id, run, log }))),
+      ), (children) => children.flat())
 
     /** The threads working for thread `id` now. */
     const working = (id: string, entries: ReadonlyArray<Entry>) =>
@@ -366,6 +380,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         Effect.flatMap(worktrees.land(id, restore), (landed) => append(id, run, { _tag: "landed", ...landed })))
     })
 
+    /** A thread that runs has read its log, which can't fail after that. */
+    const loaded = <A>(work: Effect.Effect<A, string>) => Effect.orDie(work)
+
     /** Records why a turn, or the merge after it, was cut short. */
     const cutShort = Effect.fnUntraced(function* (id: string, run: Run) {
       const log = yield* current(run)
@@ -373,7 +390,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       if (!unlanded(log.entries)) return yield* append(id, run, { _tag: "failed", reason: retired ? restarted : run.cancelled ? cancelled : stopped })
       // After a restart the merge starts again.
       if (!retired) yield* append(id, run, { _tag: "landed", ok: false, reason: "It was stopped before the merge." })
-    })
+    }, loaded)
 
     /** Frees thread `id` once its turns have ended, then passes on what waited for that. */
     const settle = Effect.fnUntraced(function* (id: string, run: Run, held: ReadonlyArray<Semaphore.Semaphore>) {
@@ -386,7 +403,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const parent = parentOf((yield* current(run)).entries)
       if (parent) yield* wake(parent)
       yield* wake(id)
-    })
+    }, loaded)
 
     /** Finishes a merge that a restart cut short. */
     const reland = Effect.fnUntraced(function* (id: string) {
@@ -398,6 +415,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       run.fiber = yield* landing(id, run).pipe(
         Effect.onInterrupt(() => cutShort(id, run)),
         Effect.ensuring(settle(id, run, [])),
+        loaded,
         Effect.forkIn(scope, { startImmediately: true }),
       )
     }, (work) => Effect.ignore(Effect.uninterruptible(work)))
@@ -554,6 +572,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         // Also ends a turn that was still waiting for its slot.
         Effect.onInterrupt(() => cutShort(id, run)),
         Effect.ensuring(settle(id, run, held)),
+        loaded,
         // Started at once: a Stop that came before the first step would skip the cleanup above.
         Effect.forkIn(scope, { startImmediately: true }),
       )
@@ -580,10 +599,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           onSome: () => claim(run).pipe(
             Effect.andThen(waiting),
             Effect.flatMap(Option.match({ onNone: () => unclaim(run), onSome: (request) => launch(id, run, request, false) })),
-            Effect.ignore,
           ),
         }))
-      }).pipe(Semaphore.withPermit(waking))
+      }).pipe(Effect.ignore, Semaphore.withPermit(waking))
 
     const begin = Effect.fn("Turns.begin")(function* (id: string, run: Run, request: Request) {
       // A person can leave the page while this waits for a slot, and only then. That frees the thread.
@@ -644,7 +662,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           }),
         )
         // Counts as a reader while the connection is open, so a watched turn is never idle.
-        return Stream.unwrap(Effect.as(counted, entries))
+        return Stream.orDie(Stream.unwrap(Effect.as(counted, entries)))
       })
 
     /** Stops thread `id`'s turn, then the work it gave to other threads. */
@@ -693,7 +711,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     })
 
     const summary = (id: string, run: Run) =>
-      Effect.gen(function* (): Effect.fn.Return<ThreadSummary> {
+      Effect.gen(function* (): Effect.fn.Return<ThreadSummary, string> {
         const log = yield* current(run)
         const prompts = promptsOf(log.entries)
         const latest = prompts.at(-1)
@@ -738,12 +756,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       for (const id of [...ids]) {
         const run = runs.get(id)
         if (run === undefined) continue
-        const { entries } = yield* current(run)
-        const parent = parentOf(entries)
-        if (parent) ids.add(parent)
-        for (const child of yield* childrenOf(entries)) ids.add(child.id)
+        for (const { entries } of yield* readable(current(run))) {
+          const parent = parentOf(entries)
+          if (parent) ids.add(parent)
+          for (const child of yield* childrenOf(entries)) ids.add(child.id)
+        }
       }
-      return yield* Effect.forEach([...ids].flatMap((id) => Option.toArray(get(id))), (read) => read)
+      return (yield* Effect.forEach([...ids].flatMap((id) => Option.toArray(get(id))), readable)).flat()
     })
     const get = (id: string) => Option.map(find(id), (run) => summary(id, run))
 
