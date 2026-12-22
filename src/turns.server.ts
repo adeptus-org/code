@@ -4,7 +4,7 @@ import { Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Match, 
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { Accounts } from "./accounts.server"
-import { clip } from "./agent.server"
+import { clip, standingInstructions } from "./agent.server"
 import { claudeBrowser } from "./browser.server"
 import { choiceArgs, claudeCommand, claudeTurn, readArgs } from "./claude.server"
 import { codexTurn } from "./codex.server"
@@ -173,6 +173,8 @@ const messagingArgs = (origin: string, token: string): ReadonlyArray<string> => 
   JSON.stringify({ mcpServers: { "adeptus-code": { type: "http", url: origin + "/api/mcp", headers: { Authorization: "Bearer " + token } } } }),
   "--allowedTools",
   "mcp__adeptus-code__send_message,mcp__adeptus-code__list_threads,mcp__adeptus-code__create_thread,mcp__adeptus-code__ask_user",
+  "--append-system-prompt",
+  standingInstructions,
 ]
 
 const fileName = /^([\w-]+)\.jsonl$/

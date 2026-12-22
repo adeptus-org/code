@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline"
 import { Effect, Option, Queue, Schema, Stream } from "effect"
-import { agentProcess, clip, resultBlocks } from "./agent.server"
+import { agentProcess, clip, resultBlocks, standingInstructions } from "./agent.server"
 import { codexBrowser } from "./browser.server"
 import type { Ask } from "./threads"
 import type { Choice, TurnEvent } from "./turn"
@@ -131,7 +131,7 @@ export const codexTurn = (
       } }) } }
       send(Option.isSome(session) ? "thread/resume" : "thread/start", 3, {
         threadId: Option.getOrUndefined(session), cwd, model: choice.model, modelProvider: "openai",
-        ...ask, config,
+        ...ask, config, ...(messaging && { developerInstructions: standingInstructions }),
       })
     } else if (id === 3) {
       if (!result?.thread || result.model !== choice.model || result.modelProvider !== "openai" || result.approvalPolicy !== ask.approvalPolicy ||

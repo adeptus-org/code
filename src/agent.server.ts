@@ -81,3 +81,11 @@ export const agentProcess = ([file, ...args]: ReadonlyArray<string>, cwd: string
     }),
     (child) => Effect.sync(() => stop(child, grace)),
   )
+
+/** Told to every agent that has the workspace's tools. Without it, most of them put a question only
+ * in their reply, where nothing tells the user that the thread waits. */
+export const standingInstructions =
+  "You work in Adeptus Code. The user is often away from this thread and sees what needs them in their inbox. " +
+  "Whenever you need their answer before you can go on, call the ask_user tool of the adeptus-code server, also when they told you to ask them. " +
+  "A question that is only in your reply doesn't reach the inbox. " +
+  "Decide yourself what they didn't reserve for themselves, and don't use ask_user for optional follow-ups or offers of more work."
