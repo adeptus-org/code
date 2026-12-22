@@ -289,4 +289,28 @@ it.live("keeps an agent's question for the user until they answer it, and only o
     yield* turns.answer(lead, "", "Try again")
     yield* turn("Try again")
     expect(yield* waiting).toEqual([])
+
+    // Once its lead is gone, a helper has only the user to ask.
+    yield* turns.remove(lead)
+    yield* turns.reply(helper.id, "Go on alone", build)
+    yield* turns.ask((yield* turn("Go on alone")).token, question)
+    expect(yield* waiting).toEqual([{ id: helper.id, ask: question }])
+  }), 60_000)
+
+it.live("frees a thread whose sender left while it waited for a turn to end", () =>
+  Effect.gen(function* () {
+    const { server, turn, finish } = yield* setup()
+    const turns = yield* server
+    const id = yield* turns.start("Mine", build)
+    yield* finish(yield* turn("Mine"), "Done")
+    yield* settled(turns, id, "done")
+    for (let n = 1; n <= 4; n++) yield* turns.start("Other " + n, build)
+
+    const left = yield* Effect.forkChild(turns.reply(id, "Lost", build))
+    yield* Effect.sleep("200 millis")
+    yield* Fiber.interrupt(left)
+
+    yield* finish(yield* turn("Other 1"), "Done")
+    yield* turns.reply(id, "Again", build)
+    yield* turn("Again")
   }), 60_000)

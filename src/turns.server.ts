@@ -573,13 +573,16 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       }).pipe(Semaphore.withPermit(waking))
 
     const begin = Effect.fn("Turns.begin")(function* (id: string, run: Run, request: Request) {
-      yield* claim(run)
-      // A job waits its turn for a slot. A person is told instead, and can stop something.
-      if (!request.parent) {
-        const free = yield* Semaphore.take(slot, 1).pipe(Effect.timeoutOption("2 seconds"))
-        if (Option.isNone(free)) return yield* Effect.andThen(unclaim(run), Effect.fail(`${parallel} turns are running. Wait for one, or stop it.`))
-      }
-      yield* launch(id, run, request, !request.parent)
+      // A person can leave the page while this waits for a slot, and only then. That frees the thread.
+      yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
+        yield* claim(run)
+        // A job waits its turn for a slot. A person is told instead, and can stop something.
+        if (!request.parent) {
+          const free = yield* restore(Semaphore.take(slot, 1).pipe(Effect.timeoutOption("2 seconds"))).pipe(Effect.onInterrupt(() => unclaim(run)))
+          if (Option.isNone(free)) return yield* Effect.andThen(unclaim(run), Effect.fail(`${parallel} turns are running. Wait for one, or stop it.`))
+        }
+        yield* launch(id, run, request, !request.parent)
+      }))
     })
 
     const fresh = Effect.fnUntraced(function* (entries: ReadonlyArray<Entry>) {
@@ -840,7 +843,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const from = yield* caller(token)
       const run = runs.get(from)!
       const { entries } = yield* current(run)
-      if (parentOf(entries)) return yield* Effect.fail("The thread that gave you this job decides, not the user. Put the question in your final reply.")
+      const lead = parentOf(entries)
+      if (lead !== undefined && runs.has(lead)) return yield* Effect.fail("The thread that gave you this job decides, not the user. Put the question in your final reply.")
       const replaced = askOf(entries) !== undefined
       yield* append(from, run, { _tag: "ask", ...question })
       yield* changed

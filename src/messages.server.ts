@@ -77,7 +77,8 @@ const AskUser = Tool.make("ask_user", {
   failure: Schema.String,
   failureMode: "return",
   dependencies: [HttpServerRequest.HttpServerRequest, Turns],
-})
+  // It changes no files. Claude Code refuses any tool without this in Plan.
+}).annotate(Tool.Readonly, true)
 
 const Messaging = Toolkit.make(SendMessage, CreateThread, ListThreads, AskUser)
 
