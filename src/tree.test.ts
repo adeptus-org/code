@@ -30,23 +30,31 @@ it.live("counts edits, new files and commits, but not ignored files", () =>
     const tree = yield* makeWorkingTree({ cwd: dir, settle: 150 })
     let latest = -1
     yield* Effect.forkScoped(Stream.runForEach(tree.changes, (n) => Effect.sync(() => (latest = n))))
-    // Waits for the count to settle after `act`, and answers how much it grew.
-    const after = (act: () => unknown) =>
+    // Answers how much the count grew after `act`. On a busy machine the `git check-ignore`
+    // behind each count can take seconds to start, so this waits for the count to grow, then
+    // until it has been quiet for a second, which would show a change counted twice.
+    const after = (act: () => unknown, grows = true) =>
       Effect.gen(function* () {
         yield* Effect.sleep("100 millis")
         const before = latest
         yield* Effect.promise(async () => act())
-        yield* Effect.sleep("1 second")
+        for (let waited = 0; grows && latest === before && waited < 15_000; waited += 50) yield* Effect.sleep("50 millis")
+        let seen: number
+        do {
+          seen = latest
+          yield* Effect.sleep("1 second")
+        } while (latest !== seen)
         return latest - before
       })
-    expect(yield* after(() => writeFile(join(dir, "logs", "x.log"), "noise"))).toBe(0)
+    // No count is expected, so there is nothing to wait for but the quiet second.
+    expect(yield* after(() => writeFile(join(dir, "logs", "x.log"), "noise"), false)).toBe(0)
     // A burst of writes, like a save that touches several files, counts once.
     expect(yield* after(() => Promise.all([writeFile(join(dir, "a.txt"), "two\n"), writeFile(join(dir, "c.txt"), "c\n")]))).toBe(1)
     expect(yield* after(() => writeFile(join(dir, "b.txt"), "new\n"))).toBe(1)
     // A commit made elsewhere, such as in a terminal, changes what the panel shows too.
     expect(yield* after(() => git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "second"))).toBeGreaterThanOrEqual(1)
   }),
-  20_000,
+  90_000,
 )
 
 it.live("commits every change, untracked files included, and refuses a clean tree or a failing hook", () =>
@@ -80,5 +88,5 @@ it.live("commits every change, untracked files included, and refuses a clean tre
     // The refused commit leaves the staging as it was: only what the user staged.
     expect(git("status", "--porcelain").toString()).toBe(" M a.txt\nA  staged.txt\n?? loose.txt\n")
   }),
-  20_000,
+  90_000,
 )
