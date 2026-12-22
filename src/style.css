@@ -636,29 +636,13 @@ a.plain { text-decoration: none; }
 button.plain.danger,
 a.plain.danger { color: var(--bad-text); }
 
-/* Without JavaScript the dialogs open and close by link, through the page's `?manage=`. */
 .no-js-only { display: none; }
 @media (scripting: none) {
   .no-js-only { display: inline-block; }
   .js-only { display: none; }
+  /* A step comes with the live log, so its drawer would never fill or close. */
+  .inspector-host { display: none; }
 }
-
-.manage-panel {
-  flex-basis: 100%;
-  order: 9;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--raised);
-  font-size: 13px;
-}
-
-@media (scripting: none) { .manage-panel.no-js-only { display: flex; } }
-.manage-panel p { flex-basis: 100%; margin: 0; }
-.manage-panel input { flex: 1 1 240px; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 
 button.primary {
   border-color: var(--accent);

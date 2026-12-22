@@ -77,21 +77,20 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(html).toMatch(/name="intent" value="commit"/)
     expect(html).toContain('aria-current="page"')
     // A follow-up starts from the newest turn's mode and model, even before the page hydrates.
-    expect(html).toMatch(/name="mode" value="build"/)
-    expect(html).not.toMatch(/name="mode" value="plan"/)
+    expect(html.match(/name="mode" value="[a-z]+" checked/g)).toEqual(['name="mode" value="build" checked'])
     expect(html).toMatch(/name="model" value="sonnet"/)
     expect(html).toMatch(/data-slot="select-value"[^>]*><span[^>]*>Claude · <\/span>Sonnet 5.5</)
     // Before its log arrives, the newest turn's author is the model and mode it was asked for.
     expect(html).toMatch(/<strong>Sonnet<\/strong>/)
     expect(html).toContain(">build mode<")
-    // Without JavaScript, `?manage=` draws the rename and delete forms, posting to the thread.
-    expect(html).not.toContain("manage-panel")
+    // `?manage=` draws its dialog in the first HTML, posting to the thread, so it works without JavaScript.
+    expect(html).not.toContain('class="dialog"')
     const text = (path: string) => Effect.flatMap(server.fetch(path), (r) => Effect.promise(() => r.text()))
     const renaming = yield* text("/t/a1?manage=rename")
-    expect(renaming).toMatch(/<form method="post" action="\/t\/a1" class="manage-panel[^"]*">/)
-    expect(renaming).toMatch(/id="rename-plain"[^>]*value="What does src\/app.ts do\?"/)
+    expect(renaming).toMatch(/<form method="post" action="\/t\/a1" class="dialog-form">/)
+    expect(renaming).toMatch(/<input[^>]*name="title"[^>]*value="What does src\/app.ts do\?"/)
     const deleting = yield* text("/t/a1?manage=delete")
-    expect(deleting).toMatch(/class="manage-panel[^"]*">.*name="intent" value="remove"/s)
+    expect(deleting).toMatch(/<form method="post" action="\/t\/a1" class="dialog-buttons">.*name="intent" value="remove"/s)
     // A thread beside that is gone still splits the page, and says so in its own pane.
     expect(html).not.toContain("data-split")
     expect(html).not.toContain('class="beside"')

@@ -164,178 +164,165 @@ const modeLabel = (mode: Mode) => ({ plan: "plan mode", build: "build mode", ful
 // `local`. The field's error and the button's pending state come from the form's status.
 // The mode and model start from `choice`, the thread's last, until the user picks another;
 // each thread draws its own composer, so a pick never carries over to another thread.
-// ADEPTUS-WORKAROUND: a component's `state` can't read its props, so its controls' ids are the
-// same in every copy. Two composers on one page (two threads side by side) each come from
-// this factory with their own id prefix.
-const composer = (at: string) =>
-  Page.component(
-    {
-      uses: { status: RouterStatus },
-      follows: ({ status }) => ({ start: status.form(start), reply: status.form(reply), replyBeside: status.form(replyBeside) }),
-      state: () => ({
-        mode: null as Mode | null,
-        model: null as Model | null,
-        modelOpen: false,
-        effort: null as Effort | null,
-        effortOpen: false,
-        setup: "",
-        field: Field.local({ id: at + "prompt-field", name: "prompt" }),
-        prompt: Textarea.local({ id: at + "prompt", autoResize: true, submitShortcut: "mod+enter" }),
-        modes: SegmentedControl.local<Mode>({ id: at + "mode", value: "plan" }),
-        models: Select.local({ id: at + "model", name: "model" }),
-        efforts: Select.local({ id: at + "effort", name: "effort" }),
-        send: Button.local({ id: at + "send", type: "submit" }),
-      }),
-    },
-    (
-      props: { readonly intent: Intent<"start" | "reply" | "replyBeside">; readonly placeholder: string; readonly choice: Asked; readonly thread?: ThreadSummary; readonly providers: Providers },
-      _services,
-      ui,
-      forms,
-    ) => {
-      // The same composer starts a thread or answers in one; its form is the one it posts.
-      const run = forms[props.intent.value]
-      const { field, prompt, modes, models, efforts, send, modelOpen, effortOpen } = ui.state.value
-      const mode = ui.state.value.mode ?? props.choice.mode
-      // A thread that last ran on "default" or the retired "opus" continues on Opus 5.6.
-      const model = pinnedModel(ui.state.value.model ?? props.choice.model)
-      const provider = providerOf(model)
-      // Codex has no max, so a max carried over from a Claude thread shows as the xhigh it runs at.
-      const asked = ui.state.value.effort ?? props.choice.effort ?? defaultEffort
-      const effort: Effort = provider === "codex" && asked === "max" ? "xhigh" : asked
-      const setup = (id: string) => (id === "claude" ? "Claude Code" : "Codex") + " isn't installed on this computer. Connect your plans to set it up."
-      const pending = run._tag === "Pending"
-      const issues = Form.field(run, { name: "prompt", id: at + "prompt" })
-      const refused = run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message : ""
-      return ui.el(
-        "div",
-        {
-          class: "composer",
-          ...(props.thread && { ref: keepDraft({
-            id: props.thread.id, turns: props.thread.turns, latest: props.thread.latest, mode, model, effort,
-            restore: (choice) => ui.state.update((s) => ({ ...s, ...choice })),
-          }) }),
-        },
-        // invalid: undefined, not false, so the browser's own "required" message still shows.
-        field.render({ invalid: issues.invalid || undefined }, () =>
-          Field.Root(
-            ui,
-            field,
-            { attrs: { class: "field" } },
-            Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Prompt"),
-            // ADEPTUS-WORKAROUND: Field assigns nested input ids only after hydration. Match its control id in SSR too.
-            prompt.render({}, () =>
-              Textarea.Root(ui, prompt, { attrs: { id: at + "prompt-field-control", name: "prompt", rows: 2, required: true, placeholder: props.placeholder } }),
-            ),
-            Field.Error(ui, field, { slotProps: { value: "issues" } }, issues.issues.map((issue) => issue.message).join(" ")),
+// `at` prefixes the ids, so two composers can share a page (two threads side by side).
+const Composer = Page.component(
+  {
+    uses: { status: RouterStatus },
+    follows: ({ status }) => ({ start: status.form(start), reply: status.form(reply), replyBeside: status.form(replyBeside) }),
+    state: ({ at }: { readonly at: string }) => ({
+      mode: null as Mode | null,
+      model: null as Model | null,
+      modelOpen: false,
+      effort: null as Effort | null,
+      effortOpen: false,
+      setup: "",
+      field: Field.local({ id: at + "prompt-field", name: "prompt" }),
+      prompt: Textarea.local({ id: at + "prompt", autoResize: true, submitShortcut: "mod+enter" }),
+      modes: SegmentedControl.local<Mode>({ id: at + "mode", name: "mode", value: "plan" }),
+      models: Select.local({ id: at + "model", name: "model" }),
+      efforts: Select.local({ id: at + "effort", name: "effort" }),
+      send: Button.local({ id: at + "send", type: "submit" }),
+    }),
+  },
+  (
+    props: { readonly at: string; readonly intent: Intent<"start" | "reply" | "replyBeside">; readonly placeholder: string; readonly choice: Asked; readonly thread?: ThreadSummary; readonly providers: Providers },
+    _services,
+    ui,
+    forms,
+  ) => {
+    // The same composer starts a thread or answers in one; its form is the one it posts.
+    const run = forms[props.intent.value]
+    const { field, prompt, modes, models, efforts, send, modelOpen, effortOpen } = ui.state.value
+    const mode = ui.state.value.mode ?? props.choice.mode
+    // A thread that last ran on "default" or the retired "opus" continues on Opus 5.6.
+    const model = pinnedModel(ui.state.value.model ?? props.choice.model)
+    const provider = providerOf(model)
+    // Codex has no max, so a max carried over from a Claude thread shows as the xhigh it runs at.
+    const asked = ui.state.value.effort ?? props.choice.effort ?? defaultEffort
+    const effort: Effort = provider === "codex" && asked === "max" ? "xhigh" : asked
+    const setup = (id: string) => (id === "claude" ? "Claude Code" : "Codex") + " isn't installed on this computer. Connect your plans to set it up."
+    const pending = run._tag === "Pending"
+    const issues = Form.field(run, { name: "prompt", id: props.at + "prompt" })
+    const refused = run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message : ""
+    return ui.el(
+      "div",
+      {
+        class: "composer",
+        ...(props.thread && { ref: keepDraft({
+          id: props.thread.id, turns: props.thread.turns, latest: props.thread.latest, mode, model, effort,
+          restore: (choice) => ui.state.update((s) => ({ ...s, ...choice })),
+        }) }),
+      },
+      // invalid: undefined, not false, so the browser's own "required" message still shows.
+      field.render({ invalid: issues.invalid || undefined }, () =>
+        Field.Root(
+          ui,
+          field,
+          { attrs: { class: "field" } },
+          Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Prompt"),
+          prompt.render({}, () =>
+            Textarea.Root(ui, prompt, { attrs: { name: "prompt", rows: 2, required: true, placeholder: props.placeholder } }),
           ),
+          Field.Error(ui, field, { slotProps: { value: "issues" } }, issues.issues.map((issue) => issue.message).join(" ")),
         ),
-        ui.el(
-          "div",
-          { class: "controls" },
-          modes.render(
-            { value: mode, onValueChange: (value) => ui.state.update((s) => ({ ...s, mode: value ?? s.mode })) },
-            () =>
-              SegmentedControl.Root(
-                ui,
-                modes,
-                { attrs: { class: "modes", "aria-label": "Mode" } },
-                ...modeOptions.map(({ value, label, about }) =>
-                  SegmentedControl.Item(ui, modes, { slotProps: { value }, attrs: { class: "mode", "data-mode": value, title: about } }, label),
-                ),
+      ),
+      ui.el(
+        "div",
+        { class: "controls" },
+        modes.render(
+          { value: mode, onValueChange: (value) => ui.state.update((s) => ({ ...s, mode: value ?? s.mode })) },
+          () =>
+            SegmentedControl.Root(
+              ui,
+              modes,
+              { attrs: { class: "modes", "aria-label": "Mode" } },
+              ...modeOptions.map(({ value, label, about }) =>
+                SegmentedControl.Item(ui, modes, { slotProps: { value }, attrs: { class: "mode", "data-mode": value, title: about } }, label),
               ),
-          ),
-          // ADEPTUS-WORKAROUND: on the server, SegmentedControl.Input checks the radio of the
-          // value given to `local`, not the one given to `render`, so a form posted before the
-          // page hydrates sent "plan" while Build showed as checked. A hidden input of our own
-          // always carries the value shown.
-          ui.el("input", { type: "hidden", name: "mode", value: mode }),
-          models.render(
-            {
-              value: model,
-              open: modelOpen,
-              onValueChange: (value) => ui.state.update((s) => value === "claude" || value === "codex"
-                ? { ...s, setup: setup(value) } : { ...s, setup: "", model: (value as Model | null) ?? s.model }),
-              onOpenChange: (open) => ui.state.update((s) => ({ ...s, modelOpen: open })),
-            },
-            () =>
-              Select.Root(
+              ...modeOptions.map(({ value }) => SegmentedControl.Input(ui, modes, { slotProps: { value } })),
+            ),
+        ),
+        models.render(
+          {
+            value: model,
+            open: modelOpen,
+            onValueChange: (value) => ui.state.update((s) => value === "claude" || value === "codex"
+              ? { ...s, setup: setup(value) } : { ...s, setup: "", model: (value as Model | null) ?? s.model }),
+            onOpenChange: (open) => ui.state.update((s) => ({ ...s, modelOpen: open })),
+          },
+          () =>
+            Select.Root(
+              ui,
+              models,
+              { attrs: { class: "model" } },
+              Select.Label(ui, models, { attrs: { class: "visually-hidden" } }, "Model"),
+              // The options are drawn only while the list is open, so the value names its label itself.
+              Select.Trigger(
                 ui,
                 models,
-                { attrs: { class: "model" } },
-                // ADEPTUS-WORKAROUND: Select.Label omits the native association with the trigger button.
-                Select.Label(ui, models, { attrs: { class: "visually-hidden", for: at + "model-trigger" } }, "Model"),
-                // The options are drawn only while the list is open, so the value names its label itself.
-                Select.Trigger(
-                  ui,
-                  models,
-                  { attrs: { class: "model-trigger" } },
-                  Select.Value(ui, models, {}, ui.el("span", { class: "trigger-kind" }, provider === "claude" ? "Claude · " : "Codex · "), modelOptions.find((option) => option.value === model)?.label ?? modelName(model)),
-                ),
-                Select.Content(
-                  ui,
-                  models,
-                  { attrs: { class: "model-list" } },
-                  ...(["claude", "codex"] as const).map(id => {
-                    const name = id === "claude" ? "Claude Code" : "Codex"
-                    return ui.el("div", { role: "group", "aria-label": name, class: "model-group" },
-                      ui.el("div", { class: "model-provider" }, name),
-                      ...(props.providers[id] ? modelOptions.filter(o => providerOf(o.value) === id).map(({ value, label }) =>
-                        Select.Item(ui, models, { slotProps: { value }, attrs: { class: "model-option" } }, label,
-                          ...(value === defaultOpus ? [ui.el("small", {}, "Default")] : [])),
-                      ) : [Select.Item(ui, models, { slotProps: { value: id }, attrs: { class: "model-option" } }, "Set up " + name)]),
-                    )
-                  }),
-                ),
-                Select.FormInput(ui, models),
+                { attrs: { class: "model-trigger" } },
+                Select.Value(ui, models, {}, ui.el("span", { class: "trigger-kind" }, provider === "claude" ? "Claude · " : "Codex · "), modelOptions.find((option) => option.value === model)?.label ?? modelName(model)),
               ),
-          ),
-          efforts.render(
-            {
-              value: effort,
-              open: effortOpen,
-              onValueChange: (value) => ui.state.update((s) => ({ ...s, effort: (value as Effort | null) ?? s.effort })),
-              onOpenChange: (open) => ui.state.update((s) => ({ ...s, effortOpen: open })),
-            },
-            () =>
-              Select.Root(
+              Select.Content(
+                ui,
+                models,
+                { attrs: { class: "model-list" } },
+                ...(["claude", "codex"] as const).map(id => {
+                  const name = id === "claude" ? "Claude Code" : "Codex"
+                  return ui.el("div", { role: "group", "aria-label": name, class: "model-group" },
+                    ui.el("div", { class: "model-provider" }, name),
+                    ...(props.providers[id] ? modelOptions.filter(o => providerOf(o.value) === id).map(({ value, label }) =>
+                      Select.Item(ui, models, { slotProps: { value }, attrs: { class: "model-option" } }, label,
+                        ...(value === defaultOpus ? [ui.el("small", {}, "Default")] : [])),
+                    ) : [Select.Item(ui, models, { slotProps: { value: id }, attrs: { class: "model-option" } }, "Set up " + name)]),
+                  )
+                }),
+              ),
+              Select.FormInput(ui, models),
+            ),
+        ),
+        efforts.render(
+          {
+            value: effort,
+            open: effortOpen,
+            onValueChange: (value) => ui.state.update((s) => ({ ...s, effort: (value as Effort | null) ?? s.effort })),
+            onOpenChange: (open) => ui.state.update((s) => ({ ...s, effortOpen: open })),
+          },
+          () =>
+            Select.Root(
+              ui,
+              efforts,
+              { attrs: { class: "model effort" } },
+              Select.Label(ui, efforts, { attrs: { class: "visually-hidden" } }, "Effort"),
+              Select.Trigger(
                 ui,
                 efforts,
-                { attrs: { class: "model effort" } },
-                // ADEPTUS-WORKAROUND: Select.Label omits the native association with the trigger button.
-                Select.Label(ui, efforts, { attrs: { class: "visually-hidden", for: at + "effort-trigger" } }, "Effort"),
-                Select.Trigger(
-                  ui,
-                  efforts,
-                  { attrs: { class: "model-trigger", title: "How hard the agent thinks" } },
-                  Select.Value(ui, efforts, {}, ui.el("span", { class: "trigger-kind" }, "Effort · "), effortLabel(effort)),
-                ),
-                Select.Content(
-                  ui,
-                  efforts,
-                  { attrs: { class: "model-list" } },
-                  ...effortOptions.filter(({ value }) => provider === "claude" || value !== "max").map(({ value, label }) =>
-                    Select.Item(ui, efforts, { slotProps: { value }, attrs: { class: "model-option" } }, label,
-                      ...(value === defaultEffort ? [ui.el("small", {}, "Default")] : [])),
-                  ),
-                ),
-                Select.FormInput(ui, efforts),
+                { attrs: { class: "model-trigger", title: "How hard the agent thinks" } },
+                Select.Value(ui, efforts, {}, ui.el("span", { class: "trigger-kind" }, "Effort · "), effortLabel(effort)),
               ),
-          ),
-          ui.el("span", { class: "spacer" }),
-          ui.el("span", { class: "hint", "aria-hidden": "true" }, "⌘ ↵"),
-          // focusableWhenDisabled keeps focus on the button while the turn starts.
-          send.render({ disabled: pending || !props.providers[provider], focusableWhenDisabled: true }, () =>
-            Button.Root(ui, send, { attrs: { class: "send", "aria-label": pending ? "Starting" : "Send", ...props.intent } }, "↑"),
-          ),
+              Select.Content(
+                ui,
+                efforts,
+                { attrs: { class: "model-list" } },
+                ...effortOptions.filter(({ value }) => provider === "claude" || value !== "max").map(({ value, label }) =>
+                  Select.Item(ui, efforts, { slotProps: { value }, attrs: { class: "model-option" } }, label,
+                    ...(value === defaultEffort ? [ui.el("small", {}, "Default")] : [])),
+                ),
+              ),
+              Select.FormInput(ui, efforts),
+            ),
         ),
-        ui.el("p", { class: "refused", role: "status" }, ...linked(ui, refused || ui.state.value.setup || (props.providers[provider] ? "" : setup(provider)))),
-      )
-    },
-  )
-
-const Composer = composer("")
-const SideComposer = composer("side-")
+        ui.el("span", { class: "spacer" }),
+        ui.el("span", { class: "hint", "aria-hidden": "true" }, "⌘ ↵"),
+        // focusableWhenDisabled keeps focus on the button while the turn starts.
+        send.render({ disabled: pending || !props.providers[provider], focusableWhenDisabled: true }, () =>
+          Button.Root(ui, send, { attrs: { class: "send", "aria-label": pending ? "Starting" : "Send", ...props.intent } }, "↑"),
+        ),
+      ),
+      ui.el("p", { class: "refused", role: "status" }, ...linked(ui, refused || ui.state.value.setup || (props.providers[provider] ? "" : setup(provider)))),
+    )
+  },
+)
 
 // ---------------------------------------------------------------- Sidebar
 
@@ -874,10 +861,6 @@ const StepInspector = Page.component(
       ui.el(
         "div",
         { class: "drawer-host inspector-host" },
-        // ADEPTUS-WORKAROUND: a Drawer.local starts only once one of its parts mounts, and with
-        // no trigger nothing mounts while it is closed, so render({ open: true }) never opened
-        // it. The steps' links open it, so this trigger is hidden and never used.
-        Drawer.Trigger(ui, drawer, { attrs: { hidden: true, tabindex: "-1", "aria-hidden": "true" } }),
         Drawer.Backdrop(ui, drawer, { attrs: { class: "drawer-backdrop" } }),
         Drawer.Viewport(
           ui,
@@ -929,31 +912,13 @@ const StepInspector = Page.component(
   },
 )
 
-// ADEPTUS-WORKAROUND: a Dialog.local drawn open from its first render stays closed once the
-// page hydrates, so a `?manage=` URL opened with JavaScript drops it and opens the dialog itself.
-const openFromUrl = Page.ref<HTMLElement, { readonly manage: "rename" | "delete" | undefined; readonly closed: string }>()(
-  (element, { manage, closed }) =>
-    manage === undefined
-      ? Effect.void
-      : Effect.flatMap(Navigator, (nav) =>
-          // The dialog starts after its parts mount, so the click waits for the next task. The
-          // URL changes last: that draws this ref again, which would cancel the click.
-          Effect.sleep(0).pipe(
-            Effect.andThen(Effect.sync(() => element.querySelector<HTMLElement>(`#${manage}-thread-trigger`)?.click())),
-            Effect.andThen(nav.go(closed, { history: "replace" })),
-          ),
-        ),
-)
-
-/** Rename and Delete beside the thread's title, each in its own dialog. A rename closes its
- * dialog as it is sent: the title changes at once, and a refusal shows beside it. */
+/** Rename and Delete beside the thread's title, each in a dialog the page's `?manage=` opens. A
+ * rename closes its dialog as it is sent: the title changes at once, and a refusal shows beside it. */
 const ThreadActions = Page.component(
   {
-    uses: { status: RouterStatus },
+    uses: { status: RouterStatus, nav: Navigator },
     follows: ({ status }) => ({ renamed: status.form(rename), removed: status.form(remove) }),
     state: () => ({
-      renaming: false,
-      deleting: false,
       naming: Dialog.local({ id: "rename-thread" }),
       confirm: AlertDialog.local({ id: "delete-thread" }),
       field: Field.local({ id: "rename-field", name: "title" }),
@@ -971,12 +936,17 @@ const ThreadActions = Page.component(
       readonly rename: Intent<"rename">
       readonly remove: Intent<"remove">
     },
-    _services,
+    { nav },
     ui,
     { renamed, removed },
   ) => {
-    const { renaming, deleting, naming, confirm, field, name, save, erase } = ui.state.value
-    const openChange = (key: "renaming" | "deleting", open: boolean) => ui.state.update((s) => ({ ...s, [key]: open }))
+    const { naming, confirm, field, name, save, erase } = ui.state.value
+    const close = nav.go(props.closed, { history: "replace" })
+    const openChange = (open: boolean) => (open ? Effect.void : close)
+    // The menu that held the link has closed, so focus goes back to the button that opens it.
+    const menuButton = '[data-pane="main"] .pane-actions summary'
+    // A link, so it also closes the dialog without JavaScript.
+    const cancel = () => ui.el("a", { class: "plain", href: props.closed, "data-router-history": "replace" }, "Cancel")
     // A name above the limit, such as a long first prompt, would start the field refused.
     const prefill = props.title.split("\n")[0]!.trim().slice(0, 120)
     const issues = Form.field(renamed, { name: "title", id: "rename-title" })
@@ -992,24 +962,22 @@ const ThreadActions = Page.component(
               : removed._tag === "Failed"
                 ? "Not deleted: " + removed.message
                 : ""
-    const closeRenaming = openChange("renaming", false)
     return ui.el(
       "div",
-      { class: "thread-actions", ref: openFromUrl({ manage: props.manage, closed: props.closed }) },
-      naming.render({ open: renaming, onOpenChange: (open) => openChange("renaming", open) }, () =>
+      { class: "thread-actions" },
+      naming.render({ open: props.manage === "rename", onOpenChange: openChange }, () =>
         ui.el(
           "div",
           {},
-          Dialog.Trigger(ui, naming, { attrs: { hidden: true } }, "Rename"),
           Dialog.Backdrop(ui, naming, { attrs: { class: "drawer-backdrop" } }),
           Dialog.Content(
             ui,
             naming,
-            { attrs: { class: "dialog" } },
+            { slotProps: { finalFocus: menuButton }, attrs: { class: "dialog" } },
             Dialog.Title(ui, naming, {}, "Rename thread"),
             ui.el(
               "form",
-              { method: "post", action: props.closed, class: "dialog-form", on: { submit: () => closeRenaming } },
+              { method: "post", action: props.closed, class: "dialog-form", on: { submit: () => close } },
               field.render({}, () =>
                 Field.Root(
                   ui,
@@ -1017,30 +985,29 @@ const ThreadActions = Page.component(
                   { attrs: { class: "dialog-field" } },
                   Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Name"),
                   name.render({}, () =>
-                    Input.Root(ui, name, { attrs: { id: "rename-field-control", name: "title", value: prefill, required: true, maxlength: 120, autocomplete: "off" } }),
+                    Input.Root(ui, name, { attrs: { name: "title", value: prefill, required: true, maxlength: 120, autocomplete: "off" } }),
                   ),
                 ),
               ),
               ui.el(
                 "div",
                 { class: "dialog-buttons" },
-                Dialog.Close(ui, naming, { attrs: { class: "plain" } }, "Cancel"),
+                cancel(),
                 save.render({}, () => Button.Root(ui, save, { attrs: { class: "primary", ...props.rename } }, "Save")),
               ),
             ),
           ),
         ),
       ),
-      confirm.render({ open: deleting, onOpenChange: (open) => openChange("deleting", open) }, () =>
+      confirm.render({ open: props.manage === "delete", onOpenChange: openChange }, () =>
         ui.el(
           "div",
           {},
-          AlertDialog.Trigger(ui, confirm, { attrs: { hidden: true } }, "Delete"),
           AlertDialog.Backdrop(ui, confirm, { attrs: { class: "drawer-backdrop" } }),
           AlertDialog.Content(
             ui,
             confirm,
-            { attrs: { class: "dialog" } },
+            { slotProps: { finalFocus: menuButton }, attrs: { class: "dialog" } },
             AlertDialog.Title(ui, confirm, {}, "Delete this thread?"),
             AlertDialog.Description(
               ui,
@@ -1051,7 +1018,7 @@ const ThreadActions = Page.component(
             ui.el(
               "form",
               { method: "post", action: props.closed, class: "dialog-buttons" },
-              AlertDialog.Close(ui, confirm, { attrs: { class: "plain" } }, "Cancel"),
+              cancel(),
               erase.render({ disabled: removed._tag === "Pending", focusableWhenDisabled: true }, () =>
                 Button.Root(ui, erase, { attrs: { class: "primary danger", ...props.remove } }, removed._tag === "Pending" ? "Deleting…" : "Delete"),
               ),
@@ -1059,28 +1026,6 @@ const ThreadActions = Page.component(
           ),
         ),
       ),
-      // ADEPTUS-WORKAROUND: the server draws an open Dialog.local's trigger but none of its
-      // Content, so without JavaScript `?manage=` shows these plain forms instead.
-      ...(props.manage === undefined
-        ? []
-        : [
-            ui.el(
-              "form",
-              { method: "post", action: props.closed, class: "manage-panel no-js-only" },
-              ...(props.manage === "rename"
-                ? [
-                    ui.el("label", { for: "rename-plain" }, "Rename thread"),
-                    ui.el("input", { id: "rename-plain", name: "title", value: prefill, required: true, maxlength: 120, autocomplete: "off" }),
-                    ui.el("a", { class: "plain", href: props.closed }, "Cancel"),
-                    ui.el("button", { class: "primary", type: "submit", ...props.rename }, "Save"),
-                  ]
-                : [
-                    ui.el("p", {}, "Delete this thread? A running turn is stopped first. Files the agent changed stay as they are, and a builder's unmerged work stays on its branch."),
-                    ui.el("a", { class: "plain", href: props.closed }, "Cancel"),
-                    ui.el("button", { class: "primary danger", type: "submit", ...props.remove }, "Delete"),
-                  ]),
-            ),
-          ]),
       ui.el("span", { class: "thread-said", role: "status" }, said),
     )
   },
@@ -1151,8 +1096,6 @@ const sendOver = (pane: Pane) =>
 const SendBeside = sendOver("main")
 const SendBack = sendOver("side")
 
-// ADEPTUS-WORKAROUND: as with the composer, each pane's Stop comes from this factory so its
-// button has an id of its own.
 const stopButton = (pane: Pane) =>
   Page.component(
     {
@@ -1706,7 +1649,7 @@ export const newThread = Page.define({
       ui.el(
         "form",
         { method: "post", class: "composer-area" },
-        Composer(ui, { providers: page.data.providers, intent: page.intent("start"), placeholder: "What does src/app.ts do?",
+        Composer(ui, { at: "", providers: page.data.providers, intent: page.intent("start"), placeholder: "What does src/app.ts do?",
           choice: { mode: "build", model: page.data.providers.claude ? defaultOpus : "gpt-6.3-astra", effort: defaultEffort } }),
       ),
     ),
@@ -1809,7 +1752,7 @@ const SidePane = (
       { method: "post", class: "composer-area" },
       target,
       Progress(ui, { pane: "side", thread }),
-      SideComposer(ui, { providers: props.providers, key: thread.id, thread, intent: props.reply, placeholder: "Ask a follow-up in this thread…", choice: thread }),
+      Composer(ui, { at: "side-", providers: props.providers, key: thread.id, thread, intent: props.reply, placeholder: "Ask a follow-up in this thread…", choice: thread }),
     ),
   )
 }
@@ -1906,9 +1849,10 @@ export const threadPage = Page.define({
     rename: action({ ...rename, optimistic: ({ data, input }) => data.id === null ? data : ({ ...data, title: input.title }) }),
     remove: action({ ...remove }),
   }),
-  // ADEPTUS-WORKAROUND: with `actions` as a callback, an unannotated `head` parameter stops
-  // Page.define from inferring the page, and every action fails to type-check.
-  head: (page: { readonly data: ThreadView }) => ({ title: page.data.id === null ? "Thread not found · Adeptus Code" : (page.data.state === "running" ? "● " : "") + titleOf(page.data.title) + " · Adeptus Code" }),
+  head: (page) => Match.valueTags(page, {
+    Ready: ({ data }) => ({ title: data.id === null ? "Thread not found · Adeptus Code" : (data.state === "running" ? "● " : "") + titleOf(data.title) + " · Adeptus Code" }),
+    Failed: () => ({}),
+  }),
   screens: {
     error: (_, ui) => ui.el("div", { class: "thread fresh" }, ui.el("h1", focusHere, "Could not load this thread. Try again.")),
   },
@@ -1966,6 +1910,7 @@ export const threadPage = Page.define({
         { method: "post", class: "composer-area" },
         Progress(ui, { pane: "main", thread: page.data }),
         Composer(ui, {
+          at: "",
           providers: page.data.providers,
           // A new turn may arrive mid-keystroke. Keep the same textarea until the thread changes.
           key: page.params.id,
