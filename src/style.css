@@ -1069,6 +1069,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--bad-soft); 
 .progress[data-state="stopped"]::before { background: var(--text3); }
 .progress[data-state="failed"]::before { background: var(--k-shell); }
 .progress[data-state="failed"] strong { color: var(--warn-text); }
+.progress a { color: inherit; }
 @media (prefers-reduced-motion: no-preference) {
   .progress[data-state="running"]::before { animation: pulse 1.2s ease-in-out infinite alternate; }
 }
@@ -1588,6 +1589,8 @@ button.file:hover {
 /* The page that connects the agents to the user's plans. */
 /* Centred while it fits, and scrolled from its top when it doesn't. */
 .fresh:has(> .plans) { justify-content: safe center; overflow-y: auto; }
+/* The inbox's heading stays where it is when the last item leaves. */
+.fresh:has(> .inbox) { justify-content: start; }
 .plans { align-content: start; padding-top: 24px; }
 /* Long titles are cut or wrapped, not left to widen the page. */
 .plans, .plan { grid-template-columns: minmax(0, 1fr); }

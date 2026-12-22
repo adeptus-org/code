@@ -634,7 +634,8 @@ const Progress = Page.component(
     const merge = state === "failed" || state === "stopped" ? undefined : thread.worktree?.state
     const waiting = merge === "merging" ? "Checking and merging…" : waitingFor({ ...thread, state })
     const held = unmerged({ ...thread, state })
-    const label = waiting || (held && "Finished, but not merged") || Match.value(state).pipe(
+    const asked = asking({ ...thread, state })
+    const label = asked ? ui.el("a", { href: "/inbox" }, "Needs your answer") : waiting || (held && "Finished, but not merged") || Match.value(state).pipe(
       Match.when("running", () => (prompt && status._tag === "Running" && status.waiting ? `Waiting for ${backgroundCommands(status.waiting)}` : "Working…")),
       // From the prompt to the end. The time the agent reports leaves out what it waited for.
       Match.when("done", () => (prompt && status._tag === "Done" ? `Finished in ${took(elapsed)}` : "Finished")),
@@ -645,7 +646,7 @@ const Progress = Page.component(
     const step = steps.at(-1)
     return ui.el(
       "p",
-      { class: "progress", "data-state": waiting ? "running" : held ? "failed" : state },
+      { class: "progress", "data-state": asked ? "failed" : waiting ? "running" : held ? "failed" : state },
       ui.el("strong", { role: "status" }, label),
       ...(state === "running" && step?.state === "running" ? [ui.el("span", {}, describeStep(step).title)] : []),
     )
@@ -1510,7 +1511,8 @@ const finish = FormAction.define({
 })
 
 /** Moves focus to the first heading inside when the control that had it goes away, as Connect,
- * Cancel and the code field do when the sign-in moves on. Otherwise it would fall to the page's body. */
+ * Cancel and the code field do when the sign-in moves on. Otherwise it would fall to the page's body.
+ * A button that was disabled only while its form was sent gets focus back. */
 const keepFocus = Page.ref<HTMLElement>()((card) =>
   Effect.asVoid(Effect.acquireRelease(
     Effect.sync(() => {
@@ -1523,13 +1525,15 @@ const keepFocus = Page.ref<HTMLElement>()((card) =>
         if (focused === target && target instanceof Element && target.isConnected && !target.matches(":disabled") && card.ownerDocument.activeElement !== target) focused = null
       })
       const changed = new MutationObserver(() => {
-        if (!(focused instanceof Node) || focused.isConnected) return
+        if (!(focused instanceof HTMLElement) || focused.matches(":disabled") && focused.isConnected) return
+        const lost = card.ownerDocument.activeElement === card.ownerDocument.body
+        if (focused.isConnected) return lost ? focused.focus() : undefined
         focused = null
-        if (card.ownerDocument.activeElement === card.ownerDocument.body) card.querySelector<HTMLElement>("h1, h2")?.focus()
+        if (lost) card.querySelector<HTMLElement>("h1, h2")?.focus()
       })
       card.addEventListener("focusin", enter)
       card.addEventListener("focusout", leave)
-      changed.observe(card, { childList: true, subtree: true })
+      changed.observe(card, { childList: true, subtree: true, attributeFilter: ["disabled"] })
       return () => {
         changed.disconnect()
         card.removeEventListener("focusin", enter)
@@ -1666,7 +1670,7 @@ export const inboxPage = Page.define({
   view: (page, ui) => {
     const items = needsYou(page.data.threads)
     return ui.el("div", { class: "thread fresh" },
-      ui.el("div", { class: "welcome plans", ref: keepFocus() },
+      ui.el("div", { class: "welcome plans inbox", ref: keepFocus() },
         ui.el("h1", focusHere, "Inbox"),
         ui.el("p", { role: "status" }, items.length ? `${items.length} ${items.length === 1 ? "thread needs" : "threads need"} you.` : "Nothing needs you right now."),
         ...items.map((thread) => InboxItem(ui, { key: thread.id, thread, href: threadHref(thread.id), intent: page.intent("answer") }))))
