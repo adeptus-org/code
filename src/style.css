@@ -679,7 +679,7 @@ button.primary:focus-visible {
   box-shadow: 0 16px 48px oklch(0.2 0.01 150 / 0.25);
 }
 
-.dialog h2 { margin: 0; font-size: 15px; }
+.dialog :is(h2, h3) { margin: 0; font-size: 15px; }
 .dialog-note { margin: 0; color: var(--text2); }
 .dialog-form { display: grid; gap: 12px; }
 
