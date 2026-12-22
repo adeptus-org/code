@@ -1,5 +1,6 @@
-import { Context, Effect, Exit, Layer, Scope } from "effect"
+import { Context, Effect, Layer, Stream, SubscriptionRef } from "effect"
 import { expect, it } from "@effect/vitest"
+import type { RefreshStatus } from "@adeptus/core/web"
 import { Testing } from "@adeptus/core/testing"
 import { Store } from "@adeptus/core/advanced"
 import * as Cache from "@adeptus/core/cache"
@@ -65,7 +66,21 @@ it.effect("shows a deletion the feed announced once, whichever of its reads fail
     const router = yield* Testing.router(app, { services: Layer.merge(services, Store.ports(Cache.memory)) })
     const feed = yield* Layer.build(LiveFeed.layer.pipe(Layer.provide(services))).pipe(
       Effect.map((context) => Context.get(context, LiveFeed)), Store.provide(router.store))
-    yield* feed.watch({ threads: 0, tree: 0, accounts: 0 })
+    // What the mounted app's RouterStatus says, from the same screen.
+    const refresh = yield* SubscriptionRef.make<RefreshStatus>({ _tag: "Idle" })
+    yield* router.changes.pipe(
+      Stream.map(({ screen }): RefreshStatus => {
+        const parts = screen._tag === "Ready" ? [...screen.layouts, screen] : []
+        const [first, ...rest] = parts.flatMap(({ key, refreshError: error }) => error ? [{ key, error }] : [])
+        return first ? { _tag: "Failed", failures: [first, ...rest] } : { _tag: "Idle" }
+      }),
+      Stream.changes,
+      Stream.runForEach((next) => SubscriptionRef.set(refresh, next)),
+      Effect.forkScoped,
+    )
+    /** Lets time pass a little at a time, so that what each step starts can end. */
+    const pass = (seconds: number) => Effect.repeat(TestClock.adjust("250 millis"), { times: seconds * 4 - 1 })
+    yield* feed.watch({ threads: 0, tree: 0, accounts: 0 }, refresh)
     yield* TestClock.adjust(0)
     let version = 0
     const remove = (id: string) => Effect.gen(function* () {
@@ -82,41 +97,36 @@ it.effect("shows a deletion the feed announced once, whichever of its reads fail
       yield* TestClock.adjust("1 minute")
       yield* router.navigate("/")
       yield* router.navigate(href)
-      yield* TestClock.adjust("1 second")
-      const page = yield* Scope.make()
-      yield* feed.show({ id: "a1", with: "b2" }).pipe(Scope.provide(page))
-      return page
+      yield* pass(1)
     })
     const both = ["/_data/thread", "/_data/workspace"]
     for (const [failing, id] of [[["/_data/thread"], "a1"], [["/_data/thread"], "b2"], [["/_data/workspace"], "a1"], [both, "b2"], [[], "a1"]] as const) {
-      const page = yield* open
+      yield* open
       expect((yield* router.state).screen).toMatchObject({ data: { id: "a1", beside: { id: "b2" } } })
       offline = failing
       yield* remove(id)
       expect(reads.toSorted()).toEqual(both)
-      yield* TestClock.adjust("2 seconds")
+      yield* pass(5)
       // Only a read that failed is asked for again.
       expect(new Set(reads.slice(2))).toEqual(new Set(failing))
       offline = []
-      yield* TestClock.adjust("15 seconds")
+      yield* pass(5)
       expect((yield* router.state).screen).toMatchObject({
         _tag: "Ready", href, data: id === "a1" ? { id: null, beside: { id: "b2" } } : { id: "a1", beside: null },
       })
       reads.length = 0
-      yield* TestClock.adjust("1 minute")
+      yield* pass(60)
       expect(reads).toEqual([])
-      yield* Scope.close(page, Exit.void)
     }
     // Leaving the page during an outage ends the retries for its thread.
-    const page = yield* open
+    yield* open
     offline = ["/_data/thread"]
     yield* remove("a1")
-    yield* TestClock.adjust("2 seconds")
+    yield* pass(5)
     expect(reads.length).toBeGreaterThan(2)
     yield* router.navigate("/")
-    yield* Scope.close(page, Exit.void)
     reads.length = 0
-    yield* TestClock.adjust("1 minute")
+    yield* pass(60)
     expect(reads).toEqual([])
   }),
 )
