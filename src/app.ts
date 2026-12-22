@@ -376,6 +376,9 @@ const glyph = (ui: Page.TemplateUI, thread: ThreadSummary) => {
   )
 }
 
+/** Whether the thread's finished work was held back, which someone has to act on. */
+const unmerged = ({ state, worktree }: Pick<ThreadSummary, "state" | "worktree">) => state === "done" && worktree?.state === "held"
+
 const waitingFor = ({ state, helpers = 0 }: ThreadSummary) =>
   helpers > 0 && state !== "running" ? `Waiting for ${helpers} ${helpers === 1 ? "thread" : "threads"}` : ""
 
@@ -404,13 +407,13 @@ const ThreadLink = Page.component(
       {
         class: "thread-link",
         href: props.href,
-        "data-state": props.thread.state,
+        "data-state": unmerged(props.thread) ? "failed" : props.thread.state,
         title: `${titleOf(props.thread.title)} · ${clockTime(props.thread.began)}`,
         ...(shown.href.split("?")[0] === props.href ? { "aria-current": "page" } : {}),
       },
       glyph(ui, props.thread),
       ui.el("span", { class: "title" }, titleOf(props.thread.title)),
-      ui.el("span", { class: "meta" }, waitingFor(props.thread) || (props.thread.state === "stopped" && "Stopped") || props.hint || props.thread.preview || {
+      ui.el("span", { class: "meta" }, waitingFor(props.thread) || (props.thread.state === "stopped" && "Stopped") || (unmerged(props.thread) && "Not merged") || props.hint || props.thread.preview || {
         running: "Working…", stopped: "Stopped", failed: "Turn failed", done: "Finished",
       }[props.thread.state]),
     ),
@@ -522,6 +525,8 @@ const ThreadsDrawer = Page.component(
 
 interface ChangesProps {
   readonly files: ReadonlyArray<FileChange>
+  /** True while the server still has to read a builder's files, as after it starts. */
+  readonly unread: boolean
   readonly branch: string
   readonly intent: Intent<"commit">
   /** Set when the changes are a builder's, in its own worktree. */
@@ -535,7 +540,7 @@ const mergeStatus = (ui: Page.TemplateUI, { branch, state, detail }: Worktree) =
     { class: "commit" },
     ui.el("p", { class: "commit-said merge-said", role: "status", "data-tone": state === "held" ? "bad" : "ok" },
       Match.value(state).pipe(
-        Match.when("working", () => `On ${branch}. Its commits are merged when it finishes, if the checks pass.`),
+        Match.when("working", () => `On ${branch}. Its commits are merged when a turn finishes and the checks pass.`),
         Match.when("merging", () => "Running the checks, then merging…"),
         Match.when("merged", () => `Merged as ${detail ?? "a new commit"}.`),
         Match.when("held", () => `Not merged. ${detail ?? ""}`),
@@ -574,7 +579,7 @@ const ChangesDrawer = Page.component(
               ui.el("span", { class: "spacer" }),
               Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close changes" } }, "✕"),
             ),
-            ChangesPanel(ui, { files: props.files }),
+            ChangesPanel(ui, { files: props.files, unread: props.unread }),
             props.worktree ? mergeStatus(ui, props.worktree) : DrawerCommit(ui, { intent: props.intent, branch: props.branch, files: props.files.length }),
           ),
         ),
@@ -615,7 +620,8 @@ const Progress = Page.component(
     // A builder's work is checked and merged after its turn, which the thread's own read reports.
     const merge = state === "failed" || state === "stopped" ? undefined : thread.worktree?.state
     const waiting = merge === "merging" ? "Checking and merging…" : waitingFor({ ...thread, state })
-    const label = waiting || (state === "done" && merge === "held" && "Finished, but not merged") || Match.value(state).pipe(
+    const held = unmerged({ ...thread, state })
+    const label = waiting || (held && "Finished, but not merged") || Match.value(state).pipe(
       Match.when("running", () => "Working…"),
       Match.when("done", () => (prompt && status._tag === "Done" ? `Finished in ${took(status.ms)}` : "Finished")),
       Match.when("stopped", () => "Stopped"),
@@ -625,7 +631,7 @@ const Progress = Page.component(
     const step = steps.at(-1)
     return ui.el(
       "p",
-      { class: "progress", "data-state": waiting ? "running" : state },
+      { class: "progress", "data-state": waiting ? "running" : held ? "failed" : state },
       ui.el("strong", { role: "status" }, label),
       ...(state === "running" && step?.state === "running" ? [ui.el("span", {}, describeStep(step).title)] : []),
     )
@@ -1140,18 +1146,19 @@ const stopButton = (pane: Pane) =>
       state: () => ({ submit: Button.local({ id: pane === "main" ? "stop-turn" : "side-stop-turn", type: "submit" }) }),
     },
     (
-      { intent, thread, helpers = 0 }: { readonly intent: Intent<"stop" | "stopBeside">; readonly thread: string; readonly helpers?: number },
+      { intent, thread }: { readonly intent: Intent<"stop" | "stopBeside">; readonly thread: ThreadSummary },
       _services,
       ui,
       { status, sent },
     ) => {
     const { submit } = ui.state.value
-    // A thread waiting for its helpers can be stopped too, which stops them.
-    const running = status._tag === "Connecting" || status._tag === "Running" || helpers > 0
+    // A thread waiting for its helpers can be stopped too, which stops them, and so can the
+    // checks on a builder's work.
+    const running = status._tag === "Connecting" || status._tag === "Running" || (thread.helpers ?? 0) > 0 || thread.worktree?.state === "merging"
     // The router keeps a result by the page's path, so one for a thread that was beside before
     // is still here. The side pane's form names its thread; the main pane's is the path's own.
     const reason = sent._tag === "Refused" ? sent.error : sent._tag === "Failed" ? sent.message : ""
-    const other = "input" in sent && sent.input.thread !== undefined && sent.input.thread !== thread
+    const other = "input" in sent && sent.input.thread !== undefined && sent.input.thread !== thread.id
     return ui.el(
       "div",
       { class: "stop" },
@@ -1253,8 +1260,7 @@ const followNewest = Page.ref<HTMLElement>()((element) =>
 
 const ChangesPanel = Page.component(
   { state: () => ({ selected: "" }) },
-  (props: { readonly files: ReadonlyArray<FileChange> }, _services, ui) => {
-    const { files } = props
+  ({ files, unread }: { readonly files: ReadonlyArray<FileChange>; readonly unread: boolean }, _services, ui) => {
     const shown = files.find((file) => file.path === ui.state.value.selected) ?? files[0]
     const added = files.reduce((sum, file) => sum + file.added, 0)
     const removed = files.reduce((sum, file) => sum + file.removed, 0)
@@ -1264,7 +1270,7 @@ const ChangesPanel = Page.component(
       ui.el(
         "p",
         { class: "label" },
-        files.length ? `${files.length} ${files.length === 1 ? "FILE" : "FILES"} · +${added} −${removed}` : "NO CHANGES",
+        files.length ? `${files.length} ${files.length === 1 ? "FILE" : "FILES"} · +${added} −${removed}` : unread ? "NOT READ YET" : "NO CHANGES",
       ),
       ui.when(files.length > 0, () =>
         ui.el(
@@ -1490,8 +1496,8 @@ const threadHref = (id: string) => "/t/" + encodeURIComponent(id)
 /** Each of the side pane's forms names its thread, since the page's own is the other one. */
 const threadField = (ui: Page.TemplateUI, id: string) => ui.el("input", { type: "hidden", name: "thread", value: id })
 
-const sideStop = (ui: Page.TemplateUI, { id, helpers }: ThreadSummary, intent: Intent<"stopBeside">) =>
-  ui.el("form", { method: "post" }, threadField(ui, id), SideStop(ui, { intent, thread: id, helpers }))
+const sideStop = (ui: Page.TemplateUI, thread: ThreadSummary, intent: Intent<"stopBeside">) =>
+  ui.el("form", { method: "post" }, threadField(ui, thread.id), SideStop(ui, { intent, thread }))
 
 const CopyLink = Page.component(
   { state: () => ({ button: Button.local({ id: "copy-thread" }), label: "Copy link" }) },
@@ -1674,7 +1680,7 @@ export const threadPage = Page.define({
         { class: "thread-head" },
         ui.el("h1", focusHere, ui.el("span", { class: "crumb" }, page.data.project + " / "), titleOf(page.data.title)),
         ui.el("span", { class: "spacer" }),
-        ui.el("form", { method: "post" }, StopTurn(ui, { intent: page.intent("stop"), thread: page.params.id, helpers: page.data.helpers })),
+        ui.el("form", { method: "post" }, StopTurn(ui, { intent: page.intent("stop"), thread: page.data })),
         CopyLink(ui, { key: closed }),
         paneActions(ui, "main", ...(page.data.beside ? [
           ui.el("a", { class: "plain", href: pairHref(page.data.beside.id, page.data.id) }, "Swap sides"),
@@ -1809,7 +1815,9 @@ export const shell = App.layout({
     // Changes follows the open thread: a builder's are in its own worktree.
     const open = Option.getOrUndefined(Page.paramsOf(page.under, threadPage))?.id
     const worktree = page.data.threads.find(({ id }) => id === open)?.worktree
-    const files = worktree ? page.data.builders.find(({ thread }) => thread === open)?.files ?? [] : page.data.files
+    const read = worktree ? page.data.builders.find(({ thread }) => thread === open)?.files : page.data.files
+    const files = read ?? []
+    const unread = read === undefined
     return ui.el(
       "div",
       { class: "app", ref: followServer(page.data.versions) },
@@ -1821,7 +1829,7 @@ export const shell = App.layout({
         { class: "topbar", ref: fitScreen() },
         ThreadsDrawer(ui, threads),
         ui.el("span", { class: "spacer" }),
-        ChangesDrawer(ui, { files, worktree, branch: page.data.branch, intent: page.intent("commit") }),
+        ChangesDrawer(ui, { files, unread, worktree, branch: page.data.branch, intent: page.intent("commit") }),
       ),
       ui.outlet(),
       ui.el(
@@ -1832,7 +1840,7 @@ export const shell = App.layout({
         ui.el(
           "div",
           { class: "panel" },
-          ChangesPanel(ui, { files }),
+          ChangesPanel(ui, { files, unread }),
           worktree ? mergeStatus(ui, worktree) : PanelCommit(ui, { intent: page.intent("commit"), branch: page.data.branch, files: files.length }),
         ),
       ),

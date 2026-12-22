@@ -376,7 +376,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const log = yield* run.log
       const provider = providerOf(choice.model)
       const { entries: before } = yield* SubscriptionRef.get(log)
-      const { session, input } = continuation(before, provider, prompt)
+      // Only the lead is sent a merge's outcome, so a builder hears why its own was held back here.
+      const landed = landedOf(before)
+      const note = landed?.ok === false ? `Note from the server: your last work was NOT merged. ${landed.reason ?? ""}\n\n` : ""
+      const { session, input } = continuation(before, provider, note + prompt)
       // A thread stays where it began: Claude Code finds a session only from the folder it ran in.
       const home = worktrees !== undefined && (request.worktree ?? promptsOf(before)[0]?.worktree) ? worktrees : undefined
       const cwd = home?.path(id) ?? process.cwd()
@@ -554,7 +557,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const reply = Effect.fn("Turns.reply")(function* (id: string, prompt: string, choice: Choice, from?: Omit<Request, "prompt" | "choice">) {
       const run = runs.get(id)
       if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
-      if (stateOf(yield* current(run)) === "running") return yield* Effect.fail("This thread is already running a turn. Wait for it, or stop it.")
+      const log = yield* current(run)
+      if (unlanded(log.entries)) return yield* Effect.fail("This thread is already running the checks on its work. Wait for them, or stop them.")
+      if (stateOf(log) === "running") return yield* Effect.fail("This thread is already running a turn. Wait for it, or stop it.")
       yield* begin(id, run, { hops: 0, ...from, prompt, choice })
       return id
     })

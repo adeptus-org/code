@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { readFile } from "node:fs/promises"
 import { accessSync, constants } from "node:fs"
 import { basename, delimiter, join } from "node:path"
-import { Cache, Effect, Exit, Layer, Option } from "effect"
+import { Cache, Effect, Exit, Layer, Option, Stream } from "effect"
 import { WorkingTree } from "./tree.server"
 import { Turns } from "./turns.server"
 import { openWorktrees } from "./worktree.server"
@@ -28,7 +28,8 @@ const diffLines = (patch: string): ReadonlyArray<DiffLine> =>
     .split("\n")
     // Skip the header: "diff --git", "index", "---" and "+++" lines come before the first hunk.
     .slice(Math.max(0, patch.split("\n").findIndex((line) => line.startsWith("@@"))))
-    .filter((line) => line !== "" && !line.startsWith("\\"))
+    // A new file is one hunk, with nothing before it to name.
+    .filter((line) => line !== "" && !line.startsWith("\\") && !line.startsWith("@@ -0,0 "))
     .map((line): DiffLine => {
       const sign = line[0]
       if (sign === "@") return { sign: "@", code: line.replace(/^@@[^@]*@@ ?/, "") }
@@ -89,23 +90,38 @@ const repository = { project: basename(process.cwd()), providers: { claude: inst
 
 const byPath = (files: ReadonlyArray<FileChange>) => [...files].sort((a, b) => a.path.localeCompare(b.path))
 
-/** What each builder has changed since it left the main branch, committed or not. */
-const builders = Effect.gen(function* () {
-  const all = yield* Effect.forEach(yield* openWorktrees(), ({ id, cwd, base }) =>
-    Effect.all([tracked(cwd, base), untracked(cwd)]).pipe(
-      Effect.map(([changed, added]) => ({ thread: id, files: byPath([...changed, ...added]) })),
-      // Its worktree can be removed while it is read, which must not take the whole page down.
-      Effect.catchCause(() => Effect.succeed({ thread: id, files: [] })),
-    ), { concurrency: 4 })
-  return all.filter(({ files }) => files.length > 0)
+/** Keeps what each builder has changed since it left the main branch, committed or not. Pages
+ * show what was read last and never wait for it: a machine busy with builders would time them out.
+ * Only a builder whose own files or starting commit changed is read again. */
+const followBuilders = Effect.gen(function* () {
+  const tree = yield* WorkingTree
+  const known = new Map<string, { readonly from: string; readonly files: ReadonlyArray<FileChange> }>()
+  const refresh = Effect.gen(function* () {
+    const open = yield* openWorktrees()
+    for (const id of known.keys()) if (!open.some((worktree) => worktree.id === id)) known.delete(id)
+    const stale = open.map((worktree) => ({ ...worktree, from: worktree.base + " " + tree.edited(worktree.id) }))
+      .filter(({ id, from }) => known.get(id)?.from !== from)
+    for (const { id, cwd, base, from } of stale) {
+      const files = yield* Effect.all([tracked(cwd, base), untracked(cwd)]).pipe(
+        Effect.map(([changed, added]) => byPath([...changed, ...added])),
+        // Its worktree can be removed while it is read.
+        Effect.catchCause(() => Effect.succeed([])),
+      )
+      known.set(id, { from, files })
+      yield* tree.touch
+    }
+  })
+  // Changes that arrive during a read are covered by one more.
+  yield* tree.builders.pipe(Stream.buffer({ capacity: 1, strategy: "sliding" }), Stream.runForEach(() => refresh), Effect.forkScoped)
+  return Effect.sync(() => [...known].map(([thread, { files }]) => ({ thread, files })))
 })
 
 const snapshot = Effect.gen(function* () {
-  const [head, changed, added, trackedPaths, theirs] = yield* Effect.all([
-    git("rev-parse", "--abbrev-ref", "HEAD"), tracked(process.cwd(), "HEAD"), untracked(process.cwd()), git("ls-files", "-z"), builders,
-  ], { concurrency: 5 })
+  const [head, changed, added, trackedPaths] = yield* Effect.all([
+    git("rev-parse", "--abbrev-ref", "HEAD"), tracked(process.cwd(), "HEAD"), untracked(process.cwd()), git("ls-files", "-z"),
+  ], { concurrency: 4 })
   const paths = trackedPaths.split("\0").filter(Boolean).concat(added.map(file => file.path))
-  return { branch: head.trim(), files: byPath([...changed, ...added]), paths, builders: theirs }
+  return { branch: head.trim(), files: byPath([...changed, ...added]), paths }
 })
 
 // Keep one Git snapshot per server, shared by concurrent readers. Thread-only changes
@@ -113,6 +129,7 @@ const snapshot = Effect.gen(function* () {
 const workspace = Layer.unwrap(Effect.gen(function* () {
   const turns = yield* Turns
   const tree = yield* WorkingTree
+  const builders = yield* followBuilders
   const snapshots = yield* Cache.makeWith((_version: number) => snapshot, {
     capacity: 1,
     timeToLive: (exit) => Exit.isSuccess(exit) ? "1 minute" : 0,
@@ -120,8 +137,8 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
   return Workspace.toLayer(() => Effect.gen(function* () {
     // Read the counts first so changes during the read are replayed on connection.
     const versions = { threads: yield* turns.version, tree: yield* tree.version }
-    const gitState = yield* Cache.get(snapshots, versions.tree)
-    return { ...repository, versions, ...gitState, threads: yield* turns.list }
+    const gitState = yield* Cache.get(snapshots, tree.edited(""))
+    return { ...repository, versions, ...gitState, builders: yield* builders, threads: yield* turns.list }
   }))
 }))
 

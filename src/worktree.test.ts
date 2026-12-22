@@ -57,6 +57,15 @@ it.live("merges what passes, and gives a conflict back to the builder to resolve
     // Its next turn finds the markers, and only needs to edit, add and commit.
     yield* trees.open("22222222-two")
     expect(yield* text(two, "a.txt")).toContain("<<<<<<<")
+    // Only its own work counts as its changes, not what main brought.
+    expect((yield* openWorktrees(dir)).find(({ id }) => id === "22222222-two")?.base).toBe(git(dir, "rev-parse", "main"))
+    // The conflict stays the reason until it is resolved, even if its markers are committed.
+    expect(yield* land(trees, "22222222-two")).toEqual(conflict)
+    git(two, "add", "-A")
+    expect(yield* land(trees, "22222222-two")).toEqual(conflict)
+    git(two, "commit", "-qm", "markers and all")
+    expect(yield* land(trees, "22222222-two")).toEqual(conflict)
+    expect(yield* text(dir, "a.txt")).toBe("from one\n")
     yield* Effect.promise(() => write(two, "a.txt", "from both\n"))
     expect(yield* land(trees, "22222222-two")).toMatchObject({ ok: true, commit: expect.any(String) })
     expect(yield* text(dir, "a.txt")).toBe("from both\n")
@@ -186,6 +195,19 @@ it.live("runs a created builder in its worktree, and tells the lead how the merg
     expect(merged).toMatchObject({ state: "done", worktree: { detail: git(dir, "rev-parse", "HEAD").slice(0, 7) } })
     expect(yield* text(dir, "new.txt")).toBe("built")
     expect((yield* call("Results from")).prompt).toContain("merged as " + merged.worktree!.detail)
+
+    // A person can stop the checks. Until then the thread takes no message, and says why.
+    yield* Effect.promise(() => rm(gate))
+    yield* after.turns.reply(builder.id, "BUILD again.txt", build)
+    yield* reaches(after.turns, "merging")
+    expect(yield* Effect.flip(after.turns.reply(builder.id, "And this", build))).toContain("running the checks")
+    yield* after.turns.stop(builder.id)
+    expect((yield* reaches(after.turns, "held")).worktree?.detail).toBe("It was stopped before the merge.")
+    expect(existsSync(join(dir, "again.txt"))).toBe(false)
+    // Its agent hears that from the server, since the person may only say "fix it".
+    yield* after.turns.reply(builder.id, "What happened?", build)
+    expect((yield* call("What happened?")).prompt).toContain("NOT merged. It was stopped before the merge.")
+    yield* after.turns.stop(builder.id)
 
     yield* after.turns.remove(builder.id)
     expect(yield* openWorktrees(dir)).toEqual([])
