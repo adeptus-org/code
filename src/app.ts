@@ -1514,9 +1514,10 @@ const keepFocus = Page.ref<HTMLElement>()((card) =>
     Effect.sync(() => {
       let focused: EventTarget | null = null
       const enter = (event: FocusEvent) => { focused = event.target }
-      // Leaving a control that is still here is the reader's own move.
+      // Leaving a control that is still here is the reader's own move, unless they left the window,
+      // such as to sign in: then it stays the active element.
       const leave = ({ target }: FocusEvent) => queueMicrotask(() => {
-        if (focused === target && target instanceof Node && target.isConnected) focused = null
+        if (focused === target && target instanceof Node && target.isConnected && card.ownerDocument.activeElement !== target) focused = null
       })
       const changed = new MutationObserver(() => {
         if (!(focused instanceof Node) || focused.isConnected) return
