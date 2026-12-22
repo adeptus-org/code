@@ -473,7 +473,7 @@ const ThreadLink = Page.component(
             ...(need ? [ui.el("span", { class: "why" }, whyOf(shown, need))] : [])),
           ...(leads === "open" && !need ? [] : [rowState(ui, shown)]),
         ),
-        HoverCard.Content(ui, card, { slotProps: { side: "right", align: "start", sideOffset: 14, alignOffset: -12 }, attrs: { class: "hover-card thread-card" } },
+        HoverCard.Content(ui, card, { slotProps: { side: "right", align: "start", sideOffset: 14, alignOffset: -34 }, attrs: { class: "hover-card thread-card" } },
           ui.el("div", { class: "card-body" },
             ui.el("strong", {}, titleOf(thread.title)),
             ...(thread.preview ? [ui.el("p", {}, thread.preview)] : []),

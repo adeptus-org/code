@@ -1,14 +1,16 @@
-// The app with the threads of the redesign's boards: `node scripts/fixture.mjs [port]`. It copies this
+// The app with the threads of the redesign's boards: `node scripts/fixture.mjs [port] [boards|cases|empty]`.
+// `cases` adds long titles, a crew of one and of ten, and a long command. `empty` has no threads. It copies this
 // checkout to a temporary folder and runs a dev server there, so your threads, files and Git history
 // are never touched. Edits in `src` here are copied over as you make them. Stand-ins take the place
 // of Claude Code and Codex, so threads really run, merge and answer, without using a plan.
 import { execFileSync, spawn } from "node:child_process"
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, rmSync, watch, writeFileSync } from "node:fs"
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 
 const source = join(import.meta.dirname, "..")
 const port = process.argv[2] ?? "5310"
+const set = process.argv[3] ?? "boards"
 const home = join(tmpdir(), "adeptus-code-fixture-" + port)
 const root = join(home, "adeptus-code")
 const bin = join(home, "bin")
@@ -136,6 +138,29 @@ write(lead, "Ship the settings page",
     ...tool(890, "mcp__adeptus-code__create_thread", "Settings tests", { title: "Settings tests" }, "Started."), [891, { _tag: "child", thread: tests }],
     ...say(895, "Three parts don't depend on each other, so I started a helper for each. The tests come after, once the form is in."), ...done(900)]))
 
+const long = "Rewrite every settings screen so that a very long title, longer than any sidebar or toolbar, still reads well"
+if (set === "cases") {
+  /** A commander with `count` helpers that have all finished. */
+  const crew = (first, title, count) => {
+    const helpers = Array.from({ length: count }, (_, i) => id(first + i + 1))
+    helpers.forEach((thread, i) => write(thread, i === 1 ? long : `Part ${i + 1}`,
+      turn(40 - i / 100, job(`Do part ${i + 1}.`), i % 2 ? astra : opus, [...say(20, `Part ${i + 1} is done.`), ...done(21), [22, { _tag: "landed", ok: true, commit: "4c1e9ab" }]], { ...helper, parent: id(first) })))
+    write(id(first), title,
+      turn(45, "Split this up.", opus, [...helpers.map((thread, i) => [i + 1, { _tag: "child", thread }]), ...say(30, "The work is split up."), ...done(31)]),
+      turn(35, "Results from the threads you gave work to.", opus, [...say(4, "All parts are in."), ...done(5)],
+        { forwarded: true, results: helpers.map((thread) => ({ thread, turn: 1 })) }))
+  }
+  crew(100, "A crew of ten", 10)
+  crew(120, "A crew of one", 1)
+  write(id(130), long, turn(12, long, opus, [...say(5, `${long}. `.repeat(6)), ...done(6)]))
+  write(id(131), "Averyveryverylongtitlewithoutasinglespaceinitwhichcannotwrap", turn(11, "Try it.", astra, [[3, { _tag: "failed", reason: `${long}. `.repeat(4) }]]))
+  const command = ["npx wrangler deploy \\", ...Array.from({ length: 18 }, (_, i) => `  --var SETTING_NUMBER_${i + 1}:value-${i + 1} \\`), "  --env production"].join("\n")
+  write(id(132), "Deploy with twenty lines", turn(10, "Deploy it.", opus, [
+    [20, { _tag: "ask", question: "This deploys.", command, recommended: "Yes, run it once", others: ["No, don't run it"] }],
+    ...say(24, "It needs your approval."), ...done(25)]))
+}
+if (set === "empty") for (const file of readdirSync(threads)) rmSync(join(threads, file))
+
 // The helper whose merge was held back has its work on its own branch.
 const branch = "builder/" + saved.slice(0, 8)
 const worktree = join(root, ".adeptus-code/worktrees", saved)
@@ -242,7 +267,7 @@ for (let tries = 0; tries < 60; tries++) {
   await new Promise((resolve) => setTimeout(resolve, 500))
   if ((await fetch(origin, { headers: { accept: "text/html" } }).catch(() => undefined))?.ok) break
 }
-await fetch(origin + "/", {
+if (set !== "empty") await fetch(origin + "/", {
   method: "POST",
   headers: { origin, "content-type": "application/x-www-form-urlencoded" },
   redirect: "manual",

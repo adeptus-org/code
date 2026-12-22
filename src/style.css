@@ -241,17 +241,18 @@ button {
   padding: 14px 10px 0;
   overflow: hidden;
   background: var(--sunken);
-  border-right: 1px solid var(--line);
+  box-shadow: inset -1px 0 var(--line);
 }
 .sidebar > :is(.brand, .drawer-head) { flex: none; }
 
 .brand { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 2px 0 8px; }
-.brand strong { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.brand strong { flex: 1; min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 .brand .mark { flex: none; width: 16px; height: 16px; border-radius: 5px; background: var(--accent); }
 .brand .new-thread { color: var(--text); }
 
-/* The scrollbar takes the sidebar's right edge, so rows keep their width with or without one. */
-.threads { flex: 1; min-height: 0; margin-right: -10px; padding-bottom: 24px; overflow-y: auto; scrollbar-gutter: stable; }
+/* The scrollbar takes the sidebar's right edge, so rows keep their width with or without one. The
+ * room at the left is for a row's focus ring. */
+.threads { flex: 1; min-height: 0; margin-inline: -10px; padding: 0 0 24px 10px; overflow-y: auto; scrollbar-gutter: stable; }
 /* A touch screen draws its scrollbar over the rows and leaves it no room. */
 @media (pointer: coarse) { .threads { padding-right: 10px; } }
 .threads .empty { padding: 14px 8px 0; color: var(--text3); }
@@ -270,7 +271,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .row:hover, .row:has([aria-current="page"]) { background: var(--raised); }
 .row-link { flex: 1; min-width: 0; }
 .thread-link { display: flex; align-items: center; gap: 9px; min-height: 32px; padding: 0 8px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
-.thread-link:focus-visible { outline-offset: -2px; }
+.threads :focus-visible { position: relative; z-index: 2; }
 .thread-link[data-need] { align-items: flex-start; min-height: 46px; padding-block: 6px; }
 .thread-link[data-need] .glyph { margin-top: 2px; }
 .thread-link > .tile { align-self: center; }
@@ -290,12 +291,11 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 
 .fold { display: flex; flex: none; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--inner); color: var(--text3); background: transparent; font-size: 11px; cursor: pointer; }
 .fold:hover { color: var(--text); }
-.fold:focus-visible { outline-offset: -2px; }
 .row:has(.fold) .thread-link { padding-right: 4px; }
 
 /* The threads a commander started, each on a branch of the line that comes down from its icon.
  * Without JavaScript nothing could open them, so they all show. */
-.crew { margin-bottom: 4px; }
+.crew:has(> .helpers:not([data-closed])) { margin-bottom: 4px; }
 @media (scripting: enabled) { .helpers[data-closed] { display: none; } }
 .helpers li { position: relative; --line-x: 16px; --turn: 15px; }
 .helpers li:has([data-need]) { --turn: 16px; }
@@ -340,8 +340,9 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .card-end[data-tone="accent"] > .octicon { color: var(--accent-text); }
 .card-end[data-tone="fault"] :is(strong, .octicon) { color: var(--fault); }
 .card-end div > span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; font-size: 11px; line-height: 16px; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
-.card-end code { color: var(--text3); font-family: var(--mono); }
+.card-end code { display: block; overflow: hidden; color: var(--text3); font-family: var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .card-actions { display: flex; gap: 2px; padding: 8px; border-top: 1px solid var(--line); }
+.card-actions .picker { font-weight: 400; }
 
 /* ---------------------------------------------------------------- Thread */
 
@@ -485,7 +486,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
   align-self: start;
   justify-self: end;
   /* Beside New thread, at the end of the sidebar's first row. */
-  margin: 14px 43px 0 0;
+  margin: 14px 42px 0 0;
   z-index: 1;
 }
 @media (max-width: 760px) {

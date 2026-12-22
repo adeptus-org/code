@@ -100,6 +100,12 @@ Each leaves typecheck, lint, tests and the app working.
 
 **Fixture.** `npm run fixture` copies this checkout to a temporary folder and starts a dev server there with the boards' threads. Stand-ins for Claude Code and Codex make threads really run, message each other and merge. It never touches your threads, files or Git history.
 
+`npm run fixture -- 5310 cases` adds long titles, crews of one and ten, and a command of 20 lines. `empty` has no threads.
+
+**Checks after each step from 3 on**, from the brief: type check, lint and tests; screenshots at 1440 × 920 and 390 × 844 in light and dark; each beside its image in `screens/`, with every difference in spacing, size, color, corners and alignment fixed and compared again; long titles, one helper, ten, none, an empty list and a 20-line command; only the keyboard, and Reduce Motion.
+
+**The report at the end**: what each step built, screenshots, what differs from the design and why, what is left out for lack of data, and questions.
+
 **The branch is in its own worktree**, `../adeptus-code-redesign`. Builders can merge only while the main checkout is on `main`, so switching it would stop them.
 
 ## Questions for Felipe
