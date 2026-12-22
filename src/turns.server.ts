@@ -4,7 +4,7 @@ import { Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Match, 
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { clip } from "./agent.server"
-import { choiceArgs, claudeCommand, claudeTurn } from "./claude.server"
+import { choiceArgs, claudeCommand, claudeTurn, readArgs } from "./claude.server"
 import { codexTurn } from "./codex.server"
 import { agentHeader, continuation } from "./history.server"
 import { previewLine } from "./markdown"
@@ -408,8 +408,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         }),
         Match.when("claude", () => {
           const tools = messages ? messagingArgs(origin, token) : []
+          // A worktree's dependencies, with the guides AGENTS.md points to, are outside its folder.
+          const reads = home ? readArgs(home.modules(id)) : []
           const resume = Option.match(session, { onNone: () => [], onSome: (id) => ["--resume", id] })
-          return claudeTurn(input, cwd, [...(command ?? claudeCommand), ...choiceArgs(choice), ...tools, ...resume], grace)
+          return claudeTurn(input, cwd, [...(command ?? claudeCommand), ...choiceArgs(choice), ...reads, ...tools, ...resume], grace)
         }),
         Match.exhaustive,
       )

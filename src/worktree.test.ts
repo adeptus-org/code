@@ -125,7 +125,7 @@ it.live("runs a created builder in its worktree, and tells the lead how the merg
       let prompt = ""
       process.stdin.on("data", (c) => (prompt += c)).on("end", () => {
         say({ type: "system", subtype: "init", model: "m", session_id: "s" })
-        fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ token, prompt, cwd: process.cwd() }) + "\\n")
+        fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ token, prompt, cwd: process.cwd(), args: process.argv.slice(1) }) + "\\n")
         const file = /BUILD (\\S+)/.exec(prompt)?.[1]
         const end = () => say({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 })
         if (file && !prompt.includes("Results from")) {
@@ -149,7 +149,7 @@ it.live("runs a created builder in its worktree, and tells the lead how the merg
     })
     const call = (part: string) =>
       Effect.promise(async () => (await readFile(calls, "utf8")).split("\n").filter(Boolean)
-        .map((line): { token: string; prompt: string; cwd: string } => JSON.parse(line)).find(({ prompt }) => prompt.includes(part))).pipe(
+        .map((line): { token: string; prompt: string; cwd: string; args: ReadonlyArray<string> } => JSON.parse(line)).find(({ prompt }) => prompt.includes(part))).pipe(
         Effect.delay("10 millis"), Effect.repeat({ until: (found) => found !== undefined }), Effect.timeout("30 seconds"), Effect.map((found) => found!))
     const build = { mode: "build", model: "default", effort: "medium" } as const
 
@@ -157,7 +157,15 @@ it.live("runs a created builder in its worktree, and tells the lead how the merg
     const lead = yield* before.turns.start("Lead the work", build)
     const leading = yield* call("Lead the work")
     const builder = yield* before.turns.create(leading.token, { title: "Builder", brief: "BUILD new.txt" })
-    expect((yield* call("BUILD new.txt")).cwd).toMatch(new RegExp(builder.id + "$"))
+    const building = yield* call("BUILD new.txt")
+    expect(building.cwd).toMatch(new RegExp(builder.id + "$"))
+    // Only the builder may read the linked dependencies, by either path, and nothing lets it edit them.
+    const link = join(dir, ".adeptus-code/worktrees", builder.id, "node_modules")
+    const rules = building.args.filter((_, i, args) => args[i - 1] === "--allowedTools")
+    expect(rules).toContain(`Read(/${link}/**),Read(/${dir}/node_modules/**)`)
+    expect(rules.join()).not.toMatch(/Edit|Write/)
+    expect(building.args).not.toContain("--add-dir")
+    expect(leading.args.join(" ")).not.toContain("Read(")
     const summary = (turns: typeof before.turns, id: string) => Option.getOrThrow(turns.get(id))
     const reaches = (turns: typeof before.turns, state: string) =>
       summary(turns, builder.id).pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ worktree }) => worktree?.state === state }), Effect.timeout("30 seconds"))

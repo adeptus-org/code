@@ -65,6 +65,9 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     // One merge at a time: each is checked against the work merged before it.
     const merging = yield* Semaphore.make(1)
     const path = (id: string) => pathOf(root, id)
+    /** Builder `id`'s link to the dependencies, and the folder it leads to. Claude Code allows a
+     * read through a link only when its rules match both. */
+    const modules = (id: string) => [path(id), root].map((dir) => join(dir, "node_modules"))
     const clean = (cwd: string) => Effect.map(git(cwd, "status", "--porcelain"), ({ ok, out }) => ok && out === "")
 
     /** Makes builder `id`'s worktree, or brings the one it has up to date when nothing is in the way. */
@@ -87,8 +90,8 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       if (!added.ok) return yield* Effect.fail("Could not make a worktree: " + said(added))
       if (!known) yield* git(root, "config", `branch.${branch}.target`, head.out)
       // The checks need the dependencies, which git doesn't copy.
-      const modules = join(root, "node_modules")
-      if (existsSync(modules)) yield* Effect.promise(() => symlink(modules, join(cwd, "node_modules")).catch(() => undefined))
+      const [link, target] = modules(id) as [string, string]
+      if (existsSync(target)) yield* Effect.promise(() => symlink(target, link).catch(() => undefined))
       return cwd
     })
 
@@ -184,6 +187,6 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       if (target !== "" && (yield* git(root, "merge-base", "--is-ancestor", branch, target)).ok) yield* git(root, "branch", "-D", branch)
     })
 
-    return { path, open, land, remove }
+    return { path, modules, open, land, remove }
   })
 export type Worktrees = Effect.Success<ReturnType<typeof makeWorktrees>>
