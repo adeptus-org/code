@@ -9,6 +9,7 @@ import { Field } from "@adeptus/ui/field"
 import { Input, Textarea } from "@adeptus/ui/input"
 import { SegmentedControl } from "@adeptus/ui/segmented-control"
 import { Select } from "@adeptus/ui/select"
+import { icon } from "./icons"
 import { markdown } from "./markdown"
 import { Palette } from "./palette"
 import { describeStep, editPreviews } from "./step"
@@ -121,15 +122,6 @@ const modelName = (id: string) => {
   const words = parts.filter((part) => !/^\d+$/.test(part)).map((word) => word[0]!.toUpperCase() + word.slice(1))
   const version = parts.filter((part) => /^\d+$/.test(part)).join(".")
   return [...words, version].filter(Boolean).join(" ")
-}
-
-/** What kind of work a tool does, which picks its colour in the trace. */
-const kindOf = (tool: string) => {
-  if (tool.startsWith("mcp__")) return "mcp"
-  if (["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "NotebookRead"].includes(tool)) return "read"
-  if (["Edit", "MultiEdit", "Write", "NotebookEdit"].includes(tool)) return "edit"
-  if (tool === "Bash" || tool === "BashOutput") return "shell"
-  return "other"
 }
 
 const seconds = (value: number) => value.toFixed(1) + " s"
@@ -437,8 +429,7 @@ const Brand = (ui: Page.TemplateUI, props: ThreadsProps) =>
     ui.el("strong", {}, "Adeptus Code"),
     ui.el("span", { class: "spacer" }),
     ui.el("a", { class: "new-thread", href: props.newHref, title: "New thread", "aria-label": "New thread" },
-      ui.svg("svg", { viewBox: "0 0 14 14", width: "15", height: "15", fill: "none", stroke: "currentColor", "stroke-width": "1.5" },
-        ui.svg("path", { d: "M8.5 2.5h-6v9h9v-6M6 8l6.5-6.5" }))),
+      icon(ui, "plus", { alone: true })),
   )
 
 /** The sidebar's links, drawn in the sidebar and, on a phone, in the threads drawer. */
@@ -456,7 +447,7 @@ const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps) => {
       ThreadLink(ui, { thread, href, hint: distinction(thread, props.threads) }),
       ...(beside === undefined
         ? []
-        : [ui.el("a", { class: "beside", href: beside, title: "Open beside", "aria-label": "Open beside: " + titleOf(thread.title) }, ui.el("span", { class: "beside-icon" }))]),
+        : [ui.el("a", { class: "beside", href: beside, title: "Open beside", "aria-label": "Open beside: " + titleOf(thread.title) }, icon(ui, "columns"))]),
     )
   const rows = (items: typeof families) =>
     ui.el("ul", {}, ...items.map((family) =>
@@ -466,7 +457,7 @@ const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps) => {
   return [ui.el("section", { class: "project" },
     ...(waiting ? [ui.el("a", { href: "/inbox", class: "attention" }, `${waiting} ${waiting === 1 ? "needs" : "need"} you`)] : []),
     ui.el("h2", { title: props.branch }, props.project, ui.el("span", { class: "rule" }), String(count(recent)),
-      ui.el("a", { href: props.newHref, "aria-label": "New thread in " + props.project }, "+")),
+      ui.el("a", { href: props.newHref, "aria-label": "New thread in " + props.project }, icon(ui, "plus", { size: 14, alone: true }))),
     props.threads.length ? rows(recent) : ui.el("p", { class: "empty" }, "No threads yet."),
     ...(older.length ? [ui.el("details", {}, ui.el("summary", {}, `Inactive last 72h · ${count(older)}`), rows(older))] : []),
   )]
@@ -487,16 +478,11 @@ const ThreadsDrawer = Page.component(
       ui.el(
         "div",
         { class: "drawer-host threads-host" },
-        // Drawn, not typed: iOS has no glyph for ☰ and shows a box instead.
         Drawer.Trigger(
           ui,
           drawer,
           { attrs: { class: "bar-button" } },
-          ui.svg(
-            "svg",
-            { class: "icon", viewBox: "0 0 12 10", width: "12", height: "10", "aria-hidden": "true" },
-            ui.svg("path", { d: "M0 1h12M0 5h12M0 9h12", stroke: "currentColor", "stroke-width": "1.5" }),
-          ),
+          icon(ui, "threeBars"),
           "Threads",
         ),
         Drawer.Backdrop(ui, drawer, { attrs: { class: "drawer-backdrop" } }),
@@ -513,7 +499,7 @@ const ThreadsDrawer = Page.component(
               { class: "drawer-head" },
               Drawer.Title(ui, drawer, { attrs: { class: "visually-hidden" } }, "Threads"),
               Brand(ui, props),
-              Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close threads" } }, "✕"),
+              Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close threads" } }, icon(ui, "x")),
             ),
             ...ThreadList(ui, props),
           ),
@@ -577,7 +563,7 @@ const ChangesDrawer = Page.component(
               { class: "tabs" },
               Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "tab" } }, "Changes"),
               ui.el("span", { class: "spacer" }),
-              Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close changes" } }, "✕"),
+              Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close changes" } }, icon(ui, "x")),
             ),
             ChangesPanel(ui, { files: props.files, unread: props.unread }),
             props.worktree ? mergeStatus(ui, props.worktree) : DrawerCommit(ui, { intent: props.intent, branch: props.branch, files: props.files.length }),
@@ -740,7 +726,6 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLin
       {
         class: "step",
         href: links.href(step.id),
-        "data-kind": kindOf(step.name),
         "data-state": step.state,
         ...(links.open === step.id ? { "aria-current": "true" } : {}),
       },
@@ -794,7 +779,7 @@ const drawTrace = (
         meta,
         ui.el("span", { class: "spacer" }),
         ...Array.from(counts).slice(0, 3).map(([name, count]) =>
-          ui.el("span", { class: "tool-count", "data-kind": kindOf(name) }, `${name} ${count}`)),
+          ui.el("span", { class: "tool-count" }, `${name} ${count}`)),
       ),
       ui.el("ol", { class: "steps" }, ...steps.map((step) => traceRow(ui, step, total, links))),
     )
@@ -869,13 +854,13 @@ const StepInspector = Page.component(
           Drawer.Content(
             ui,
             drawer,
-            { attrs: { class: "drawer inspector", "data-kind": step ? kindOf(step.name) : "other" } },
+            { attrs: { class: "drawer inspector" } },
             ui.el(
               "div",
               { class: "inspector-head" },
               Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "inspector-title", title: info?.title ?? "Step" } }, info?.title ?? "Step"),
               ui.el("span", { class: "spacer" }),
-              Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close step" } }, "✕"),
+              Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close step" } }, icon(ui, "x")),
             ),
             step
               ? ui.el(
@@ -1253,7 +1238,7 @@ const ChangesPanel = Page.component(
       ui.el(
         "p",
         { class: "label" },
-        files.length ? `${files.length} ${files.length === 1 ? "FILE" : "FILES"} · +${added} −${removed}` : unread ? "NOT READ YET" : "NO CHANGES",
+        files.length ? `${files.length} ${files.length === 1 ? "file" : "files"} · +${added} −${removed}` : unread ? "Not read yet" : "No changes",
       ),
       ui.when(files.length > 0, () =>
         ui.el(
@@ -1719,7 +1704,7 @@ const dismissActions = Page.ref<HTMLDetailsElement>()((menu, _, signal) => Effec
 }))
 const paneActions = (ui: Page.TemplateUI, pane: Pane, ...items: Page.TemplateElement[]) =>
   ui.el("details", { class: "pane-actions", ref: dismissActions() },
-    ui.el("summary", { class: "plain", "aria-label": pane === "main" ? "Thread actions" : "Beside actions" }, "⋯"),
+    ui.el("summary", { class: "plain", "aria-label": pane === "main" ? "Thread actions" : "Beside actions" }, icon(ui, "kebab", { alone: true })),
     ui.el("div", { class: "action-list" }, ...items),
   )
 

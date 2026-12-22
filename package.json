@@ -11,7 +11,9 @@
     "build": "vp build",
     "preview": "vp preview",
     "typecheck": "adeptus sync && tsc --noEmit",
+    "lint": "vp lint",
     "test": "vp test run",
+    "fixture": "node scripts/fixture.mjs",
     "start": "node dist/server/start.mjs",
     "stable": "node scripts/stable.mjs",
     "link:adeptus": "for p in core:adeptus ui:adeptus-ui devtools:adeptus-devtools; do rm -rf node_modules/@adeptus/${p%%:*} && ln -s ../../../adeptus/packages/${p#*:} node_modules/@adeptus/${p%%:*}; done && ls -l node_modules/@adeptus",
@@ -22,6 +24,7 @@
     "@adeptus/ui": "0.7.0",
     "@effect/platform-node": "4.2.1",
     "@playwright/mcp": "0.0.88",
+    "@primer/octicons": "19.44.0",
     "effect": "4.2.1",
     "marked": "18.4.2"
   },

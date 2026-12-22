@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import { Navigator, Page } from "@adeptus/core/web"
 import { Command } from "@adeptus/ui/command"
 import { Dialog } from "@adeptus/ui/dialog"
+import { icon } from "./icons"
 import { providerOf, type ThreadSummary } from "./threads"
 
 interface SearchProps {
@@ -57,8 +58,7 @@ export const Palette = Page.component({
     open && details.reason === "shortcut" ? Effect.void : change(next),
   }, () => ui.el("div", { class: "search-host" },
     Dialog.Trigger(ui, dialog, { slotProps: { shortcut: "mod+k" }, attrs: { title: "Search (⌘K)", "aria-label": "Search" } },
-      ui.svg("svg", { width: "16", height: "16", viewBox: "0 0 14 14", fill: "none", stroke: "currentColor", "stroke-width": "1.4" },
-        ui.svg("circle", { cx: "6", cy: "6", r: "4.5" }), ui.svg("path", { d: "M9.5 9.5 13 13" }))),
+      icon(ui, "search")),
     Dialog.Backdrop(ui, dialog, { attrs: { class: "drawer-backdrop" } }),
     Dialog.Content(ui, dialog, { attrs: { class: "dialog palette" } },
       Dialog.Title(ui, dialog, { attrs: { class: "visually-hidden" } }, "Command palette"),

@@ -1,0 +1,93 @@
+/* The design's tokens, from design/redesign/redesign.css. This is the only file with color values:
+ * everything else names a token, or calculates from one. */
+
+/* Allo has Cyrillic. Keep it on the system face alongside Japanese, so a title never mixes two. */
+@font-face {
+  font-family: Allo;
+  src: url("/fonts/allo/Allo-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0000-03FF, U+0530-1C7F, U+1C90-2DDF, U+2E00-A63F, U+A6A0-1E02F, U+1E090-10FFFF;
+}
+@font-face {
+  font-family: Allo;
+  src: url("/fonts/allo/Allo-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+  unicode-range: U+0000-03FF, U+0530-1C7F, U+1C90-2DDF, U+2E00-A63F, U+A6A0-1E02F, U+1E090-10FFFF;
+}
+@font-face {
+  font-family: Allo;
+  src: url("/fonts/allo/Allo-SemiBold.woff2") format("woff2");
+  font-weight: 600 700;
+  font-display: swap;
+  unicode-range: U+0000-03FF, U+0530-1C7F, U+1C90-2DDF, U+2E00-A63F, U+A6A0-1E02F, U+1E090-10FFFF;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains-mono/JetBrainsMono.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+/* Light is the default; dark follows the system. */
+:root {
+  color-scheme: light dark;
+  --bg: #f8fbf8;
+  --raised: #ffffff;
+  --sunken: #f0f4f0;
+  --line: #dce1dc;
+  --text: #1a201a;
+  --text2: #4b524b;
+  --text3: #6b716a;
+  /* Moss: the main action, what the person must answer, what went well, and Claude. */
+  --accent: #46661a;
+  --accent-text: #405d1a;
+  --accent-soft: #e5eed8;
+  --on-accent: #ffffff;
+  /* Rose: what failed or was removed. */
+  --fault: #8a3d4c;
+  --fault-soft: #f5e5e8;
+  /* Slate: Codex, and nothing else. */
+  --codex: #47698a;
+  --shadow: 0 1px 2px rgba(26, 32, 26, 0.06), 0 12px 32px rgba(26, 32, 26, 0.12);
+  --scrim: rgba(9, 11, 9, 0.35);
+  /* A plain button's color, and the line around it. */
+  --plain: var(--raised);
+  --ring: var(--line);
+  --sans: Allo, Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Corners: a surface, and everything inside one. Inner = outer − border − padding. */
+  --outer: 18px;
+  --inner: 9px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e100e;
+    --raised: #171a17;
+    --sunken: #090b09;
+    --line: #282d28;
+    --text: #e9f1e9;
+    --text2: #b2bab2;
+    --text3: #888e88;
+    --accent: #97ca5d;
+    --accent-text: #a8d578;
+    --accent-soft: #1f2b13;
+    --on-accent: #0d100d;
+    --fault: #e3a5ae;
+    --fault-soft: #331f24;
+    --codex: #8fb0cb;
+    --shadow: 0 1px 2px rgba(9, 11, 9, 0.5), 0 16px 40px rgba(9, 11, 9, 0.65);
+    --scrim: rgba(9, 11, 9, 0.7);
+    --plain: var(--line);
+    --ring: transparent;
+  }
+}
+
+@media (max-width: 760px) {
+  :root {
+    --outer: 24px;
+    --inner: 15px;
+  }
+}
