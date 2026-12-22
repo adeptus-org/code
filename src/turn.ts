@@ -1,4 +1,5 @@
 import { Cause, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
+import type { RefreshStatus } from "@adeptus/core/web"
 import { Ask, defaultEffort, Effort, Mode, Model, Plans, Thread, Workspace, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
@@ -378,15 +379,24 @@ const serverChanges = (initial: Versions) => {
   ).pipe(Stream.retry(backoff))
 }
 
-/** What a thread page reads: its thread, and the one beside it. */
-type Shown = typeof Thread.args.Type
+/** Loads again what is on screen but could not be refreshed, until it works. The feed says only once
+ * that something changed, so without this a thread deleted during an outage would stay on screen. */
+const retryRefreshes = (refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>) =>
+  SubscriptionRef.changes(refresh).pipe(
+    Stream.debounce("2 seconds"),
+    Stream.runForEach((status) => status._tag === "Idle" ? Effect.void : Effect.forEach(status.failures, ({ key }) =>
+      Match.value(key).pipe(
+        Match.when((key) => key === Workspace.keyOf({}), () => Effect.ignore(Workspace.invalidate({}))),
+        Match.when((key) => key === Plans.keyOf({}), () => Effect.ignore(Plans.invalidate({}))),
+        Match.orElse(() => Thread.invalidateAll),
+      ), { discard: true })),
+  )
 
 /** Keeps the shell's reads current: the thread list, so a turn that ends after you left its page
  * still shows it, and the Changes panel, which follows edits as Claude Code makes them. */
 export class LiveFeed extends Context.Service<LiveFeed, {
-  readonly watch: (versions: Versions) => Effect.Effect<void>
-  /** Says which read the open thread page draws, while the scope lasts. */
-  readonly show: (read: Shown) => Effect.Effect<void, never, Scope.Scope>
+  /** Starts from the versions on screen. `refresh` says which reads failed. */
+  readonly watch: (versions: Versions, refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>) => Effect.Effect<void>
 }>()("harness/LiveFeed") {
   // Given with the layout's `provides`, so it lives as long as the shell. Built during server
   // rendering too, where it only waits: the layout's ref starts it in the browser. The
@@ -394,23 +404,11 @@ export class LiveFeed extends Context.Service<LiveFeed, {
   static readonly layer = Layer.effect(
     LiveFeed,
     Effect.gen(function* () {
-      const started = yield* Deferred.make<Versions>()
-      const shown = yield* Ref.make<Shown | undefined>(undefined)
-      const checking = yield* FiberHandle.make()
-      // ADEPTUS-WORKAROUND: a reload that an invalidation starts only logs its failure, and the feed
-      // says a thread changed only once, so a deleted thread could stay on screen. `get` does fail,
-      // and what it reads reaches the screen. By now a reload that worked is still fresh, so `get`
-      // asks the server only when one failed. Each try reads the thread on screen then, if any.
-      const check = Effect.all([
-        Effect.retry(Workspace.get({}), backoff),
-        Ref.get(shown).pipe(Effect.flatMap((read) => read ? Effect.asVoid(Thread.get(read)) : Effect.void), Effect.retry(backoff)),
-      ], { concurrency: "unbounded", discard: true }).pipe(Effect.delay("500 millis"), Effect.ignore)
-      const refreshThreads = Effect.ignore(Workspace.invalidate({})).pipe(
-        Effect.andThen(Thread.invalidateAll),
-        Effect.andThen(FiberHandle.run(checking, check)),
-      )
+      const started = yield* Deferred.make<readonly [Versions, SubscriptionRef.SubscriptionRef<RefreshStatus>]>()
+      const refreshThreads = Effect.andThen(Effect.ignore(Workspace.invalidate({})), Thread.invalidateAll)
       yield* Deferred.await(started).pipe(
-        Effect.flatMap((versions) =>
+        Effect.flatMap(([versions, refresh]) => Effect.all([
+          retryRefreshes(refresh),
           // The shell reads threads, branch and changes in one query, so either feed reloads it.
           // A turn that starts or ends also reloads the thread page's read: a turn started from
           // another tab, or by the thread beside, changes its count, and its pane reads it live.
@@ -422,17 +420,10 @@ export class LiveFeed extends Context.Service<LiveFeed, {
               Match.exhaustive,
             ),
           ),
-        ),
+        ], { concurrency: "unbounded", discard: true })),
         Effect.forkScoped,
       )
-      return {
-        watch: (versions: Versions) => Effect.asVoid(Deferred.succeed(started, versions)),
-        show: (read: Shown) => Effect.asVoid(Effect.acquireRelease(
-          Ref.set(shown, read),
-          // The next page may have said its own already.
-          () => Ref.update(shown, (now) => now === read ? undefined : now),
-        )),
-      }
+      return { watch: (versions, refresh) => Effect.asVoid(Deferred.succeed(started, [versions, refresh])) }
     }),
   )
 }

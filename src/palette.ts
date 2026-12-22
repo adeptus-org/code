@@ -28,10 +28,8 @@ export const Palette = Page.component({
   }))
   const text = query.replace(/^[@>]/, "").trim().toLowerCase()
   const matches = (label: string) => label.toLowerCase().includes(text)
-  // ADEPTUS-WORKAROUND: Command.Group takes its name from its label only after a second draw, so it
-  // has none when the list first opens. Name it here too.
   const rows = (group: string, items: Array<{ value: string; label: string; hint: string }>) =>
-    items.length ? [Command.Group(ui, command, { slotProps: { id: group }, attrs: { key: group, "aria-label": group } },
+    items.length ? [Command.Group(ui, command, { slotProps: { id: group }, attrs: { key: group } },
       Command.GroupLabel(ui, command, { slotProps: { id: group, group }, attrs: { class: "group-label" } }, group),
       ...items.map(({ value, label, hint }) => Command.Item(ui, command, {
         slotProps: { value, label, group }, attrs: { key: value },

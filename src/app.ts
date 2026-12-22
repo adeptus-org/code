@@ -977,9 +977,7 @@ const ThreadActions = Page.component(
             Dialog.Title(ui, naming, {}, "Rename thread"),
             ui.el(
               "form",
-              // ADEPTUS-WORKAROUND: a closed dialog can stay in the page, hidden, with what was typed
-              // in it. The key gives each opening a new field with the current name.
-              { key: props.manage ?? "closed", method: "post", action: props.closed, class: "dialog-form", on: { submit: () => close } },
+              { method: "post", action: props.closed, class: "dialog-form", on: { submit: () => close } },
               field.render({}, () =>
                 Field.Root(
                   ui,
@@ -1427,12 +1425,10 @@ const keepDraft = Page.ref<HTMLElement, Pick<ThreadSummary, "id" | "turns" | "la
   }),
 )
 
-/** Tells the live feed which read is on screen, so it can ask again for one that failed, and
- * remembers the last pair whose threads both exist. */
-const openPanes = Page.ref<HTMLElement, { readonly id: string; readonly with: string | undefined; readonly pair: boolean }>()(
-  (_, { id, with: side, pair }) => Effect.gen(function* () {
+/** Remembers the last pair whose threads both exist. */
+const rememberPair = Page.ref<HTMLElement, { readonly id: string; readonly with: string | undefined; readonly pair: boolean }>()(
+  (_, { id, with: side, pair }) => Effect.sync(() => {
     if (pair) saveStored(lastPair, JSON.stringify([id, side]))
-    yield* (yield* LiveFeed).show({ id, with: side })
   }),
 )
 const pairHref = (main: string, side: string): string => app.href(threadPage, { id: main }, { search: { with: side } })
@@ -1950,7 +1946,7 @@ export const threadPage = Page.define({
     return ui.el(
       "div",
       { class: "panes", ...(side === undefined ? {} : { "data-split": "" }),
-        ref: openPanes({ id: page.params.id, with: page.search.with, pair: page.data.id !== null && page.data.beside !== null }) },
+        ref: rememberPair({ id: page.params.id, with: page.search.with, pair: page.data.id !== null && page.data.beside !== null }) },
       ...(side === undefined
         ? [main]
         : [
@@ -1977,7 +1973,8 @@ export const threadPage = Page.define({
 })
 
 // Starts the layout's change feed once the shell is in the browser.
-const followServer = Page.ref<HTMLElement, Versions>()((_, versions) => Effect.flatMap(LiveFeed, (feed) => feed.watch(versions)))
+const followServer = Page.ref<HTMLElement, Versions>()((_, versions) =>
+  Effect.flatMap(Effect.all([LiveFeed, RouterStatus]), ([feed, { refresh }]) => feed.watch(versions, refresh)))
 
 /** Fits the app to the part of the screen left over by the browser's bars and the phone's keyboard,
  * so the composer stays at its bottom and the page behind it has nothing to scroll. */
