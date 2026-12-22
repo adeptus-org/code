@@ -1,5 +1,5 @@
 import { join } from "node:path"
-import { Effect, FileSystem, Option, Semaphore } from "effect"
+import { Effect, FileSystem, Option, Result, Schedule, Semaphore } from "effect"
 import { agentProcess } from "./agent.server"
 import { makeGit, type Answer } from "./git.server"
 import type { Check } from "./threads"
@@ -106,6 +106,22 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     // Asked of git, since a merge resolved to the builder's own side leaves a clean status.
     const midMerge = (cwd: string) => Effect.map(git(cwd, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"), ({ ok }) => ok)
 
+    const currentBranch = Effect.flatMap(git(root, "symbolic-ref", "--short", "HEAD"), ({ ok, out }) =>
+      ok ? Effect.succeed(out) : Effect.fail("The main checkout isn't on a branch, so a builder has nowhere to merge its work."))
+
+    /** Records that builder `id`'s work goes to the branch the main checkout is on. Git refuses while
+     * someone else writes its config, as when several builders start at once, so it tries again. */
+    const aim = Effect.fnUntraced(function* (id: string) {
+      const name = yield* currentBranch
+      yield* git(root, "config", `branch.${branchOf(id)}.target`, name).pipe(
+        Effect.flatMap((set) => (set.ok ? Effect.void : Effect.fail("Could not record where its work goes: " + said(set)))),
+        Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 60 }),
+      )
+      return name
+    })
+    /** Where builder `id`'s work goes. A builder from before `aim` tried again can have no record. */
+    const aimed = (id: string) => Effect.flatMap(targetOf(tools, root, id), (name) => (name === "" ? aim(id) : Effect.succeed(name)))
+
     /** Makes builder `id`'s worktree, or brings the one it has up to date when nothing is in the way.
      * A conflict is undone, unless `keepConflict` leaves it for the builder to resolve. */
     const open = Effect.fn("Worktrees.open")(function* (id: string, keepConflict = false) {
@@ -114,20 +130,20 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       if (yield* exists(join(cwd, ".git"))) {
         // Unfinished work, such as a conflict it was asked to resolve, stays as it is.
         if (!(yield* midMerge(cwd)) && (yield* clean(cwd))) {
-          const target = yield* targetOf(tools, root, id)
+          const target = yield* aimed(id)
           const merged = yield* git(cwd, "merge", "--no-edit", target)
           const kept = !merged.ok && keepConflict && (yield* conflictsIn(tools, cwd, target)).length > 0
           if (!merged.ok && !kept) yield* git(cwd, "merge", "--abort")
         }
         return cwd
       }
-      const head = yield* git(root, "symbolic-ref", "--short", "HEAD")
-      if (!head.ok) return yield* Effect.fail("The main checkout isn't on a branch, so a builder has nowhere to merge its work.")
+      yield* currentBranch
       yield* git(root, "worktree", "prune")
       const known = (yield* git(root, "show-ref", "--verify", "--quiet", "refs/heads/" + branch)).ok
+      // First, so that no worktree is left without it.
+      yield* known ? aimed(id) : aim(id)
       const added = yield* git(root, "worktree", "add", ...(known ? [cwd, branch] : ["-b", branch, cwd]))
       if (!added.ok) return yield* Effect.fail("Could not make a worktree: " + said(added))
-      if (!known) yield* git(root, "config", `branch.${branch}.target`, head.out)
       // The checks need the dependencies, which git doesn't copy.
       const [link, target] = modules(id) as [string, string]
       if (yield* exists(target)) yield* Effect.ignore(files.symlink(target, link))
@@ -197,8 +213,10 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     const land = (id: string, restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) => {
       const attempt = Effect.gen(function* () {
         const cwd = path(id)
-        const target = yield* targetOf(tools, root, id)
-        if (!(yield* exists(join(cwd, ".git"))) || target === "") return held("Its worktree is gone.")
+        if (!(yield* exists(join(cwd, ".git")))) return held("Its worktree is gone.")
+        const found = yield* Effect.result(aimed(id))
+        if (Result.isFailure(found)) return held(found.failure)
+        const target = found.success
         const unresolved = yield* conflictsIn(tools, cwd, target)
         if (unresolved.length > 0) return conflicted(target, unresolved)
         if (!(yield* clean(cwd))) return held("It left uncommitted changes. They need to be committed, or undone.")

@@ -74,6 +74,23 @@ live("merges what passes, and gives a conflict back to the builder to resolve", 
     expect(yield* text(dir, "a.txt")).toBe("from both\n")
   }))
 
+live("records where a builder's work goes although git's config is locked, and finds a lost record again", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    const trees = yield* makeWorktrees({ root: dir, checks: [check] })
+    const id = "66666666-six"
+    const lock = join(dir, ".git", "config.lock")
+    yield* Effect.promise(() => writeFile(lock, ""))
+    yield* Effect.forkScoped(Effect.andThen(Effect.sleep("300 millis"), Effect.promise(() => rm(lock))))
+    const cwd = yield* trees.open(id)
+    const key = `branch.${branchOf(id)}.target`
+    expect(git(dir, "config", key)).toBe("main")
+
+    git(dir, "config", "--unset", key)
+    yield* Effect.promise(() => write(cwd, "a.txt", "six\n"))
+    expect(yield* land(trees, id)).toMatchObject({ ok: true, commit: expect.any(String) })
+  }))
+
 live("leaves main alone when work is uncommitted, fails its checks or would overwrite edits", () =>
   Effect.gen(function* () {
     const { dir, git, write } = yield* repository
