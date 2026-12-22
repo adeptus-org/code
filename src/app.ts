@@ -68,7 +68,7 @@ export const sendBeside = FormAction.define({ input: Forward, success: Schema.St
 export const sendBack = FormAction.define({ input: Forward, success: Schema.String, error: Schema.String })
 
 /** Stops the turn of the thread open beside the page's own. */
-export const stopBeside = FormAction.define({ input: Schema.Struct({ thread: Schema.String }), success: Schema.Void, error: Schema.String })
+export const stopBeside = FormAction.define({ input: Schema.Struct({ thread: Schema.String, turns: Schema.optional(Schema.String) }), success: Schema.Void, error: Schema.String })
 
 /** Commits every change in the working tree with a message, from the Changes panel. It answers
  * with the new commit's short hash. */
@@ -94,7 +94,7 @@ export const rename = FormAction.define({
 export const remove = FormAction.define({ input: Schema.Struct({}), success: Schema.Void, error: Schema.String })
 
 /** Stops the turn of the page it is posted from. */
-export const stop = FormAction.define({ input: Schema.Struct({}), success: Schema.Void, error: Schema.String })
+export const stop = FormAction.define({ input: Schema.Struct({ turns: Schema.optional(Schema.String) }), success: Schema.Void, error: Schema.String })
 
 type Intent<Name extends string> = { readonly name: "intent"; readonly value: Name }
 
@@ -127,7 +127,8 @@ const seconds = (value: number) => value.toFixed(1) + " s"
 
 const modeOptions: ReadonlyArray<{ readonly value: Mode; readonly label: string; readonly about: string }> = [
   { value: "plan", label: "Plan", about: "Reads files and runs read-only commands" },
-  { value: "build", label: "Build", about: "Also edits files" },
+  { value: "build", label: "Build", about: "Also edits files and runs commands. The agent's automatic review refuses risky ones" },
+  { value: "full", label: "Full", about: "Runs any command without review, also outside the project" },
 ]
 const modelOptions: ReadonlyArray<{ readonly value: Model; readonly label: string }> = [
   { value: defaultOpus, label: "Opus 5.6" },
@@ -146,7 +147,7 @@ const effortOptions: ReadonlyArray<{ readonly value: Effort; readonly label: str
 const effortLabel = (effort: Effort) => effortOptions.find((option) => option.value === effort)!.label
 /** How a past turn was asked to run. One from before turns recorded an effort has none. */
 type Asked = Omit<Choice, "effort"> & Pick<ThreadSummary, "effort">
-const modeLabel = (mode: Mode) => (mode === "plan" ? "plan mode" : "build mode")
+const modeLabel = (mode: Mode) => ({ plan: "plan mode", build: "build mode", full: "full access" })[mode]
 
 // Each control here belongs to one component, so it lives in that component's state with
 // `local`. The field's error and the button's pending state come from the form's status.
@@ -1031,7 +1032,7 @@ const ThreadActions = Page.component(
               ui,
               confirm,
               { attrs: { class: "dialog-note" } },
-              "Its turns and their traces are deleted from this machine. A running turn is stopped first. Files the agent changed stay as they are.",
+              "Its turns and their traces are deleted from this machine. A running turn is stopped first. Files the agent changed stay as they are, and a builder's unmerged work stays on its branch.",
             ),
             ui.el(
               "form",
@@ -1060,7 +1061,7 @@ const ThreadActions = Page.component(
                     ui.el("button", { class: "primary", type: "submit", ...props.rename }, "Save"),
                   ]
                 : [
-                    ui.el("p", {}, "Delete this thread? A running turn is stopped first. Files the agent changed stay as they are."),
+                    ui.el("p", {}, "Delete this thread? A running turn is stopped first. Files the agent changed stay as they are, and a builder's unmerged work stays on its branch."),
                     ui.el("a", { class: "plain", href: props.closed }, "Cancel"),
                     ui.el("button", { class: "primary danger", type: "submit", ...props.remove }, "Delete"),
                   ]),
@@ -1154,16 +1155,20 @@ const stopButton = (pane: Pane) =>
     const { submit } = ui.state.value
     // A thread waiting for its helpers can be stopped too, which stops them, and so can the
     // checks on a builder's work.
-    const running = status._tag === "Connecting" || status._tag === "Running" || (thread.helpers ?? 0) > 0 || thread.worktree?.state === "merging"
+    const running = (thread.state === "running" && (status._tag === "Connecting" || status._tag === "Running")) || (thread.helpers ?? 0) > 0 || thread.worktree?.state === "merging"
     // The router keeps a result by the page's path, so one for a thread that was beside before
-    // is still here. The side pane's form names its thread; the main pane's is the path's own.
+    // is still here. Both forms name the turn so a later turn cannot inherit a failure.
     const reason = sent._tag === "Refused" ? sent.error : sent._tag === "Failed" ? sent.message : ""
-    const other = "input" in sent && sent.input.thread !== undefined && sent.input.thread !== thread.id
+    const other = "input" in sent && (
+      (sent.input.thread !== undefined && sent.input.thread !== thread.id) ||
+      (sent.input.turns !== undefined && sent.input.turns !== String(thread.turns))
+    )
     return ui.el(
       "div",
       { class: "stop" },
+      ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) }),
       ui.when(running, () => submit.render({}, () => Button.Root(ui, submit, { attrs: { class: "quiet", ...intent } }, "Stop"))),
-      ui.el("span", { class: "thread-said", role: "status" }, reason && !other ? "Not stopped: " + reason : ""),
+      ui.el("span", { class: "thread-said", role: "status" }, running && reason && !other ? "Not stopped: " + reason : ""),
     )
   },
   )
@@ -1171,11 +1176,28 @@ const stopButton = (pane: Pane) =>
 const StopTurn = stopButton("main")
 const SideStop = stopButton("side")
 
-// Refs run only in the browser, in the element's scope, and again when what they capture
-// changes. This one draws nothing: it tells the page's Turn service which thread to read,
-// and reads it again once the server reports a new turn in it.
+// Removing a focused control can leave focus on the body before the replacement ref runs.
+const focused = new WeakMap<TurnState, Element>()
+export const trackPaneFocus = (element: HTMLElement, turn: TurnState, signal: AbortSignal) => {
+  const remember = () => {
+    const active = element.ownerDocument.activeElement
+    if (active && element.contains(active)) focused.set(turn, active)
+    else focused.delete(turn)
+  }
+  remember()
+  element.ownerDocument.addEventListener("focusin", remember, { signal })
+  // Some browsers blur a node as it is removed. Distinguish that from leaving it voluntarily.
+  element.addEventListener("focusout", () => queueMicrotask(() => {
+    if (focused.get(turn)?.isConnected) remember()
+  }), { signal })
+}
+
 const watch = Page.ref<HTMLElement, { readonly pane: Pane; readonly id: string; readonly turns: number }>()(
-  (_element, { pane, id, turns }) => Effect.flatMap(turnIn(pane), (turn) => turn.watch(id, turns)),
+  (element, { pane, id, turns }, _, signal) => Effect.gen(function* () {
+    const turn = yield* turnIn(pane)
+    trackPaneFocus(element, turn, signal)
+    yield* turn.watch(id, turns)
+  }),
 )
 
 /** Keeps a conversation at its newest message as it grows, such as a turn the thread beside
@@ -1476,7 +1498,7 @@ export const newThread = Page.define({
         ui.el(
           "p",
           {},
-          "Choose a Claude model for Claude Code or a GPT model for Codex on your ChatGPT plan. Plan is read-only. Build can edit this repository. Commands that need approval are refused.",
+          "Choose a Claude model for Claude Code or a GPT model for Codex on your ChatGPT plan. Plan is read-only. Build edits files and runs commands, except risky ones. Full runs anything.",
         ),
         ReopenPair(ui, {}),
       ),
@@ -1484,7 +1506,7 @@ export const newThread = Page.define({
         "form",
         { method: "post", class: "composer-area" },
         Composer(ui, { providers: page.data.providers, intent: page.intent("start"), placeholder: "What does src/app.ts do?",
-          choice: { mode: "plan", model: page.data.providers.claude ? defaultOpus : "gpt-6.3-astra", effort: defaultEffort } }),
+          choice: { mode: "build", model: page.data.providers.claude ? defaultOpus : "gpt-6.3-astra", effort: defaultEffort } }),
       ),
     ),
 })
@@ -1538,7 +1560,7 @@ const sideHead = (
   ui.el(
     "header",
     { class: "thread-head" },
-    ui.el("h2", {}, props.title),
+    ui.el("h2", { tabindex: "-1" }, props.title),
     ui.el("span", { class: "spacer" }),
     ...(props.stop === undefined ? [] : [props.stop]),
     paneActions(ui, "side",
@@ -1606,18 +1628,46 @@ const PaneTabs = Page.component({ state: (): Pane => "main" }, (_: {}, _services
   ),
 )
 
-const missingNotice = Page.ref<HTMLElement, { pane: Pane; id: string }>()((node, { pane, id }) =>
+interface Notice {
+  readonly deleted: boolean
+  readonly draft?: string
+}
+
+export const noticeFor = (turn: TurnState, id: string, node: HTMLElement) =>
   Effect.gen(function* () {
-    if (yield* (yield* turnIn(pane)).missing(id)) node.textContent = "This thread was deleted."
+    const deleted = yield* turn.missing(id)
+    const doc = node.ownerDocument
+    if (deleted && focused.get(turn)?.isConnected === false && doc.activeElement === doc.body) {
+      node.closest("section")?.querySelector<HTMLElement>("h1, h2")?.focus()
+    }
+    focused.delete(turn)
+    const saved = Option.getOrUndefined(Option.flatMap(readStored("adeptus-code:draft:" + id), decodeDraft))
+    return { deleted, draft: unsavedDrafts.get(id) ?? saved?.text }
+  })
+
+const readNotice = Page.ref<HTMLElement, { pane: Pane; id: string; show: (notice: Notice) => Effect.Effect<void> }>()(
+  (node, { pane, id, show }) => Effect.gen(function* () {
+    const turn = yield* turnIn(pane)
+    yield* show(yield* noticeFor(turn, id, node))
   }),
 )
 
-const showDraft = Page.ref<HTMLElement, { id: string }>()((node, { id }) => Effect.sync(() => {
-  const draft = Option.getOrUndefined(Option.flatMap(readStored("adeptus-code:draft:" + id), decodeDraft))
-  const text = unsavedDrafts.get(id) ?? draft?.text
-  node.hidden = !text
-  node.textContent = text ? "Unsent draft — copy it before leaving this page.\n\n" + text : ""
-}))
+export const missingContent = (ui: Page.TemplateUI, { deleted, draft }: Notice) =>
+  ui.el("div", { class: "conversation" },
+    ui.el("p", { role: "status" },
+      (deleted ? "This thread was deleted." : "This thread was deleted or the link is incorrect.") +
+      (draft ? " Your unsent draft is below." : "")),
+    ...(draft ? [ui.el("div", { class: "user-message" }, "Unsent draft\n\n" + draft)] : []),
+  )
+
+const MissingNotice = Page.component(
+  { state: (): Notice | undefined => undefined },
+  ({ pane, id }: { pane: Pane; id: string }, _, ui) =>
+    ui.state.value ? missingContent(ui, ui.state.value) :
+      ui.el("div", { class: "conversation", ref: readNotice({ pane, id, show: ui.state.set }) },
+        ui.el("p", { role: "status" }, ""),
+        ui.el("p", {}, "This thread was deleted or the link is incorrect.")),
+)
 
 const missingPane = (ui: Page.TemplateUI, id: string, close?: string) =>
   ui.el(
@@ -1626,10 +1676,7 @@ const missingPane = (ui: Page.TemplateUI, id: string, close?: string) =>
     close === undefined
       ? ui.el("header", { class: "thread-head" }, ui.el("h1", focusHere, "Thread not found"))
       : sideHead(ui, { title: "Thread not found", close }),
-    ui.el("div", { class: "conversation" },
-      ui.el("p", { role: "status", ref: missingNotice({ pane: close === undefined ? "main" : "side", id }) }, "This thread was deleted or the link is incorrect."),
-      ui.el("div", { class: "user-message", hidden: true, ref: showDraft({ id }) }),
-    ),
+    MissingNotice(ui, { key: id, pane: close === undefined ? "main" : "side", id }),
   )
 
 export const threadPage = Page.define({

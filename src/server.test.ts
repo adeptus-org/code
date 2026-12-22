@@ -3,20 +3,23 @@ import { expect, it } from "@effect/vitest"
 import { ServerActions } from "@adeptus/core/server"
 import { Testing } from "@adeptus/core/testing"
 import { options } from "./app.server"
-import { app, stop, stopBeside, threadPage } from "./app"
-import { fakeThreads } from "./threads.fake"
+import { App, Page } from "@adeptus/core/web"
+import { app, missingContent, stop, stopBeside, threadPage } from "./app"
+import { fakeThreads, thread } from "./threads.fake"
 
 it.effect("says why a Stop was refused, in the header of the pane it was pressed in", () =>
   Effect.gen(function* () {
     let gone = true
     const answer = (reason: string) => Effect.suspend(() => (gone ? Effect.fail(reason) : Effect.void))
+    const current = { ...thread }
+    current.state = "running"
     const removed = new Set<string>()
     const server = yield* Testing.server(app, {
       ...options,
-      services: fakeThreads(removed),
+      services: fakeThreads(removed, current),
       actions: [
-        ServerActions.bind(threadPage, "stop", stop, () => answer("The main turn is gone.")),
-        ServerActions.bind(threadPage, "stopBeside", stopBeside, () => answer("The turn beside is gone."), { fields: ["thread"] }),
+        ServerActions.bind(threadPage, "stop", stop, () => answer("The main turn is gone."), { fields: ["turns"] }),
+        ServerActions.bind(threadPage, "stopBeside", stopBeside, () => answer("The turn beside is gone."), { fields: ["thread", "turns"] }),
       ],
     })
     const pair = "/t/a1?with=b2"
@@ -40,6 +43,13 @@ it.effect("says why a Stop was refused, in the header of the pane it was pressed
     removed.add("b2")
     expect(yield* said(yield* server.submit(pair, "stop", {}))).toEqual([["Not stopped: The main turn is gone."], []])
     removed.clear()
+    // A delayed refusal must not follow a finished turn or its successor.
+    current.state = "stopped"
+    expect(yield* said(yield* server.submit(pair, "stop", { turns: "1" }))).toEqual([[], []])
+    current.state = "running"
+    current.turns++
+    expect(yield* said(yield* server.submit(pair, "stopBeside", { thread: "b2", turns: "1" }))).toEqual([[], []])
+    expect(yield* said(yield* server.submit(pair, "stopBeside", { thread: "b2", turns: "2" }))).toEqual([[], ["Not stopped: The turn beside is gone."]])
     // A Stop that works leaves nothing said.
     gone = false
     expect((yield* server.submit(pair, "stop", {})).status).toBe(303)
@@ -90,6 +100,7 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(split).toMatch(/data-pane="side"[^>]*>.*Thread not found/s)
     expect(split).not.toContain('value="sendBeside"')
     expect(split).not.toContain("Swap threads")
+    expect(split).toMatch(/<h2[^>]*tabindex="-1"[^>]*>Thread not found/)
     expect(split).toContain("This thread was deleted")
     expect(split).toContain('value="reply"')
     expect(split).not.toContain('value="replyBeside"')
@@ -110,6 +121,25 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(pair).toContain('href="/t/b2?with=a1"')
     expect(pair).toContain('value="sendBeside"')
     expect(pair).toContain('value="sendBack"')
+    expect(pair.match(/name="turns" value="1"/g)).toHaveLength(2)
     expect((yield* server.fetch("/t/gone")).status).toBe(404)
+  }),
+)
+
+it.effect("draws a confirmed deletion and its draft together on every render", () =>
+  Effect.gen(function* () {
+    const notice = Page.define({
+      path: "/",
+      view: (_, ui) => missingContent(ui, { deleted: true, draft: "Keep <this> text" }),
+    })
+    const server = yield* Testing.server(App.define({ pages: [notice] }))
+    for (let draw = 0; draw < 2; draw++) {
+      const response = yield* server.fetch("/")
+      const html = yield* Effect.promise(() => response.text())
+      expect(html.match(/role="status"/g)).toHaveLength(1)
+      expect(html).toContain('role="status">This thread was deleted. Your unsent draft is below.</p>')
+      expect(html).toContain("Unsent draft\n\nKeep &lt;this&gt; text")
+      expect(html).not.toContain("link is incorrect")
+    }
   }),
 )

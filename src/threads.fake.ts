@@ -5,7 +5,7 @@ import { Thread, Workspace, type ThreadSummary } from "./threads"
 export const thread: ThreadSummary = { id: "a1", prompt: "What does src/app.ts do?\nKeep it short.", title: "What does src/app.ts do?\nKeep it short.", latest: "What does src/app.ts do?\nKeep it short.", turns: 1, state: "done", mode: "build", model: "sonnet", effort: "high" }
 
 const repository = { project: "demo", providers: { claude: true, codex: false } }
-export const fakeThreads = (removed = new Set<string>()) => Layer.mergeAll(
+export const fakeThreads = (removed = new Set<string>(), current = thread) => Layer.mergeAll(
   Workspace.toLayer(() =>
     Effect.succeed({
       ...repository,
@@ -19,7 +19,7 @@ export const fakeThreads = (removed = new Set<string>()) => Layer.mergeAll(
   ),
   Thread.toLayer(({ id, with: side }) => Effect.succeed({
     ...repository,
-    ...(id === thread.id && !removed.has(id) ? thread : { id: null }),
-    beside: side === "b2" && !removed.has(side) ? { ...thread, id: side } : null,
+    ...(id === current.id && !removed.has(id) ? current : { id: null }),
+    beside: side === "b2" && !removed.has(side) ? { ...current, id: side } : null,
   })),
 )

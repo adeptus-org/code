@@ -4,8 +4,8 @@ import { codexTurn } from "./codex.server"
 
 // Exercise the stdio boundary, including the order of login, permission checks and prompt delivery.
 const run = (scenario: string) => codexTurn(
-  "review", { mode: scenario === "build" || scenario === "delivery" ? "build" : "plan", model: "gpt-6.2-sol", effort: "max" }, Option.some("saved"),
-  { url: "http://localhost/api/mcp", token: "fixture", replyTo: scenario === "build" ? undefined : ["verified-sender"] },
+  "review", { mode: scenario === "build" || scenario === "delivery" || scenario === "unreviewed" ? "build" : scenario === "full" ? "full" : "plan", model: "gpt-6.2-sol", effort: "max" }, Option.some("saved"),
+  { url: "http://localhost/api/mcp", token: "fixture", replyTo: scenario === "build" || scenario === "full" ? undefined : ["verified-sender"] },
   [process.execPath, "-e", `
     const scenario = process.argv[1]
     let routed = false
@@ -17,13 +17,18 @@ const run = (scenario: string) => codexTurn(
       if (method === 'initialized') return
       if (method === 'account/read') return result({account: scenario === 'missing' ? null : {type: scenario === 'apiKey' ? 'apiKey' : 'chatgpt'}})
       if (method === 'thread/resume' && params.threadId === 'saved') {
-        const build = scenario === 'build' || scenario === 'delivery'
+        const mode = ['build', 'delivery', 'unreviewed'].includes(scenario) ? 'build' : scenario === 'full' ? 'full' : 'plan'
+        const build = mode !== 'plan'
+        const [approval, reviewer, sandbox, confirmed] = {plan:['never', undefined, 'read-only', 'readOnly'],
+          build:['on-request', 'auto_review', 'workspace-write', 'workspaceWrite'], full:['never', undefined, 'danger-full-access', 'dangerFullAccess']}[mode]
         const server = params.config.mcp_servers['adeptus-code']
-        if (params.approvalPolicy !== 'never' || params.sandbox !== (build ? 'workspace-write' : 'read-only') ||
+        if (params.approvalPolicy !== approval || params.approvalsReviewer !== reviewer || params.sandbox !== sandbox ||
+            params.config.sandbox_workspace_write?.network_access !== (mode === 'build' ? true : undefined) ||
             server.default_tools_approval_mode || server.enabled_tools.join() !== (build ? 'list_threads,send_message,create_thread' : 'list_threads') ||
             JSON.stringify(server.tools) !== JSON.stringify(build ? {send_message:{approval_mode:'approve'},create_thread:{approval_mode:'approve'}} : undefined)) process.exit(1)
         return result({thread:{id:'saved'}, model:params.model, modelProvider:params.modelProvider,
-          approvalPolicy:params.approvalPolicy, sandbox:{type:build || scenario === 'unsafe' ? 'workspaceWrite' : 'readOnly'}})
+          approvalPolicy:params.approvalPolicy, approvalsReviewer:scenario === 'unreviewed' ? 'user' : params.approvalsReviewer,
+          sandbox:{type:scenario === 'unsafe' ? 'workspaceWrite' : confirmed}})
       }
       if (method === 'thread/inject_items') {
         const note = params.items[0]
@@ -58,10 +63,11 @@ it.live("resumes a ChatGPT session with read-only tools and emits streamed text 
   }),
 )
 
-it.live("preapproves only the workspace messaging tools in Build", () =>
+it.live("asks for what each mode allows, and preapproves only the workspace messaging tools", () =>
   Effect.gen(function* () {
     expect((yield* run("build")).at(-1)?._tag).toBe("done")
     expect((yield* run("delivery")).at(-1)?._tag).toBe("done")
+    expect((yield* run("full")).at(-1)?._tag).toBe("done")
   }),
 )
 
@@ -70,6 +76,7 @@ it.live("refuses non-plan accounts and sandbox changes, and preserves usage erro
     for (const scenario of ["missing", "apiKey"]) {
       expect(yield* run(scenario)).toEqual([{ _tag: "failed", reason: expect.stringContaining("codex login") }])
     }
+    expect(yield* run("unreviewed")).toEqual([{ _tag: "failed", reason: expect.stringContaining("permissions") }])
     expect(yield* run("unsafe")).toEqual([{ _tag: "failed", reason: expect.stringContaining("permissions") }])
     expect((yield* run("limit")).at(-1)).toEqual({ _tag: "failed", reason: "Usage limit reached" })
   }),

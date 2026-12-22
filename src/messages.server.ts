@@ -40,7 +40,7 @@ const CreateThread = Tool.make("create_thread", {
     }),
     model: Schema.optionalKey(Model).annotate({ description: "The model to use: claude-opus-5-6, sonnet and haiku are Claude, the gpt- models are Codex. Leave it out to use yours." }),
     effort: Schema.optionalKey(Effort).annotate({ description: "How hard the thread thinks, from low to max. Codex runs max as xhigh. Leave it out to use yours." }),
-    mode: Schema.optionalKey(Mode).annotate({ description: "plan only reads; build can also edit files. Leave it out for build." }),
+    mode: Schema.optionalKey(Mode.pick(["plan", "build"])).annotate({ description: "plan only reads; build can also edit files and run commands. Leave it out to use yours." }),
   }),
   success: Schema.Struct({ id: Schema.String, note: Schema.String }),
   failure: Schema.String,

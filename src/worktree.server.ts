@@ -48,13 +48,19 @@ export const openWorktrees = (root = process.cwd()) =>
     return found.flat()
   })
 
-/** The files in `cwd` with a conflict that isn't resolved: git still lists it, or its markers are
- * there and not in `target`, even if they were committed. */
+/** The files in `cwd` with a conflict that isn't resolved: git still lists it, or a merge that isn't
+ * in `target` yet conflicted there and its markers remain, even if they were committed. Markers in any
+ * other file, such as a guide that shows some, are its own text. */
 const conflictsIn = Effect.fnUntraced(function* (cwd: string, target: string) {
   const names = ({ out }: Answer) => out.split("\0").filter(Boolean)
   const unmerged = names(yield* git(cwd, "diff", "--name-only", "--diff-filter=U", "-z"))
-  const touched = names(yield* git(cwd, "diff", "--merge-base", target, "--name-only", "--no-renames", "--diff-filter=d", "-z", "-G^(<<<<<<<|>>>>>>>) "))
-  const marked = yield* Effect.filter(touched, (path) =>
+  const made = (yield* git(cwd, "rev-list", "--merges", "--parents", target + "..HEAD")).out.split("\n").filter(Boolean)
+  const merges = made.map((line) => line.split(" ").slice(1, 3))
+  if ((yield* git(cwd, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")).ok) merges.push(["HEAD", "MERGE_HEAD"])
+  // Merging the same commits again, without touching any file, names what conflicted. A tree comes first.
+  const conflicted = yield* Effect.forEach(merges, (sides) =>
+    Effect.map(git(cwd, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ...sides), (answer) => names(answer).slice(1)))
+  const marked = yield* Effect.filter([...new Set(conflicted.flat())], (path) =>
     Effect.promise(() => readFile(join(cwd, path), "utf8").then((text) => /^<{7} [^]*^={7}$[^]*^>{7} /m.test(text.replaceAll("\r", "")), () => false)))
   return [...new Set([...unmerged, ...marked])]
 })

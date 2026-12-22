@@ -284,7 +284,7 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
     expect(answered.headers.get("location")).toBe("/t/" + id)
     expect(yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "3" }))).toEqual([
       { id: "4", event: "prompt", data: { _tag: "prompt", text: "again", forwarded: false, mode: "build", model: "haiku", effort: "high" } },
-      { id: "5", event: "start", data: { _tag: "start", provider: "claude", model: "again --permission-mode acceptEdits --allowedTools Bash(npm run typecheck),Bash(npm test),Bash(npm test *),Bash(npm run build),Bash(git add *),Bash(git commit *) --model haiku --effort high", session: "s+" } },
+      { id: "5", event: "start", data: { _tag: "start", provider: "claude", model: "again --permission-mode auto --allowedTools Bash(npm run typecheck),Bash(npm test),Bash(npm test *),Bash(npm run build),Bash(git add *),Bash(git commit *) --model haiku --effort high", session: "s+" } },
       { id: "6", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
     ])
 

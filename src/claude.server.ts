@@ -120,17 +120,19 @@ export const claudeCommand = [
   "--include-partial-messages",
 ] as const
 
-/** The commands a builder may run without asking: the project's checks, and recording its work.
- * It isn't a sandbox, since the checks run code the builder can edit. Codex runs most of these in its
- * own sandbox and takes the rest from `.codex/rules/checks.rules`; keep the two in step. */
+/** The commands a builder always needs, which skip Claude Code's automatic review: the project's
+ * checks, and recording its work. Codex runs most of these in its own sandbox and takes the rest
+ * from `.codex/rules/checks.rules`; keep the two in step. */
 const checks = ["npm run typecheck", "npm test", "npm test *", "npm run build", "git add *", "git commit *"]
 
-/** The CLI flags for a turn's mode, model and effort. Build accepts file edits and `checks` without
- * asking; any other command that needs approval is refused, since nobody is there to approve it.
+const permissionModes = { plan: "plan", build: "auto", full: "bypassPermissions" } as const
+
+/** The CLI flags for a turn's mode, model and effort. Nobody is there to approve anything, so in
+ * Build Claude Code's automatic review decides what runs, and what it doesn't let through is refused.
  * The model is always pinned, so "default" and the retired "opus" alias can't drift to another Opus. */
 export const choiceArgs = ({ mode, model, effort }: Choice): ReadonlyArray<string> => [
   "--permission-mode",
-  mode === "plan" ? "plan" : "acceptEdits",
+  permissionModes[mode],
   ...(mode === "plan" ? [] : ["--allowedTools", checks.map((command) => `Bash(${command})`).join(",")]),
   "--model", pinnedModel(model),
   "--effort", effort,

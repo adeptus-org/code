@@ -14,9 +14,13 @@ Felipe builds this app in Amp today. This milestone is the smallest version that
 
 1. **Child threads (done).** A Build agent can create a thread with a brief, a title and a model. The child nests under its parent in the sidebar and keeps running when nobody has it open. When its turn ends, its result returns to the parent once and wakes it, also after a restart. A message from the parent is another job, and neither jobs nor results spend a message hop. A child can't create threads. A parent can give 12 jobs before a person writes to it again; three run at once and the rest wait. Stop on the parent stops its children, also while it only waits for them.
 2. **A stable copy to work in (done).** `npm run stable` builds the last commit and serves it on port 5180 against this repository, with its own threads folder. Editing `src/`, building or restarting the dev server never ends its turns. Running the command again replaces it, and waiting threads resume at once. A version that fails to build or start leaves the running copy alone, and agents inside the copy can't replace it.
-3. **Commands a builder needs (done).** Build mode runs typecheck, the tests and the build, and commits, without a person to approve each one. Claude is refused anything else that needs approval, such as a push, and says so. Codex works in its own sandbox, plus whatever the user's personal Codex rules allow.
+3. **Access without a person to ask (done).** New threads start in Build: the agent's own automatic review decides what runs, so checks, commits, a dev server and ordinary commands need nobody. Full access skips the review, and Plan only reads. A helper never gets more access than the thread that asked. `AGENTS.md` says what the commander decides alone, including pushing to main once checks and QA pass.
 4. **A worktree for each builder.** Builders work in parallel without touching the same files. Changes shows the selected thread's worktree. Finished work merges back only after its checks pass.
-5. **An inbox and standing orders.** One list of what needs Felipe, each item with a recommended answer. Standing orders say what the commander may do alone. Code enforces them; the agent only proposes the next step.
+5. **Connect a plan from the app.** "Connect Claude" and "Connect ChatGPT" start each official sign-in and show its state, so nobody has to open either tool.
+6. **A browser and a dev server for each builder,** so it can check what it built.
+7. **An inbox and standing orders.** One list of what needs Felipe, each item with a recommended answer. Code enforces the standing orders; the agent only proposes the next step.
+
+Build all of this on Adeptus and Effect. T3 Code is a reference for how such a product behaves; none of its code is used here.
 
 ### Done when
 
