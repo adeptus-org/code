@@ -724,7 +724,9 @@ const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps, ...end: ReadonlyAr
 /** What a link opened over the page: at the window's side, or on a phone as a sheet
  * from its bottom, which a finger drags down to close. */
 const overlay = <R>(ui: Page.TemplateUI, drawer: ReturnType<typeof Drawer.local>, { phone, title, finalFocus, size }: { readonly phone: boolean; readonly title: string; readonly finalFocus: string; readonly size?: "tall" }, ...content: ReadonlyArray<Page.TemplateNode<R>>) => [
-  Drawer.Backdrop(ui, drawer, { attrs: { class: phone ? "drawer-backdrop sheet-backdrop" : "drawer-backdrop" } }),
+  // The mouse press that a tap ends with would move the focus to the page, after it went back to what
+  // opened the panel.
+  Drawer.Backdrop(ui, drawer, { attrs: { class: phone ? "drawer-backdrop sheet-backdrop" : "drawer-backdrop", on: { mousedown: (event: Event) => Effect.sync(() => event.preventDefault()) } } }),
   Drawer.Viewport(ui, drawer, { attrs: { class: "drawer-viewport" } },
     Drawer.Content(ui, drawer, { slotProps: { finalFocus }, attrs: { class: phone ? "sheet" : "drawer changes", ...(phone && size && { "data-size": size }) } },
       ...(phone ? [ui.el("span", { class: "grabber", "aria-hidden": "true" })] : []),
@@ -837,6 +839,7 @@ const DetailsSheet = Page.component(
       ui.el("div", { class: "drawer-host" }, ...(shown === undefined ? [] : overlay(ui, drawer, {
         phone: true, title: "Details of " + titleOf(shown.thread.title), finalFocus: current ? ".details-button, .crew-button" : `.sidebar [href="${shown.href}"]`,
       },
+        Drawer.Close(ui, drawer, { attrs: { class: "icon-button sheet-close", "aria-label": "Close details" } }, icon(ui, "x")),
         ui.el("div", { class: "sheet-body thread-card" },
           ...threadCard(ui, shown, commander),
           ui.el("div", { class: "sheet-actions" },
@@ -1247,14 +1250,17 @@ const ThreadActions = Page.component(
     { renamed, removed },
   ) => {
     const { naming, confirm, field, name, save, erase } = ui.state.value
-    const close = nav.go(props.closed, { history: "replace" })
+    const close = closeTo(nav, props.closed)
     const openChange = (open: boolean) => (open ? Effect.void : close)
     // What held the link has closed, so focus goes back to what opens it: the menu's button, or on a
     // phone the title.
     const menuButton = () => ['.pane-actions:not(.helper-switch) summary', ".details-button", ".crew-button"]
       .map((name) => document.querySelector<HTMLElement>(`[data-pane="main"] ${name}`)).find((button) => button?.checkVisibility())
     // A link, so it also closes the dialog without JavaScript.
-    const cancel = () => ui.el("a", { class: "button", href: props.closed, "data-router-history": "replace" }, tx(ui, "Cancel"))
+    const cancel = () => ui.el("a", { class: "button", href: props.closed, on: { click: (event) => Effect.suspend(() => {
+      event.preventDefault()
+      return close
+    }) } }, tx(ui, "Cancel"))
     // A name above the limit, such as a long first prompt, would start the field refused.
     const prefill = props.title.split("\n")[0]!.trim().slice(0, 120)
     const issues = Form.field(renamed, { name: "title", id: "rename-title" })

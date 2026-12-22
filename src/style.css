@@ -991,6 +991,10 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .panes:has(> .crew-panel) > :not(.crew-panel), .app:has(> .changes) > [data-router-outlet] { display: none; }
   .crew-panel { flex: 1; border: 0; }
   .app > .changes { grid-area: main; width: auto; margin: 0; border: 0; border-radius: 0; }
+  /* The panel has its own way out. */
+  .app:has(.crew-panel, > .changes) > :is(.topbar, .changes-toggle) { display: none !important; }
+  /* Without tabs, the first of two threads starts beside the way back. */
+  .panes[data-split] > [data-pane="main"] > .thread-head { padding-inline: 76px !important; }
 }
 @media (min-width: 761px) and (max-width: 1180px) and (scripting: none) {
   .app:has(.panes > .crew-panel) > .changes-toggle { margin-right: 391px; }
@@ -1120,6 +1124,8 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .sheet .commit input { background: var(--page); width: 100%; height: 48px; margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--inner); outline-offset: 0; }
   .sheet .commit .merge-said { padding: 0; }
   .sheet-body { width: auto; min-height: 0; padding-bottom: 14px; overflow-y: auto; }
+  .sheet-close { position: absolute; top: 20px; right: 8px; }
+  .sheet-body > .card-body > strong { padding-right: 44px; }
   .sheet-actions { padding-top: 6px; border-top: 1px solid var(--line); }
   .sheet-actions > :is(a, button) { display: flex; align-items: center; gap: 12px; width: 100%; height: 48px; padding: 0 16px; border: 0; border-radius: 0; color: var(--text); background: none; font: 13px/20px var(--sans); text-align: start; text-decoration: none; }
   .sheet-actions > :focus-visible { outline-offset: -2px; }
