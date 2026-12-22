@@ -43,7 +43,7 @@ export const ThreadSummary = Schema.Struct({
   /** How the newest turn ran, which a follow-up starts from. */
   mode: Mode,
   model: Model,
-  effort: Effort,
+  effort: Schema.optional(Effort),
 })
 export type ThreadSummary = typeof ThreadSummary.Type
 

@@ -32,6 +32,8 @@ export const TurnEvent = Schema.Union([
     // marks a result as delivered.
     results: Schema.optional(Schema.Array(Result)),
     ...Choice,
+    // Left out by logs written before turns recorded an effort: what they ran at isn't known.
+    effort: Schema.optional(Effort),
   }),
   Schema.TaggedStruct("start", {
     provider: Schema.Literals(["claude", "codex"]).pipe(Schema.withDecodingDefaultKey(Effect.succeed("claude" as const))),
@@ -132,7 +134,7 @@ export interface Exchange {
   readonly began?: number
   readonly prompt: string
   readonly mode: Mode
-  readonly effort: Effort
+  readonly effort?: Effort | undefined
   readonly status: Status
   readonly steps: ReadonlyArray<Step>
   readonly reply: ReadonlyArray<string>
@@ -149,8 +151,8 @@ export interface TurnState {
   readonly prompt: SubscriptionRef.SubscriptionRef<string>
   /** The mode the newest turn runs in. */
   readonly mode: SubscriptionRef.SubscriptionRef<Mode>
-  /** The effort the newest turn was asked to run at. */
-  readonly effort: SubscriptionRef.SubscriptionRef<Effort>
+  /** The effort the newest turn was asked to run at, if its log says. */
+  readonly effort: SubscriptionRef.SubscriptionRef<Effort | undefined>
   readonly status: SubscriptionRef.SubscriptionRef<Status>
   readonly steps: SubscriptionRef.SubscriptionRef<ReadonlyArray<Step>>
   readonly reply: SubscriptionRef.SubscriptionRef<ReadonlyArray<string>>
@@ -174,7 +176,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
   let session: string | undefined
   const prompt = yield* SubscriptionRef.make("")
   const mode = yield* SubscriptionRef.make<Mode>("plan")
-  const effort = yield* SubscriptionRef.make<Effort>(defaultEffort)
+  const effort = yield* SubscriptionRef.make<Effort | undefined>(undefined)
   const status = yield* SubscriptionRef.make<Status>({ _tag: "Connecting" })
   const steps = yield* SubscriptionRef.make<ReadonlyArray<Step>>([])
   const reply = yield* SubscriptionRef.make<ReadonlyArray<string>>([])
@@ -192,7 +194,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
     )
 
   // Clears the newest turn's parts, keeping them in history first when they hold a turn.
-  const next = (asked: string, asMode: Mode, requested: Model = "default", atEffort: Effort = defaultEffort, start?: number) =>
+  const next = (asked: string, asMode: Mode, requested: Model = "default", atEffort?: Effort, start?: number) =>
     Effect.gen(function* () {
       const was = yield* SubscriptionRef.get(prompt)
       if (was) {

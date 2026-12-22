@@ -4,9 +4,9 @@ import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { Turn, TurnEvent } from "./turn"
 
-it("reads a prompt logged before turns had an effort as medium", () => {
+it("leaves out the effort of a prompt logged before turns recorded one", () => {
   const decode = Schema.decodeUnknownSync(TurnEvent)
-  expect(decode({ _tag: "prompt", text: "Old", mode: "build", model: "opus" })).toMatchObject({ model: "opus", effort: "medium" })
+  expect(decode({ _tag: "prompt", text: "Old", mode: "build", model: "opus" })).toEqual({ _tag: "prompt", text: "Old", mode: "build", model: "opus" })
   expect(decode({ _tag: "prompt", text: "New", mode: "build", model: "claude-opus-5-6", effort: "max" })).toMatchObject({ effort: "max" })
 })
 

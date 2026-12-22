@@ -143,6 +143,8 @@ const effortOptions: ReadonlyArray<{ readonly value: Effort; readonly label: str
   { value: "max", label: "Max" },
 ]
 const effortLabel = (effort: Effort) => effortOptions.find((option) => option.value === effort)!.label
+/** How a past turn was asked to run. One from before turns recorded an effort has none. */
+type Asked = Omit<Choice, "effort"> & Pick<ThreadSummary, "effort">
 const modeLabel = (mode: Mode) => (mode === "plan" ? "plan mode" : "build mode")
 
 // Each control here belongs to one component, so it lives in that component's state with
@@ -173,7 +175,7 @@ const composer = (at: string) =>
       }),
     },
     (
-      props: { readonly intent: Intent<"start" | "reply" | "replyBeside">; readonly placeholder: string; readonly choice: Choice; readonly thread?: ThreadSummary; readonly providers: Providers },
+      props: { readonly intent: Intent<"start" | "reply" | "replyBeside">; readonly placeholder: string; readonly choice: Asked; readonly thread?: ThreadSummary; readonly providers: Providers },
       _services,
       ui,
       forms,
@@ -186,7 +188,7 @@ const composer = (at: string) =>
       const model = pinnedModel(ui.state.value.model ?? props.choice.model)
       const provider = providerOf(model)
       // Codex has no max, so a max carried over from a Claude thread shows as the xhigh it runs at.
-      const asked = ui.state.value.effort ?? props.choice.effort
+      const asked = ui.state.value.effort ?? props.choice.effort ?? defaultEffort
       const effort: Effort = provider === "codex" && asked === "max" ? "xhigh" : asked
       const setup = (id: string) => id === "claude" ? "Install Claude Code, run claude auth login and restart the server." : "Install Codex, run codex login and restart the server."
       const pending = run._tag === "Pending"
@@ -609,7 +611,7 @@ const Progress = Page.component(
   },
 )
 
-const drawAuthor = (ui: Page.TemplateUI, model: string, mode: Mode, effort: Effort) =>
+const drawAuthor = (ui: Page.TemplateUI, model: string, mode: Mode, effort?: Effort) =>
   ui.el(
     "p",
     { class: "author" },
@@ -618,7 +620,7 @@ const drawAuthor = (ui: Page.TemplateUI, model: string, mode: Mode, effort: Effo
     ui.el("span", { class: "via" }, providerOf(model) === "codex" ? "via Codex · ChatGPT plan · " : "via your Claude subscription · ",
       ui.el("span", { class: "mode-name", "data-mode": mode }, modeLabel(mode)),
       // Codex runs max as xhigh, so that is what its line says.
-      " · " + effortLabel(providerOf(model) === "codex" && effort === "max" ? "xhigh" : effort).toLowerCase() + " effort"),
+      effort ? " · " + effortLabel(providerOf(model) === "codex" && effort === "max" ? "xhigh" : effort).toLowerCase() + " effort" : ""),
   )
 
 // No aria-live on a reply: it would re-announce it on every token. The progress line
@@ -645,7 +647,7 @@ const turnIn = (pane: Pane): Effect.Effect<TurnState, never, Turn | SideTurn> =>
  * and model the thread's newest turn was asked to run with. */
 const Author = Page.component(
   { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, model: turns[pane].model, mode: turns[pane].mode, effort: turns[pane].effort }) },
-  (asked: Choice & { readonly pane: Pane }, _services, ui, { prompt, model, mode, effort }) =>
+  (asked: Asked & { readonly pane: Pane }, _services, ui, { prompt, model, mode, effort }) =>
     prompt ? drawAuthor(ui, model, mode, effort) : drawAuthor(ui, pinnedModel(asked.model), asked.mode, asked.effort),
 )
 
@@ -1141,23 +1143,31 @@ const watch = Page.ref<HTMLElement, { readonly pane: Pane; readonly id: string; 
 
 /** Keeps a conversation at its newest message as it grows, such as a turn the thread beside
  * started, while the reader is at the bottom. One who scrolled up to read stays where they are.
- * When a turn has ended, it shows its answer from the start instead of the answer's last lines. */
+ * When a turn has ended, it shows its answer from the start instead of the answer's last lines,
+ * until the reader scrolls: from then on the end is where they went, so it keeps them there. */
 const followNewest = Page.ref<HTMLElement>()((element) =>
   Effect.asVoid(
     Effect.acquireRelease(
       Effect.sync(() => {
         let atEnd = true
+        // Whether the reader has scrolled since the newest turn ended.
+        let moved = false
         let height = element.scrollHeight
         let placed = -1
         let turns = 0
+        const ended = () => element.querySelector(':scope > .agent-message > .reply[aria-busy="false"] > .part')
         const toEnd = () => {
           // A new turn is where the reader wants to be, wherever they were in the last one.
-          const ended = element.querySelectorAll(".exchange").length
-          if (ended > turns) atEnd = true
-          turns = ended
+          const past = element.querySelectorAll(".exchange").length
+          if (past > turns) {
+            atEnd = true
+            moved = false
+          }
+          turns = past
+          const answer = ended()
+          if (!answer) moved = false
           if (!atEnd) return
-          const answer = element.querySelector(':scope > .agent-message > .reply[aria-busy="false"] > .part')
-          element.scrollTop = answer
+          element.scrollTop = answer && !moved
             ? element.scrollTop + answer.getBoundingClientRect().top - element.getBoundingClientRect().top - 16
             : element.scrollHeight
           placed = element.scrollTop
@@ -1174,8 +1184,10 @@ const followNewest = Page.ref<HTMLElement>()((element) =>
           holding = down
         }
         const onScroll = () => {
-          if (Math.abs(element.scrollTop - placed) > 1 && (byReader || holding || element.scrollHeight === height))
+          if (Math.abs(element.scrollTop - placed) > 1 && (byReader || holding || element.scrollHeight === height)) {
             atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 80
+            moved = ended() !== null
+          }
           byReader = false
           height = element.scrollHeight
         }
