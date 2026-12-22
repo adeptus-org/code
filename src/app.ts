@@ -1759,16 +1759,19 @@ const followServer = Page.ref<HTMLElement, Versions>()((_, versions) => Effect.f
 const fitScreen = Page.ref<HTMLElement>()((element, _, signal) => Effect.sync(() => {
   const screen = window.visualViewport
   if (!screen) return
-  const fit = (event?: Event) => {
+  let width = 0
+  const fit = () => {
     if (screen.scale > 1.01) return
+    const turned = screen.width !== width
+    width = screen.width
     const { style } = element.ownerDocument.documentElement
     // On a phone held sideways the keyboard leaves less room than the headers and the composer
     // need. The app keeps its full height there, and the browser scrolls to the text being typed.
     if (screen.height < 260) {
       style.removeProperty("--screen")
-      // Turning the phone with the keyboard open doesn't make it scroll, so do that here. Not on a
-      // scroll, which would pull back a reader who moves away from the field.
-      if (event?.type === "resize") requestAnimationFrame(() => element.ownerDocument.activeElement?.scrollIntoView({ block: "nearest" }))
+      // Turning the phone with the keyboard open doesn't make it scroll, so do that here. Only on
+      // a turn: Safari also sends resizes during a scroll, and would pull back a reader who moves away.
+      if (turned) requestAnimationFrame(() => element.ownerDocument.activeElement?.scrollIntoView({ block: "nearest" }))
       return
     }
     style.setProperty("--screen", screen.height + "px")
