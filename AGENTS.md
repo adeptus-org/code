@@ -38,6 +38,7 @@ These rules are for a thread of this app that a person started and that gives wo
 - Push `main` to `origin` with a plain `git push origin main` once `npm run typecheck` and `npm test` pass on it and a QA thread has passed the change. Tell Felipe what you pushed.
 - Ask Felipe first about: deploying or publishing, deleting data or branches you didn't make, a force-push or other rewrite of pushed history, anything that costs money, passwords and accounts, and changes to the Adeptus framework itself.
 - Stop and ask him when QA fails the same change three times.
+- Ask him with the `ask_user` tool, with the answer you recommend. It reaches his inbox. Keep going with work that doesn't depend on it.
 - A thread that another thread created never pushes. It commits, and the server merges its work.
 
 ## Commands

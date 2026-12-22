@@ -113,8 +113,8 @@ export const codexTurn = (
       if (result?.account?.type !== "chatgpt") return fail("ChatGPT isn't connected to your plan. Connect your plans to continue. API billing is disabled.")
       const config = { ...(choice.mode === "build" && { sandbox_workspace_write: { network_access: true } }), mcp_servers: { ...(browser !== undefined && { browser: codexBrowser(browser) }), ...(messaging && { "adeptus-code": {
         url: messaging.url, http_headers: { Authorization: "Bearer " + messaging.token },
-        enabled_tools: plan ? ["list_threads"] : ["list_threads", "send_message", "create_thread"],
-        tools: plan ? undefined : { send_message: { approval_mode: "approve" }, create_thread: { approval_mode: "approve" } },
+        enabled_tools: plan ? ["list_threads", "ask_user"] : ["list_threads", "ask_user", "send_message", "create_thread"],
+        tools: { ask_user: { approval_mode: "approve" }, ...(!plan && { send_message: { approval_mode: "approve" }, create_thread: { approval_mode: "approve" } }) },
       } }) } }
       send(Option.isSome(session) ? "thread/resume" : "thread/start", 3, {
         threadId: Option.getOrUndefined(session), cwd, model: choice.model, modelProvider: "openai",

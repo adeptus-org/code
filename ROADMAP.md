@@ -18,7 +18,8 @@ Felipe builds this app in Amp today. This milestone is the smallest version that
 4. **A worktree for each builder (done).** Builders work in parallel without touching the same files. Changes shows the selected thread's worktree. Finished work merges back only after its checks pass.
 5. **Connect a plan from the app (done).** "Connect Claude" and "Connect ChatGPT" on `/connect` start each official sign-in and show its state, so nobody has to open either tool. Nobody has finished a real sign-in through the page yet.
 6. **A browser and a dev server for each builder (done).** Every turn that builds has a headless Chrome of its own and keeps its screenshots outside the repository. A builder runs the dev server from its worktree on its own port and sees its edits live. Still to do: show those screenshots in the thread, and stop servers an agent started with `nohup` or `&`, which outlive the turn.
-7. **An inbox and standing orders.** One list of what needs Felipe, each item with a recommended answer. Code enforces the standing orders; the agent only proposes the next step.
+7. **An inbox (built, in QA).** `/inbox` lists what needs Felipe: questions agents asked with their `ask_user` tool, and threads that failed. Each has a recommended answer to send with one tap, and a box for his own. A helper can't ask him; its question goes to the thread that gave it the job.
+8. **Standing orders.** Code enforces what the commander may do alone; the agent only proposes the next step. Today `AGENTS.md` states those rules and nothing enforces them.
 
 Build all of this on Adeptus and Effect. T3 Code is a reference for how such a product behaves; none of its code is used here.
 

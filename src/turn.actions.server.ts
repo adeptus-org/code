@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect"
 import { ServerActions } from "@adeptus/core/server"
-import { app, connectPage, newThread, remove, rename, reply, replyBeside, sendBack, sendBeside, shell, stop, stopBeside, threadPage } from "./app"
+import { app, connectPage, inboxPage, newThread, remove, rename, reply, replyBeside, sendBack, sendBeside, shell, stop, stopBeside, threadPage } from "./app"
 import { Accounts } from "./accounts.server"
 import { WorkingTree } from "./tree.server"
 import { CommitRefused } from "./threads"
@@ -18,6 +18,9 @@ export default [
     connect: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.connect(input.provider)),
     finish: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.finish(input.code)),
     cancel: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.cancel(input.provider)),
+  }),
+  ...ServerActions.forPage(inboxPage, {
+    answer: ({ input }) => Effect.flatMap(Turns, (turns) => turns.answer(input.thread, input.question, input.prompt)),
   }),
   // The thread page builds its actions in a callback, for the rename's optimistic title, so
   // each is bound to its contract by name.

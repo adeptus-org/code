@@ -17,6 +17,7 @@ import {
   CommitRefused,
   defaultEffort,
   defaultOpus,
+  needsYou,
   NothingToCommit,
   pinnedModel,
   Plans,
@@ -390,6 +391,9 @@ const glyph = (ui: Page.TemplateUI, thread: ThreadSummary) => {
 /** Whether the thread's finished work was held back, which someone has to act on. */
 const unmerged = ({ state, worktree }: Pick<ThreadSummary, "state" | "worktree">) => state === "done" && worktree?.state === "held"
 
+/** Whether the thread stopped at a question for the user. */
+const asking = ({ ask, state }: ThreadSummary) => ask !== undefined && state !== "running"
+
 const waitingFor = ({ state, helpers = 0 }: ThreadSummary) =>
   helpers > 0 && state !== "running" ? `Waiting for ${helpers} ${helpers === 1 ? "thread" : "threads"}` : ""
 
@@ -418,13 +422,13 @@ const ThreadLink = Page.component(
       {
         class: "thread-link",
         href: props.href,
-        "data-state": unmerged(props.thread) ? "failed" : props.thread.state,
+        "data-state": asking(props.thread) || unmerged(props.thread) ? "failed" : props.thread.state,
         title: `${titleOf(props.thread.title)} · ${clockTime(props.thread.began)}`,
         ...(shown.href.split("?")[0] === props.href ? { "aria-current": "page" } : {}),
       },
       glyph(ui, props.thread),
       ui.el("span", { class: "title" }, titleOf(props.thread.title)),
-      ui.el("span", { class: "meta" }, waitingFor(props.thread) || (props.thread.state === "stopped" && "Stopped") || (unmerged(props.thread) && "Not merged") || props.hint || props.thread.preview || {
+      ui.el("span", { class: "meta" }, (asking(props.thread) && "Needs your answer") || waitingFor(props.thread) || (props.thread.state === "stopped" && "Stopped") || (unmerged(props.thread) && "Not merged") || props.hint || props.thread.preview || {
         running: "Working…", stopped: "Stopped", failed: "Turn failed", done: "Finished",
       }[props.thread.state]),
     ),
@@ -457,8 +461,7 @@ const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps) => {
   const recent = families.filter(active)
   const older = families.filter((family) => !active(family))
   const count = (items: typeof families) => items.reduce((sum, { helpers }) => sum + 1 + helpers.length, 0)
-  // A helper's failure goes to the thread that created it, which decides what to do.
-  const failed = recent.filter(({ thread }) => thread.state === "failed")
+  const waiting = needsYou(props.threads.map(({ thread }) => thread)).length
   const row = ({ thread, href, beside }: ThreadsProps["threads"][number]) =>
     ui.el(
       "div",
@@ -474,8 +477,7 @@ const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps) => {
         ? [ui.el("ul", { class: "helpers", "aria-label": "Helpers" }, ...family.helpers.map((helper) => ui.el("li", { key: helper.thread.id }, row(helper))))]
         : []))))
   return [ui.el("section", { class: "project" },
-    ...(failed.length ? [ui.el("a", { href: failed[0]!.href, class: "attention" },
-      `${failed.length} ${failed.length === 1 ? "needs" : "need"} you`)] : []),
+    ...(waiting ? [ui.el("a", { href: "/inbox", class: "attention" }, `${waiting} ${waiting === 1 ? "needs" : "need"} you`)] : []),
     ui.el("h2", { title: props.branch }, props.project, ui.el("span", { class: "rule" }), String(count(recent)),
       ui.el("a", { href: props.newHref, "aria-label": "New thread in " + props.project }, "+")),
     props.threads.length ? rows(recent) : ui.el("p", { class: "empty" }, "No threads yet."),
@@ -1507,22 +1509,23 @@ const finish = FormAction.define({
   error: Schema.String,
 })
 
-/** Moves focus to the card's heading when the control that had it goes away, as Connect, Cancel and
- * the code field do when the sign-in moves on. Otherwise it would fall to the page's body. */
+/** Moves focus to the first heading inside when the control that had it goes away, as Connect,
+ * Cancel and the code field do when the sign-in moves on. Otherwise it would fall to the page's body. */
 const keepFocus = Page.ref<HTMLElement>()((card) =>
   Effect.asVoid(Effect.acquireRelease(
     Effect.sync(() => {
       let focused: EventTarget | null = null
       const enter = (event: FocusEvent) => { focused = event.target }
       // Leaving a control that is still here is the reader's own move, unless they left the window,
-      // such as to sign in: then it stays the active element.
+      // such as to sign in: then it stays the active element. A button that is disabled while its
+      // form is sent loses focus without anyone moving it.
       const leave = ({ target }: FocusEvent) => queueMicrotask(() => {
-        if (focused === target && target instanceof Node && target.isConnected && card.ownerDocument.activeElement !== target) focused = null
+        if (focused === target && target instanceof Element && target.isConnected && !target.matches(":disabled") && card.ownerDocument.activeElement !== target) focused = null
       })
       const changed = new MutationObserver(() => {
         if (!(focused instanceof Node) || focused.isConnected) return
         focused = null
-        if (card.ownerDocument.activeElement === card.ownerDocument.body) card.querySelector("h2")?.focus()
+        if (card.ownerDocument.activeElement === card.ownerDocument.body) card.querySelector<HTMLElement>("h1, h2")?.focus()
       })
       card.addEventListener("focusin", enter)
       card.addEventListener("focusout", leave)
@@ -1614,6 +1617,57 @@ export const connectPage = Page.define({
         ui.el("p", {}, "Agents run on your own Claude and ChatGPT plans, never on API billing. You sign in on their pages, and this app never sees your password."),
         ClaudePlan(ui, { account: page.data.claude, intents }),
         CodexPlan(ui, { account: page.data.codex, intents })))
+  },
+})
+
+/** Answers a thread's open question, named so that a stale page can't answer a newer one. A thread
+ * that failed has none. */
+const answer = FormAction.define({
+  input: Schema.Struct({ thread: Schema.String, question: Schema.String, prompt: Schema.Trim.check(Schema.isNonEmpty({ message: "Write an answer." })) }),
+  success: Schema.String,
+  error: Schema.String,
+})
+
+/** One thread that waits for the user, with the answers its agent offers. */
+const InboxItem = Page.component(
+  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(answer) }) },
+  ({ thread, href, intent }: { readonly thread: ThreadSummary; readonly href: string; readonly intent: Intent<"answer"> }, _services, ui, { run }) => {
+    const { question, recommended, others } = thread.ask ?? { question: "", recommended: "Try again from where you stopped.", others: [] }
+    const mine = (run._tag === "Pending" || run._tag === "Refused") && run.input.thread === thread.id
+    // An answer starts a turn, and a thread runs one at a time.
+    const busy = thread.state === "running" || (mine && run._tag === "Pending")
+    const form = (key: string, ...controls: ReadonlyArray<Page.TemplateNode>) =>
+      ui.el("form", { key, method: "post", class: "answer" }, threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "question", value: question }), ...controls)
+    const choice = (text: string, kind: string) =>
+      form(kind + text, ui.el("input", { type: "hidden", name: "prompt", value: text }),
+        ui.el("button", { type: "submit", class: kind, disabled: busy, ...intent }, text))
+    return ui.el("section", { class: "plan ask", "aria-labelledby": "ask-" + thread.id },
+      ui.el("h2", { id: "ask-" + thread.id }, ui.el("a", { href }, titleOf(thread.title)), ui.el("span", { class: "plan-state" }, thread.ask ? "Question" : "Turn failed")),
+      ui.el("p", { class: "ask-text" }, question || thread.preview || "The agent stopped with an error. Open the thread to see it."),
+      ...(thread.state === "running" ? [ui.el("p", { role: "status" }, "Still working. You can answer when this turn ends.")] : []),
+      ui.el("p", { class: "ask-label" }, "Recommended"),
+      choice(recommended, "primary"),
+      ...others.map((text) => choice(text, "plain")),
+      form("own", ui.el("input", { name: "prompt", required: true, autocomplete: "off", placeholder: "Or write your own answer", "aria-label": "Your answer to " + titleOf(thread.title) }),
+        ui.el("button", { type: "submit", class: "plain", disabled: busy, ...intent }, "Send")),
+      ui.el("p", { class: "plan-error", role: "status" }, mine && run._tag === "Refused" ? run.error : ""),
+    )
+  },
+)
+
+/** Everything that waits for the user, in one list. */
+export const inboxPage = Page.define({
+  path: "/inbox",
+  query: () => Route.query(Workspace, {}),
+  actions: { answer },
+  head: () => ({ title: "Inbox · Adeptus Code" }),
+  view: (page, ui) => {
+    const items = needsYou(page.data.threads)
+    return ui.el("div", { class: "thread fresh" },
+      ui.el("div", { class: "welcome plans", ref: keepFocus() },
+        ui.el("h1", focusHere, "Inbox"),
+        ui.el("p", { role: "status" }, items.length ? `${items.length} ${items.length === 1 ? "thread needs" : "threads need"} you.` : "Nothing needs you right now."),
+        ...items.map((thread) => InboxItem(ui, { key: thread.id, thread, href: threadHref(thread.id), intent: page.intent("answer") }))))
   },
 })
 
@@ -1979,7 +2033,7 @@ export const shell = App.layout({
   provides: LiveFeed.layer,
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
   actions: { commit },
-  pages: [newThread, connectPage, threadPage],
+  pages: [newThread, connectPage, inboxPage, threadPage],
   view: (page, ui) => {
     const threads: ThreadsProps = {
       project: page.data.project,

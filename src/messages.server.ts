@@ -56,7 +56,30 @@ const ListThreads = Tool.make("list_threads", {
   dependencies: [HttpServerRequest.HttpServerRequest, Turns],
 }).annotate(Tool.Readonly, true)
 
-const Messaging = Toolkit.make(SendMessage, CreateThread, ListThreads)
+const AskUser = Tool.make("ask_user", {
+  description:
+    "Ask the user for a decision that is theirs, such as one your instructions reserve for them. It appears in their inbox, " +
+    "where they can pick an answer with one tap, often from a phone and without having read this thread. " +
+    "Decide everything else yourself. A thread has one open question: asking again replaces it, so put what you need into one. " +
+    "Say the question in your final reply too. Their answer arrives as your next prompt.",
+  parameters: Schema.Struct({
+    question: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(600)).annotate({
+      description: "The question, with what they need to know to decide, in plain words. One to three sentences.",
+    }),
+    recommended: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(160)).annotate({
+      description: "The answer you recommend, as the user would write it and clear on its own, such as \"Yes, publish 0.6.0 to npm\".",
+    }),
+    others: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(160))).check(Schema.isMaxLength(3))).annotate({
+      description: "Up to 3 other answers, written the same way. They can always write their own.",
+    }),
+  }),
+  success: Schema.String,
+  failure: Schema.String,
+  failureMode: "return",
+  dependencies: [HttpServerRequest.HttpServerRequest, Turns],
+})
+
+const Messaging = Toolkit.make(SendMessage, CreateThread, ListThreads, AskUser)
 
 const bearer = /^Bearer (\S+)$/
 
@@ -84,6 +107,11 @@ const handlers = Messaging.toLayer(
           const turns = yield* Turns
           return yield* turns.create(token, job).pipe(Effect.provideService(ServerOrigin, origin))
         }),
+      ask_user: ({ others = [], ...question }) =>
+        Effect.gen(function* () {
+          const { token } = yield* calling
+          return yield* (yield* Turns).ask(token, { ...question, others })
+        }),
       list_threads: () =>
         Effect.gen(function* () {
           const { token } = yield* calling
@@ -102,7 +130,7 @@ export const messagingRoutes = Layer.effectDiscard(
     McpServer.layerHttp({
       name: "adeptus-code",
       version: "1.0.0",
-      instructions: "Tools for creating and messaging the other threads of this Adeptus Code workspace.",
+      instructions: "Tools for creating and messaging the other threads of this Adeptus Code workspace, and for asking the user to decide.",
       path: "/api/mcp",
       protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26],
       registrations: McpServer.toolkit(Messaging).pipe(Layer.provide(handlers)),

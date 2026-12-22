@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Fiber, Option, Scope, Stream, type Duration } from "effect"
 import { expect, it } from "@effect/vitest"
+import { needsYou } from "./threads"
 import { makeTurns } from "./turns.server"
 
 // Threads that an agent creates to work for it. The stand-in CLI records each turn it is given,
@@ -251,3 +252,40 @@ it.live("limits who can create threads and how much work they give out before a 
     yield* turns.create(next.token, { title: "After", brief: "Do one more" })
     yield* finish(next, "Fine")
   }))
+
+it.live("keeps an agent's question for the user until they answer it, and only once", () =>
+  Effect.gen(function* () {
+    const { server, turn, finish } = yield* setup()
+    const turns = yield* server
+    const lead = yield* turns.start("Lead the release", build)
+    const first = yield* turn("Lead the release")
+    const helper = yield* turns.create(first.token, { title: "Check it", brief: "Check the release" })
+    const checking = yield* turn("Check the release")
+    const question = { question: "Publish 0.6.0?", recommended: "Yes, publish 0.6.0", others: ["Not yet"] }
+    // A helper answers to its lead, not to the user.
+    expect(yield* Effect.flip(turns.ask(checking.token, question))).toContain("final reply")
+    yield* turns.ask(first.token, question)
+    const waiting = Effect.map(turns.list, (threads) => needsYou(threads).map(({ id, ask }) => ({ id, ask })))
+    expect(yield* waiting).toEqual([{ id: lead, ask: question }])
+    yield* finish(first, "Publish 0.6.0?")
+    yield* settled(turns, lead, "done")
+
+    // The helper's result wakes the lead, which doesn't answer the question.
+    yield* finish(checking, "All good")
+    yield* finish(yield* turn(results), "Still waiting for the user")
+    yield* settled(turns, helper.id, "done")
+    yield* settled(turns, lead, "done")
+    expect(yield* waiting).toEqual([{ id: lead, ask: question }])
+
+    expect(yield* Effect.flip(turns.answer(lead, "An older question", "Yes"))).toContain("already answered")
+    yield* turns.answer(lead, question.question, "Yes, publish 0.6.0")
+    expect(yield* waiting).toEqual([])
+    expect(yield* Effect.flip(turns.answer(lead, question.question, "Not yet"))).toContain("already answered")
+    // A failure waits for the user too, and its answer continues the thread.
+    yield* finish(yield* turn("Yes, publish 0.6.0"), "npm is down", false)
+    yield* settled(turns, lead, "failed")
+    expect(yield* waiting).toEqual([{ id: lead, ask: undefined }])
+    yield* turns.answer(lead, "", "Try again")
+    yield* turn("Try again")
+    expect(yield* waiting).toEqual([])
+  }), 60_000)

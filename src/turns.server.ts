@@ -12,7 +12,7 @@ import { agentHeader, continuation } from "./history.server"
 import { previewLine } from "./markdown"
 import { WorkingTree } from "./tree.server"
 import { backgroundCommands, feeds, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
-import { defaultEffort, lesserMode, providerOf, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
+import { defaultEffort, lesserMode, providerOf, type Ask, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
 import { branchOf, makeWorktrees, resolveMarkers, type Worktrees } from "./worktree.server"
 
 interface Log {
@@ -75,6 +75,13 @@ const parentOf = (entries: ReadonlyArray<Entry>) => promptsOf(entries)[0]?.paren
 const titleOf = (entries: ReadonlyArray<Entry>) =>
   entries.flatMap(({ event }) => (event._tag === "title" ? [event.text] : [])).at(-1) ?? promptsOf(entries)[0]?.text ?? ""
 const nameOf = (entries: ReadonlyArray<Entry>) => titleOf(entries).split("\n")[0]!.trim()
+
+/** The question that waits for the user. Only their own prompt answers it: a helper's result can
+ * start another turn meanwhile. */
+const askOf = (entries: ReadonlyArray<Entry>): Ask | undefined => {
+  const event = entries.findLast(({ event }) => event._tag === "ask" || (event._tag === "prompt" && !event.forwarded))?.event
+  return event?._tag === "ask" ? { question: event.question, recommended: event.recommended, others: event.others } : undefined
+}
 
 /** The newest entry of a turn, past any rename and what became of its work. */
 const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed")
@@ -165,7 +172,7 @@ const messagingArgs = (origin: string, token: string): ReadonlyArray<string> => 
   "--mcp-config",
   JSON.stringify({ mcpServers: { "adeptus-code": { type: "http", url: origin + "/api/mcp", headers: { Authorization: "Bearer " + token } } } }),
   "--allowedTools",
-  "mcp__adeptus-code__send_message,mcp__adeptus-code__list_threads,mcp__adeptus-code__create_thread",
+  "mcp__adeptus-code__send_message,mcp__adeptus-code__list_threads,mcp__adeptus-code__create_thread,mcp__adeptus-code__ask_user",
 ]
 
 const fileName = /^([\w-]+)\.jsonl$/
@@ -701,6 +708,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           state,
           parent: prompts[0]?.parent,
           helpers: (yield* working(id, log.entries)).length,
+          ask: askOf(log.entries),
           worktree,
           mode: latest?.mode ?? "plan",
           model: latest?.model ?? "default",
@@ -827,6 +835,28 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return { id, note: worktree ? jobSent + " It started from the last commit, so it can't see uncommitted edits." : jobSent }
     })
 
+    /** Puts a question from the agent of a running turn, holding `token`, in the user's inbox. */
+    const ask = Effect.fn("Turns.ask")(function* (token: string, question: Ask) {
+      const from = yield* caller(token)
+      const run = runs.get(from)!
+      const { entries } = yield* current(run)
+      if (parentOf(entries)) return yield* Effect.fail("The thread that gave you this job decides, not the user. Put the question in your final reply.")
+      const replaced = askOf(entries) !== undefined
+      yield* append(from, run, { _tag: "ask", ...question })
+      yield* changed
+      return (replaced ? "This replaced your earlier question. " : "") +
+        "The question is in the user's inbox. Their answer arrives as your next prompt, so finish what doesn't depend on it, then end your turn. Don't wait or poll."
+    })
+
+    /** Answers the question thread `id` asked, or, with no question, tells a failed thread how to go
+     * on. Refuses once that is settled, say from another tab. */
+    const answer = Effect.fn("Turns.answer")(function* (id: string, question: string, text: string) {
+      const thread = yield* Option.getOrElse(get(id), () => Effect.fail("This thread is not on the server any more."))
+      if ((thread.ask?.question ?? "") !== question || (question === "" && thread.state !== "failed"))
+        return yield* Effect.fail("This was already answered. Open the thread to see where it stands.")
+      return yield* reply(id, text, { mode: thread.mode, model: thread.model, effort: thread.effort ?? defaultEffort })
+    })
+
     /** The other threads an agent holding `token` can message, newest first. */
     const others = Effect.fn("Turns.others")(function* (token: string) {
       const from = yield* caller(token)
@@ -875,7 +905,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return Effect.forEach([...runs.keys()].slice(-recent), (id) => Effect.andThen(reland(id), wake(id)), { discard: true }).pipe(Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, others, list, get, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, ask, answer, others, list, get, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not

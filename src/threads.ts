@@ -35,6 +35,10 @@ export const Worktree = Schema.Struct({
 })
 export type Worktree = typeof Worktree.Type
 
+/** A decision an agent needs from the user, with the answers it offers. */
+export const Ask = Schema.Struct({ question: Schema.String, recommended: Schema.String, others: Schema.Array(Schema.String) })
+export type Ask = typeof Ask.Type
+
 export const ThreadSummary = Schema.Struct({
   id: Schema.String,
   /** The first prompt. */
@@ -52,6 +56,8 @@ export const ThreadSummary = Schema.Struct({
   parent: Schema.optional(Schema.String),
   /** How many threads are working for this one now. It continues when they finish. */
   helpers: Schema.optional(Schema.Number),
+  /** What its agent asked the user, until they write to the thread again. */
+  ask: Schema.optional(Ask),
   /** Where it works, when that isn't the main checkout. */
   worktree: Schema.optional(Worktree),
   /** How the newest turn ran, which a follow-up starts from. */
@@ -60,6 +66,11 @@ export const ThreadSummary = Schema.Struct({
   effort: Schema.optional(Effort),
 })
 export type ThreadSummary = typeof ThreadSummary.Type
+
+/** The threads that wait for the user: those with an open question, and those that failed. A
+ * helper's failure goes to the thread that created it, which decides what to do. */
+export const needsYou = (threads: ReadonlyArray<ThreadSummary>) => threads.filter(({ ask, state, inactive, parent }) =>
+  ask !== undefined || (state === "failed" && !inactive && !threads.some(({ id }) => id === parent)))
 
 export const Provider = Schema.Literals(["claude", "codex"])
 export type Provider = typeof Provider.Type

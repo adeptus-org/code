@@ -1,5 +1,5 @@
 import { Cause, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
-import { defaultEffort, Effort, Mode, Model, Plans, Thread, Workspace, type Versions } from "./threads"
+import { Ask, defaultEffort, Effort, Mode, Model, Plans, Thread, Workspace, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -69,11 +69,13 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("title", { text: Schema.String }),
   // A thread this one's agent created.
   Schema.TaggedStruct("child", { thread: Schema.String }),
+  // A question for the user, which the inbox shows.
+  Schema.TaggedStruct("ask", Ask.fields),
 ])
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -291,6 +293,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       case "landed":
       case "title":
       case "child":
+      case "ask":
         return Effect.void
     }
   }
