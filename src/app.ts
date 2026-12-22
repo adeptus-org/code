@@ -599,8 +599,8 @@ const ChangesDrawer = Page.component(
  * the one its `pane` prop names. */
 const panes = { main: Turn, side: SideTurn }
 
-const took = (ms: number) => {
-  const total = Math.round(ms / 1000)
+const took = (seconds: number) => {
+  const total = Math.round(seconds)
   return total < 60 ? `${total} s` : `${Math.floor(total / 60)} min ${total % 60} s`
 }
 
@@ -615,8 +615,8 @@ const problem = (status: Status): string =>
 /** Always in view above the composer: whether the agent is still working, on what, and how the
  * turn ended. Until the turn's log arrives, it is what the server last knew. */
 const Progress = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, status: turns[pane].status, steps: turns[pane].steps }) },
-  ({ thread }: { readonly pane: Pane; readonly thread: ThreadSummary }, _services, ui, { prompt, status, steps }) => {
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, status: turns[pane].status, steps: turns[pane].steps, elapsed: turns[pane].elapsed }) },
+  ({ thread }: { readonly pane: Pane; readonly thread: ThreadSummary }, _services, ui, { prompt, status, steps, elapsed }) => {
     const state: ThreadState = prompt === "" ? thread.state : Match.value(status).pipe(
       Match.tag("Done", ({ ok }): ThreadState => (ok ? "done" : "failed")),
       Match.tag("Failed", ({ reason }): ThreadState => (reason.startsWith("Stopped") ? "stopped" : "failed")),
@@ -628,7 +628,8 @@ const Progress = Page.component(
     const held = unmerged({ ...thread, state })
     const label = waiting || (held && "Finished, but not merged") || Match.value(state).pipe(
       Match.when("running", () => (prompt && status._tag === "Running" && status.waiting ? `Waiting for ${backgroundCommands(status.waiting)}` : "Working…")),
-      Match.when("done", () => (prompt && status._tag === "Done" ? `Finished in ${took(status.ms)}` : "Finished")),
+      // From the prompt to the end. The time the agent reports leaves out what it waited for.
+      Match.when("done", () => (prompt && status._tag === "Done" ? `Finished in ${took(elapsed)}` : "Finished")),
       Match.when("stopped", () => "Stopped"),
       Match.when("failed", () => "Turn failed"),
       Match.exhaustive,
@@ -775,7 +776,7 @@ const drawTrace = (
       ...(problem(status) ? [ui.el("span", { class: "outcome" }, problem(status))] : []),
       ...(done && steps.length ? [metric("Model calls", done.turns === undefined ? undefined : `${done.turns} ${done.turns === 1 ? "call" : "calls"}`)] : []),
       ...(done ? [
-        metric("Duration", seconds(done.ms / 1000)),
+        metric("Time working", seconds(done.ms / 1000)),
         metric(done.tokens === undefined ? "Tokens" : `${done.tokens.toLocaleString("en-US")} tokens`, done.tokens === undefined ? undefined
           : `${done.tokens < 1000 ? done.tokens : Math.round(done.tokens / 1000) + "k"} tok`),
         metric("Turn cost at API rates", done.cost === undefined ? undefined : done.cost > 0 && done.cost < 0.01 ? "<$0.01" : `$${done.cost.toFixed(2)}`),
