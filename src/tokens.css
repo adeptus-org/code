@@ -34,6 +34,8 @@
 :root {
   color-scheme: light dark;
   --bg: #f8fbf8;
+  /* The page's color, also inside a surface that sets its own --bg. */
+  --page: var(--bg);
   --raised: #ffffff;
   --sunken: #f0f4f0;
   --line: #dce1dc;

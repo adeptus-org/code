@@ -337,7 +337,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
   }
   .pane-tabs button {
     flex: 1;
-    padding: 6px 8px;
+    padding: 6px 4px;
     border: 0;
     border-radius: var(--inner);
     color: var(--text2);
@@ -1037,7 +1037,7 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   summary.group { height: 44px; }
   .row, .thread-link { border-radius: 0; }
   .threads :focus-visible { outline-offset: -2px; }
-  .thread-link { gap: 12px; min-height: 48px; padding: 0 16px; -webkit-touch-callout: none; user-select: none; }
+  .thread-link { gap: 12px; min-height: 48px; padding: 0 16px; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   .thread-link[data-need], .helpers .thread-link[data-need] { min-height: 58px; padding-block: 10px; }
   .helpers .thread-link { min-height: 44px; padding-left: 46px; }
   .helpers li { --line-x: 24px; --turn: 22px; }
@@ -1045,7 +1045,8 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .helpers li::before { width: 16px; }
   .fold { min-width: 44px; height: 44px; padding: 0 16px 0 8px; justify-content: flex-end; }
   .home-links { display: flex; flex-wrap: wrap; gap: 8px; padding: 20px 16px 0; }
-  .start-thread { position: absolute; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); left: 12px; display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 18px; color: var(--text2); font-size: 16px; text-decoration: none; }
+  /* Above the lines of a crew that scrolls behind it. */
+  .start-thread { position: absolute; z-index: 1; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); left: 12px; display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 18px; color: var(--text2); font-size: 16px; text-decoration: none; }
   .start-thread > .octicon { color: var(--accent-text); }
   .search-host { grid-area: main; margin: 20px 8px 0 0; }
   .search-host > .icon-button { color: var(--text2); }
@@ -1058,6 +1059,8 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .back > span { min-width: 20px; padding: 0 5px; border-radius: 10px; color: var(--accent-text); background: var(--accent-soft); font-size: 11px; font-weight: 600; line-height: 20px; text-align: center; }
   .changes-toggle { margin: 10px 6px 0 0 !important; }
   .changes-button > .ico:not(:only-child) { display: none; }
+  .changes-button:has(.tx) { justify-content: flex-end; padding-right: 10px; }
+  .changes-button > .tx { --edge: 0px; }
   .panes:not([data-split]) .thread-head { position: relative; flex-direction: column; flex-wrap: nowrap; justify-content: center; gap: 0; min-height: 60px; padding: 4px 76px 0 !important; }
   .panes:not([data-split]) .thread-title { flex: none; max-width: 100%; }
   .panes:not([data-split]) .thread-title > h1, .thread-head > h1 { flex: none; max-width: 100%; font-size: 14px; line-height: 19px; }
@@ -1107,17 +1110,19 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .sheet .panel-head { height: 52px; padding: 4px 8px 4px 16px; }
   .sheet .panel-head h2 { font-size: 16px; }
   .sheet .panel-body { padding-inline: 6px; }
+  .sheet .messages { padding-inline: 10px; }
   .sheet .crew-row { gap: 12px; min-height: 56px; padding: 9px 10px; }
   .sheet .helpers .crew-row { padding-left: 40px; }
   .sheet .helpers li { --line-x: 18px; --turn: 19px; }
   .sheet .helpers li::before { width: 16px; }
   .sheet .helpers .crew-row[aria-current] { background: var(--sunken); }
   .sheet .commit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 16px 16px; border: 0; }
-  .sheet .commit input { width: 100%; height: 48px; margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--inner); outline-offset: 0; }
+  .sheet .commit input { background: var(--page); width: 100%; height: 48px; margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--inner); outline-offset: 0; }
   .sheet .commit .merge-said { padding: 0; }
   .sheet-body { width: auto; min-height: 0; padding-bottom: 14px; overflow-y: auto; }
   .sheet-actions { padding-top: 6px; border-top: 1px solid var(--line); }
   .sheet-actions > :is(a, button) { display: flex; align-items: center; gap: 12px; width: 100%; height: 48px; padding: 0 16px; border: 0; border-radius: 0; color: var(--text); background: none; font: 13px/20px var(--sans); text-align: start; text-decoration: none; }
+  .sheet-actions > :focus-visible { outline-offset: -2px; }
   .sheet-actions :is(.ico, .tx) { --edge: 0px; }
   .sheet-actions .ico { width: 16px; color: inherit; }
   .sheet-actions > .danger { color: var(--fault); }
@@ -1195,6 +1200,8 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 .plan { display: grid; gap: 10px; margin-top: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--outer); background: var(--raised); }
 .plan h2 { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600; }
 .plan a, .connect-link { color: var(--accent-text); }
+/* Tall enough for a finger, without moving the text around it. */
+@media (max-width: 760px), (pointer: coarse) { .plan > p a { display: inline-block; margin-block: -13px; padding-block: 13px; } }
 .plan .paste { display: flex; gap: 8px; }
 .plan .paste input { flex: 1; width: 0; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--inner); color: var(--text); background: var(--bg); font: inherit; }
 /* 16px, or iOS Safari zooms into the field. */
