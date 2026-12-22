@@ -72,7 +72,8 @@ const conflictsIn = Effect.fnUntraced(function* ({ git, files }: Tools, cwd: str
 /** How the reason ends when work is held back by a conflict, and only then. */
 export const resolveMarkers = " The conflict markers are in its worktree: resolve them, then git add and git commit."
 
-const namesError = (line: string) => /\berror\b|\bFAIL\b/i.test(line)
+// npm repeats the script it runs after a ">", which can hold the word too.
+const namesError = (line: string) => !line.startsWith(">") && /\berror\b|\bFAIL\b/i.test(line)
 
 /** What became of a builder's finished work. */
 export interface Landed {

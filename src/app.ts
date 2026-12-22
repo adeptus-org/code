@@ -205,7 +205,7 @@ const choiceMenu = Page.ref<HTMLDetailsElement>()((menu, _, signal) => Effect.sy
 }))
 
 /** One choice in such a menu. */
-const choiceItem = <A extends string>(ui: Page.TemplateUI, { id, name, value, chosen, label, about, note, icon: mark, onChoose }: {
+const choiceItem = <A extends string>(ui: Page.TemplateUI, { id, name, value, chosen, label, about, note, icon: mark, form, onChoose }: {
   readonly id: string
   readonly name: string
   readonly value: A
@@ -214,10 +214,11 @@ const choiceItem = <A extends string>(ui: Page.TemplateUI, { id, name, value, ch
   readonly about?: string
   readonly note?: string
   readonly icon?: IconName
+  readonly form?: string | undefined
   readonly onChoose: (value: A) => Effect.Effect<void>
 }) =>
   ui.el("label", { key: value, for: `${id}-${value}`, class: "choice" },
-    ui.el("input", { type: "radio", id: `${id}-${value}`, name, value, checked: chosen, on: { change: () => onChoose(value) } }),
+    ui.el("input", { type: "radio", id: `${id}-${value}`, name, value, checked: chosen, ...(form && { form }), on: { change: () => onChoose(value) } }),
     ...(mark ? [icon(ui, mark)] : []),
     ui.el("span", { class: "choice-words" }, label, ...(about ? [ui.el("small", {}, about)] : [])),
     ...(note ? [ui.el("small", {}, note)] : []),
@@ -228,8 +229,10 @@ const setup = (id: Provider) => (id === "claude" ? "Claude Code" : "Codex") + " 
 const effortOn = (model: Model, effort: Effort): Effort => (providerOf(model) === "codex" && effort === "max" ? "xhigh" : effort)
 
 /** The model and how hard it thinks, in one button. */
-const modelPicker = (ui: Page.TemplateUI, { at, model, effort, providers, onModel, onEffort }: {
+const modelPicker = (ui: Page.TemplateUI, { at, form, model, effort, providers, onModel, onEffort }: {
   readonly at: string
+  /** The form that the choices go with, when it isn't the one around them. */
+  readonly form?: string
   readonly model: Model
   readonly effort: Effort
   readonly providers: Providers
@@ -248,13 +251,13 @@ const modelPicker = (ui: Page.TemplateUI, { at, model, effort, providers, onMode
           ui.el("div", { class: "choice-group" }, name),
           ...(providers[id]
             ? modelOptions.filter((option) => providerOf(option.value) === id).map(({ value, label }) =>
-              choiceItem(ui, { id: at + "model", name: "model", value, label, chosen: value === model, onChoose: onModel, ...(value === defaultOpus && { note: "Default" }) }))
+              choiceItem(ui, { id: at + "model", name: "model", value, label, chosen: value === model, form, onChoose: onModel, ...(value === defaultOpus && { note: "Default" }) }))
             : [ui.el("a", { href: "/connect" }, "Set up " + name)]))
       }),
       ui.el("div", { role: "group", "aria-label": "Effort" },
         ui.el("div", { class: "choice-group" }, "Effort"),
         ...effortOptions.filter(({ value }) => providerOf(model) === "claude" || value !== "max").map(({ value, label }) =>
-          choiceItem(ui, { id: at + "effort", name: "effort", value, label, chosen: value === effort, onChoose: onEffort, ...(value === defaultEffort && { note: "Default" }) })))))
+          choiceItem(ui, { id: at + "effort", name: "effort", value, label, chosen: value === effort, form, onChoose: onEffort, ...(value === defaultEffort && { note: "Default" }) })))))
 
 /** Enter sends, and Shift+Enter starts a line. A touch keyboard has no Shift+Enter, so there Return
  * starts one. While a turn runs there is no button to send with, so Enter does nothing. */
@@ -299,7 +302,10 @@ const Composer = Page.component(
     forms,
   ) => {
     // The same composer starts a thread or answers in one; its form is the one it posts.
-    const run = forms[props.intent.value]
+    const latest = forms[props.intent.value]
+    // The router keeps a result by the page's path, so one from a thread that was beside before is
+    // still here.
+    const run = "input" in latest && "thread" in latest.input && latest.input.thread !== props.thread?.id ? { _tag: "Idle" as const } : latest
     const { field, prompt, send } = ui.state.value
     const mode = ui.state.value.mode ?? props.choice.mode
     // A thread that last ran on "default" or the retired "opus" continues on Opus 5.6.
@@ -722,7 +728,11 @@ const panelHead = (ui: Page.TemplateUI, { shown, count = "", ...tabs }: { readon
   ui.el("div", { class: "panel-head", ...(tabs.crew !== undefined && { "data-tabs": "" }) },
     ...(tabs.crew === undefined ? [ui.el("h2", {}, "Changes"), ui.el("span", {}, count)]
       : [ui.el("nav", { "aria-label": "Panels" }, ...(["crew", "changes"] as const).map((name) =>
-        ui.el("a", { key: name, class: "picker", href: tabs[name]!, ...(name === shown && { "aria-current": "true" }) }, tx(ui, name === "crew" ? "Crew" : "Changes"))))]),
+        ui.el("a", {
+          key: name, class: "picker", href: tabs[name]!, ...(name === shown && { "aria-current": "true" }),
+          // The other panel brings its own tabs, so focus moves to its button in the toolbar.
+          on: { click: () => Effect.sync(() => document.querySelector<HTMLElement>(`.${name}-button`)?.focus()) },
+        }, tx(ui, name === "crew" ? "Crew" : "Changes"))))]),
     ui.el("span", { class: "spacer" }), ...end)
 
 const changesLabel = (files: ReadonlyArray<FileChange>) => "Changes" + (files.length ? ", " + fileCount(files) : "")
@@ -1454,7 +1464,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string }>()((element) 
 
 /** Whether nothing else is open that a key would be meant for. */
 const nothingOpen = (doc: Document) =>
-  Array.from(doc.querySelectorAll("details[open] > .menu, [role='dialog'], [role='alertdialog']")).every((element) => element.getClientRects().length === 0 || element.closest("[inert]"))
+  Array.from(doc.querySelectorAll("details[open] > .menu, .hover-card, [role='dialog'], [role='alertdialog']")).every((element) => element.getClientRects().length === 0 || element.closest("[inert]"))
 
 /** The dock's keys, and its focus. Escape stops the turn, and a number presses the answer it marks.
  * `shows` changes with what the dock asks: when a control that had focus went away with the last one,
@@ -1466,7 +1476,7 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
     const section = dock.closest("section.thread")!
     if (focused.get(turn)?.isConnected === false && doc.activeElement === doc.body)
       dock.querySelector<HTMLElement>("textarea, input[name='prompt']:not([type='hidden'])")?.focus({ preventScroll: true })
-    const since = performance.now()
+    let since = performance.now()
     /** Whether all of `element` is on screen, inside the dock's own scrolling. */
     const inView = (element: Element) => {
       const box = element.getBoundingClientRect()
@@ -1484,6 +1494,8 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
       const command = dock.querySelector(".command")
       // The answer was on screen long enough to be read, and all of what it approves is.
       if (answer && performance.now() - since > 600 && inView(answer) && (command === null || inView(command))) answer.click()
+      // Someone who presses the same key again and again hasn't read it, so the wait starts over.
+      else if (answer) since = performance.now()
     }, { signal })
   }),
 )
@@ -1585,13 +1597,14 @@ const FailedDock = Page.component(
     const [title, about] = parted(reason)
     return ui.el("section", { class: "dock", "aria-label": "Turn failed" },
       dockHead(ui, "failed", title.replace(/\.$/, "") || "Turn failed", about),
-      retryForm(ui, pane, thread, ui.el("input", { type: "hidden", name: "model", value: model }), ui.el("input", { type: "hidden", name: "effort", value: effort })),
+      retryForm(ui, pane, thread),
       ui.el("form", { method: "post" },
         threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "mode", value: thread.mode }),
+        ui.el("input", { type: "hidden", name: "model", value: model }), ui.el("input", { type: "hidden", name: "effort", value: effort }),
         ui.el("div", { class: "dock-acts" },
           DockButton(ui, { id: pane + "-retry", kind: "button", icon: "sync", text: "Try again", form: pane + "-retry-form", busy, intent: props.retry }),
           modelPicker(ui, {
-            at: pane + "-failed-", model, effort, providers: props.providers,
+            at: pane + "-failed-", form: pane + "-retry-form", model, effort, providers: props.providers,
             onModel: (model) => ui.state.update((s) => ({ ...s, model })),
             onEffort: (effort) => ui.state.update((s) => ({ ...s, effort })),
           })),
@@ -1601,8 +1614,8 @@ const FailedDock = Page.component(
 )
 
 /** The form behind "Try again" and "Fix it and merge", whose button stands in another one's row. */
-const retryForm = (ui: Page.TemplateUI, pane: Pane, thread: ThreadSummary, ...more: ReadonlyArray<Page.TemplateNode>) =>
-  ui.el("form", { id: pane + "-retry-form", method: "post", hidden: true }, threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) }), ...more)
+const retryForm = (ui: Page.TemplateUI, pane: Pane, thread: ThreadSummary) =>
+  ui.el("form", { id: pane + "-retry-form", method: "post", hidden: true }, threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) }))
 
 /** The way of a helper's work to the main branch. */
 const mergeSteps = (ui: Page.TemplateUI, { worked, worktree }: ThreadSummary, merging: boolean) => {
@@ -1670,7 +1683,9 @@ const Dock = Page.component(
     // is still here. A result is shown on the thread it was for.
     const mine = <R extends { readonly _tag: string }>(run: R) =>
       "input" in run && (run.input as { readonly thread?: string }).thread === thread.id
-    const busy = (mine(answered) && answered._tag === "Pending") || (mine(retried) && retried._tag === "Pending") || replied._tag === "Pending"
+    // The page's own thread is in its path.
+    const own = pane === "main" || mine(replied)
+    const busy = (mine(answered) && answered._tag === "Pending") || (mine(retried) && retried._tag === "Pending") || (own && replied._tag === "Pending")
     const said = [mine(answered) ? refusalOf(answered) : "", mine(retried) ? refusalOf(retried) : ""].filter(Boolean).join(" ")
     const otherStop = "input" in stopped && ((stopped.input.thread !== undefined && stopped.input.thread !== thread.id)
       || (stopped.input.turns !== undefined && stopped.input.turns !== String(thread.turns)))
@@ -1701,10 +1716,10 @@ const Dock = Page.component(
       ui.el("p", { class: "refused", role: "status" }, notStopped && "Not stopped: " + notStopped),
       Match.value(shows).pipe(
         Match.when("ask", () => askDock(ui, props, thread.ask!, busy, said)),
-        Match.when("failed", () => FailedDock(ui, { ...props, key: "failed" + thread.turns, reason: problem(status) || thread.failure || "", busy, said: said || refusalOf(replied) })),
+        Match.when("failed", () => FailedDock(ui, { ...props, key: "failed" + thread.turns, reason: problem(status) || thread.failure || "", busy, said: said || (own ? refusalOf(replied) : "") })),
         Match.when("checking", () => ui.el("section", { class: "dock", key: "checking", "aria-label": "Merge" },
           dockHead(ui, "checking", "Checking and merging", "", stopButton()), mergeSteps(ui, thread, true))),
-        Match.when("held", () => heldDock(ui, props, busy, said || refusalOf(replied))),
+        Match.when("held", () => heldDock(ui, props, busy, said || (own ? refusalOf(replied) : ""))),
         Match.when("message", () => ui.el("form", { method: "post", class: "dock", key: "message" },
           ...(pane === "side" ? [threadField(ui, thread.id)] : []),
           ...strip,
@@ -2170,6 +2185,8 @@ const dismissActions = Page.ref<HTMLDetailsElement>()((menu, _, signal) => Effec
   }, { signal })
   menu.addEventListener("keydown", event => {
     if (event.key === "Escape" && menu.open) {
+      // Escape would also stop the turn.
+      event.preventDefault()
       menu.open = false
       menu.querySelector("summary")?.focus()
     }
@@ -2199,10 +2216,10 @@ const sideHead = (
 
 /** A helper's title opens a list of the others that its commander started. */
 const HelperSwitch = (ui: Page.TemplateUI, { helpers }: CrewView, shown: string) =>
-  ui.el("details", { class: "pane-actions", ref: dismissActions() },
+  ui.el("details", { class: "pane-actions helper-switch", ref: dismissActions() },
     ui.el("summary", { class: "icon-button", "aria-label": "Switch to another helper" }, icon(ui, "chevronDown", { size: 12, alone: true })),
     ui.el("div", { class: "menu action-list" }, ...helpers.map((helper) =>
-      ui.el("a", { key: helper.id, href: threadHref(helper.id), ...(helper.id === shown && { "aria-current": "page" as const }) }, glyph(ui, helper, true), titleOf(helper.title)))))
+      ui.el("a", { key: helper.id, href: threadHref(helper.id), ...(helper.id === shown && { "aria-current": "page" as const }) }, glyph(ui, helper, true), ui.el("span", { class: "title" }, titleOf(helper.title))))))
 
 /** Whether anyone in the crew does something that the panel shows as it changes. */
 const isBusy = ({ lead, helpers }: CrewView) => [lead, ...helpers].some(({ state }) => state === "running")
@@ -2255,7 +2272,7 @@ const crewState = (ui: Page.TemplateUI, thread: ThreadSummary) => {
 
 /** What the crew's threads wrote to each other. Each opens the turn it started. On the map, each has
  * the number of its arrow. */
-const crewMessages = (ui: Page.TemplateUI, { lead, helpers, messages }: CrewView, { panel, numbered = false }: { readonly panel?: "crew"; readonly numbered?: boolean }) => {
+const crewMessages = (ui: Page.TemplateUI, { lead, helpers, messages }: CrewView, { panel, numbered = false }: { readonly panel?: "crew" | undefined; readonly numbered?: boolean }) => {
   const nameOf = (id: string) => id === lead.id ? "Commander" : titleOf(helpers.find((helper) => helper.id === id)?.title ?? "")
   return messages.length === 0 ? [] : [ui.el("section", { class: "messages" }, ui.el("h3", {}, "Messages"),
     ui.el("ol", {}, ...messages.map(({ from, to, turn, at, text }, index) => ui.el("li", { key: `${from} ${to} ${at} ${turn}` },
@@ -2265,19 +2282,22 @@ const crewMessages = (ui: Page.TemplateUI, { lead, helpers, messages }: CrewView
         ui.el("span", { class: "message-text" }, text))))))]
 }
 
-/** The commander and its helpers as a tree, then what they wrote to each other. */
-const CrewPanel = (ui: Page.TemplateUI, crew: CrewView, shown: string) => {
+/** The commander and its helpers as a tree, then what they wrote to each other. `panel` keeps the crew
+ * open behind a link. In a drawer, which covers the page, a link closes it. */
+const CrewPanel = (ui: Page.TemplateUI, crew: CrewView, shown: string, panel?: "crew") => {
   const { lead, helpers, doing } = crew
-  const row = (thread: ThreadSummary, state: Page.TemplateNode) =>
-    ui.el("a", { class: "crew-row", href: threadHref(thread.id, { panel: "crew" }), ...((thread.state !== "running" || thread.waiting) && { "data-resting": "" }), ...(thread.id === shown && { "aria-current": "page" as const }) },
+  const row = (thread: ThreadSummary, state: Page.TemplateNode) => {
+    const line = crewLine(thread, doing[thread.id])
+    return ui.el("a", { class: "crew-row", href: threadHref(thread.id, { panel }), ...((thread.state !== "running" || thread.waiting) && { "data-resting": "" }), ...(thread.id === shown && { "aria-current": "page" as const }) },
       glyph(ui, thread),
       ui.el("span", { class: "words" },
         ui.el("span", { class: "crew-top" }, ui.el("span", { class: "title" }, titleOf(thread.title)), state),
-        ui.el("span", { class: "why" }, crewLine(thread, doing[thread.id]))))
+        ...(line ? [ui.el("span", { class: "why" }, line)] : [])))
+  }
   return ui.el("div", { class: "panel-body" },
     row(lead, ui.el("span", { class: "crew-state" }, "Commander")),
     ui.el("ul", { class: "helpers", "aria-label": "Helpers" }, ...helpers.map((helper) => ui.el("li", { key: helper.id }, row(helper, crewState(ui, helper))))),
-    ...crewMessages(ui, crew, { panel: "crew" }))
+    ...crewMessages(ui, crew, { panel }))
 }
 
 /** Moves focus to the crew's button, which stays when the link that was clicked goes away. */
@@ -2602,7 +2622,7 @@ export const threadPage = Page.define({
           panelHead(ui, { shown: "crew", crew: closed, changes: panelHref(unpanelled, "changes") },
             mapLink(ui, map),
             ui.el("a", { class: "icon-button", href: unpanelled, "aria-label": "Close the crew", on: toCrewButton }, icon(ui, "x"))),
-          CrewPanel(ui, crew, page.params.id)),
+          CrewPanel(ui, crew, page.params.id, "crew")),
       ] : []),
       ...(crew ? [CrewDrawer(ui, { crew, thread: page.params.id, split: side !== undefined, shown: crewShown, open: crewHref, closed: unpanelled, map })] : []),
       StepInspector(ui, { open: page.search.step, closed, main: page.params.id, side }),

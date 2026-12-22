@@ -80,15 +80,16 @@ Also on the boards and not recorded, so left out:
 23. **An approval keeps the line that says why it was held back**, such as "This deploys."
 24. **"It resets at 16:40" is missing** from a usage limit, because no agent reports the time in a form the app keeps (question 4).
 25. **"Fix it and merge" becomes "Try the merge again"** when there is nothing for the helper to fix. Both build, even if the helper last made a plan, and the commander hears the result.
-26. **The crew's tab stays open when you follow a link in it**, unlike Changes, so a person can go through the crew. A link to a message opens the turn that it started, through `#turn-2` in the address.
+26. **The crew's tab stays open when you follow a link in it**, unlike Changes, so a person can go through the crew. In a drawer, which covers the page, a link closes it. A link to a message opens the turn that it started, through `#turn-2` in the address.
 27. **A helper's line says what its tool does**, such as "Editing theme.ts", or a command in the agent's own words. The boards' longer sentences, such as "Applying the theme before the first paint", aren't recorded.
 28. **The crew panel lists messages sent to a thread, not jobs or results.** The tree already shows those. A message still waiting for a busy thread shows once that thread reads it.
 29. **A focused message box has a thin moss line**, where SPEC.md asks every control for a 2px ring and the boards draw none. The message box has focus most of the time, so the full ring would always be there.
-30. **A model's name is weight 500**, as `redesign.css` sets it. The boards draw it at 400, because their style for buttons overrides it.
+30. **A model's name, the crew's count and the tabs are weight 500**, as `redesign.css` sets it. The boards draw them at 400, because their style for buttons overrides it.
 31. **A failed turn's reason shows only in the dock** while it is the newest turn. Once another turn follows, the transcript shows it.
 32. **The crew map says "Waiting", not for whom**, since no agent records it (question 5). A lane is dashed whenever its thread waits: for background commands, for its helpers, for an answer, or between two turns.
 33. **The map has its own address, `?panel=map`**, so Back, a link and a page without JavaScript work. It counts "not merged" where the board says "needs you", since a held merge is the commander's to fix first.
 34. **The line for now shows only while someone works or waits.** A finished crew ends at its last turn. The times under the map go from minutes to days, so that the crew fits in about the page's width.
+35. **"Asked" and "Answered" show only for a clear pair**: one question, then the first message its turn sent back. No log says what a message answers, so anything else shows as single messages.
 
 ## Approving a command
 

@@ -341,7 +341,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .card-end code { display: block; overflow: hidden; color: var(--text3); font-family: var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .card-actions { display: flex; gap: 2px; padding: 8px; border-top: 1px solid var(--line); }
 .card-actions .picker { font-weight: 400; }
-:is(.card-actions, .changes-button) .ico { color: inherit; }
+:is(.card-actions, .changes-button, .crew-button) .ico { color: inherit; }
 
 /* ---------------------------------------------------------------- Thread */
 
@@ -410,7 +410,8 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .thread-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 48px; padding: 9px 10px 9px 20px; }
 .thread-title { display: flex; flex: 1 1 0; align-items: center; gap: 4px; min-width: 0; }
 .thread-title > .octicon { flex: none; color: var(--text3); }
-.thread-title > .lead-link { flex: 0 1 auto; max-width: 45%; margin-left: -8px; font-weight: 400; }
+.thread-title > .lead-link { flex: 0 1 auto; max-width: 45%; margin-left: -8px; }
+.lead-link + .octicon + h1 { margin-left: 6px; }
 .lead-link .tx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crew-button { flex: none; }
 .thread-head > :is(h1, h2) { flex: 1; }
@@ -508,7 +509,9 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 
 .pane-actions { position: relative; }
 .pane-actions summary::-webkit-details-marker { display: none; }
-.action-list { position: absolute; left: 0; top: calc(100% + 6px); }
+.action-list { position: absolute; left: 0; top: calc(100% + 6px); width: max-content; max-width: min(320px, calc(100vw - 32px)); max-height: calc(var(--screen, 100dvh) - 80px); overflow-y: auto; }
+.action-list .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.action-list > [aria-current] { background: var(--sunken); }
 .pane-actions summary { list-style: none; }
 .pane-actions[open] summary { color: var(--text2); background: var(--raised); }
 .conversation {
@@ -897,16 +900,18 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .crew-row .title { flex: 1; min-width: 0; font-weight: 500; }
 .crew-row .why { min-height: 16px; color: var(--text2); font-size: 11px; line-height: 16px; }
 .panel-body > .crew-row .title { font-weight: 600; }
+.helpers .crew-row[aria-current] { background: var(--raised); }
 .crew-top { display: flex; align-items: center; gap: 8px; }
 .crew-state { display: flex; flex: none; align-items: center; gap: 6px; color: var(--text3); font-size: 11px; line-height: 16px; }
 .crew-state[data-tone="merged"] { color: var(--text2); }
 .crew-state:is([data-tone="merged"], [data-tone="accent"]) .octicon { color: var(--accent-text); }
 .crew-state[data-tone="fault"] { gap: 9px; color: var(--fault); font-weight: 500; }
 .crew-state[data-tone="accent"] { color: var(--accent-text); font-weight: 500; }
+.panel-body:has(> .crew-row) { padding-top: 4px; }
 .panel-body > .helpers { margin: 0; padding: 0; list-style: none; }
 .helpers li:has(> .crew-row) { --turn: 16px; }
 .helpers .crew-row { min-height: 50px; padding-left: 34px; }
-.messages { padding: 14px 8px 0; }
+.messages { padding: 18px 8px 0; }
 .messages h3 { margin: 0; padding-bottom: 2px; color: var(--text3); font: 500 11px/16px var(--sans); }
 .messages ol { margin: 0; padding: 0; list-style: none; }
 .messages a { display: block; margin-inline: -8px; padding: 8px; border-radius: var(--inner); color: var(--text2); text-decoration: none; }
@@ -1029,6 +1034,15 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 @media (max-width: 1180px) and (scripting: enabled) {
   .app > .changes, .crew-panel { display: none; }
 }
+/* A drawer needs JavaScript. Without it, an open panel takes the page's place on a phone. */
+@media (max-width: 760px) and (scripting: none) {
+  .panes:has(> .crew-panel) > :not(.crew-panel), .app:has(> .changes) > [data-router-outlet] { display: none; }
+  .crew-panel { flex: 1; border: 0; }
+  .app > .changes { grid-area: main; width: auto; margin: 0; border: 0; border-radius: 0; }
+}
+@media (min-width: 761px) and (max-width: 1180px) and (scripting: none) {
+  .app:has(.panes > .crew-panel) > .changes-toggle { margin-right: 391px; }
+}
 
 @media (max-width: 760px) {
   .app {
@@ -1080,13 +1094,19 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 
 /* A narrow thread, on a phone or beside another: each step's label gets the row's full width. */
 @container thread (max-width: 340px) { .hint { display: none; } }
+@container thread (max-width: 460px) {
+  .lead-link .tx { display: none; }
+  .thread-title > .lead-link { flex: none; }
+}
 @container thread (max-width: 600px) {
+  /* From the start of the title, since the button can be near the far edge. */
+  .thread-title:has(> .helper-switch) { position: relative; }
+  .thread-title > .helper-switch { position: static; }
+  .helper-switch > .menu { max-width: min(320px, 100%); }
   .crew-map { padding-inline: 16px; }
   .crew-map .counts { order: 1; flex-basis: 100%; }
   .map-scroll { margin-inline: -16px; padding-inline: 16px; }
   .lane-names { left: -16px; width: 148px; margin-left: -16px; padding: 14px 8px 0 16px; }
-  .lead-link .tx { display: none; }
-  .thread-title > .lead-link { flex: none; }
   .results li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; row-gap: 1px; }
   .results li > div { display: contents; }
   .results li p { grid-column: 2 / -1; grid-row: 2; }

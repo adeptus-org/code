@@ -96,16 +96,18 @@ interface Started {
 }
 
 /** The questions and answers among the messages that thread `id` got. No log says what a message
- * answers, so this goes by order: the first one sent back to the asker, from the turn that its
- * question started. A job is answered by its result, not by a message. */
+ * answers, so only a clear case is a pair: one message with a question mark, and the first one that
+ * the turn it started sent back, unless that ends with a question itself. The rest stand alone. A
+ * job is answered by its result, not by a message. */
 export const exchangesOf = (id: string, turnsOf: (thread: string) => ReadonlyArray<Started>): ReadonlyArray<Exchange> => {
   const got = (thread: string) => turnsOf(thread).flatMap(({ from = [] }) => from)
   /** The question that `message`, which `to` got, answers. */
   const questionOf = (to: string, message: Message): Message | undefined => {
     const turn = turnsOf(message.thread)[message.turn - 1]
     const first = got(to).find((other) => other.thread === message.thread && other.turn === message.turn)
-    if (turn === undefined || turn.parent === to || first?.at !== message.at) return undefined
-    return turn.from?.find((asked) => asked.thread === to && asked.at < message.at && questionOf(message.thread, asked) === undefined)
+    if (turn === undefined || turn.parent === to || first?.at !== message.at || /[?？]\s*$/.test(message.text)) return undefined
+    const [asked, ...more] = (turn.from ?? []).filter((asked) => asked.thread === to && asked.at < message.at && questionOf(message.thread, asked) === undefined)
+    return asked !== undefined && more.length === 0 && /[?？]/.test(asked.text) ? asked : undefined
   }
   const answerTo = (message: Message, turn: number) =>
     got(message.thread).find((back) => back.thread === id && back.turn === turn && questionOf(message.thread, back)?.at === message.at)

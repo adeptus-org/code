@@ -86,5 +86,5 @@ export const heldReason = (detail = ""): { readonly why: string; readonly comman
   const [, command, outcome, output = ""] = detail.match(/^`([^`]+)` (failed|did not finish)([^]*)$/) ?? []
   return command === undefined
     ? { why: detail.split(/\.(?:\s|$)|\n/)[0] || "Not merged" }
-    : { why: `${checks[command] ?? command} ${outcome}`, command, line: output.split("\n").find((line) => /\berror\b|\bfail/i.test(line))?.trim() }
+    : { why: `${checks[command] ?? command} ${outcome}`, command, line: output.split("\n").find((line) => !line.startsWith(">") && /\berror\b|\bfail/i.test(line))?.trim() }
 }

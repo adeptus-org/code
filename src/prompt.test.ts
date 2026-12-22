@@ -60,3 +60,18 @@ it("doesn't take a reply to an answer for another answer", () => {
   }
   expect(exchangesOf("b", (id) => logs[id] ?? [])).toEqual([{ thread: "a", at: 1, asked: "Which color?", answered: "Blue" }])
 })
+
+it("leaves messages alone when their order doesn't say what answers what", () => {
+  const between = (asked: ReadonlyArray<string>, back: string) => {
+    const logs: Record<string, ReadonlyArray<{ from?: ReadonlyArray<{ thread: string; turn: number; at: number; text: string }> }>> = {
+      a: [{}, { from: [{ thread: "b", turn: 1, at: 9, text: back }] }],
+      b: [{ from: asked.map((text, index) => ({ thread: "a", turn: 1, at: index + 1, text })) }],
+    }
+    return [exchangesOf("a", (id) => logs[id] ?? []).length, exchangesOf("b", (id) => logs[id] ?? []).length]
+  }
+  expect(between(["Which size?"], "Size 4")).toEqual([1, 1])
+  // Two questions read in one turn, news, and a question sent back.
+  expect(between(["Which color?", "Which size?"], "Size 4")).toEqual([0, 0])
+  expect(between(["I renamed config.ts."], "Thanks, I use the new name now.")).toEqual([0, 0])
+  expect(between(["What is the field called?"], "Which field do you mean?")).toEqual([0, 0])
+})
