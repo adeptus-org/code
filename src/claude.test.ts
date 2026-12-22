@@ -108,6 +108,14 @@ const alive = (pid: number) => {
     return false
   }
 }
+/** Waits for these processes to end, and answers whether they did. */
+const gone = (...pids: ReadonlyArray<number>) =>
+  Effect.sync(() => !pids.some(alive)).pipe(
+    Effect.delay("10 millis"),
+    Effect.repeat({ until: (ended) => ended }),
+    Effect.timeoutOption("30 seconds"),
+    Effect.map(Option.isSome),
+  )
 
 it.live("stops the CLI and what it started when the reader leaves, even if it ignores SIGTERM", () =>
   Effect.gen(function* () {
@@ -134,32 +142,32 @@ it.live("stops the CLI and what it started when the reader leaves, even if it ig
     )
     expect(pids).toHaveLength(2)
     expect(aliveWhileRunning).toBe(true)
-    yield* Effect.sleep("800 millis")
-    expect(pids.filter(alive)).toEqual([])
+    expect(yield* gone(...pids)).toBe(true)
   }),
 )
 
 it.live("stops a tool that ignores SIGTERM after the CLI itself has exited", () =>
   Effect.gen(function* () {
-    let tool = 0
+    let pids: Array<number> = []
     yield* turn(
       `
         // The tool says it is ready once it ignores SIGTERM, and only then does the turn start.
         const tool = require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000)"])
         tool.stdout.once("data", () =>
-          console.log(JSON.stringify({ type: "system", subtype: "init", model: String(tool.pid), session_id: "s" })))
+          console.log(JSON.stringify({ type: "system", subtype: "init", model: process.pid + "," + tool.pid, session_id: "s" })))
         setInterval(() => {}, 1000)`,
-      200,
+      // Long enough to see the tool outlive the CLI on a busy machine.
+      3000,
     ).pipe(
-      Stream.tap((event) => Effect.sync(() => event._tag === "start" && (tool = Number(event.model)))),
+      Stream.tap((event) => Effect.sync(() => event._tag === "start" && (pids = event.model.split(",").map(Number)))),
       Stream.take(1),
       Stream.runDrain,
     )
-    yield* Effect.sleep("100 millis")
+    const [cli, tool] = pids as [number, number]
     // The CLI is gone on SIGTERM, but its tool is still in the group until SIGKILL.
+    expect(yield* gone(cli)).toBe(true)
     expect(alive(tool)).toBe(true)
-    yield* Effect.sleep("600 millis")
-    expect(alive(tool)).toBe(false)
+    expect(yield* gone(tool)).toBe(true)
   }),
 )
 
@@ -212,6 +220,20 @@ const read = (response: Response) =>
         return { id: field("id"), event: field("event"), data: JSON.parse(field("data")!).event }
       }),
   )
+
+/** Reads turn `id` until its CLI has started, then leaves. */
+const started = (entry: Entry, id: string) =>
+  Effect.flatMap(get(entry, "/api/turns/" + id + "/events"), (response) =>
+    Effect.promise(async () => {
+      const body = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+      let text = ""
+      while (!/^event: ?start$/m.test(text)) {
+        const { done, value } = await body.read()
+        if (done) throw new Error("The turn ended before its CLI started: " + text)
+        text += value
+      }
+      await body.cancel()
+    }))
 
 const startTurn = (entry: Entry, prompt = "hello") =>
   Effect.gen(function* () {
@@ -315,7 +337,7 @@ it.live("runs four turns at a time, one per thread, and Stop ends one and its pr
     const beside = yield* startTurn(entry, "beside")
     yield* startTurn(entry, "third")
     yield* startTurn(entry, "fourth")
-    yield* Effect.sleep("300 millis")
+    yield* started(entry, id)
     // A fifth thread finds no slot.
     expect((yield* post(entry, "/", "start", { prompt: "again" })).status).toBe(422)
     // A reply still being written isn't sent to another thread.
@@ -329,8 +351,7 @@ it.live("runs four turns at a time, one per thread, and Stop ends one and its pr
       { _tag: "start", provider: "claude", model: expect.any(String), session: "s" },
       { _tag: "failed", reason: "Stopped." },
     ])
-    yield* Effect.sleep("400 millis")
-    expect(alive(Number(events[1]!.data.model))).toBe(false)
+    expect(yield* gone(Number(events[1]!.data.model))).toBe(true)
     // With a slot free, a thread still running takes no second turn.
     expect((yield* post(entry, "/t/" + beside, "reply", { prompt: "more" })).status).toBe(422)
     // The slot frees once the turn ends.
@@ -453,7 +474,7 @@ it.live("lets a running turn's agent list and message other threads, a few hops 
     const nextToken = (previous: string) => Effect.promise(async () => (await readFile(tokens, "utf8")).trim().split("\n").at(-1)!).pipe(
       Effect.delay("10 millis"),
       Effect.repeat({ until: (token) => token !== previous }),
-      Effect.timeout("2 seconds"),
+      Effect.timeout("30 seconds"),
     )
     const call = (token: string, name: string, args: object) =>
       Effect.gen(function* () {
@@ -485,7 +506,7 @@ it.live("lets a running turn's agent list and message other threads, a few hops 
     const queued = yield* Effect.all([
       call(fromB, "send_message", { thread: a, text: "two" }),
       call(ta, "send_message", { thread: b, text: "crossing" }),
-    ], { concurrency: 2 }).pipe(Effect.timeout("2 seconds"))
+    ], { concurrency: 2 }).pipe(Effect.timeout("30 seconds"))
     expect(queued.map(text)).toEqual([expect.stringContaining("Queued"), expect.stringContaining("Queued")])
     expect(text(yield* call(fromB, "send_message", { thread: a, text: "second note" }))).toContain("Queued")
     const finish = (token: string) => Effect.promise(() => writeFile(tokens + token + ".finish", ""))
@@ -539,7 +560,7 @@ it.live("resumes a waiting thread after a restart with tools on the port this se
     yield* Effect.promise(async () => (await entry.handleRequest(new Request("http://localhost:5177/_data/workspace", { headers: { ...ours, host: "localhost:5177" } })))!.text())
     const written = yield* Effect.tryPromise(() => readFile(config, "utf8")).pipe(
       Effect.filterOrFail((text) => text !== ""),
-      Effect.retry({ schedule: Schedule.spaced("10 millis"), times: 300 }),
+      Effect.retry({ schedule: Schedule.spaced("10 millis"), times: 3000 }),
     )
     expect(JSON.parse(written).mcpServers["adeptus-code"].url).toBe("http://localhost:5177/api/mcp")
   }),
@@ -572,8 +593,7 @@ it.live("ends a CLI's commands in groups of their own when the server is told to
     const closed = new Promise((resolve) => server.once("exit", resolve))
     server.kill("SIGTERM")
     yield* Effect.promise(() => closed)
-    yield* Effect.sleep("100 millis")
-    const survived = alive(tool)
+    const survived = !(yield* gone(tool))
     if (survived) process.kill(tool, "SIGKILL")
     expect(survived).toBe(false)
   }),
@@ -592,26 +612,43 @@ it.live("stops a turn nobody is reading, but not while someone reads it", () =>
       Effect.promise(async () => {
         const text = await (await entry.handleRequest(new Request(local + "/api/turns/" + id + "/events", { headers: ours })))!.text()
         const data = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)))
-        return { first: data[1].event, last: data[data.length - 1] }
+        return { pids: data.filter(({ event }) => event._tag === "start").map(({ event }) => Number(event.model)), last: data[data.length - 1] }
       })
+    // Waits until this many turns have ended, from the shell's feed, which counts each start and
+    // end: reading the turn itself would keep it going.
+    const ended = (turns: number) =>
+      Effect.flatMap(get(entry, "/api/events"), (response) =>
+        Effect.promise(async () => {
+          const feed = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+          let text = ""
+          while (![...text.matchAll(/^event: ?threads\ndata: ?(\d+)$/gm)].some((match) => Number(match[1]) >= turns * 2)) {
+            const { done, value } = await feed.read()
+            if (done) throw new Error("The feed ended: " + text)
+            text += value
+          }
+          await feed.cancel()
+        })).pipe(Effect.timeout("30 seconds"))
     const reason = "Stopped because nobody had this turn open."
 
     // Nobody opens the turn's page.
     const unread = yield* startTurn(entry)
-    yield* Effect.sleep("800 millis")
+    yield* ended(1)
     const forgotten = yield* last(unread)
     expect(forgotten.last.event).toEqual({ _tag: "failed", reason })
-    expect(alive(Number(forgotten.first.model))).toBe(false)
+    // On a busy machine the limit can pass before the CLI gives its pid. The one below always does.
+    expect(yield* gone(...forgotten.pids)).toBe(true)
 
     // A reader holds the connection open well past the limit, then leaves.
     const read = yield* startTurn(entry)
     const body = (yield* get(entry, "/api/turns/" + read + "/events")).body!.getReader()
-    yield* Effect.promise(() => body.read())
+    yield* started(entry, read)
     yield* Effect.sleep("800 millis")
     yield* Effect.promise(() => body.cancel())
-    yield* Effect.sleep("800 millis")
+    yield* ended(2)
     const watched = yield* last(read)
     expect(watched.last.event).toEqual({ _tag: "failed", reason })
+    expect(watched.pids).toHaveLength(1)
+    expect(yield* gone(...watched.pids)).toBe(true)
     // It ran on while read, so it stopped only a limit after the reader left.
     expect(watched.last.at).toBeGreaterThan(1)
   }),
@@ -639,7 +676,7 @@ it.live("tells the shell when a turn starts or ends, and when the working tree c
         }
         const of = (feed: string) => seen().filter((match) => match[1] === feed).map((match) => Number(match[2]))
         return { threads: of("threads"), tree: of("tree") }
-      }).pipe(Effect.timeout("3 seconds"))
+      }).pipe(Effect.timeout("30 seconds"))
     // A reader that connects first learns each current count.
     expect(yield* versions(2)).toEqual({ threads: [0], tree: [0] })
     yield* startTurn(entry)
@@ -804,7 +841,7 @@ it.live("hands the threads over when new services build before the old ones are 
       })`)
     const old = yield* makeTurns({ command: busy, grace: 200, dir })
     const id = yield* old.start("Keep going", plan)
-    yield* Effect.sleep("300 millis")
+    yield* Option.getOrThrow(old.read(id, 0)).pipe(Stream.takeUntil(({ entry }) => entry.event._tag === "tool"), Stream.runDrain)
     // The dev server builds the next services while the old ones still hold a request.
     const next = yield* makeTurns({ command: busy, grace: 200, dir })
     const file = Effect.promise(() => readFile(join(dir, id + ".jsonl"), "utf8"))
@@ -833,7 +870,7 @@ it.live("ends an open change feed when new services take over, so the browser co
       while (!(await feed.read()).done);
       return true
     })
-    expect(yield* ended.pipe(Effect.timeout("2 seconds"))).toBe(true)
+    expect(yield* ended.pipe(Effect.timeout("30 seconds"))).toBe(true)
   }),
 )
 
@@ -846,7 +883,7 @@ it.live("commits from the Changes panel on any page, but not while a turn is run
     // The shell owns the form, so it posts from whichever page is open.
     expect((yield* post(entry, "/", "commit", { message: "   " })).status).toBe(422)
     const id = yield* startTurn(entry)
-    yield* Effect.sleep("200 millis")
+    yield* started(entry, id)
     const refused = yield* post(entry, "/t/" + id, "commit", { message: "Save work" })
     expect(refused.status).toBe(409)
     const redrawn = yield* Effect.promise(() => refused.text())
@@ -854,7 +891,7 @@ it.live("commits from the Changes panel on any page, but not while a turn is run
     // Without JavaScript the redrawn form keeps the message, so nobody types it again.
     expect(redrawn).toMatch(/name="message" value="Save work"/)
     yield* post(entry, "/t/" + id, "stop")
-    yield* Effect.sleep("300 millis")
+    yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
     const made = yield* post(entry, "/t/" + id, "commit", { message: "Save work" })
     expect(made.status).toBe(303)
     expect(made.headers.get("location")).toBe("/t/" + id)

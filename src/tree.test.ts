@@ -22,8 +22,6 @@ const repository = Effect.acquireRelease(
   ({ dir }) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
 )
 
-// These run real git and wait on the file watcher, which take longer than Vitest's 5 s default
-// when the machine is busy.
 it.live("counts edits, new files and commits, but not ignored files", () =>
   Effect.gen(function* () {
     const { dir, git } = yield* repository
@@ -54,7 +52,6 @@ it.live("counts edits, new files and commits, but not ignored files", () =>
     // A commit made elsewhere, such as in a terminal, changes what the panel shows too.
     expect(yield* after(() => git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "second"))).toBeGreaterThanOrEqual(1)
   }),
-  90_000,
 )
 
 it.live("commits every change, untracked files included, and refuses a clean tree or a failing hook", () =>
@@ -88,5 +85,4 @@ it.live("commits every change, untracked files included, and refuses a clean tre
     // The refused commit leaves the staging as it was: only what the user staged.
     expect(git("status", "--porcelain").toString()).toBe(" M a.txt\nA  staged.txt\n?? loose.txt\n")
   }),
-  90_000,
 )

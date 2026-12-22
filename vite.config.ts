@@ -18,9 +18,10 @@ export default defineConfig({
   // The stable copy builds in here. Vite would reload the app, and end its turns, for each build's
   // tsconfig.json.
   server: { watch: { ignored: ["**/.adeptus-code/**"] } },
-  // The tests start real processes, which take seconds on a busy machine. Builders' worktrees in
+  // The tests start real processes, which take seconds on a busy machine: one test runs git 59
+  // times in a row, at about 4 s each when it was measured under load. Builders' worktrees in
   // .adeptus-code have their own copies of the tests, which are not this checkout's to run.
-  test: { include: ["src/**/*.test.ts"], globalSetup: "./scripts/test-queue.mjs", testTimeout: 60_000 },
+  test: { include: ["src/**/*.test.ts"], globalSetup: "./scripts/test-queue.mjs", testTimeout: 300_000 },
   plugins: [
     adeptus({ devtools: true }),
   ],

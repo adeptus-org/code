@@ -150,7 +150,7 @@ it.live("runs a created builder in its worktree, and tells the lead how the merg
     const call = (part: string) =>
       Effect.promise(async () => (await readFile(calls, "utf8")).split("\n").filter(Boolean)
         .map((line): { token: string; prompt: string; cwd: string } => JSON.parse(line)).find(({ prompt }) => prompt.includes(part))).pipe(
-        Effect.delay("10 millis"), Effect.repeat({ until: (found) => found !== undefined }), Effect.timeout("8 seconds"), Effect.map((found) => found!))
+        Effect.delay("10 millis"), Effect.repeat({ until: (found) => found !== undefined }), Effect.timeout("30 seconds"), Effect.map((found) => found!))
     const build = { mode: "build", model: "default", effort: "medium" } as const
 
     const before = yield* start
@@ -160,7 +160,7 @@ it.live("runs a created builder in its worktree, and tells the lead how the merg
     expect((yield* call("BUILD new.txt")).cwd).toMatch(new RegExp(builder.id + "$"))
     const summary = (turns: typeof before.turns, id: string) => Option.getOrThrow(turns.get(id))
     const reaches = (turns: typeof before.turns, state: string) =>
-      summary(turns, builder.id).pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ worktree }) => worktree?.state === state }), Effect.timeout("8 seconds"))
+      summary(turns, builder.id).pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ worktree }) => worktree?.state === state }), Effect.timeout("30 seconds"))
     // Not finished, and nothing told to the lead, until the merge is.
     expect((yield* reaches(before.turns, "merging")).state).toBe("running")
     expect((yield* summary(before.turns, lead)).worktree).toBeUndefined()

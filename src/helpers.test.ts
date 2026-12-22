@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Effect, Exit, Option, Scope } from "effect"
+import { Effect, Exit, Fiber, Option, Scope, Stream, type Duration } from "effect"
 import { expect, it } from "@effect/vitest"
 import { makeTurns } from "./turns.server"
 
@@ -13,7 +13,7 @@ interface Call {
 }
 const build = { mode: "build", model: "default", effort: "medium" } as const
 
-const setup = Effect.gen(function* () {
+const setup = (idleAfter: Duration.Input = "5 minutes") => Effect.gen(function* () {
   const dir = yield* Effect.acquireRelease(
     Effect.promise(() => mkdtemp(join(tmpdir(), "helpers-"))),
     (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
@@ -37,8 +37,7 @@ const setup = Effect.gen(function* () {
         say({ type: "result", is_error: !ok, duration_ms: 1, num_turns: 1 })
       }, 10)
     })`
-  // Nothing here reads a turn, so without its exemption each would stop after a second.
-  const server = makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir, messages: true, idleAfter: "1 second" })
+  const server = makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir, messages: true, idleAfter })
   const received = Effect.promise(async () =>
     (await readFile(calls, "utf8")).trim().split("\n").filter(Boolean).map((line): Call => JSON.parse(line)))
   /** The turn a CLI got whose prompt has `text`, waiting for the `nth` one. */
@@ -47,7 +46,7 @@ const setup = Effect.gen(function* () {
       Effect.map((all) => all.filter(({ prompt }) => prompt.includes(text))[nth - 1]),
       Effect.delay("10 millis"),
       Effect.repeat({ until: (call) => call !== undefined }),
-      Effect.timeout("4 seconds"),
+      Effect.timeout("30 seconds"),
       Effect.map((call) => call!),
     )
   const finish = ({ token }: Call, reply: string, ok = true) =>
@@ -62,16 +61,21 @@ type Turns = Effect.Success<ReturnType<typeof makeTurns>>
 
 const state = (turns: Turns, id: string) => Effect.map(Option.getOrThrow(turns.get(id)), ({ state }) => state)
 const settled = (turns: Turns, id: string, expected: string) =>
-  state(turns, id).pipe(Effect.delay("10 millis"), Effect.repeat({ until: (now) => now === expected }), Effect.timeout("4 seconds"))
+  state(turns, id).pipe(Effect.delay("10 millis"), Effect.repeat({ until: (now) => now === expected }), Effect.timeout("30 seconds"))
 const results = "Results from the threads"
 
 it.live("returns each helper's result once, to a busy or an idle thread, for as many rounds as it takes", () =>
   Effect.gen(function* () {
-    const { server, received, turn, finish } = yield* setup
+    // Nobody reads these turns, so without its exemption each would stop after a second.
+    const { server, received, turn, finish } = yield* setup("1 second")
     const turns = yield* server
     const lead = yield* turns.start("Ship the board", build)
+    // The lead is exempt once it has given out work, so it is read until then: its CLI can take
+    // longer than the limit to start.
+    const reader = yield* Effect.forkScoped(Stream.runDrain(Option.getOrThrow(turns.read(lead, 0))))
     const first = yield* turn("Ship the board")
     const planner = yield* turns.create(first.token, { title: "Plan it", brief: "Write the plan", model: "haiku" })
+    yield* Fiber.interrupt(reader)
     const builder = yield* turns.create(first.token, { title: "Build it", brief: "Write the code" })
 
     // They belong to the lead, on the model asked for or its own.
@@ -111,7 +115,7 @@ it.live("returns each helper's result once, to a busy or an idle thread, for as 
 
 it.live("reports a helper that failed or that a person stopped", () =>
   Effect.gen(function* () {
-    const { server, turn, finish } = yield* setup
+    const { server, turn, finish } = yield* setup()
     const turns = yield* server
     yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
@@ -129,7 +133,7 @@ it.live("reports a helper that failed or that a person stopped", () =>
 
 it.live("stops the helpers with the thread that asked, whether it is working or waiting for them", () =>
   Effect.gen(function* () {
-    const { server, received, turn, finish } = yield* setup
+    const { server, received, turn, finish } = yield* setup()
     const turns = yield* server
     const id = yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
@@ -138,6 +142,8 @@ it.live("stops the helpers with the thread that asked, whether it is working or 
     yield* Effect.forEach([1, 2, 3], (n) => turn("Do job " + n))
     yield* finish(lead, "Waiting")
     yield* settled(turns, id, "done")
+    // Until its CLI has exited, the lead still holds the slot this person gets.
+    yield* Stream.runDrain(Option.getOrThrow(turns.read(id, 0)))
     yield* turns.start("Someone else's question", build)
     yield* turn("Someone else's question")
     expect((yield* received).filter(({ prompt }) => prompt.includes("Do job 4"))).toEqual([])
@@ -164,7 +170,7 @@ it.live("stops the helpers with the thread that asked, whether it is working or 
 
 it.live("delivers after a restart what was still owed, and not what was already acted on", () =>
   Effect.gen(function* () {
-    const { server, received, turn, finish } = yield* setup
+    const { server, received, turn, finish } = yield* setup()
     const start = Effect.gen(function* () {
       const scope = yield* Scope.make()
       const turns = yield* Scope.provide(server, scope)
@@ -202,7 +208,7 @@ it.live("delivers after a restart what was still owed, and not what was already 
 
 it.live("limits who can create threads and how much work they give out before a person writes", () =>
   Effect.gen(function* () {
-    const { server, turn, finish } = yield* setup
+    const { server, turn, finish } = yield* setup()
     const turns = yield* server
     const job = { title: "Job", brief: "Do a job" }
     yield* turns.start("Only plan", { ...build, mode: "plan" })
