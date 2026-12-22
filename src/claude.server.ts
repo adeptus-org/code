@@ -136,7 +136,14 @@ export const choiceArgs = ({ mode, model, effort }: Choice): ReadonlyArray<strin
   "--effort", effort,
 ]
 
-const subscription = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
+/** The CLI flags that let a turn read, but not edit, everything in `folders`, given as absolute
+ * paths. In a rule, "//" starts an absolute path; a single "/" is relative to the settings. */
+export const readArgs = (folders: ReadonlyArray<string>): ReadonlyArray<string> => [
+  "--allowedTools",
+  folders.map((folder) => `Read(/${folder}/**)`).join(","),
+]
+
+const subscription =Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   loggedIn: Schema.Literal(true), authMethod: Schema.Literal("claude.ai"), apiProvider: Schema.Literal("firstParty"),
 })))
 

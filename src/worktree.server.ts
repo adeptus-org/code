@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
-import { readdir, symlink } from "node:fs/promises"
+import { readdir, readFile, symlink } from "node:fs/promises"
 import { join } from "node:path"
 import { Effect, Option, Semaphore } from "effect"
 import { agentProcess } from "./agent.server"
@@ -40,11 +40,27 @@ export const openWorktrees = (root = process.cwd()) =>
       Effect.gen(function* () {
         const cwd = pathOf(root, id)
         if (!existsSync(join(cwd, ".git"))) return []
-        const base = yield* git(cwd, "merge-base", "HEAD", yield* targetOf(root, id))
+        // While it resolves a conflict, its files also hold the target's changes, which aren't its own.
+        const merging = yield* git(cwd, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")
+        const base = merging.ok ? merging : yield* git(cwd, "merge-base", "HEAD", yield* targetOf(root, id))
         return base.ok ? [{ id, cwd, base: base.out }] : []
-      }), { concurrency: 4 })
+      }))
     return found.flat()
   })
+
+/** The files in `cwd` with a conflict that isn't resolved: git still lists it, or its markers are
+ * there and not in `target`, even if they were committed. */
+const conflictsIn = Effect.fnUntraced(function* (cwd: string, target: string) {
+  const names = ({ out }: Answer) => out.split("\0").filter(Boolean)
+  const unmerged = names(yield* git(cwd, "diff", "--name-only", "--diff-filter=U", "-z"))
+  const touched = names(yield* git(cwd, "diff", "--merge-base", target, "--name-only", "--no-renames", "--diff-filter=d", "-z", "-G^(<<<<<<<|>>>>>>>) "))
+  const marked = yield* Effect.filter(touched, (path) =>
+    Effect.promise(() => readFile(join(cwd, path), "utf8").then((text) => /^<{7} [^]*^={7}$[^]*^>{7} /m.test(text.replaceAll("\r", "")), () => false)))
+  return [...new Set([...unmerged, ...marked])]
+})
+
+/** How the reason ends when work is held back by a conflict, and only then. */
+export const resolveMarkers = " The conflict markers are in its worktree: resolve them, then git add and git commit."
 
 /** What became of a builder's finished work. */
 export interface Landed {
@@ -65,17 +81,26 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     // One merge at a time: each is checked against the work merged before it.
     const merging = yield* Semaphore.make(1)
     const path = (id: string) => pathOf(root, id)
+    /** Builder `id`'s link to the dependencies, and the folder it leads to. Claude Code allows a
+     * read through a link only when its rules match both. */
+    const modules = (id: string) => [path(id), root].map((dir) => join(dir, "node_modules"))
     const clean = (cwd: string) => Effect.map(git(cwd, "status", "--porcelain"), ({ ok, out }) => ok && out === "")
 
-    /** Makes builder `id`'s worktree, or brings the one it has up to date when nothing is in the way. */
-    const open = Effect.fn("Worktrees.open")(function* (id: string) {
+    // Asked of git, since a merge resolved to the builder's own side leaves a clean status.
+    const midMerge = (cwd: string) => Effect.map(git(cwd, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"), ({ ok }) => ok)
+
+    /** Makes builder `id`'s worktree, or brings the one it has up to date when nothing is in the way.
+     * A conflict is undone, unless `keepConflict` leaves it for the builder to resolve. */
+    const open = Effect.fn("Worktrees.open")(function* (id: string, keepConflict = false) {
       const cwd = path(id)
       const branch = branchOf(id)
       if (existsSync(join(cwd, ".git"))) {
         // Unfinished work, such as a conflict it was asked to resolve, stays as it is.
-        if (yield* clean(cwd)) {
-          const merged = yield* git(cwd, "merge", "--no-edit", yield* targetOf(root, id))
-          if (!merged.ok) yield* git(cwd, "merge", "--abort")
+        if (!(yield* midMerge(cwd)) && (yield* clean(cwd))) {
+          const target = yield* targetOf(root, id)
+          const merged = yield* git(cwd, "merge", "--no-edit", target)
+          const kept = !merged.ok && keepConflict && (yield* conflictsIn(cwd, target)).length > 0
+          if (!merged.ok && !kept) yield* git(cwd, "merge", "--abort")
         }
         return cwd
       }
@@ -87,9 +112,21 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       if (!added.ok) return yield* Effect.fail("Could not make a worktree: " + said(added))
       if (!known) yield* git(root, "config", `branch.${branch}.target`, head.out)
       // The checks need the dependencies, which git doesn't copy.
-      const modules = join(root, "node_modules")
-      if (existsSync(modules)) yield* Effect.promise(() => symlink(modules, join(cwd, "node_modules")).catch(() => undefined))
+      const [link, target] = modules(id) as [string, string]
+      if (existsSync(target)) yield* Effect.promise(() => symlink(target, link).catch(() => undefined))
       return cwd
+    })
+
+    /** What builder `id`'s agent must know about a merge left unfinished in its worktree, if one is. */
+    const unfinishedMerge = Effect.fn("Worktrees.unfinishedMerge")(function* (id: string) {
+      const cwd = path(id)
+      if (!(yield* midMerge(cwd))) return Option.none<string>()
+      const target = yield* targetOf(root, id)
+      const conflicts = yield* conflictsIn(cwd, target)
+      const found = conflicts.length > 0
+        ? `, with conflicts in ${conflicts.join(", ")}. As part of your work, resolve the conflict markers, then git add and git commit.`
+        : ", with no conflicts left to resolve. As part of your work, git commit it."
+      return Option.some(`Note from the server: your worktree has an unfinished merge of ${target}${found} Don't run git merge, and don't abort this one.`)
     })
 
     /** Runs one check, and answers with the end of its output if it fails. */
@@ -117,6 +154,9 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       )
 
     const held = (reason: string): Landed => ({ ok: false, reason })
+    // The markers stay for the builder, who may edit, add and commit, but not merge.
+    const conflicted = (target: string, files: ReadonlyArray<string>) =>
+      held(`It conflicts with ${target} in ${files.join(", ")}.${resolveMarkers}`)
 
     /** Merges builder `id`'s commits into the branch it started from, once they pass the checks
      * together with everything already there. The target is left alone unless all of it works.
@@ -127,6 +167,8 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         const cwd = path(id)
         const target = yield* targetOf(root, id)
         if (!existsSync(join(cwd, ".git")) || target === "") return held("Its worktree is gone.")
+        const unresolved = yield* conflictsIn(cwd, target)
+        if (unresolved.length > 0) return conflicted(target, unresolved)
         if (!(yield* clean(cwd))) return held("It left uncommitted changes. They need to be committed, or undone.")
         const ahead = yield* git(cwd, "rev-list", "--count", target + "..HEAD")
         if (!ahead.ok) return held(said(ahead))
@@ -136,13 +178,10 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         for (let tries = 0; tries < 3; tries++) {
           const merged = yield* git(cwd, "merge", "--no-edit", target)
           if (!merged.ok) {
-            const conflicts = yield* git(cwd, "diff", "--name-only", "--diff-filter=U")
-            if (conflicts.out === "") {
-              yield* git(cwd, "merge", "--abort")
-              return held(`${target} could not be merged into it: ${said(merged)}`)
-            }
-            // The markers stay for the builder, who may edit, add and commit, but not merge.
-            return held(`It conflicts with ${target} in ${conflicts.out.split("\n").join(", ")}. The conflict markers are in its worktree: resolve them, then git add and git commit.`)
+            const conflicts = yield* conflictsIn(cwd, target)
+            if (conflicts.length > 0) return conflicted(target, conflicts)
+            yield* git(cwd, "merge", "--abort")
+            return held(`${target} could not be merged into it: ${said(merged)}`)
           }
           for (const check of checks) {
             const failed = yield* restore(failure(check, cwd))
@@ -184,6 +223,6 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       if (target !== "" && (yield* git(root, "merge-base", "--is-ancestor", branch, target)).ok) yield* git(root, "branch", "-D", branch)
     })
 
-    return { path, open, land, remove }
+    return { path, modules, open, unfinishedMerge, land, remove }
   })
 export type Worktrees = Effect.Success<ReturnType<typeof makeWorktrees>>
