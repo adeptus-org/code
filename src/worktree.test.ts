@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Option, Schedule, Scope } from "effect"
 import { expect, it } from "@effect/vitest"
+import { live } from "./live.fake"
 import { makeTurns } from "./turns.server"
 import { branchOf, makeWorktrees, openWorktrees } from "./worktree.server"
 
@@ -35,7 +36,7 @@ const land = (trees: Effect.Success<ReturnType<typeof makeWorktrees>>, id: strin
   Effect.uninterruptibleMask((restore) => trees.land(id, restore))
 const text = (dir: string, name: string) => Effect.promise(() => readFile(join(dir, name), "utf8"))
 
-it.live("merges what passes, and gives a conflict back to the builder to resolve", () =>
+live("merges what passes, and gives a conflict back to the builder to resolve", () =>
   Effect.gen(function* () {
     const { dir, git, write } = yield* repository
     const trees = yield* makeWorktrees({ root: dir, checks: [check] })
@@ -73,7 +74,7 @@ it.live("merges what passes, and gives a conflict back to the builder to resolve
     expect(yield* text(dir, "a.txt")).toBe("from both\n")
   }))
 
-it.live("leaves main alone when work is uncommitted, fails its checks or would overwrite edits", () =>
+live("leaves main alone when work is uncommitted, fails its checks or would overwrite edits", () =>
   Effect.gen(function* () {
     const { dir, git, write } = yield* repository
     const trees = yield* makeWorktrees({ root: dir, checks: [check] })
@@ -100,7 +101,7 @@ it.live("leaves main alone when work is uncommitted, fails its checks or would o
     expect(git(dir, "status", "--porcelain")).toBe("?? notes.txt")
   }))
 
-it.live("removes a worktree, and keeps the branch only when it has work that was not merged", () =>
+live("removes a worktree, and keeps the branch only when it has work that was not merged", () =>
   Effect.gen(function* () {
     const { dir, git, write } = yield* repository
     const trees = yield* makeWorktrees({ root: dir, checks: [] })
@@ -121,7 +122,7 @@ it.live("removes a worktree, and keeps the branch only when it has work that was
     expect(existsSync(join(dir, "node_modules"))).toBe(true)
   }))
 
-it.live("keeps a conflict only when asked to, and says which merge is unfinished", () =>
+live("keeps a conflict only when asked to, and says which merge is unfinished", () =>
   Effect.gen(function* () {
     const { dir, git, write } = yield* repository
     const trees = yield* makeWorktrees({ root: dir, checks: [] })
@@ -159,7 +160,7 @@ it.live("keeps a conflict only when asked to, and says which merge is unfinished
     expect(yield* land(trees, id)).toMatchObject({ ok: true, commit: expect.any(String) })
   }))
 
-it.live("undoes a merge that fails without a conflict", () =>
+live("undoes a merge that fails without a conflict", () =>
   Effect.gen(function* () {
     const { dir, git, write } = yield* repository
     const trees = yield* makeWorktrees({ root: dir, checks: [] })
@@ -178,7 +179,7 @@ it.live("undoes a merge that fails without a conflict", () =>
     expect(yield* trees.unfinishedMerge(id)).toEqual(Option.none())
   }))
 
-it.live("tells a builder about a conflict at the start of a build turn, and not of a plan turn", () =>
+live("tells a builder about a conflict at the start of a build turn, and not of a plan turn", () =>
   Effect.gen(function* () {
     const { dir, git, write } = yield* repository
     const calls = join(dir, ".adeptus-code", "calls")
@@ -286,7 +287,7 @@ it.live("tells a builder about a conflict at the start of a build turn, and not 
     expect(both.endsWith(unfinished + "\n\nWRITE last")).toBe(true)
   }))
 
-it.live("runs a created builder in its worktree, and tells the lead how the merge went, also after a restart", () =>
+live("runs a created builder in its worktree, and tells the lead how the merge went, also after a restart", () =>
   Effect.gen(function* () {
     const { dir, git } = yield* repository
     const threads = join(dir, ".adeptus-code", "threads")

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Fiber, Option, Scope, Stream, type Duration } from "effect"
 import { expect, it } from "@effect/vitest"
+import { live } from "./live.fake"
 import { needsYou } from "./threads"
 import { makeTurns } from "./turns.server"
 
@@ -65,7 +66,7 @@ const settled = (turns: Turns, id: string, expected: string) =>
   state(turns, id).pipe(Effect.delay("10 millis"), Effect.repeat({ until: (now) => now === expected }), Effect.timeout("30 seconds"))
 const results = "Results from the threads"
 
-it.live("returns each helper's result once, to a busy or an idle thread, for as many rounds as it takes", () =>
+live("returns each helper's result once, to a busy or an idle thread, for as many rounds as it takes", () =>
   Effect.gen(function* () {
     // Nobody reads these turns, so without its exemption each would stop after a second.
     const { server, received, turn, finish } = yield* setup("1 second")
@@ -114,7 +115,7 @@ it.live("returns each helper's result once, to a busy or an idle thread, for as 
     expect((yield* received).filter(({ prompt }) => prompt.includes(results))).toHaveLength(7)
   }))
 
-it.live("reports a helper that failed or that a person stopped", () =>
+live("reports a helper that failed or that a person stopped", () =>
   Effect.gen(function* () {
     const { server, turn, finish } = yield* setup()
     const turns = yield* server
@@ -132,7 +133,7 @@ it.live("reports a helper that failed or that a person stopped", () =>
     expect(prompt).toContain(`"Halted" (thread ${halted.id}) did not finish: Stopped.`)
   }))
 
-it.live("stops the helpers with the thread that asked, whether it is working or waiting for them", () =>
+live("stops the helpers with the thread that asked, whether it is working or waiting for them", () =>
   Effect.gen(function* () {
     const { server, received, turn, finish } = yield* setup()
     const turns = yield* server
@@ -169,7 +170,7 @@ it.live("stops the helpers with the thread that asked, whether it is working or 
     expect((yield* turn(results)).prompt).toContain("Kept result")
   }))
 
-it.live("gives a helper no more access than the thread that asked", () =>
+live("gives a helper no more access than the thread that asked", () =>
   Effect.gen(function* () {
     const { server, turn, finish } = yield* setup()
     const turns = yield* server
@@ -191,7 +192,7 @@ it.live("gives a helper no more access than the thread that asked", () =>
     yield* turns.stop(lead)
   }))
 
-it.live("delivers after a restart what was still owed, and not what was already acted on", () =>
+live("delivers after a restart what was still owed, and not what was already acted on", () =>
   Effect.gen(function* () {
     const { server, received, turn, finish } = yield* setup()
     const start = Effect.gen(function* () {
@@ -229,7 +230,7 @@ it.live("delivers after a restart what was still owed, and not what was already 
     yield* four.shutdown
   }))
 
-it.live("limits who can create threads and how much work they give out before a person writes", () =>
+live("limits who can create threads and how much work they give out before a person writes", () =>
   Effect.gen(function* () {
     const { server, turn, finish } = yield* setup()
     const turns = yield* server
@@ -253,7 +254,7 @@ it.live("limits who can create threads and how much work they give out before a 
     yield* finish(next, "Fine")
   }))
 
-it.live("keeps an agent's question for the user until they answer it, and only once", () =>
+live("keeps an agent's question for the user until they answer it, and only once", () =>
   Effect.gen(function* () {
     const { server, turn, finish } = yield* setup()
     const turns = yield* server
@@ -297,7 +298,7 @@ it.live("keeps an agent's question for the user until they answer it, and only o
     expect(yield* waiting).toEqual([{ id: helper.id, ask: question }])
   }), 60_000)
 
-it.live("frees a thread whose sender left while it waited for a turn to end", () =>
+live("frees a thread whose sender left while it waited for a turn to end", () =>
   Effect.gen(function* () {
     const { server, turn, finish } = yield* setup()
     const turns = yield* server

@@ -1,9 +1,7 @@
-import { execFile } from "node:child_process"
-import { existsSync } from "node:fs"
-import { readdir, readFile, symlink } from "node:fs/promises"
 import { join } from "node:path"
-import { Effect, Option, Semaphore } from "effect"
+import { Effect, FileSystem, Option, Semaphore } from "effect"
 import { agentProcess } from "./agent.server"
+import { makeGit, type Answer } from "./git.server"
 
 // Each builder that another thread creates works in a git worktree of its own, on its own branch,
 // so builders never touch the same files. Its finished work reaches the main checkout only as a
@@ -15,34 +13,36 @@ export const worktreesDir = ".adeptus-code/worktrees"
 export const branchOf = (id: string) => "builder/" + id.slice(0, 8)
 const pathOf = (root: string, id: string) => join(root, worktreesDir, id)
 
-interface Answer {
-  readonly ok: boolean
-  readonly out: string
-  readonly err: string
-}
-const git = (cwd: string, ...args: ReadonlyArray<string>) =>
-  Effect.promise(
-    () =>
-      new Promise<Answer>((resolve) =>
-        execFile("git", args, { cwd, maxBuffer: 16 * 1024 * 1024 }, (error, out, err) => resolve({ ok: error === null, out: out.trim(), err: err.trim() })),
-      ),
-  )
+/** What these functions use: git, with its answers trimmed, and the files. */
+const makeTools = Effect.gen(function* () {
+  const run = yield* makeGit
+  const files = yield* FileSystem.FileSystem
+  return {
+    git: (cwd: string, ...args: ReadonlyArray<string>) =>
+      Effect.map(run(cwd, args), ({ ok, out, err }): Answer => ({ ok, out: out.trim(), err: err.trim() })),
+    files,
+    exists: (path: string) => Effect.orElseSucceed(files.exists(path), () => false),
+  }
+})
+type Tools = Effect.Success<typeof makeTools>
 const said = ({ out, err }: Answer) => (err || out || "git gave no reason.").slice(-1000)
 
 /** The branch a builder's work goes to: the one the main checkout was on when it began. */
-const targetOf = (root: string, id: string) => Effect.map(git(root, "config", `branch.${branchOf(id)}.target`), ({ out }) => out)
+const targetOf = ({ git }: Pick<Tools, "git">, root: string, id: string) => Effect.map(git(root, "config", `branch.${branchOf(id)}.target`), ({ out }) => out)
 
 /** The worktrees on disk, each with the commit its changes are counted from. */
 export const openWorktrees = (root = process.cwd()) =>
   Effect.gen(function* () {
-    const ids = yield* Effect.promise(() => readdir(join(root, worktreesDir)).catch((): Array<string> => []))
+    const tools = yield* makeTools
+    const { git, files, exists } = tools
+    const ids = yield* Effect.orElseSucceed(files.readDirectory(join(root, worktreesDir)), (): Array<string> => [])
     const found = yield* Effect.forEach(ids, (id) =>
       Effect.gen(function* () {
         const cwd = pathOf(root, id)
-        if (!existsSync(join(cwd, ".git"))) return []
+        if (!(yield* exists(join(cwd, ".git")))) return []
         // While it resolves a conflict, its files also hold the target's changes, which aren't its own.
         const merging = yield* git(cwd, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")
-        const base = merging.ok ? merging : yield* git(cwd, "merge-base", "HEAD", yield* targetOf(root, id))
+        const base = merging.ok ? merging : yield* git(cwd, "merge-base", "HEAD", yield* targetOf(tools, root, id))
         return base.ok ? [{ id, cwd, base: base.out }] : []
       }))
     return found.flat()
@@ -51,7 +51,7 @@ export const openWorktrees = (root = process.cwd()) =>
 /** The files in `cwd` with a conflict that isn't resolved: git still lists it, or a merge that isn't
  * in `target` yet conflicted there and its markers remain, even if they were committed. Markers in any
  * other file, such as a guide that shows some, are its own text. */
-const conflictsIn = Effect.fnUntraced(function* (cwd: string, target: string) {
+const conflictsIn = Effect.fnUntraced(function* ({ git, files }: Tools, cwd: string, target: string) {
   const names = ({ out }: Answer) => out.split("\0").filter(Boolean)
   const unmerged = names(yield* git(cwd, "diff", "--name-only", "--diff-filter=U", "-z"))
   const made = (yield* git(cwd, "rev-list", "--merges", "--parents", target + "..HEAD")).out.split("\n").filter(Boolean)
@@ -61,7 +61,10 @@ const conflictsIn = Effect.fnUntraced(function* (cwd: string, target: string) {
   const conflicted = yield* Effect.forEach(merges, (sides) =>
     Effect.map(git(cwd, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ...sides), (answer) => names(answer).slice(1)))
   const marked = yield* Effect.filter([...new Set(conflicted.flat())], (path) =>
-    Effect.promise(() => readFile(join(cwd, path), "utf8").then((text) => /^<{7} [^]*^={7}$[^]*^>{7} /m.test(text.replaceAll("\r", "")), () => false)))
+    files.readFileString(join(cwd, path)).pipe(
+      Effect.map((text) => /^<{7} [^]*^={7}$[^]*^>{7} /m.test(text.replaceAll("\r", ""))),
+      Effect.orElseSucceed(() => false),
+    ))
   return [...new Set([...unmerged, ...marked])]
 })
 
@@ -84,6 +87,8 @@ export interface WorktreesOptions {
 
 export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "typecheck"], ["npm", "test"]] }: WorktreesOptions = {}) =>
   Effect.gen(function* () {
+    const tools = yield* makeTools
+    const { git, files, exists } = tools
     // One merge at a time: each is checked against the work merged before it.
     const merging = yield* Semaphore.make(1)
     const path = (id: string) => pathOf(root, id)
@@ -100,12 +105,12 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     const open = Effect.fn("Worktrees.open")(function* (id: string, keepConflict = false) {
       const cwd = path(id)
       const branch = branchOf(id)
-      if (existsSync(join(cwd, ".git"))) {
+      if (yield* exists(join(cwd, ".git"))) {
         // Unfinished work, such as a conflict it was asked to resolve, stays as it is.
         if (!(yield* midMerge(cwd)) && (yield* clean(cwd))) {
-          const target = yield* targetOf(root, id)
+          const target = yield* targetOf(tools, root, id)
           const merged = yield* git(cwd, "merge", "--no-edit", target)
-          const kept = !merged.ok && keepConflict && (yield* conflictsIn(cwd, target)).length > 0
+          const kept = !merged.ok && keepConflict && (yield* conflictsIn(tools, cwd, target)).length > 0
           if (!merged.ok && !kept) yield* git(cwd, "merge", "--abort")
         }
         return cwd
@@ -119,16 +124,16 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       if (!known) yield* git(root, "config", `branch.${branch}.target`, head.out)
       // The checks need the dependencies, which git doesn't copy.
       const [link, target] = modules(id) as [string, string]
-      if (existsSync(target)) yield* Effect.promise(() => symlink(target, link).catch(() => undefined))
+      if (yield* exists(target)) yield* Effect.ignore(files.symlink(target, link))
       return cwd
-    })
+    }, Effect.uninterruptible)
 
     /** What builder `id`'s agent must know about a merge left unfinished in its worktree, if one is. */
     const unfinishedMerge = Effect.fn("Worktrees.unfinishedMerge")(function* (id: string) {
       const cwd = path(id)
       if (!(yield* midMerge(cwd))) return Option.none<string>()
-      const target = yield* targetOf(root, id)
-      const conflicts = yield* conflictsIn(cwd, target)
+      const target = yield* targetOf(tools, root, id)
+      const conflicts = yield* conflictsIn(tools, cwd, target)
       const found = conflicts.length > 0
         ? `, with conflicts in ${conflicts.join(", ")}. As part of your work, resolve the conflict markers, then git add and git commit.`
         : ", with no conflicts left to resolve. As part of your work, git commit it."
@@ -171,9 +176,9 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     const land = (id: string, restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) => {
       const attempt = Effect.gen(function* () {
         const cwd = path(id)
-        const target = yield* targetOf(root, id)
-        if (!existsSync(join(cwd, ".git")) || target === "") return held("Its worktree is gone.")
-        const unresolved = yield* conflictsIn(cwd, target)
+        const target = yield* targetOf(tools, root, id)
+        if (!(yield* exists(join(cwd, ".git"))) || target === "") return held("Its worktree is gone.")
+        const unresolved = yield* conflictsIn(tools, cwd, target)
         if (unresolved.length > 0) return conflicted(target, unresolved)
         if (!(yield* clean(cwd))) return held("It left uncommitted changes. They need to be committed, or undone.")
         const ahead = yield* git(cwd, "rev-list", "--count", target + "..HEAD")
@@ -184,7 +189,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         for (let tries = 0; tries < 3; tries++) {
           const merged = yield* git(cwd, "merge", "--no-edit", target)
           if (!merged.ok) {
-            const conflicts = yield* conflictsIn(cwd, target)
+            const conflicts = yield* conflictsIn(tools, cwd, target)
             if (conflicts.length > 0) return conflicted(target, conflicts)
             yield* git(cwd, "merge", "--abort")
             return held(`${target} could not be merged into it: ${said(merged)}`)
@@ -216,7 +221,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     const remove = Effect.fn("Worktrees.remove")(function* (id: string) {
       const cwd = path(id)
       const branch = branchOf(id)
-      if (existsSync(join(cwd, ".git"))) {
+      if (yield* exists(join(cwd, ".git"))) {
         if (!(yield* clean(cwd))) {
           yield* git(cwd, "add", "-A")
           const saved = yield* git(cwd, "commit", "--no-verify", "-m", "Unfinished work of a deleted thread")
@@ -225,9 +230,9 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         }
         yield* git(root, "worktree", "remove", "--force", cwd)
       }
-      const target = yield* targetOf(root, id)
+      const target = yield* targetOf(tools, root, id)
       if (target !== "" && (yield* git(root, "merge-base", "--is-ancestor", branch, target)).ok) yield* git(root, "branch", "-D", branch)
-    })
+    }, Effect.uninterruptible)
 
     return { path, modules, open, unfinishedMerge, land, remove }
   })

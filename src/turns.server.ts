@@ -1,6 +1,5 @@
-import { appendFile, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { Cache, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Match, Option, Schema, Scope, Semaphore, Stream, SubscriptionRef } from "effect"
+import { Cache, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Layer, Match, Option, Schema, Scope, Semaphore, Stream, SubscriptionRef, type PlatformError } from "effect"
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { Accounts } from "./accounts.server"
@@ -189,6 +188,7 @@ const ownersKey = Symbol.for("adeptus-code/turns-owners")
 
 export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messages = false, worktrees, browsers }: TurnsOptions = {}) =>
   Effect.gen(function* () {
+    const files = yield* FileSystem.FileSystem
     // Owns every turn. Closing it, on release or when new services take over, stops them.
     const scope = yield* Scope.make()
     let retired = false
@@ -210,17 +210,24 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const version = yield* SubscriptionRef.make(0)
     const changed = SubscriptionRef.update(version, (n) => n + 1)
 
-    // A failed write loses that line of history but never ends the turn.
-    const disk = (what: string, write: (dir: string) => Promise<unknown>) =>
+    // A failed write loses that line of history but never ends the turn. Stop waits for it, since
+    // half a line would spoil the next one too.
+    const disk = (what: string, write: (dir: string) => Effect.Effect<void, PlatformError.PlatformError>) =>
       dir === undefined
         ? Effect.void
-        : Effect.tryPromise(() => write(dir)).pipe(
+        : write(dir).pipe(
             Effect.catch((error) => Effect.logWarning(`Could not ${what}`, error)),
+            Effect.uninterruptible,
           )
+    /** When a thread's file was last read and written. */
+    const timesOf = (file: string) => Effect.map(files.stat(file), ({ atime, mtime }) => {
+      const written = Option.getOrElse(mtime, () => new Date(0))
+      return { atime: Option.getOrElse(atime, () => written), mtime: written }
+    })
     /** Adds one entry to thread `id`'s file. Appends run in order, as the turn reports them. */
     const save = (id: string, entry: Entry) =>
-      disk("save thread " + id, (dir) => appendFile(join(dir, id + ".jsonl"), encodeEntry(entry) + "\n"))
-    const forget = (id: string) => disk("delete thread " + id, (dir) => rm(join(dir, id + ".jsonl"), { force: true }))
+      disk("save thread " + id, (dir) => files.writeFileString(join(dir, id + ".jsonl"), encodeEntry(entry) + "\n", { flag: "a" }))
+    const forget = (id: string) => disk("delete thread " + id, (dir) => files.remove(join(dir, id + ".jsonl"), { force: true }))
 
     // In development the dev server builds new services while the old ones still answer open
     // requests, such as a live turn's events. Only one may own `dir`: a new owner retires the
@@ -238,21 +245,18 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
 
     // The threads a previous run of the server left, oldest activity first, so the newest ends up on top.
     if (dir !== undefined) {
-      const found = yield* Effect.promise(async () => {
-        await mkdir(dir, { recursive: true })
-        return (await readdir(dir)).filter((name) => fileName.test(name))
-      })
-      const files = yield* Effect.forEach(found, (name) => {
+      const names = yield* files.makeDirectory(dir, { recursive: true }).pipe(Effect.andThen(files.readDirectory(dir)), Effect.orDie)
+      const found = yield* Effect.forEach(names.filter((name) => fileName.test(name)), (name) => {
         const file = join(dir, name)
-        return Effect.tryPromise(() => stat(file)).pipe(
+        return timesOf(file).pipe(
           Effect.map(({ atime, mtime }) => [{ id: name.match(fileName)![1]!, file, atime, mtime }]),
-          Effect.catch((error) => Effect.as(Effect.logWarning("Could not find thread file " + file, error), [])),
+          Effect.catch((error) => Effect.as(Effect.logWarning("Could not find thread file " + file, error.message), [])),
         )
       }, { concurrency: 16 })
-      for (const { id, file, atime, mtime } of files.flat().sort((a, b) => a.mtime.getTime() - b.mtime.getTime())) {
+      for (const { id, file, atime, mtime } of found.flat().sort((a, b) => a.mtime.getTime() - b.mtime.getTime())) {
         const load = Effect.gen(function* () {
-          const text = yield* Effect.tryPromise(() => readFile(file, "utf8")).pipe(
-            Effect.tapError((error) => Effect.logWarning("Could not read thread file " + file, error)),
+          const text = yield* files.readFileString(file).pipe(
+            Effect.tapError((error) => Effect.logWarning("Could not read thread file " + file, error.message)),
             Effect.mapError(() => "This thread's file can't be read, so it can't continue. The server's log says why."),
           )
           const entries = text.split("\n").flatMap((line) => Option.toArray(decodeEntry(line)))
@@ -261,10 +265,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           if (open) entries.push({ at: last.at, event: { _tag: "failed", reason: restarted } })
           // Repair an interrupted append without rewriting intact legacy logs on every read.
           if (open || !text.endsWith("\n")) {
-            yield* disk("repair thread " + id, async () => {
-              await writeFile(file, entries.map((entry) => encodeEntry(entry) + "\n").join(""))
-              await utimes(file, atime, mtime)
-            })
+            yield* disk("repair thread " + id, () =>
+              Effect.andThen(files.writeFileString(file, entries.map((entry) => encodeEntry(entry) + "\n").join("")), files.utimes(file, atime, mtime)))
           }
           return yield* SubscriptionRef.make<Log>({ entries, over: true })
         })
@@ -685,12 +687,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const entry: Entry = { at: 0, event: { _tag: "title", text: title } }
       const log = yield* run.log
       // A rename isn't activity: the file keeps its time, so the thread keeps its place after a restart.
-      yield* disk("rename thread " + id, async (dir) => {
+      yield* disk("rename thread " + id, (dir) => Effect.gen(function* () {
         const file = join(dir, id + ".jsonl")
-        const { atime, mtime } = await stat(file)
-        await appendFile(file, encodeEntry(entry) + "\n")
-        await utimes(file, atime, mtime)
-      })
+        const { atime, mtime } = yield* timesOf(file)
+        yield* files.writeFileString(file, encodeEntry(entry) + "\n", { flag: "a" })
+        yield* files.utimes(file, atime, mtime)
+      }))
       yield* SubscriptionRef.update(log, (was) => ({ ...was, entries: [...was.entries, entry] }))
       yield* changed
       return title
@@ -704,7 +706,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       yield* run.log
       yield* Effect.ignore(stop(id))
       if (promptsOf((yield* current(run)).entries)[0]?.worktree) yield* worktrees?.remove(id) ?? Effect.void
-      if (browsers !== undefined) yield* Effect.promise(() => rm(join(browsers, id), { recursive: true, force: true }).catch(() => undefined))
+      if (browsers !== undefined) yield* Effect.ignore(files.remove(join(browsers, id), { recursive: true, force: true }))
       runs.delete(id)
       yield* forget(id)
       yield* changed

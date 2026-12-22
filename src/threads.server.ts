@@ -1,24 +1,15 @@
-import { execFile } from "node:child_process"
-import { readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
-import { Cache, Effect, Exit, Layer, Option, Stream } from "effect"
+import { Cache, Effect, Exit, FileSystem, Layer, Option, Stream } from "effect"
 import { Accounts, installed } from "./accounts.server"
+import { makeGit } from "./git.server"
 import { WorkingTree } from "./tree.server"
 import { Turns } from "./turns.server"
 import { openWorktrees } from "./worktree.server"
 import { Plans, Thread, Workspace, type DiffLine, type FileChange } from "./threads"
 
 // A git failure here is the server's fault, not the reader's, so it fails as a defect (a 500).
-const gitIn = (cwd: string) => (...args: ReadonlyArray<string>) =>
-  Effect.promise(
-    () =>
-      new Promise<string>((resolve, reject) =>
-        execFile("git", args, { cwd, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) =>
-          error ? reject(error) : resolve(stdout),
-        ),
-      ),
-  )
-const git = gitIn(process.cwd())
+const gitIn = (cwd: string) => Effect.map(makeGit, (git) => (...args: ReadonlyArray<string>) =>
+  Effect.flatMap(git(cwd, args), ({ ok, out, err }) => ok ? Effect.succeed(out) : Effect.die(new Error(`git ${args[0]} failed: ${err}`))))
 
 /** How many lines of one file's diff the panel shows. */
 const lineLimit = 400
@@ -38,7 +29,7 @@ const diffLines = (patch: string): ReadonlyArray<DiffLine> =>
 
 /** What differs from the commit `base` in the checkout at `cwd`, in files git tracks. */
 const tracked = Effect.fnUntraced(function* (cwd: string, base: string) {
-  const git = gitIn(cwd)
+  const git = yield* gitIn(cwd)
   // A rename is a removal and an addition here; with -z git would report one in another format.
   const stats = (yield* git("diff", base, "--no-renames", "--numstat", "-z")).split("\0").filter(Boolean)
   return yield* Effect.forEach(stats, (stat) =>
@@ -59,10 +50,12 @@ const tracked = Effect.fnUntraced(function* (cwd: string, base: string) {
 })
 
 const untracked = Effect.fnUntraced(function* (cwd: string) {
-  const paths = (yield* gitIn(cwd)("ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean)
+  const git = yield* gitIn(cwd)
+  const files = yield* FileSystem.FileSystem
+  const paths = (yield* git("ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean)
   return yield* Effect.forEach(paths, (path) =>
     Effect.map(
-      Effect.promise(() => readFile(join(cwd, path), "utf8").catch(() => "")),
+      Effect.orElseSucceed(files.readFileString(join(cwd, path)), () => ""),
       (text): FileChange => {
         const lines = text.split("\n")
         if (lines.at(-1) === "") lines.pop()
@@ -109,6 +102,7 @@ const followBuilders = Effect.gen(function* () {
 })
 
 const snapshot = Effect.gen(function* () {
+  const git = yield* gitIn(process.cwd())
   const [head, changed, added, trackedPaths] = yield* Effect.all([
     git("rev-parse", "--abbrev-ref", "HEAD"), tracked(process.cwd(), "HEAD"), untracked(process.cwd()), git("ls-files", "-z"),
   ], { concurrency: 4 })

@@ -20,6 +20,7 @@
   "dependencies": {
     "@adeptus/core": "0.7.0",
     "@adeptus/ui": "0.7.0",
+    "@effect/platform-node": "4.2.1",
     "@playwright/mcp": "0.0.88",
     "effect": "4.2.1",
     "marked": "18.4.2"
