@@ -61,9 +61,10 @@ export const Palette = Page.component({
     if (value.startsWith("@")) return show(false, prompt(value))
     const beside = picking || event instanceof KeyboardEvent && (event.metaKey || event.ctrlKey)
     const row = props.threads.find(row => row.href === value)
-    // Opening beside takes away the button that had focus, so it goes to the thread that opened.
+    // Opening beside takes away the button that had focus, so it goes to the thread that opened, or on
+    // a phone to the tabs that show it.
     return show(false, beside && row?.beside
-      ? Effect.andThen(nav.go(row.beside), Effect.sync(() => document.querySelector<HTMLElement>('[data-pane="side"] h2')?.focus()))
+      ? Effect.andThen(nav.go(row.beside), Effect.sync(() => Array.from(document.querySelectorAll<HTMLElement>('.pane-tabs button, [data-pane="side"] h2')).find((element) => element.checkVisibility())?.focus()))
       : nav.go(value))
   }
   return dialog.render({ open, onOpenChange: (next, details) =>

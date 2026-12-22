@@ -28,7 +28,6 @@ import squareFill from "@primer/octicons/build/svg/square-fill-16.svg?raw"
 import stopwatch from "@primer/octicons/build/svg/stopwatch-16.svg?raw"
 import sync from "@primer/octicons/build/svg/sync-16.svg?raw"
 import terminal from "@primer/octicons/build/svg/terminal-16.svg?raw"
-import threeBars from "@primer/octicons/build/svg/three-bars-16.svg?raw"
 import trash from "@primer/octicons/build/svg/trash-16.svg?raw"
 import workflow from "@primer/octicons/build/svg/workflow-16.svg?raw"
 import x from "@primer/octicons/build/svg/x-16.svg?raw"
@@ -40,7 +39,7 @@ import zap from "@primer/octicons/build/svg/zap-16.svg?raw"
 const files = {
   alert, arrowRight, check, chevronDown, chevronLeft, chevronRight, columns, copy, eye, fileAdded, fileDiff, fileRemoved,
   gitBranch, gitCommit, gitMerge, gitMergeQueue, hourglass, kebab, link, linkExternal, pencil, plus, question,
-  screenFull, search, squareFill, stopwatch, sync, terminal, threeBars, trash, workflow, x, xCircleFill, zap,
+  screenFull, search, squareFill, stopwatch, sync, terminal, trash, workflow, x, xCircleFill, zap,
 }
 export type IconName = keyof typeof files
 

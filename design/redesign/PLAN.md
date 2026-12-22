@@ -90,6 +90,13 @@ Also on the boards and not recorded, so left out:
 33. **The map has its own address, `?panel=map`**, so Back, a link and a page without JavaScript work. It counts "not merged" where the board says "needs you", since a held merge is the commander's to fix first.
 34. **The line for now shows only while someone works or waits.** A finished crew ends at its last turn. The times under the map go from minutes to days, so that the crew fits in about the page's width.
 35. **A pair of messages says "Sent" and "Replied"**, where the boards say "Asked" and "Answered". No log says whether a message is a question or answers one, and guessing from the words showed wrong pairs. A pair is one message that started a turn and the only message that turn sent back. Anything else shows as single messages.
+36. **On a phone the title opens the details** of a thread without a crew, since a finger held on a row can't be found by a keyboard or a screen reader. In a crew it opens the crew, whose ⋯ button leads to the details.
+37. **"Open a thread beside" is in the details on a phone**, where its button has no room in the header.
+38. **Rename and Delete in the details open the thread's page**, whose dialogs do both. Cancel leaves you in the thread.
+39. **The crew's sheet keeps the button for the map**, which the board doesn't show. It would be out of reach otherwise.
+40. **A sideways phone gets the layout of a wide screen**, as before, with sizes for a finger. The sheets and the list as home are for screens up to 760px wide.
+41. **Without JavaScript a phone keeps the ⋯ menu beside the title**, since a sheet needs JavaScript, and New thread shows the message box instead of the cards.
+42. **In a split view on a phone** the tabs stand between the way back and the changes, and each thread keeps its own title row and menu.
 
 ## Approving a command
 

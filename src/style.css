@@ -108,7 +108,6 @@ button {
 
 /* The page and the panel beside it share one frame. */
 .app > .sidebar { grid-area: side; }
-.app > .topbar { grid-area: top; display: none; }
 .app > [data-router-outlet] { grid-area: main; margin: 8px 8px 8px 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--outer); background: var(--bg); }
 .app > .changes { grid-area: changes; width: 372px; margin: 8px 8px 8px 0; overflow: hidden; border: 1px solid var(--line); border-radius: 0 var(--outer) var(--outer) 0; }
 
@@ -119,10 +118,10 @@ button {
 :is(.changes-button, .file-chip, .file) :is(.add, .del) { font: 11px/16px var(--mono); }
 .app > [data-router-outlet] { --toggle: calc(42px + min(var(--counts), 1) * 8.3px + max(var(--counts) - 1, 0) * 5px + var(--digits) * 6.7px); }
 
-/* Only a phone has it. */
-.topbar { align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--sunken); }
+/* Only a phone has them: its way back to the threads, and what its home screen and its new thread add. */
+:is(.topbar, .start-head, .home-links, .start-thread, .details-button, .head-line, .list-title) { display: none; }
 
-/* Drawers: the threads slide in from the left, the changes from the right. */
+/* A panel that slides in from the right, or on a phone from the bottom. */
 .drawer-backdrop {
   position: fixed;
   inset: 0;
@@ -214,14 +213,6 @@ button {
 
 .inspector-note { color: var(--text3); }
 
-.drawer-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.drawer-head .brand { flex: 1; }
-
 /* ui.outlet() draws the active page inside a <div data-router-outlet>: it is the grid cell. */
 [data-router-outlet] {
   display: flex;
@@ -238,7 +229,7 @@ button {
   overflow: hidden;
   background: var(--sunken);
 }
-.sidebar > :is(.brand, .drawer-head) { flex: none; }
+.sidebar > .brand { flex: none; }
 
 .brand { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 2px 0 8px; }
 .brand strong { flex: 1; min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
@@ -385,7 +376,8 @@ details[open] > summary.group .octicon { rotate: 90deg; }
   .pane-tabs {
     display: flex;
     gap: 4px;
-    padding: 8px 16px 0;
+    /* Between the way back and the changes. */
+    padding: 8px 76px;
   }
   .pane-tabs button {
     flex: 1;
@@ -463,7 +455,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .dialog-note { margin: 0; color: var(--text2); }
 .dialog-form { display: grid; gap: 12px; }
 
-/* Search shares the header with New thread, then moves to the phone top bar. */
+/* Search shares the header with New thread. */
 .search-host {
   grid-area: side;
   align-self: start;
@@ -471,9 +463,6 @@ details[open] > summary.group .octicon { rotate: 90deg; }
   /* Beside New thread, at the end of the sidebar's first row. */
   margin: 14px 42px 0 0;
   z-index: 1;
-}
-@media (max-width: 760px) {
-  .search-host { grid-area: top; margin: auto; justify-self: center; }
 }
 .dialog.palette { grid-template-columns: minmax(0, 1fr); width: min(620px, 94vw); margin: 8dvh auto auto; padding: 0; overflow: hidden; }
 .palette input { width: 100%; padding: 16px; font: 13px var(--sans); color: var(--text); background: transparent; border: 0; border-bottom: 1px solid var(--line); outline: none; }
@@ -1052,12 +1041,7 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 }
 
 @media (max-width: 760px) {
-  .app {
-    grid-template:
-      "top" auto
-      "main" minmax(0, 1fr)
-      / minmax(0, 1fr);
-  }
+  .app { grid-template: "main" minmax(0, 1fr) / minmax(0, 1fr); background: var(--bg); }
   .app > .sidebar { display: none; }
   button.file { min-height: 44px; }
   .reply-end { margin-left: -15px; }
@@ -1068,18 +1052,10 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   :is(.trace, .notes) > summary { margin-block: -10px; padding-block: 12.25px; }
   :is(.trace, .notes) > summary > .octicon { margin-top: 3.75px; }
   :is(.trace, .notes)[open] > summary { margin-bottom: -2px; }
-  .app > .topbar { display: flex; }
   .app > [data-router-outlet] { margin: 0; border: 0; border-radius: 0; --toggle: 10px; }
-  .changes-toggle { grid-area: top; align-self: center; margin: 0 16px 0 0 !important; }
-  .thread-link, .helpers .thread-link, .helpers .thread-link[data-need] { min-height: 48px; }
-  .helpers li { --turn: 24px; }
-  .fold, .group { height: 44px; }
-  .fold { min-width: 44px; }
-  .group { margin-top: 0; }
-  .threads-host { display: block; }
   .hint { display: none; }
   /* One 16px edge for the title, the messages and the composer. */
-  .thread-head { padding-inline: 16px 6px !important; }
+  .panes[data-split] .thread-head { padding-inline: 16px 6px !important; }
   .panes > [data-pane="side"] > .empty { padding-inline: 16px; }
   .conversation, .composer-area { padding-inline: 16px; }
   .conversation { padding-block: 16px; }
@@ -1088,10 +1064,121 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .composer-area { padding-inline: 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 }
 
+/* ---------------------------------------------------------------- Phone */
+
+@media (max-width: 760px) {
+  /* Home: the threads take the page's place. The page keeps its heading, for a screen reader. */
+  .app:has(.start[data-list]) > .sidebar { display: flex; grid-area: main; padding: 0; background: var(--bg); }
+  .app:has(.start[data-list]) > [data-router-outlet] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .start[data-list] > :not(.welcome), .start[data-list] > .welcome > :not(h1), .start[data-list] .form-title { display: none; }
+  .start[data-list] .list-title { display: inline; }
+  .brand { height: 72px; padding: 12px 60px 0 16px; }
+  .brand .mark, .brand .new-thread { display: none; }
+  .brand strong { font-size: 22px; font-weight: 700; line-height: 28px; letter-spacing: -0.02em; }
+  .threads { margin: 0; padding: 0 0 84px; scrollbar-gutter: auto; }
+  .threads .empty { padding: 14px 16px; }
+  .group { height: 32px; margin-top: 10px; padding: 0 16px; }
+  summary.group { height: 44px; }
+  .row, .thread-link { border-radius: 0; }
+  .threads :focus-visible { outline-offset: -2px; }
+  .thread-link { gap: 12px; min-height: 48px; padding: 0 16px; -webkit-touch-callout: none; user-select: none; }
+  .thread-link[data-need], .helpers .thread-link[data-need] { min-height: 58px; padding-block: 10px; }
+  .helpers .thread-link { min-height: 44px; padding-left: 46px; }
+  .helpers li { --line-x: 24px; --turn: 22px; }
+  .helpers li:has([data-need]) { --turn: 20px; }
+  .helpers li::before { width: 16px; }
+  .fold { min-width: 44px; height: 44px; padding: 0 16px 0 8px; justify-content: flex-end; }
+  .home-links { display: flex; flex-wrap: wrap; gap: 8px; padding: 20px 16px 0; }
+  .start-thread { position: absolute; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); left: 12px; display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 18px; color: var(--text2); font-size: 16px; text-decoration: none; }
+  .start-thread > .octicon { color: var(--accent-text); }
+  .search-host { grid-area: main; margin: 20px 8px 0 0; }
+  .search-host > .icon-button { color: var(--text2); }
+  .search-host > .icon-button > .octicon { width: 20px; height: 20px; }
+  .app:not(:has(.start[data-list])) .search-host > .icon-button, .app:has(.start) .changes-button { display: none; }
+
+  /* A thread: the way back, its title over one line of state, and its changes. */
+  .app:not(:has(.start)) > .topbar { display: block; grid-area: main; z-index: 1; place-self: start; }
+  .back { display: flex; align-items: center; gap: 3px; min-width: 44px; height: 44px; margin: 10px 0 0 6px; padding-left: 6px; border-radius: var(--inner); color: var(--text2); text-decoration: none; }
+  .back > span { min-width: 20px; padding: 0 5px; border-radius: 10px; color: var(--accent-text); background: var(--accent-soft); font-size: 11px; font-weight: 600; line-height: 20px; text-align: center; }
+  .changes-toggle { margin: 10px 6px 0 0 !important; }
+  .changes-button > .ico:not(:only-child) { display: none; }
+  .panes:not([data-split]) .thread-head { position: relative; flex-direction: column; flex-wrap: nowrap; justify-content: center; gap: 0; min-height: 60px; padding: 4px 76px 0 !important; }
+  .panes:not([data-split]) .thread-title { flex: none; max-width: 100%; }
+  .panes:not([data-split]) .thread-title > h1, .thread-head > h1 { flex: none; max-width: 100%; font-size: 14px; line-height: 19px; }
+  .panes:not([data-split]) .thread-title > :not(h1), .panes:not([data-split]) .thread-head > .icon-button { display: none; }
+  .panes:not([data-split]) .head-line { display: block; max-width: 100%; overflow: hidden; color: var(--text3); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+  .panes:not([data-split]) .thread-head > :is(.crew-button, .details-button) { position: absolute; inset: 8px 76px 4px; display: block; height: auto; border-radius: var(--inner); background: none; }
+  .crew-button > * { visibility: hidden; }
+  .panes[data-split] .crew-button > * { visibility: visible; }
+  .thread-said:not(:empty) { flex-basis: auto; padding: 4px 0 8px; text-align: center; }
+  /* The other pages start below the way back. */
+  .fresh:not(.start) { padding-top: 60px; }
+
+  /* A new thread: the words first, then how to run it. */
+  .start:not([data-list]) { justify-content: flex-start; }
+  .start:not([data-list]) > .start-head { display: flex; flex: none; align-items: center; justify-content: space-between; height: 56px; padding: 4px 18px 0 6px; color: var(--text3); }
+  .start-head .icon-button { color: var(--text2); }
+  .start:not([data-list]) > .welcome { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  .start:not([data-list]) > .welcome > :not(h1) { display: none; }
+  .start > .composer-area:has(.setup) { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0; }
+  .start > .composer-area:not(:has(.setup)) { margin-top: auto; }
+  .start .dock:has(.setup), .start .composer:has(.setup) { display: flex; flex: 1; flex-direction: column; min-height: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+  .start .composer:has(.setup) textarea { height: 150px; min-height: 90px; max-height: 38dvh; padding: 8px 16px; font-size: 22px; line-height: 30px; letter-spacing: -0.01em; }
+  .setup { display: flex; flex: 1; flex-direction: column; min-height: 0; border-top: 1px solid var(--line); border-radius: 24px 24px 0 0; background: var(--raised); }
+  .setup-choices { flex: 1; min-height: 0; padding-top: 18px; overflow-y: auto; border-radius: inherit; }
+  .modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0 16px; }
+  .choice.mode { flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px; border: 1px solid var(--line); }
+  .choice.mode:hover { background: none; }
+  .choice.mode b { font-weight: 600; }
+  .choice.mode small { color: var(--text2); }
+  .choice.mode > .octicon { color: var(--text2); }
+  .choice.mode:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+  .choice.mode:has(input:checked) > .octicon { color: var(--accent-text); }
+  .models { padding: 8px 0; }
+  .models .choice { min-height: 48px; padding: 0 16px; gap: 12px; border-radius: 0; color: var(--text); text-decoration: none; }
+  .models .choice:has(input:checked) .choice-words { font-weight: 600; }
+  .setup > .refused { padding: 8px 16px 0; }
+  .setup-end { display: flex; flex: none; gap: 10px; padding: 8px 16px max(16px, env(safe-area-inset-bottom)); }
+  .setup-end .button.main { flex: 1; }
+  .setup-end summary.button { font-weight: 500; }
+  .setup-end summary small { margin-left: 6px; color: var(--text3); font-size: inherit; font-weight: 400; }
+
+  /* Sheets. */
+  .sheet-backdrop { background: color-mix(in srgb, var(--sunken) 80%, transparent); }
+  .sheet { --bg: var(--raised); padding-bottom: env(safe-area-inset-bottom); }
+  .sheet[data-size="tall"] { height: calc(100% - 96px); }
+  .grabber { flex: none; align-self: center; width: 36px; height: 4px; margin: 8px 0 4px; border-radius: 2px; background: var(--line); }
+  .sheet .panel-head { height: 52px; padding: 4px 8px 4px 16px; }
+  .sheet .panel-head h2 { font-size: 16px; }
+  .sheet .panel-body { padding-inline: 6px; }
+  .sheet .crew-row { gap: 12px; min-height: 56px; padding: 9px 10px; }
+  .sheet .helpers .crew-row { padding-left: 40px; }
+  .sheet .helpers li { --line-x: 18px; --turn: 19px; }
+  .sheet .helpers li::before { width: 16px; }
+  .sheet .helpers .crew-row[aria-current] { background: var(--sunken); }
+  .sheet .commit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 16px 16px; border: 0; }
+  .sheet .commit input { width: 100%; height: 48px; margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--inner); outline-offset: 0; }
+  .sheet .commit .merge-said { padding: 0; }
+  .sheet-body { width: auto; min-height: 0; padding-bottom: 14px; overflow-y: auto; }
+  .sheet-actions { padding-top: 6px; border-top: 1px solid var(--line); }
+  .sheet-actions > :is(a, button) { display: flex; align-items: center; gap: 12px; width: 100%; height: 48px; padding: 0 16px; border: 0; border-radius: 0; color: var(--text); background: none; font: 13px/20px var(--sans); text-align: start; text-decoration: none; }
+  .sheet-actions :is(.ico, .tx) { --edge: 0px; }
+  .sheet-actions .ico { width: 16px; color: inherit; }
+  .sheet-actions > .danger { color: var(--fault); }
+}
+@media (min-width: 761px) and (pointer: coarse) { .brand { height: 44px; } }
+/* The button's words need all of its width. */
+@media (max-width: 359px) { .setup-end .button.main > .ico { display: none; } }
+/* Details need JavaScript, so without it the menu beside the title stays. */
+@media (max-width: 760px) and (scripting: none) {
+  .panes:not([data-split]) .thread-title > .pane-actions { display: block; }
+  .thread-head > .details-button { display: none !important; }
+  .panes:not([data-split]) .thread-head > .crew-button { right: 120px; }
+}
+
 /* iOS Safari zooms into a field whose text is under 16px, and the page stays shifted. A phone on
  * its side is wider than 760px, so this goes by touch as well as by width. */
 @media (max-width: 760px), (pointer: coarse) {
-  .brand { height: 44px; }
   .composer textarea,
   .own input,
   .dialog-field input,
