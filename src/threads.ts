@@ -123,8 +123,19 @@ const repository = { project: Schema.String, providers: Providers }
 export const OpenThread = Schema.Struct({ ...ThreadSummary.fields, asked: Asked, others: Schema.Array(ThreadSummary), exchanges: Schema.Array(Exchange) })
 export type OpenThread = typeof OpenThread.Type
 
+/** When a thread worked or waited, oldest first, and when its work was merged. What it still does has
+ * no `to`. */
+export const Lane = Schema.Struct({
+  spans: Schema.Array(Schema.Struct({ from: Schema.Number, to: Schema.optional(Schema.Number), waiting: Schema.Boolean })),
+  merges: Schema.Array(Schema.Number),
+})
+export type Lane = typeof Lane.Type
+
 /** A commander and the helpers it started, oldest first, with the messages between them. */
 export const CrewView = Schema.Struct({
+  /** When the server read it. */
+  now: Schema.Number,
+  lanes: Schema.Record(Schema.String, Lane),
   lead: ThreadSummary,
   helpers: Schema.Array(ThreadSummary),
   /** What each one that runs a tool now does with it, by thread. */

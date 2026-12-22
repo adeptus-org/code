@@ -86,6 +86,9 @@ Also on the boards and not recorded, so left out:
 29. **A focused message box has a thin moss line**, where SPEC.md asks every control for a 2px ring and the boards draw none. The message box has focus most of the time, so the full ring would always be there.
 30. **A model's name is weight 500**, as `redesign.css` sets it. The boards draw it at 400, because their style for buttons overrides it.
 31. **A failed turn's reason shows only in the dock** while it is the newest turn. Once another turn follows, the transcript shows it.
+32. **The crew map says "Waiting", not for whom**, since no agent records it (question 5). A lane is dashed whenever its thread waits: for background commands, for its helpers, for an answer, or between two turns.
+33. **The map has its own address, `?panel=map`**, so Back, a link and a page without JavaScript work. It counts "not merged" where the board says "needs you", since a held merge is the commander's to fix first.
+34. **The line for now shows only while someone works or waits.** A finished crew ends at its last turn. The times under the map go from minutes to days, so that the crew fits in about the page's width.
 
 ## Approving a command
 

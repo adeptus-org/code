@@ -10,6 +10,7 @@ import { claudeGuard, guardEnv, riskOf } from "./guard.server"
 import { choiceArgs, claudeCommand, claudeTurn, readArgs } from "./claude.server"
 import { codexTurn } from "./codex.server"
 import { continuation } from "./history.server"
+import { laneOf } from "./lanes"
 import { lastSentence, previewLine } from "./markdown"
 import { agentHeader, exchangesOf, namedIn, readPrompt, type Message, type Result } from "./prompt"
 import { WorkingTree } from "./tree.server"
@@ -853,11 +854,17 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         return event?._tag === "tool" ? [[id, doingNow(event)] as const] : []
       })
       return yield* Effect.option(Effect.gen(function* (): Effect.fn.Return<CrewView, string> {
-        return {
-          lead: yield* summary(leadId, lead.value.run),
-          helpers: (yield* Effect.forEach(children, ({ id, run }) => readable(summary(id, run)))).flat().sort((a, b) => (a.created ?? 0) - (b.created ?? 0)),
-          doing: Object.fromEntries(doing), messages,
-        }
+        const commander = yield* summary(leadId, lead.value.run)
+        const helpers = (yield* Effect.forEach(children, ({ id, run }) => readable(summary(id, run)))).flat().sort((a, b) => (a.created ?? 0) - (b.created ?? 0))
+        const known = new Map([commander, ...helpers].map((thread) => [thread.id, thread]))
+        const lanes = members.flatMap(({ id, entries }) => {
+          const thread = known.get(id)
+          if (thread === undefined) return []
+          // A question waits for the person, and a commander for its helpers.
+          const waits = thread.state === "running" ? thread.waiting : thread.ask !== undefined || (thread.helpers ?? 0) > 0
+          return [[id, laneOf(entries, waits ? "waiting" : thread.state === "running" ? "working" : undefined)] as const]
+        })
+        return { now: yield* Clock.currentTimeMillis, lead: commander, helpers, lanes: Object.fromEntries(lanes), doing: Object.fromEntries(doing), messages }
       }))
     })
 

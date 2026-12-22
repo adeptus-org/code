@@ -9,6 +9,7 @@ import { Field } from "@adeptus/ui/field"
 import { HoverCard } from "@adeptus/ui/hover-card"
 import { Input, Textarea } from "@adeptus/ui/input"
 import { partEl } from "@adeptus/ui/primitive"
+import { laneY, layoutOf } from "./lanes"
 import { fixable, groupsOf, heldReason, troubleOf, type Crew, type Group, type Member, type Need } from "./groups"
 import { icon, type IconName } from "./icons"
 import { markdown } from "./markdown"
@@ -717,12 +718,12 @@ const closeTo = (nav: Navigator["Service"], closed: string) => Effect.suspend(()
 const panelHref = (href: string, panel: "crew" | "changes") => href + (href.includes("?") ? "&" : "?") + "panel=" + panel
 
 /** The top of the panel beside a page. A thread without a crew has only its changes. */
-const panelHead = (ui: Page.TemplateUI, { shown, count = "", ...tabs }: { readonly shown: "crew" | "changes"; readonly count?: string; readonly crew?: string; readonly changes: string }, close: Page.TemplateNode) =>
+const panelHead = (ui: Page.TemplateUI, { shown, count = "", ...tabs }: { readonly shown: "crew" | "changes"; readonly count?: string; readonly crew?: string; readonly changes: string }, ...end: ReadonlyArray<Page.TemplateNode>) =>
   ui.el("div", { class: "panel-head", ...(tabs.crew !== undefined && { "data-tabs": "" }) },
     ...(tabs.crew === undefined ? [ui.el("h2", {}, "Changes"), ui.el("span", {}, count)]
       : [ui.el("nav", { "aria-label": "Panels" }, ...(["crew", "changes"] as const).map((name) =>
         ui.el("a", { key: name, class: "picker", href: tabs[name]!, ...(name === shown && { "aria-current": "true" }) }, tx(ui, name === "crew" ? "Crew" : "Changes"))))]),
-    ui.el("span", { class: "spacer" }), close)
+    ui.el("span", { class: "spacer" }), ...end)
 
 const changesLabel = (files: ReadonlyArray<FileChange>) => "Changes" + (files.length ? ", " + fileCount(files) : "")
 
@@ -931,9 +932,10 @@ const Asked = Page.component(
 )
 
 const clockTime = (began?: number) => began === undefined ? "—" : new Date(began).toTimeString().slice(0, 5)
+const dayOf = (at: number) => new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
+const midnightOf = (at: number) => new Date(at).setHours(0, 0, 0, 0)
 /** A time, with its day when that isn't today. */
-const sentAt = (at?: number) => at === undefined ? ""
-  : (new Date(at).toDateString() === new Date().toDateString() ? "" : new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + ", ") + clockTime(at)
+const sentAt = (at?: number) => at === undefined ? "" : (midnightOf(at) === midnightOf(Date.now()) ? "" : dayOf(at) + ", ") + clockTime(at)
 
 /** Under a reply that has ended: copy it, and when it came. */
 const ReplyEnd = Page.component(
@@ -1538,6 +1540,8 @@ interface DockProps {
   readonly stop: Intent<"stop" | "stopBeside">
   /** Opens the thread's changes. */
   readonly changes: string
+  /** What the empty message box says, when it isn't clear whom it writes to. */
+  readonly placeholder?: string
 }
 
 /** What a form of the dock was refused, when it was this thread's. */
@@ -1711,7 +1715,7 @@ const Dock = Page.component(
             key: thread.id,
             thread,
             intent: props.reply,
-            placeholder: running ? "Write your next message" : "Ask for a follow-up",
+            placeholder: running ? "Write your next message" : props.placeholder ?? "Ask for a follow-up",
             choice: thread,
             ...(running && { stop: stopping }),
           }))),
@@ -2225,42 +2229,116 @@ const crewLine = (thread: ThreadSummary, doing: string | undefined) =>
     )),
   )
 
-/** Where a helper stands, at the end of its row. */
-const crewState = (ui: Page.TemplateUI, thread: ThreadSummary) => {
-  const end = (words: string, mark?: Page.TemplateNode, tone = "plain") => ui.el("span", { class: "crew-state", "data-tone": tone }, ...(mark ? [mark] : []), words)
-  return Match.value(troubleOf(thread)).pipe(
-    Match.when("held", () => end("Not merged", notMerged(ui), "fault")),
-    Match.when("failed", () => end("Didn't finish", icon(ui, "alert", { size: 14 }), "fault")),
-    Match.when("approval", () => end("Needs approval", icon(ui, "terminal", { size: 14 }), "accent")),
-    Match.when("question", () => end("Asks", icon(ui, "question", { size: 14 }), "accent")),
+/** Where a thread of the crew stands, in a word or two. */
+const standing = (thread: ThreadSummary): { readonly words: string; readonly mark?: IconName; readonly tone: "plain" | "fault" | "accent" | "merged" } =>
+  Match.value(troubleOf(thread)).pipe(
+    Match.when("held", () => ({ words: "Not merged", tone: "fault" as const })),
+    Match.when("failed", () => ({ words: "Didn't finish", mark: "alert" as const, tone: "fault" as const })),
+    Match.when("approval", () => ({ words: "Needs approval", mark: "terminal" as const, tone: "accent" as const })),
+    Match.when("question", () => ({ words: "Asks", mark: "question" as const, tone: "accent" as const })),
     Match.orElse(() => Match.value(thread).pipe(
-      Match.when({ state: "running", worktree: { state: "merging" } }, () => end("Checking", icon(ui, "gitMergeQueue", { size: 14 }))),
-      Match.when({ state: "running", waiting: true }, () => end("Waiting", icon(ui, "hourglass", { size: 14 }))),
-      Match.when({ state: "running" }, () => end("Working")),
-      Match.when({ state: "stopped" }, () => end("Stopped")),
-      Match.when({ worktree: { state: "merged" } }, () => end("Merged", icon(ui, "gitMerge", { size: 14 }), "merged")),
-      Match.orElse(() => end("Finished")),
+      Match.when({ state: "running", worktree: { state: "merging" } }, () => ({ words: "Checking", mark: "gitMergeQueue" as const, tone: "plain" as const })),
+      Match.when({ state: "running", waiting: true }, () => ({ words: "Waiting", mark: "hourglass" as const, tone: "plain" as const })),
+      Match.when({ state: "running" }, () => ({ words: "Working", tone: "plain" as const })),
+      Match.when(({ helpers = 0 }) => helpers > 0, () => ({ words: "Waiting", mark: "hourglass" as const, tone: "plain" as const })),
+      Match.when({ state: "stopped" }, () => ({ words: "Stopped", tone: "plain" as const })),
+      Match.when({ worktree: { state: "merged" } }, () => ({ words: "Merged", mark: "gitMerge" as const, tone: "merged" as const })),
+      Match.orElse(() => ({ words: "Finished", tone: "plain" as const })),
     )),
   )
+
+const crewState = (ui: Page.TemplateUI, thread: ThreadSummary) => {
+  const { words, mark, tone } = standing(thread)
+  return ui.el("span", { class: "crew-state", "data-tone": tone },
+    ...(words === "Not merged" ? [notMerged(ui)] : mark ? [icon(ui, mark, { size: 14 })] : []), words)
+}
+
+/** What the crew's threads wrote to each other. Each opens the turn it started. On the map, each has
+ * the number of its arrow. */
+const crewMessages = (ui: Page.TemplateUI, { lead, helpers, messages }: CrewView, { panel, numbered = false }: { readonly panel?: "crew"; readonly numbered?: boolean }) => {
+  const nameOf = (id: string) => id === lead.id ? "Commander" : titleOf(helpers.find((helper) => helper.id === id)?.title ?? "")
+  return messages.length === 0 ? [] : [ui.el("section", { class: "messages" }, ui.el("h3", {}, "Messages"),
+    ui.el("ol", {}, ...messages.map(({ from, to, turn, at, text }, index) => ui.el("li", { key: `${from} ${to} ${at} ${turn}` },
+      ui.el("a", { href: threadHref(to, { panel, turn }) },
+        ui.el("span", { class: "message-head" }, ...(numbered ? [ui.el("span", { class: "number" }, String(index + 1))] : []),
+          ui.el("b", {}, nameOf(from)), icon(ui, "arrowRight", { size: 12, label: "to" }), ui.el("b", {}, nameOf(to)), ui.el("time", {}, sentAt(at))),
+        ui.el("span", { class: "message-text" }, text))))))]
 }
 
 /** The commander and its helpers as a tree, then what they wrote to each other. */
-const CrewPanel = (ui: Page.TemplateUI, { lead, helpers, doing, messages }: CrewView, shown: string) => {
+const CrewPanel = (ui: Page.TemplateUI, crew: CrewView, shown: string) => {
+  const { lead, helpers, doing } = crew
   const row = (thread: ThreadSummary, state: Page.TemplateNode) =>
     ui.el("a", { class: "crew-row", href: threadHref(thread.id, { panel: "crew" }), ...((thread.state !== "running" || thread.waiting) && { "data-resting": "" }), ...(thread.id === shown && { "aria-current": "page" as const }) },
       glyph(ui, thread),
       ui.el("span", { class: "words" },
         ui.el("span", { class: "crew-top" }, ui.el("span", { class: "title" }, titleOf(thread.title)), state),
         ui.el("span", { class: "why" }, crewLine(thread, doing[thread.id]))))
-  const nameOf = (id: string) => id === lead.id ? "Commander" : titleOf(helpers.find((helper) => helper.id === id)?.title ?? "")
   return ui.el("div", { class: "panel-body" },
     row(lead, ui.el("span", { class: "crew-state" }, "Commander")),
     ui.el("ul", { class: "helpers", "aria-label": "Helpers" }, ...helpers.map((helper) => ui.el("li", { key: helper.id }, row(helper, crewState(ui, helper))))),
-    ...(messages.length === 0 ? [] : [ui.el("section", { class: "messages" }, ui.el("h3", {}, "Messages"),
-      ui.el("ol", {}, ...messages.map(({ from, to, turn, at, text }) => ui.el("li", { key: `${from} ${to} ${at} ${turn}` },
-        ui.el("a", { href: threadHref(to, { panel: "crew", turn }) },
-          ui.el("span", { class: "message-head" }, ui.el("b", {}, nameOf(from)), icon(ui, "arrowRight", { size: 12, label: "to" }), ui.el("b", {}, nameOf(to)), ui.el("time", {}, sentAt(at))),
-          ui.el("span", { class: "message-text" }, text))))))]))
+    ...crewMessages(ui, crew, { panel: "crew" }))
+}
+
+/** Moves focus to the crew's button, which stays when the link that was clicked goes away. */
+const toCrewButton = { click: () => Effect.sync(() => document.querySelector<HTMLElement>(".crew-button")?.focus()) }
+const mapLink = (ui: Page.TemplateUI, href: string) =>
+  ui.el("a", { class: "icon-button", href, title: "Open the crew map", "aria-label": "Open the crew map", on: toCrewButton }, icon(ui, "screenFull"))
+
+/** Scrolls a map that is too wide for the page to what happens now. */
+const showNow = Page.ref<HTMLElement>()((element) => Effect.sync(() => { element.scrollLeft = element.scrollWidth }))
+
+/** When each thread of the crew worked and waited, and what they wrote to each other, over time. It
+ * takes the conversation's place. */
+const CrewMap = (ui: Page.TemplateUI, { crew, shown, close }: { readonly crew: CrewView; readonly shown: string; readonly close: string }) => {
+  const members = [crew.lead, ...crew.helpers]
+  const drawn = layoutOf(crew, midnightOf)
+  const states = members.map(standing)
+  const counts = new Map<string, number>()
+  for (const { words } of states.slice(1)) counts.set(words.toLowerCase(), (counts.get(words.toLowerCase()) ?? 0) + 1)
+  const line = (d: string, attrs: Record<string, string> = {}) => ui.svg("path", { d, ...attrs })
+  const dot = (x: number, r: number) => ui.svg("circle", { class: "dot", cx: String(x), cy: String(laneY(0)), r: String(r) })
+  const provider = (index: number) => ({ "data-provider": providerOf(members[index]!.model) })
+  const drawing = drawn && (() => {
+    const { lanes, ticks, arrows, now, width, height, start, end } = drawn
+    const top = laneY(0)
+    const label = `${plural(members.length, "thread")} between ${sentAt(start)} and ${sentAt(end)}. `
+      + members.map(({ title }, index) => `${index ? titleOf(title) : "The commander"}: ${states[index]!.words.toLowerCase()}.`).join(" ")
+      + (arrows.length ? ` ${plural(arrows.length, "message")}, listed below.` : "")
+    const helpers = lanes.map((lane, index) => ({ ...lane, index })).slice(1)
+    return ui.el("div", { class: "plot", style: `width: ${width}px; height: ${height}px` },
+      ui.svg("svg", { role: "img", "aria-label": label, width: String(width), height: String(height), viewBox: `0 0 ${width} ${height}` },
+        ui.svg("g", { class: "grid" }, ...ticks.flatMap(({ at, x }) => [
+          line(`M${x} 10V${height - 26}`),
+          ui.svg("text", { x: String(x), y: String(height - 6), "text-anchor": "middle" }, at === midnightOf(at) ? dayOf(at) : clockTime(at)),
+        ])),
+        ...(now === undefined ? [] : [line(`M${now} 10V${height - 26}`, { class: "now" })]),
+        ui.svg("g", { class: "starts" }, ...helpers.flatMap(({ y, start }) => start === undefined ? [] : [line(`M${start} ${top}V${y - 12}Q${start} ${y} ${start + 12} ${y}`)])),
+        ...lanes.map(({ y, lines, merges }, index) => ui.svg("g", { class: "lane", ...provider(index) },
+          ...lines.map(({ left, right, waiting }) => line(`M${left} ${y}H${right}`, waiting ? { class: "waits" } : {})),
+          ...merges.map((x) => line(`M${x - 12} ${y}Q${x} ${y} ${x} ${y - 12}V${top}`, { class: "merges" })))),
+        ui.svg("g", { class: "lane", ...provider(0) },
+          ...lanes.flatMap(({ start }) => start === undefined ? [] : [dot(start, 4.5)]),
+          ...helpers.flatMap(({ merges }) => merges.map((x) => dot(x, 6)))),
+        ...lanes.flatMap(({ y, working, end }, index) => working && end !== undefined ? [ui.svg("g", { class: "lane", ...provider(index) }, ui.svg("circle", { class: "live", cx: String(end), cy: String(y), r: "5" }))] : []),
+        ui.svg("g", { class: "arrows" }, ...arrows.flatMap(({ number, x, from, to, middle }) => {
+          const back = to > from ? to - 5 : to + 5
+          return [line(`M${x} ${from}V${to}M${x - 4} ${back}L${x} ${to}L${x + 4} ${back}`), ui.svg("circle", { cx: String(x), cy: String(middle), r: "9" }),
+            ui.svg("text", { x: String(x), y: String(middle + 3.7), "text-anchor": "middle" }, String(number))]
+        }))),
+      // The picture's description and the names' lines say the same.
+      ...lanes.flatMap(({ y, end }, index) => end === undefined ? [] : [ui.el("span", { key: members[index]!.id, class: "lane-end", "aria-hidden": "true", style: `left: ${end + (end === now ? 12 : 18)}px; top: ${y - 10}px` },
+        crewState(ui, members[index]!), ...(states[index]!.tone === "merged" ? [ui.el("code", {}, members[index]!.worktree?.detail ?? "")] : []))]))
+  })()
+  return ui.el("section", { class: "crew-map", key: "map", "aria-label": "Crew map", ...(isBusy(crew) && { ref: refreshCrew() }) },
+    ui.el("header", {}, ui.el("h2", {}, "Crew"), ui.el("span", { class: "counts" }, [...counts].map(([words, count]) => `${count} ${words}`).join(", ")),
+      ui.el("a", { class: "button", href: close, on: toCrewButton }, ico(ui, "x"), tx(ui, "Close map"))),
+    ui.el("div", { class: "map-scroll", ref: showNow() },
+      ui.el("ol", { class: "lane-names", "aria-label": "Threads" }, ...members.map((thread, index) => ui.el("li", { key: thread.id },
+        ui.el("a", { href: threadHref(thread.id), ...(thread.id === shown && { "aria-current": "page" as const }) }, glyph(ui, thread),
+          ui.el("span", { class: "words" }, ui.el("b", {}, titleOf(thread.title)), ui.el("small", {}, index === 0 ? "Commander" : troubleOf(thread) || thread.state === "running" ? crewLine(thread, crew.doing[thread.id]) : states[index]!.words)))))),
+      ...(drawing ? [drawing] : [])),
+    ...crewMessages(ui, crew, { numbered: true }))
 }
 
 /** The crew where its panel has no room beside the page. */
@@ -2270,7 +2348,7 @@ const CrewDrawer = Page.component(
     follows: ({ narrow }) => ({ narrow }),
     state: () => ({ drawer: Drawer.local({ id: "crew-drawer", side: "end" }) }),
   },
-  (props: { readonly crew: CrewView; readonly thread: string; readonly split: boolean; readonly shown: boolean; readonly open: string; readonly closed: string }, { nav }, ui, { narrow }) => {
+  (props: { readonly crew: CrewView; readonly thread: string; readonly split: boolean; readonly shown: boolean; readonly open: string; readonly closed: string; readonly map: string }, { nav }, ui, { narrow }) => {
     const { drawer } = ui.state.value
     const open = props.shown && narrow !== undefined && (narrow || props.split)
     return drawer.render({ open, onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)) }, () =>
@@ -2280,6 +2358,7 @@ const CrewDrawer = Page.component(
           Drawer.Content(ui, drawer, { slotProps: { finalFocus: ".crew-button" }, attrs: { class: "drawer changes" } },
             Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "visually-hidden" } }, "Crew"),
             panelHead(ui, { shown: "crew", crew: props.open, changes: panelHref(props.closed, "changes") },
+              mapLink(ui, props.map),
               Drawer.Close(ui, drawer, { attrs: { class: "icon-button", "aria-label": "Close the crew" } }, icon(ui, "x"))),
             CrewPanel(ui, props.crew, props.thread)))))
   },
@@ -2386,8 +2465,9 @@ const missingPane = (ui: Page.TemplateUI, id: string, close?: string) =>
     MissingNotice(ui, { key: id, pane: close === undefined ? "main" : "side", id }),
   )
 
-/** The panel open beside the page. The shell draws the changes, and a thread's page its crew. */
-const Panel = Schema.optional(Schema.Literals(["crew", "changes"]))
+/** The panel open beside the page. The shell draws the changes, and a thread's page its crew. The map
+ * of the crew takes the conversation's place. */
+const Panel = Schema.optional(Schema.Literals(["crew", "changes", "map"]))
 
 export const threadPage = Page.define({
   path: "/t/:id",
@@ -2431,10 +2511,13 @@ export const threadPage = Page.define({
     const { crew } = page.data
     const leads = crew?.lead.id === page.data.id
     const crewShown = crew !== null && page.search.panel === "crew"
+    const mapShown = crew !== null && page.search.panel === "map"
     const { panel } = page.search
     const keep = { with: side, panel }
     const closed = page.hrefSelf({ search: keep })
     const unpanelled = page.hrefSelf({ search: { with: side } })
+    const crewHref = page.hrefSelf({ search: { with: side, panel: "crew" } })
+    const map = page.hrefSelf({ search: { with: side, panel: "map" } })
     // Closing the thread beside also closes its step, if one is open.
     const alone = page.hrefSelf({ search: { panel } })
     const links = (pane: Pane): StepLinks => ({ pane, href: (step) => page.hrefSelf({ search: { ...keep, step } }), open: page.search.step })
@@ -2462,8 +2545,8 @@ export const threadPage = Page.define({
           ui.el("a", { class: "danger", href: page.hrefSelf({ search: { ...keep, manage: "delete" } }) }, "Delete"),
         )),
         ...(crew ? [ui.el("a", {
-          class: "picker crew-button", href: crewShown ? unpanelled : page.hrefSelf({ search: { with: side, panel: "crew" } }),
-          "aria-label": "Crew, " + plural(crew.helpers.length, "helper"), ...(crewShown && { "aria-current": "true" }),
+          class: "picker crew-button", href: crewShown || mapShown ? unpanelled : crewHref,
+          "aria-label": "Crew, " + plural(crew.helpers.length, "helper"), ...((crewShown || mapShown) && { "aria-current": "true" }),
         }, ico(ui, "workflow"), tx(ui, String(crew.helpers.length)))] : []),
         ...(side === undefined ? [OpenBeside(ui, {})] : []),
         ThreadActions(ui, {
@@ -2475,9 +2558,9 @@ export const threadPage = Page.define({
           remove: page.intent("remove"),
         }),
       ),
-      ui.el(
+      crew && mapShown ? CrewMap(ui, { crew, shown: page.data.id, close: crewHref }) : ui.el(
         "div",
-        { class: "conversation", "data-turns": String(page.data.turns), ref: followNewest({ id: page.params.id }) },
+        { class: "conversation", key: "conversation", "data-turns": String(page.data.turns), ref: followNewest({ id: page.params.id }) },
         History(ui, { ...links("main"), others: page.data.others, exchanges: page.data.exchanges }),
         Asked(ui, { pane: "main", thread: page.data }),
         ui.el(
@@ -2489,7 +2572,7 @@ export const threadPage = Page.define({
         ),
         ...(page.data.beside === null ? [] : [SendBeside(ui, { from: page.params.id, to: page.data.beside.id, intent: page.intent("sendBeside"), finished: page.data.state === "done" })]),
       ),
-      Dock(ui, { ...dock, changes: panelHref(unpanelled, "changes"), key: page.params.id, pane: "main", thread: page.data, providers: page.data.providers, reply: page.intent("reply"), stop: page.intent("stop") }),
+      Dock(ui, { ...dock, changes: panelHref(unpanelled, "changes"), key: page.params.id, pane: "main", ...(mapShown && leads && { placeholder: "Message the commander" }), thread: page.data, providers: page.data.providers, reply: page.intent("reply"), stop: page.intent("stop") }),
     )
     return ui.el(
       "div",
@@ -2517,10 +2600,11 @@ export const threadPage = Page.define({
       ...(crew && crewShown ? [
         ui.el("aside", { class: "crew-panel", "aria-label": "Crew", ...(isBusy(crew) && { ref: refreshCrew() }) },
           panelHead(ui, { shown: "crew", crew: closed, changes: panelHref(unpanelled, "changes") },
-            ui.el("a", { class: "icon-button", href: unpanelled, "aria-label": "Close the crew", on: { click: () => Effect.sync(() => document.querySelector<HTMLElement>(".crew-button")?.focus()) } }, icon(ui, "x"))),
+            mapLink(ui, map),
+            ui.el("a", { class: "icon-button", href: unpanelled, "aria-label": "Close the crew", on: toCrewButton }, icon(ui, "x"))),
           CrewPanel(ui, crew, page.params.id)),
       ] : []),
-      ...(crew ? [CrewDrawer(ui, { crew, thread: page.params.id, split: side !== undefined, shown: crewShown, open: page.hrefSelf({ search: { with: side, panel: "crew" } }), closed: unpanelled })] : []),
+      ...(crew ? [CrewDrawer(ui, { crew, thread: page.params.id, split: side !== undefined, shown: crewShown, open: crewHref, closed: unpanelled, map })] : []),
       StepInspector(ui, { open: page.search.step, closed, main: page.params.id, side }),
     )
   },

@@ -917,6 +917,54 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .message-head time { margin-left: auto; }
 .message-text { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 
+/* The crew over time. A map wider than the page scrolls sideways under the names. */
+.crew-map { display: flex; flex: 1; flex-direction: column; gap: 26px; min-height: 0; padding: 12px 20px 16px 24px; overflow-y: auto; }
+.crew-map > * { flex: none; }
+.crew-map > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--text3); }
+.crew-map h2 { margin: 0; color: var(--text); font-size: 20px; font-weight: 600; line-height: 28px; letter-spacing: -0.01em; }
+.crew-map > header > .button { margin-left: auto; }
+.map-scroll { display: flex; margin: 0 -20px 0 -24px; padding: 0 20px 0 24px; overflow-x: auto; overflow-y: hidden; }
+.lane-names { position: sticky; left: -24px; z-index: 2; flex: none; width: 240px; margin: 0 0 0 -24px; padding: 14px 10px 0 24px; background: var(--bg); list-style: none; }
+.lane-names li { height: 70px; }
+.lane-names a { display: flex; align-items: center; gap: 9px; height: 40px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
+.lane-names a:hover b { text-decoration: underline; }
+.lane-names .words { flex: 1; min-width: 0; }
+.lane-names :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lane-names b { font-weight: 500; line-height: 20px; }
+.lane-names li:first-child b { font-weight: 600; }
+.lane-names small { color: var(--text3); font-size: 11px; line-height: 16px; }
+.plot { position: relative; flex: none; }
+.plot > svg { display: block; }
+.plot > svg path { fill: none; stroke-linecap: round; }
+.plot > svg text { fill: var(--text3); font: 11px var(--sans); }
+.grid path { stroke: var(--line); }
+.plot .now { stroke: var(--text3); }
+.starts path { stroke: color-mix(in srgb, var(--text3) 60%, var(--bg)); stroke-width: 1.5; }
+.lane { --lane: var(--accent); }
+.lane[data-provider="codex"] { --lane: var(--codex); }
+.lane path { stroke: var(--lane); stroke-width: 3; }
+.lane .waits { stroke-width: 2; stroke-dasharray: 2 7; }
+.lane .merges { stroke-width: 1.5; }
+.lane circle { fill: var(--lane); }
+.lane .dot { stroke: var(--bg); stroke-width: 2.5; }
+.arrows path { stroke: var(--text); stroke-width: 1.5; stroke-linejoin: round; }
+.arrows circle { fill: var(--bg); stroke: var(--text); stroke-width: 1.2; }
+.plot > svg .arrows text { fill: var(--text); font-size: 10px; font-weight: 600; }
+.lane-end { position: absolute; display: flex; align-items: center; gap: 6px; height: 20px; padding: 0 4px; background: var(--bg); white-space: nowrap; }
+.lane-end .crew-state { color: var(--text2); }
+.lane-end .crew-state[data-tone="fault"] { color: var(--fault); }
+.lane-end .crew-state[data-tone="accent"] { color: var(--accent-text); }
+.lane-end code { color: var(--text3); font: 11px var(--mono); }
+.crew-map .messages { max-width: 712px; padding: 0; }
+.crew-map .messages h3 { padding-bottom: 8px; }
+.crew-map .messages li { border-top: 1px solid var(--line); }
+.crew-map .messages a { margin: 0; padding: 8px 0; border-radius: 0; }
+.crew-map .messages a:hover { background: none; }
+.crew-map .messages a:hover .message-text { color: var(--text); }
+.message-head .number { display: flex; flex: none; align-items: center; justify-content: center; min-width: 16px; height: 16px; border: 1px solid color-mix(in srgb, var(--text3) 45%, transparent); border-radius: 4.5px; color: var(--text); font-size: 10px; font-weight: 500; line-height: 1; }
+@media (prefers-reduced-motion: no-preference) { .live { animation: pulse 1s ease-in-out infinite alternate; } }
+@keyframes pulse { from { opacity: 0.35; } }
+
 /* ---------------------------------------------------------------- Changes */
 
 .changes { display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
@@ -1033,6 +1081,10 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 /* A narrow thread, on a phone or beside another: each step's label gets the row's full width. */
 @container thread (max-width: 340px) { .hint { display: none; } }
 @container thread (max-width: 600px) {
+  .crew-map { padding-inline: 16px; }
+  .crew-map .counts { order: 1; flex-basis: 100%; }
+  .map-scroll { margin-inline: -16px; padding-inline: 16px; }
+  .lane-names { left: -16px; width: 148px; margin-left: -16px; padding: 14px 8px 0 16px; }
   .lead-link .tx { display: none; }
   .thread-title > .lead-link { flex: none; }
   .results li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; row-gap: 1px; }

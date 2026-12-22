@@ -107,7 +107,7 @@ write(id(14), "Publish the docs site",
 write(form, "Settings form",
   turn(21, job("Build the settings form, with labels and error messages."), opus, [
     ...edit(60, "src/settings.ts", "", "export const settings = {}"), ...say(640, "The form is built, with labels and error messages."), ...done(660, 41_000),
-    [690, { _tag: "landed", ok: true, commit: "4c1e9ab" }]], helper),
+    [668, { _tag: "landed", ok: true, commit: "4c1e9ab" }]], helper),
   turn(9.8, message(theme, "What is the theme field called?"), opus, [
     ...tool(5, "mcp__adeptus-code__send_message", theme, { thread: theme, text: "It's \"theme\". It takes light, dark or system." }, "Sent."),
     ...say(8, "I told Theme switch what the field is called."), ...done(9, 3_000), [9, { _tag: "landed", ok: true }]], { forwarded: true, from: [{ thread: theme, turn: 1, at: minutes(18) + 490_000, text: "What is the theme field called?" }] }))

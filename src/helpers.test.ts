@@ -124,7 +124,7 @@ live("returns each helper's result once, to a busy or an idle thread, for as man
     const crew = Option.getOrThrow(yield* turns.crew(builder.id))
     expect([crew.lead.id, ...crew.helpers.map(({ title }) => title)]).toEqual([lead, "Plan it", "Build it"])
     expect(crew.messages.map(({ from, to, turn, text }) => [from, to, turn, text])).toEqual([1, 2, 3, 4, 5].map((n) => [lead, builder.id, n + 1, `Fix check ${n}`]))
-    expect(yield* turns.crew(lead)).toEqual(Option.some(crew))
+    expect(yield* turns.crew(lead)).toEqual(Option.some({ ...crew, now: expect.any(Number) }))
     yield* turns.remove(lead)
     expect(yield* turns.crew(builder.id)).toEqual(Option.none())
   }))
