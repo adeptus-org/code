@@ -110,7 +110,8 @@ export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
     threads: Schema.Array(ThreadSummary),
     paths: Schema.Array(Schema.String),
     files: Schema.Array(FileChange),
-    /** What each builder has changed in its own worktree and not merged yet. */
+    /** What each builder has changed in its own worktree and not merged yet. One whose files the
+     * server hasn't read yet is missing. */
     builders: Schema.Array(Schema.Struct({ thread: Schema.String, files: Schema.Array(FileChange) })),
   }),
   error: Query.TransportError,

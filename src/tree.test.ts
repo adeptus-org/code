@@ -54,6 +54,24 @@ it.live("counts edits, new files and commits, but not ignored files", () =>
   }),
 )
 
+it.live("counts a builder's edits apart, so they don't have the main checkout read again", () =>
+  Effect.gen(function* () {
+    const { dir, git } = yield* repository
+    yield* Effect.promise(() => writeFile(join(dir, ".gitignore"), "logs/\n.adeptus-code/\n"))
+    git("worktree", "add", "-q", "-b", "builder/one", ".adeptus-code/worktrees/one")
+    const tree = yield* makeWorkingTree({ cwd: dir, settle: 50 })
+    let heard = 0
+    yield* Effect.forkScoped(Stream.runForEach(tree.builders, () => Effect.sync(() => heard++)))
+    yield* Effect.sleep("1 second")
+    const before = { main: tree.edited(""), version: yield* tree.version, heard }
+    yield* Effect.promise(() => writeFile(join(dir, ".adeptus-code/worktrees/one", "a.txt"), "theirs\n"))
+    yield* Effect.sync(() => tree.edited("one")).pipe(Effect.delay("20 millis"), Effect.repeat({ until: (n) => n > 0 }), Effect.timeout("10 seconds"))
+    expect(heard).toBeGreaterThan(before.heard)
+    expect({ main: tree.edited(""), version: yield* tree.version }).toEqual({ main: before.main, version: before.version })
+  }),
+  20_000,
+)
+
 it.live("commits every change, untracked files included, and refuses a clean tree or a failing hook", () =>
   Effect.gen(function* () {
     const { dir, git } = yield* repository

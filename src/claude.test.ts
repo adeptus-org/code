@@ -189,7 +189,7 @@ const serve = (
         routes: Layer.mergeAll(routes, messagingRoutes),
         appLayer: threadServices.pipe(Layer.provideMerge(Layer.mergeAll(
           Layer.effect(Turns, makeTurns({ command: fake(script), grace: 200, idleAfter, dir, messages })),
-          Layer.succeed(WorkingTree, { version: Stream.runHead(tree).pipe(Effect.map(Option.getOrThrow)), changes: tree, commit: () => Effect.succeed("abc1234") }),
+          Layer.succeed(WorkingTree, { version: Stream.runHead(tree).pipe(Effect.map(Option.getOrThrow)), changes: tree, edited: () => 0, builders: Stream.never, touch: Effect.void, commit: () => Effect.succeed("abc1234") }),
         ))),
         requestLayer: services,
         actions,

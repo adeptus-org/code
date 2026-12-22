@@ -11,7 +11,7 @@ import { previewLine } from "./markdown"
 import { WorkingTree } from "./tree.server"
 import { feeds, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
 import { defaultEffort, providerOf, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
-import { branchOf, makeWorktrees, type Worktrees } from "./worktree.server"
+import { branchOf, makeWorktrees, resolveMarkers, type Worktrees } from "./worktree.server"
 
 interface Log {
   readonly entries: ReadonlyArray<Entry>
@@ -376,7 +376,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const log = yield* run.log
       const provider = providerOf(choice.model)
       const { entries: before } = yield* SubscriptionRef.get(log)
-      const { session, input } = continuation(before, provider, prompt)
       // A thread stays where it began: Claude Code finds a session only from the folder it ran in.
       const home = worktrees !== undefined && (request.worktree ?? promptsOf(before)[0]?.worktree) ? worktrees : undefined
       const cwd = home?.path(id) ?? process.cwd()
@@ -401,7 +400,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       })
       const token = crypto.randomUUID()
       const origin = yield* ServerOrigin
-      const streamOf = (input: string) => Match.value(provider).pipe(
+      const streamOf = ({ session, input }: ReturnType<typeof continuation>) => Match.value(provider).pipe(
         Match.when("codex", () => {
           const replyTo = hops > 0 && hops < maxHops ? senders : undefined
           return codexTurn(input, choice, session, messages ? { url: origin + "/api/mcp", token, replyTo } : undefined, command, grace, cwd)
@@ -415,16 +414,31 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         }),
         Match.exhaustive,
       )
-      // Only a build turn can resolve a conflict. The note about one is for the agent alone: the log
-      // keeps the prompt as it was asked.
-      const builds = choice.mode === "build"
-      const opened = home
-        ? Effect.andThen(home.open(id, builds), builds ? home.unfinishedMerge(id) : Effect.succeedNone)
-        : Effect.succeedNone
+      // Brings the worktree up to date, and answers with what its agent must know first. Only the
+      // agent is told: the log keeps the prompt as it was asked.
+      const opened = Effect.gen(function* () {
+        if (home === undefined) return []
+        // Only the lead is sent a merge's outcome, so a builder hears why its own was held back here.
+        const landed = landedOf(before)
+        const reason = landed?.ok === false ? landed.reason ?? "" : undefined
+        const note = "Note from the server: your last work was NOT merged. "
+        if (choice.mode === "plan") {
+          yield* home.open(id)
+          // It can't edit, so it hears what happened, not what to do about it.
+          return reason === undefined ? [] : [`${note}${reason.replace(resolveMarkers, "")} This turn only plans, so leave that for a build turn.`]
+        }
+        const left = yield* home.unfinishedMerge(id)
+        yield* home.open(id, true)
+        const merge = yield* home.unfinishedMerge(id)
+        // The merge as it is now says more than a reason about the same one. A merge that conflicts
+        // only now is news, and the reason, such as a failed check, still holds.
+        const same = Option.isSome(merge) && (Option.isSome(left) || reason?.endsWith(resolveMarkers))
+        return [...(reason === undefined || same ? [] : [note + reason]), ...Option.toArray(merge)]
+      })
       const work = Effect.matchEffect(opened, {
         onFailure: (reason) => append(id, run, { _tag: "failed", reason }),
-        onSuccess: (note) =>
-          Stream.runForEach(streamOf([input, ...Option.toArray(note)].join("\n\n")), (event) => append(id, run, event)),
+        onSuccess: (notes) =>
+          Stream.runForEach(streamOf(continuation(before, provider, [...notes, prompt].join("\n\n"))), (event) => append(id, run, event)),
       })
       return Effect.suspend(() => {
         tokens.set(token, id)
@@ -561,7 +575,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const reply = Effect.fn("Turns.reply")(function* (id: string, prompt: string, choice: Choice, from?: Omit<Request, "prompt" | "choice">) {
       const run = runs.get(id)
       if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
-      if (stateOf(yield* current(run)) === "running") return yield* Effect.fail("This thread is already running a turn. Wait for it, or stop it.")
+      const log = yield* current(run)
+      if (unlanded(log.entries)) return yield* Effect.fail("This thread is already running the checks on its work. Wait for them, or stop them.")
+      if (stateOf(log) === "running") return yield* Effect.fail("This thread is already running a turn. Wait for it, or stop it.")
       yield* begin(id, run, { hops: 0, ...from, prompt, choice })
       return id
     })

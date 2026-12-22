@@ -57,6 +57,15 @@ it.live("merges what passes, and gives a conflict back to the builder to resolve
     // Its next turn finds the markers, and only needs to edit, add and commit.
     yield* trees.open("22222222-two")
     expect(yield* text(two, "a.txt")).toContain("<<<<<<<")
+    // Only its own work counts as its changes, not what main brought.
+    expect((yield* openWorktrees(dir)).find(({ id }) => id === "22222222-two")?.base).toBe(git(dir, "rev-parse", "main"))
+    // The conflict stays the reason until it is resolved, even if its markers are committed.
+    expect(yield* land(trees, "22222222-two")).toEqual(conflict)
+    git(two, "add", "-A")
+    expect(yield* land(trees, "22222222-two")).toEqual(conflict)
+    git(two, "commit", "-qm", "markers and all")
+    expect(yield* land(trees, "22222222-two")).toEqual(conflict)
+    expect(yield* text(dir, "a.txt")).toBe("from one\n")
     yield* Effect.promise(() => write(two, "a.txt", "from both\n"))
     expect(yield* land(trees, "22222222-two")).toMatchObject({ ok: true, commit: expect.any(String) })
     expect(yield* text(dir, "a.txt")).toBe("from both\n")
@@ -132,6 +141,11 @@ it.live("keeps a conflict only when asked to, and says which merge is unfinished
     yield* trees.open(id, true)
     expect(yield* text(cwd, "a.txt")).toContain("<<<<<<<")
     expect(Option.getOrThrow(yield* trees.unfinishedMerge(id))).toContain("merge of main, with conflicts in a.txt.")
+    // Staging a file resolves nothing while its markers are still in it.
+    git(cwd, "add", "a.txt")
+    expect(git(cwd, "diff", "--name-only", "--diff-filter=U")).toBe("")
+    expect(Option.getOrThrow(yield* trees.unfinishedMerge(id))).toContain("with conflicts in a.txt.")
+    git(cwd, "checkout", "-m", "a.txt")
     // Resolved to its own side, the status is clean, but the merge still needs its commit.
     git(cwd, "checkout", "--ours", "a.txt")
     git(cwd, "add", "a.txt")
@@ -183,6 +197,11 @@ it.live("tells a builder about a conflict at the start of a build turn, and not 
         fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ token, prompt, ...found, args: process.argv.slice(1) }) + "\\n")
         if (leads) return setInterval(() => {}, 1000)
         const text = /WRITE (\\w+)/.exec(prompt)?.[1]
+        // Main moves while the builder works, so only the merge after its turn finds the conflict.
+        if (prompt.includes("RACE")) {
+          fs.writeFileSync(${JSON.stringify(join(dir, "a.txt"))}, "raced\\n")
+          git("-C", ${JSON.stringify(dir)}, "commit", "-qam", "race")
+        }
         if (text) {
           fs.writeFileSync("a.txt", text)
           git("add", "-A")
@@ -190,8 +209,8 @@ it.live("tells a builder about a conflict at the start of a build turn, and not 
         }
         say({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 })
       })`
-    const worktrees = yield* makeWorktrees({ root: dir, checks: [] })
-    const turns = yield* makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, messages: true, worktrees })
+    const worktrees = yield* makeWorktrees({ root: dir, checks: [check] })
+    const turns =yield* makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, messages: true, worktrees })
     interface Call {
       readonly token: string
       readonly prompt: string
@@ -225,11 +244,39 @@ it.live("tells a builder about a conflict at the start of a build turn, and not 
     // The thread keeps the prompt as it was asked. Only the agent sees the note.
     expect(yield* ended).toMatchObject({ state: "done", latest: "WRITE both", worktree: { state: "merged" } })
     const told = yield* call("WRITE both")
-    expect(told.prompt).toMatch(/^WRITE both\n\n.*merge of main, with conflicts in a\.txt\./)
+    const unfinished = "Note from the server: your worktree has an unfinished merge of main, with conflicts in a.txt. As part of your work, resolve the conflict markers, then git add and git commit. Don't run git merge, and don't abort this one."
+    expect(told.prompt).toBe(unfinished + "\n\nWRITE both")
     expect(told).toMatchObject({ status: "UU a.txt", file: expect.stringContaining("<<<<<<<") })
     // It still continues its session.
     expect(told.args.slice(-2)).toEqual(["--resume", "s"])
     expect(yield* text(dir, "a.txt")).toBe("both")
+
+    // After a conflict in the merge that follows a turn, the next one gets a single note about it.
+    yield* turns.reply(id, "RACE and WRITE late", build)
+    const conflict = expect.stringContaining("It conflicts with main in a.txt.")
+    expect(yield* ended).toMatchObject({ worktree: { state: "held", detail: conflict } })
+    yield* turns.reply(id, "Do nothing", build)
+    // Left unresolved, the conflict is still the reason it is held back.
+    expect(yield* ended).toMatchObject({ worktree: { state: "held", detail: conflict } })
+    expect((yield* call("Do nothing")).prompt).toBe(unfinished + "\n\nDo nothing")
+    // A plan turn hears of it, but not that it should resolve it.
+    yield* turns.reply(id, "Plan it", { ...build, mode: "plan" })
+    yield* ended
+    expect((yield* call("Plan it")).prompt).toBe(
+      "Note from the server: your last work was NOT merged. It conflicts with main in a.txt. This turn only plans, so leave that for a build turn.\n\nPlan it")
+    yield* turns.reply(id, "WRITE settled", build)
+    expect(yield* ended).toMatchObject({ worktree: { state: "merged" } })
+
+    // A failed check is another matter than the conflict that main brought since, so it hears both.
+    yield* Effect.promise(() => write(cwd, "broken", "x"))
+    yield* turns.reply(id, "WRITE more", build)
+    expect(yield* ended).toMatchObject({ worktree: { state: "held", detail: expect.stringContaining("a.test.ts broke") } })
+    yield* Effect.promise(() => write(dir, "a.txt", "moved\n"))
+    yield* turns.reply(id, "WRITE last", build)
+    yield* ended
+    const both = (yield* call("WRITE last")).prompt
+    expect(both).toContain("NOT merged. `" + check.join(" ") + "` failed:\na.test.ts broke")
+    expect(both.endsWith(unfinished + "\n\nWRITE last")).toBe(true)
   }))
 
 it.live("runs a created builder in its worktree, and tells the lead how the merge went, also after a restart", () =>
@@ -308,6 +355,19 @@ it.live("runs a created builder in its worktree, and tells the lead how the merg
     expect(merged).toMatchObject({ state: "done", worktree: { detail: git(dir, "rev-parse", "HEAD").slice(0, 7) } })
     expect(yield* text(dir, "new.txt")).toBe("built")
     expect((yield* call("Results from")).prompt).toContain("merged as " + merged.worktree!.detail)
+
+    // A person can stop the checks. Until then the thread takes no message, and says why.
+    yield* Effect.promise(() => rm(gate))
+    yield* after.turns.reply(builder.id, "BUILD again.txt", build)
+    yield* reaches(after.turns, "merging")
+    expect(yield* Effect.flip(after.turns.reply(builder.id, "And this", build))).toContain("running the checks")
+    yield* after.turns.stop(builder.id)
+    expect((yield* reaches(after.turns, "held")).worktree?.detail).toBe("It was stopped before the merge.")
+    expect(existsSync(join(dir, "again.txt"))).toBe(false)
+    // Its agent hears that from the server, since the person may only say "fix it".
+    yield* after.turns.reply(builder.id, "What happened?", build)
+    expect((yield* call("What happened?")).prompt).toContain("NOT merged. It was stopped before the merge.")
+    yield* after.turns.stop(builder.id)
 
     yield* after.turns.remove(builder.id)
     expect(yield* openWorktrees(dir)).toEqual([])

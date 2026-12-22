@@ -7,9 +7,11 @@ import { worktreesDir } from "./worktree.server"
 
 /** The files under `.git` whose change also changes the Changes panel: staging, commits and
  * switching branches. Other files there, such as objects and logs, change along with them. */
-const gitState = /^\.git\/((worktrees\/[^/]+\/)?(index|HEAD)|refs\/heads\/.*)$/
-/** A path in a builder's worktree: its folder, and the path inside it. */
-const inWorktree = new RegExp(`^(${worktreesDir}/[^/]+)/(.+)$`)
+const gitState = /^\.git\/(index|HEAD|refs\/heads\/.*)$/
+/** The same for a builder's worktree, which git names after its folder. */
+const worktreeState = /^\.git\/worktrees\/([^/]+)\/(index|HEAD)$/
+/** A path in a builder's worktree: the builder, and the path inside it. */
+const inWorktree = new RegExp(`^${worktreesDir}/([^/]+)/(.+)$`)
 
 /** The paths of `paths` that git ignores in `cwd`. */
 const ignored = (cwd: string, paths: ReadonlyArray<string>) =>
@@ -26,22 +28,22 @@ const ignored = (cwd: string, paths: ReadonlyArray<string>) =>
       }),
   )
 
-/** Whether any of `paths`, relative to `cwd`, can change what `git diff HEAD` and the
- * untracked files show. */
-const relevant = (cwd: string, paths: ReadonlyArray<string>) =>
+/** The checkouts where one of `paths`, relative to `cwd`, can change what a diff or the untracked
+ * files show: "" for the main one, and each builder's by its ID. */
+const checkoutsOf = (cwd: string, paths: ReadonlyArray<string>) =>
   Effect.gen(function* () {
-    if (paths.some((path) => gitState.test(path))) return true
+    const found = new Set(paths.flatMap((path) => (gitState.test(path) ? [""] : worktreeState.exec(path)?.slice(1, 2) ?? [])))
     // The main checkout ignores the worktrees, so each is asked about its own files.
-    const folders = new Map<string, Array<string>>()
+    const edited = new Map<string, Array<string>>()
     for (const path of paths) {
-      const [, folder = "", file = path] = inWorktree.exec(path) ?? []
-      if (file !== ".git" && !file.startsWith(".git/")) folders.set(folder, [...(folders.get(folder) ?? []), file])
+      const [, builder = "", file = path] = inWorktree.exec(path) ?? []
+      if (!found.has(builder) && file !== ".git" && !file.startsWith(".git/")) edited.set(builder, [...(edited.get(builder) ?? []), file])
     }
-    for (const [folder, files] of folders) {
-      const skip = yield* ignored(join(cwd, folder), files)
-      if (files.some((path) => !skip.has(path))) return true
+    for (const [builder, files] of edited) {
+      const skip = yield* ignored(builder ? join(cwd, worktreesDir, builder) : cwd, files)
+      if (files.some((path) => !skip.has(path))) found.add(builder)
     }
-    return false
+    return found
   })
 
 export interface WorkingTreeOptions {
@@ -57,13 +59,24 @@ export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: 
   Effect.gen(function* () {
     const version = yield* SubscriptionRef.make(0)
     const pending = new Set<string>()
+    // Counts per checkout, so an edit in one never makes the others be read again.
+    const edits = new Map<string, number>()
+    const edited = (checkout: string) => edits.get(checkout) ?? 0
+    // Builders' files are read apart from the page, so only their reader hears of these.
+    const builders = yield* SubscriptionRef.make(0)
+    const touch = SubscriptionRef.update(version, (n) => n + 1)
     // Gathers the paths of a burst of changes, such as a save that writes several files, and
     // checks them once it settles. It runs whole once begun, so a path it took is never lost.
     const flush = Effect.uninterruptible(
       Effect.gen(function* () {
         const paths = [...pending]
         pending.clear()
-        if (yield* relevant(cwd, paths)) yield* SubscriptionRef.update(version, (n) => n + 1)
+        const found = yield* checkoutsOf(cwd, paths)
+        for (const checkout of found) edits.set(checkout, edited(checkout) + 1)
+        if (found.has("")) yield* touch
+        // A branch that moved can also change what a builder's work is compared with.
+        if ([...found].some(Boolean) || paths.some((path) => path.startsWith(".git/refs/heads/")))
+          yield* SubscriptionRef.update(builders, (n) => n + 1)
       }),
     )
     const changed = Stream.callback<string>(
@@ -113,12 +126,23 @@ export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: 
       const made = yield* git("commit", "--quiet", "-m", message)
       if (!made.ok) return yield* Effect.andThen(restore, Effect.fail(refuse(made)))
       // The action's immediate reread can beat the debounced filesystem notification.
-      yield* SubscriptionRef.update(version, (n) => n + 1)
+      edits.set("", edited("") + 1)
+      yield* touch
       return (yield* git("rev-parse", "--short", "HEAD")).out.trim()
     })
 
-    /** The count now, then each time the working tree changes. */
-    return { version: SubscriptionRef.get(version), changes: SubscriptionRef.changes(version) satisfies Stream.Stream<number>, commit }
+    return {
+      version: SubscriptionRef.get(version),
+      /** The count now, then each time the working tree changes. */
+      changes: SubscriptionRef.changes(version) satisfies Stream.Stream<number>,
+      /** How often a checkout changed: "" for the main one, or a builder's by its ID. */
+      edited,
+      /** Now, then each time a builder's checkout may have changed. */
+      builders: SubscriptionRef.changes(builders) satisfies Stream.Stream<number>,
+      /** Counts a change that was read apart from the main checkout, such as a builder's files. */
+      touch,
+      commit,
+    }
   })
 
 /** The repository's working tree, watched for as long as the server runs, in `appLayer`. */
