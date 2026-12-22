@@ -959,6 +959,8 @@ button.quiet {
 }
 .trace-head span[title] + span[title]::before { content: "· "; color: var(--text3); }
 .outcome { flex-basis: 100%; overflow-wrap: anywhere; }
+/* How a turn ended gets its own row at every width, so it never pushes the tool counts off the first. */
+.trace-head .total:has(.outcome) { order: 1; flex-basis: 100%; }
 .turn-meta { color: var(--text3); font: 11px/1.5 var(--mono); overflow-wrap: anywhere; }
 .turn-meta span + span::before { content: " · "; }
 .caption { font-size: 12px; font-style: italic; color: var(--text3); margin: 4px 0; overflow-wrap: anywhere; }
@@ -1062,7 +1064,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--bad-soft); 
 /* Whether the agent is still working, always in view */
 .progress { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 2px; color: var(--text2); font-size: 12px; }
 .progress::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-.progress strong { flex: none; font-weight: 500; }
+.progress strong { flex: none; max-width: calc(100% - 16px); font-weight: 500; }
 .progress span { overflow: hidden; color: var(--text3); font: 11px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .progress[data-state="stopped"]::before { background: var(--text3); }
 .progress[data-state="failed"]::before { background: var(--k-shell); }
