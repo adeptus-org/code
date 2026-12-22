@@ -102,6 +102,11 @@ const standingOf = (entries: ReadonlyArray<Entry>) => {
   const last = entries.findLast(({ event }) => event._tag === "landed")?.event
   return landedOf(entries) ?? (last?._tag === "landed" && !last.ok ? last : undefined)
 }
+/** The newest merge, if the thread has had one. */
+const mergedOf = (entries: ReadonlyArray<Entry>) => {
+  const event = entries.findLast(({ event }) => event._tag === "landed" && event.commit !== undefined)?.event
+  return event?._tag === "landed" ? event : undefined
+}
 /** Whether the newest turn built something in its worktree that hasn't been merged or held back
  * yet. The log alone says so, so a restart in the middle of a merge starts it again. */
 const unlanded = (entries: ReadonlyArray<Entry>) => {
@@ -311,6 +316,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const entry: Entry = { at: (now - began) / 1000, event }
       yield* save(id, entry)
       yield* SubscriptionRef.update(log, (was) => ({ ...was, entries: [...was.entries, entry] }))
+      // The thread list says when a turn waits, and when it works again.
+      if (event._tag === "waiting" || lastTurnEntry(entries)?.event._tag === "waiting") yield* changed
     })
 
     /** Puts a question from thread `id`'s agent in the user's inbox. A helper's goes to its lead,
@@ -738,12 +745,16 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const began = log.entries[index]?.began ?? run.modified
         const state = stateOf(log)
         const last = lastTurnEntry(log.entries)
+        const ends = log.entries.filter(({ event }) => event._tag === "done" || event._tag === "failed")
+        const total = (of: (entry: Entry) => number) => ends.reduce((sum, entry) => sum + of(entry), 0)
         const updated = began === undefined ? undefined : began + (last?.at ?? 0) * 1000
         const now = yield* Clock.currentTimeMillis
         const reply = log.entries.slice(index + 1).map(({ event }) =>
           event._tag === "text" ? event.text : event._tag === "text-start" ? "\n" : "",
         ).join("")
-        const landed = state === "running" ? landedOf(log.entries) : standingOf(log.entries)
+        const newest = state === "running" ? landedOf(log.entries) : standingOf(log.entries)
+        // A turn that committed nothing, such as an answer to a question, leaves earlier work merged.
+        const landed = newest?.ok && !newest.commit ? mergedOf(log.entries) ?? newest : newest
         const worktree: Worktree | undefined = prompts[0]?.worktree ? {
           branch: branchOf(id),
           state: unlanded(log.entries) ? "merging" : landed === undefined ? "working" : landed.commit ? "merged" : landed.ok ? "unchanged" : "held",
@@ -756,9 +767,16 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           latest: latest?.text ?? "",
           preview: previewLine(reply),
           inactive: state !== "running" && updated !== undefined && now - updated >= 72 * 3600_000,
+          created: log.entries.find(({ event }) => event._tag === "prompt")?.began,
           began,
+          updated,
+          // Codex doesn't always say how long it took.
+          worked: total(({ at, event }) => (event._tag === "done" && event.ms) || at * 1000),
+          tokens: total(({ event }) => (event._tag === "done" && event.tokens) || 0),
           turns: prompts.length,
           state,
+          waiting: last?.event._tag === "waiting",
+          failure: state === "failed" ? reasonOf(log.entries) : undefined,
           parent: prompts[0]?.parent,
           helpers: (yield* working(id, log.entries)).length,
           ask: askOf(log.entries),

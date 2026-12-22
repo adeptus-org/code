@@ -100,7 +100,7 @@ button {
 /* ---------------------------------------------------------------- Shell */
 
 .app {
-  --sidebar-width: 255px;
+  --sidebar-width: 272px;
   display: grid;
   grid-template:
     "side top changes" auto
@@ -238,173 +238,110 @@ button {
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding-top: 16px;
+  padding: 14px 10px 0;
   overflow: hidden;
   background: var(--sunken);
   border-right: 1px solid var(--line);
 }
+.sidebar > :is(.brand, .drawer-head) { flex: none; }
 
-.sidebar > :is(.brand, .drawer-head) {
-  flex: none;
-  margin: 0 14px 10px;
-}
+.brand { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 2px 0 8px; }
+.brand strong { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.brand .mark { flex: none; width: 16px; height: 16px; border-radius: 5px; background: var(--accent); }
+.brand .new-thread { color: var(--text); }
 
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
+/* The scrollbar takes the sidebar's right edge, so rows keep their width with or without one. */
+.threads { flex: 1; min-height: 0; margin-right: -10px; padding-bottom: 24px; overflow-y: auto; scrollbar-gutter: stable; }
+/* A touch screen draws its scrollbar over the rows and leaves it no room. */
+@media (pointer: coarse) { .threads { padding-right: 10px; } }
+.threads .empty { padding: 14px 8px 0; color: var(--text3); }
+.threads ul { margin: 0; padding: 0; list-style: none; }
 
-.brand .mark {
-  width: 16px;
-  height: 16px;
-  border-radius: 5px;
-  background: var(--accent);
-}
+.group { display: flex; align-items: center; gap: 6px; height: 28px; margin: 14px 0 0; padding: 0 8px; color: var(--text3); font: 500 11px/16px var(--sans); }
+.group small { font-size: inherit; font-weight: 400; }
+.group a { display: flex; align-items: center; align-self: stretch; text-decoration: none; }
+.group a:hover { color: var(--text2); text-decoration: underline; }
+summary.group { margin-top: 8px; border-radius: var(--inner); list-style: none; cursor: pointer; }
+summary.group::-webkit-details-marker { display: none; }
+summary.group:hover { color: var(--text2); }
+details[open] > summary.group .octicon { rotate: 90deg; }
 
-.project {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  overflow-y: auto;
-  padding: 0 12px 24px;
-}
+.row { display: flex; align-items: center; border-radius: var(--inner); }
+.row:hover, .row:has([aria-current="page"]) { background: var(--raised); }
+.row-link { flex: 1; min-width: 0; }
+.thread-link { display: flex; align-items: center; gap: 9px; min-height: 32px; padding: 0 8px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
+.thread-link:focus-visible { outline-offset: -2px; }
+.thread-link[data-need] { align-items: flex-start; min-height: 46px; padding-block: 6px; }
+.thread-link[data-need] .glyph { margin-top: 2px; }
+.thread-link > .tile { align-self: center; }
+.thread-link[data-navigation="pending"] { opacity: 0.6; }
+.thread-link .words { flex: 1; min-width: 0; }
+.thread-link :is(.title, .why) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-link[data-strong] .title { font-weight: 500; }
+.thread-link[data-merged] .title { color: var(--text2); }
+.thread-link .why { color: var(--text2); font-size: 11px; line-height: 16px; }
+.thread-link .when { flex: none; color: var(--text3); font-size: 11px; }
+.thread-link .when:empty { display: none; }
+.thread-link .merged { color: var(--accent-text); }
+.thread-link > .octicon { color: var(--text3); }
 
-/* Keep the same row width whether the scrollbar occupies its 10px gutter or overlays it. */
-nav.sidebar .project {
-  grid-template-columns: minmax(0, 228px);
-  padding-right: 4px;
-}
+/* The card has it too, but a card needs a pointer that can rest, and JavaScript. */
+@media (hover: hover) and (scripting: enabled) { .row .beside { display: none; } }
 
-.project h2, .project summary {
-  padding: 8px;
-  color: var(--text3);
-  font: 500 13px var(--sans);
-  overflow-wrap: anywhere;
-}
-.project h2, .attention { display: flex; align-items: center; gap: 10px; }
-.project .rule { flex: 1; border-top: 1px solid var(--line); }
-.project h2 a { font-size: 16px; text-decoration: none; }
-.project summary { cursor: pointer; }
-.attention { padding: 6px 8px; text-decoration: none; }
-.attention::before, [data-state="failed"] .glyph::after {
-  content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--text2);
-}
-.attention:hover, .project summary:hover { color: var(--accent-text); }
+.fold { display: flex; flex: none; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--inner); color: var(--text3); background: transparent; font-size: 11px; cursor: pointer; }
+.fold:hover { color: var(--text); }
+.fold:focus-visible { outline-offset: -2px; }
+.row:has(.fold) .thread-link { padding-right: 4px; }
 
-.project .row {
-  position: relative;
-  min-width: 0;
-}
+/* The threads a commander started, each on a branch of the line that comes down from its icon.
+ * Without JavaScript nothing could open them, so they all show. */
+.crew { margin-bottom: 4px; }
+@media (scripting: enabled) { .helpers[data-closed] { display: none; } }
+.helpers li { position: relative; --line-x: 16px; --turn: 15px; }
+.helpers li:has([data-need]) { --turn: 16px; }
+.helpers .thread-link { min-height: 30px; padding-left: 34px; }
+.helpers .thread-link[data-need] { min-height: 46px; }
+.helpers li::before, .helpers li::after { content: ""; position: absolute; z-index: 1; top: 0; left: var(--line-x); border: 0 solid color-mix(in srgb, var(--text3) 55%, transparent); pointer-events: none; }
+.helpers li::before { width: 12px; height: var(--turn); border-width: 0 0 1px 1px; border-bottom-left-radius: 8px; }
+.helpers li:not(:last-child)::after { bottom: 0; border-left-width: 1px; }
 
-/* "Open beside" sits over the end of its row, shown when the row is hovered or focused. */
-.project .row .beside {
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--inner);
-  color: var(--text3);
-  background: var(--raised);
-  opacity: 0;
-  transform: translateY(-50%);
-}
-
-.project .row:hover .beside,
-.project .row .beside:focus-visible { opacity: 1; }
-.project .row .beside:hover { color: var(--text); }
-.project .row .beside:focus-visible { outline: 2px solid var(--accent); }
-
-@media (hover: hover) {
-  .project .row:hover:has(.beside) .thread-link,
-  .project .row:has(.beside:focus-visible) .thread-link { padding-right: 36px; }
-}
-
-/* Touch screens have no hover, so the link always shows there, after the state. */
-@media (hover: none) {
-  .project .row { display: flex; align-items: center; gap: 4px; }
-  .project .row .thread-link { flex: 1; min-width: 0; }
-  .project .row .beside { position: static; flex: none; opacity: 1; transform: none; }
-}
-
-.project ul {
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* The threads another one created, on a line under it. */
-.project .helpers {
-  margin: 2px 0 0 14px;
-  border-left: 1px solid var(--line);
-}
-.helpers .thread-link { padding-left: 16px; border-radius: 0 var(--inner) var(--inner) 0; }
-
-.project .empty {
-  padding: 0 8px;
-  color: var(--text3);
-}
-
-.thread-link {
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr);
-  column-gap: 6px;
-  padding: 7px 8px;
-  border-radius: var(--inner);
-  color: var(--text);
-  text-decoration: none;
-}
-
-.thread-link:hover,
-.thread-link[aria-current="page"] {
-  color: var(--text);
-  background: var(--raised);
-}
-
-.thread-link :is(.title, .meta) {
-  grid-column: 2;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.thread-link .title { font-size: 13px; font-weight: 400; -webkit-font-smoothing: antialiased; }
-.thread-link[data-state="failed"] .title { font-weight: 500; }
-.thread-link .meta { color: var(--text3); font-size: 11px; }
-.thread-link[data-state="failed"] .meta { color: var(--accent-text); }
-.glyph {
-  position: relative;
-  grid-row: 1 / 3;
-  justify-self: center;
-  margin-top: 3px;
-  width: 14px;
-  height: 14px;
-  color: var(--accent);
-}
+.glyph { flex: none; width: 16px; height: 16px; color: var(--accent); }
 .glyph[data-provider="codex"] { color: var(--codex); }
 .gear { display: flex; transform: rotateY(17deg) rotateX(35deg) rotate(11deg); }
 .goggles { display: flex; }
-:is(.gear, .goggles) svg { width: 14px; height: 14px; overflow: visible; }
-:is([data-state="done"], [data-state="stopped"]) :is(.gear, .goggles) { opacity: .6; }
+:is(.gear, .goggles) svg { overflow: visible; }
+[data-resting] .glyph { opacity: 0.55; }
 @media (prefers-reduced-motion: no-preference) {
-  [data-state="running"] .goggles { animation: look 4s ease-in-out infinite alternate; }
+  [data-moving] .goggles { animation: look 4s ease-in-out infinite alternate; }
 }
 @keyframes look {
   from { transform: rotateY(-32deg) rotateX(12deg); }
   to { transform: rotateY(32deg) rotateX(12deg); }
 }
-[data-state="failed"] .glyph::after { position: absolute; top: 0; right: -2px; box-shadow: 0 0 0 2px var(--sunken); }
-.thread-link:is(:hover, [aria-current="page"]) .glyph::after { box-shadow: 0 0 0 2px var(--raised); }
-/* Goggles are shorter than a gear, so the dot moves out to leave both lenses showing. */
-[data-state="failed"] .glyph:has(.goggles)::after { top: -3px; right: -4px; }
-.thread-link[data-navigation="pending"] { opacity: 0.6; }
+
+/* ---------------------------------------------------------------- A thread's card */
+
+.thread-card { width: 330px; color: var(--text2); }
+.card-body { display: grid; padding: 14px 16px 12px; }
+.card-body > strong { color: var(--text); font-size: 14px; font-weight: 600; line-height: 20px; }
+.card-body > :is(strong, p) { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.card-body > p { margin-top: 3px; }
+.card-body > :not(.fact) + .fact { margin-top: 10px; }
+.fact { display: flex; align-items: center; gap: 10px; min-height: 24px; }
+.fact > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fact > .octicon { color: var(--text3); }
+.fact :is(.add, .del) { margin-left: 6px; font: 11px/16px var(--mono); }
+.add { color: var(--accent-text); }
+.del { color: var(--fault); }
+.card-end { display: flex; gap: 10px; padding: 10px 16px; border-top: 1px solid var(--line); }
+.card-end > :first-child { flex: none; width: 16px; margin-top: 1px; --behind: var(--raised); }
+.card-end > div { min-width: 0; }
+.card-end strong { display: block; color: var(--text); font-weight: 500; }
+.card-end[data-tone="accent"] > .octicon { color: var(--accent-text); }
+.card-end[data-tone="fault"] :is(strong, .octicon) { color: var(--fault); }
+.card-end div > span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; font-size: 11px; line-height: 16px; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.card-end code { color: var(--text3); font-family: var(--mono); }
+.card-actions { display: flex; gap: 2px; padding: 8px; border-top: 1px solid var(--line); }
 
 /* ---------------------------------------------------------------- Thread */
 
@@ -547,7 +484,8 @@ nav.sidebar .project {
   grid-area: side;
   align-self: start;
   justify-self: end;
-  margin: 16px calc(1px + 14px + 28px + 8px) 0 0;
+  /* Beside New thread, at the end of the sidebar's first row. */
+  margin: 14px 43px 0 0;
   z-index: 1;
 }
 @media (max-width: 760px) {
@@ -1281,6 +1219,12 @@ button.file:hover {
       / minmax(0, 1fr);
   }
   .app > .sidebar { display: none; }
+  .thread-link, .helpers .thread-link, .helpers .thread-link[data-need] { min-height: 48px; }
+  .helpers li { --turn: 24px; }
+  .brand { height: 44px; }
+  .fold, .group { height: 44px; }
+  .fold { min-width: 44px; }
+  .group { margin-top: 0; }
   .threads-host { display: block; }
   /* A phone has no ⌘ key; the send button is the way to send. */
   .hint { display: none; }

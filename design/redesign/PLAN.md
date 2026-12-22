@@ -69,6 +69,9 @@ Also on the boards and not recorded, so left out:
 14. **Allo.** The app ships a 954 KB variable font. The design's three weights are 80 KB each and replace it. Japanese and Cyrillic keep the system font.
 
 15. **A merge can be held back for reasons other than a check**: a conflict, uncommitted files, or a main checkout that isn't ready. The list of checks shows only for a failed check. Other reasons show in words, and "Fix it and merge" shows only when the helper can fix it.
+16. **Two threads with the same name** had a second line with the words that differ. A row is now one line, so they differ by time, and by the last message in the card.
+17. **The card needs a mouse or a keyboard, and JavaScript.** Without those, each row keeps its "Open beside" link, and every crew shows open where nothing could open it.
+18. **A crew also opens while one of its helpers is on screen**, or no row in the sidebar would be marked as the open thread.
 
 ## Approving a command
 

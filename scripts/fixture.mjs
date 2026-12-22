@@ -110,7 +110,7 @@ write(form, "Settings form",
     ...tool(5, "mcp__adeptus-code__send_message", theme, { thread: theme, text: "It's \"theme\". It takes light, dark or system." }, "Sent."),
     ...say(8, "I told Theme switch what the field is called."), ...done(9, 3_000), [9, { _tag: "landed", ok: true }]], { forwarded: true, from: { thread: theme, turn: 1 } }))
 write(saved, "Saved preferences",
-  turn(21, job("Save the preferences between visits."), astra, [
+  turn(20.9, job("Save the preferences between visits."), astra, [
     ...edit(300, "src/preferences.ts", "", "const key = \"adeptus-preferences\"\n\nexport const load = () => JSON.parse(localStorage.getItem(key) ?? \"{}\")\nexport const save = (preferences) => localStorage.setItem(key, JSON.stringify(preferences))"),
     ...say(835, "Preferences now survive a reload."), ...done(840, 29_000),
     [870, { _tag: "landed", ok: false, reason: "`npm run typecheck` failed:\n> code@ typecheck\n> adeptus sync && tsc --noEmit\n\nsrc/threads.ts(41,7): error TS2322: Type 'string' is not assignable to type 'Theme'." }]], helper))

@@ -55,13 +55,23 @@ export const ThreadSummary = Schema.Struct({
   latest: Schema.String,
   preview: Schema.optional(Schema.String),
   inactive: Schema.optional(Schema.Boolean),
+  /** When it was started, and when its newest turn began and last did something. */
+  created: Schema.optional(Schema.Number),
   began: Schema.optional(Schema.Number),
+  updated: Schema.optional(Schema.Number),
+  /** Milliseconds its agent worked and tokens it used, over the turns that ended. */
+  worked: Schema.optional(Schema.Number),
+  tokens: Schema.optional(Schema.Number),
   turns: Schema.Number,
   state: ThreadState,
   /** The thread whose agent created this one. */
   parent: Schema.optional(Schema.String),
   /** How many threads are working for this one now. It continues when they finish. */
   helpers: Schema.optional(Schema.Number),
+  /** Whether its turn only waits for commands it left running in the background. */
+  waiting: Schema.optional(Schema.Boolean),
+  /** Why its newest turn failed, in the agent's words. */
+  failure: Schema.optional(Schema.String),
   /** What its agent asked the user, until they write to the thread again. */
   ask: Schema.optional(Ask),
   /** Where it works, when that isn't the main checkout. */

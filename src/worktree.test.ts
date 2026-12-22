@@ -273,11 +273,15 @@ live("tells a builder about a conflict at the start of a build turn, and not of 
     yield* ended
     expect((yield* call("Plan again")).prompt).toContain("NOT merged. It conflicts with main in a.txt.")
     yield* Effect.suspend(() => turns.reply(id, "WRITE settled", build)).pipe(Effect.retry({ times: 100, schedule: Schedule.spaced("50 millis") }))
-    expect(yield* ended).toMatchObject({ worktree: { state: "merged" } })
+    const { worktree: settled } = yield* ended
+    expect(settled).toMatchObject({ state: "merged", detail: expect.any(String) })
+    // A turn that commits nothing leaves the work before it merged.
+    yield* Effect.suspend(() => turns.reply(id, "Say what you did", build)).pipe(Effect.retry({ times: 100, schedule: Schedule.spaced("50 millis") }))
+    expect((yield* ended).worktree).toEqual(settled)
 
     // A failed check is another matter than the conflict that main brought since, so it hears both.
     yield* Effect.promise(() => write(cwd, "broken", "x"))
-    yield* turns.reply(id, "WRITE more", build)
+    yield* Effect.suspend(() => turns.reply(id, "WRITE more", build)).pipe(Effect.retry({ times: 100, schedule: Schedule.spaced("50 millis") }))
     expect(yield* ended).toMatchObject({ worktree: { state: "held", detail: expect.stringContaining("a.test.ts broke") } })
     yield* Effect.promise(() => write(dir, "a.txt", "moved\n"))
     yield* turns.reply(id, "WRITE last", build)
