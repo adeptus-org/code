@@ -1474,6 +1474,8 @@ button.file:hover {
 
 .commit-said[data-tone="ok"] { color: var(--ok-text); }
 .commit-said[data-tone="bad"] { color: var(--bad-text); }
+/* Why a builder's work was held back can be the end of a test run. */
+.merge-said { max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ---------------------------------------------------------------- Narrow screens */
 

@@ -1,0 +1,189 @@
+import { execFile } from "node:child_process"
+import { existsSync } from "node:fs"
+import { readdir, symlink } from "node:fs/promises"
+import { join } from "node:path"
+import { Effect, Option, Semaphore } from "effect"
+import { agentProcess } from "./agent.server"
+
+// Each builder that another thread creates works in a git worktree of its own, on its own branch,
+// so builders never touch the same files. Its finished work reaches the main checkout only as a
+// commit that already contains the target branch and passed the checks.
+
+/** Where the worktrees are, from the repository's root. Inside it, so `.gitignore` leaves them out
+ * and the watcher of the main checkout sees them too. */
+export const worktreesDir = ".adeptus-code/worktrees"
+export const branchOf = (id: string) => "builder/" + id.slice(0, 8)
+const pathOf = (root: string, id: string) => join(root, worktreesDir, id)
+
+interface Answer {
+  readonly ok: boolean
+  readonly out: string
+  readonly err: string
+}
+const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+  Effect.promise(
+    () =>
+      new Promise<Answer>((resolve) =>
+        execFile("git", args, { cwd, maxBuffer: 16 * 1024 * 1024 }, (error, out, err) => resolve({ ok: error === null, out: out.trim(), err: err.trim() })),
+      ),
+  )
+const said = ({ out, err }: Answer) => (err || out || "git gave no reason.").slice(-1000)
+
+/** The branch a builder's work goes to: the one the main checkout was on when it began. */
+const targetOf = (root: string, id: string) => Effect.map(git(root, "config", `branch.${branchOf(id)}.target`), ({ out }) => out)
+
+/** The worktrees on disk, each with the commit its changes are counted from. */
+export const openWorktrees = (root = process.cwd()) =>
+  Effect.gen(function* () {
+    const ids = yield* Effect.promise(() => readdir(join(root, worktreesDir)).catch((): Array<string> => []))
+    const found = yield* Effect.forEach(ids, (id) =>
+      Effect.gen(function* () {
+        const cwd = pathOf(root, id)
+        if (!existsSync(join(cwd, ".git"))) return []
+        const base = yield* git(cwd, "merge-base", "HEAD", yield* targetOf(root, id))
+        return base.ok ? [{ id, cwd, base: base.out }] : []
+      }), { concurrency: 4 })
+    return found.flat()
+  })
+
+/** What became of a builder's finished work. */
+export interface Landed {
+  readonly ok: boolean
+  /** The commit the target branch moved to. Without one, there was nothing to merge. */
+  readonly commit?: string
+  readonly reason?: string
+}
+
+export interface WorktreesOptions {
+  readonly root?: string
+  /** The commands that must pass before work is merged. */
+  readonly checks?: ReadonlyArray<ReadonlyArray<string>>
+}
+
+export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "typecheck"], ["npm", "test"]] }: WorktreesOptions = {}) =>
+  Effect.gen(function* () {
+    // One merge at a time: each is checked against the work merged before it.
+    const merging = yield* Semaphore.make(1)
+    const path = (id: string) => pathOf(root, id)
+    const clean = (cwd: string) => Effect.map(git(cwd, "status", "--porcelain"), ({ ok, out }) => ok && out === "")
+
+    /** Makes builder `id`'s worktree, or brings the one it has up to date when nothing is in the way. */
+    const open = Effect.fn("Worktrees.open")(function* (id: string) {
+      const cwd = path(id)
+      const branch = branchOf(id)
+      if (existsSync(join(cwd, ".git"))) {
+        // Unfinished work, such as a conflict it was asked to resolve, stays as it is.
+        if (yield* clean(cwd)) {
+          const merged = yield* git(cwd, "merge", "--no-edit", yield* targetOf(root, id))
+          if (!merged.ok) yield* git(cwd, "merge", "--abort")
+        }
+        return cwd
+      }
+      const head = yield* git(root, "symbolic-ref", "--short", "HEAD")
+      if (!head.ok) return yield* Effect.fail("The main checkout isn't on a branch, so a builder has nowhere to merge its work.")
+      yield* git(root, "worktree", "prune")
+      const known = (yield* git(root, "show-ref", "--verify", "--quiet", "refs/heads/" + branch)).ok
+      const added = yield* git(root, "worktree", "add", ...(known ? [cwd, branch] : ["-b", branch, cwd]))
+      if (!added.ok) return yield* Effect.fail("Could not make a worktree: " + said(added))
+      if (!known) yield* git(root, "config", `branch.${branch}.target`, head.out)
+      // The checks need the dependencies, which git doesn't copy.
+      const modules = join(root, "node_modules")
+      if (existsSync(modules)) yield* Effect.promise(() => symlink(modules, join(cwd, "node_modules")).catch(() => undefined))
+      return cwd
+    })
+
+    /** Runs one check, and answers with the end of its output if it fails. */
+    const failure = (command: ReadonlyArray<string>, cwd: string) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const child = yield* agentProcess(command, cwd, 1000)
+          let output = ""
+          const keep = (chunk: unknown) => {
+            output = (output + chunk).slice(-3000)
+          }
+          child.stdout.on("data", keep)
+          child.stderr.on("data", keep)
+          child.stdin.end()
+          const passed = yield* Effect.callback<boolean>((resume) => {
+            child.once("error", (error) => {
+              keep(error.message)
+              resume(Effect.succeed(false))
+            })
+            child.once("close", (code) => resume(Effect.succeed(code === 0)))
+          }).pipe(Effect.timeoutOption("10 minutes"))
+          if (Option.isNone(passed)) return Option.some(`\`${command.join(" ")}\` did not finish in 10 minutes.`)
+          return passed.value ? Option.none<string>() : Option.some(`\`${command.join(" ")}\` failed:\n${output.trim()}`)
+        }),
+      )
+
+    const held = (reason: string): Landed => ({ ok: false, reason })
+
+    /** Merges builder `id`'s commits into the branch it started from, once they pass the checks
+     * together with everything already there. The target is left alone unless all of it works.
+     * Only waiting and the checks can be interrupted, so a merge is never cut in half: `restore`
+     * is from the caller's `uninterruptibleMask`. */
+    const land = (id: string, restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) => {
+      const attempt = Effect.gen(function* () {
+        const cwd = path(id)
+        const target = yield* targetOf(root, id)
+        if (!existsSync(join(cwd, ".git")) || target === "") return held("Its worktree is gone.")
+        if (!(yield* clean(cwd))) return held("It left uncommitted changes. They need to be committed, or undone.")
+        const ahead = yield* git(cwd, "rev-list", "--count", target + "..HEAD")
+        if (!ahead.ok) return held(said(ahead))
+        if (ahead.out === "0") return { ok: true } satisfies Landed
+
+        // The target can move while the checks run, say by a commit from the Changes panel.
+        for (let tries = 0; tries < 3; tries++) {
+          const merged = yield* git(cwd, "merge", "--no-edit", target)
+          if (!merged.ok) {
+            const conflicts = yield* git(cwd, "diff", "--name-only", "--diff-filter=U")
+            if (conflicts.out === "") {
+              yield* git(cwd, "merge", "--abort")
+              return held(`${target} could not be merged into it: ${said(merged)}`)
+            }
+            // The markers stay for the builder, who may edit, add and commit, but not merge.
+            return held(`It conflicts with ${target} in ${conflicts.out.split("\n").join(", ")}. The conflict markers are in its worktree: resolve them, then git add and git commit.`)
+          }
+          for (const check of checks) {
+            const failed = yield* restore(failure(check, cwd))
+            if (Option.isSome(failed)) return held(failed.value)
+          }
+          // What was checked is what is merged, so a check may not leave edits behind.
+          if (!(yield* clean(cwd))) return held("The checks changed files that git tracks. Commit those changes, or undo them.")
+          const commit = (yield* git(cwd, "rev-parse", "HEAD")).out
+          const current = yield* git(root, "symbolic-ref", "--short", "HEAD")
+          if (current.out !== target) return held(`The main checkout is no longer on ${target}. Switch it back to merge this work.`)
+          const moved = yield* git(root, "merge", "--ff-only", commit)
+          if (moved.ok) return { ok: true, commit: commit.slice(0, 7) } satisfies Landed
+          const behind = (yield* git(root, "merge-base", "--is-ancestor", target, commit)).ok
+          if (behind) return held(`The main checkout has uncommitted changes in the way: ${said(moved)}`)
+        }
+        return held(`${target} kept changing while the checks ran. Try again.`)
+      })
+      return Effect.acquireUseRelease(
+        restore(Semaphore.take(merging, 1)),
+        () => attempt,
+        () => Semaphore.release(merging, 1),
+      )
+    }
+
+    /** Removes builder `id`'s worktree. Work that was never merged stays on its branch. */
+    const remove = Effect.fn("Worktrees.remove")(function* (id: string) {
+      const cwd = path(id)
+      const branch = branchOf(id)
+      if (existsSync(join(cwd, ".git"))) {
+        if (!(yield* clean(cwd))) {
+          yield* git(cwd, "add", "-A")
+          const saved = yield* git(cwd, "commit", "--no-verify", "-m", "Unfinished work of a deleted thread")
+          // Better a leftover folder than lost work.
+          if (!saved.ok) return yield* Effect.logWarning(`Kept ${cwd}: its changes could not be saved.`, said(saved))
+        }
+        yield* git(root, "worktree", "remove", "--force", cwd)
+      }
+      const target = yield* targetOf(root, id)
+      if (target !== "" && (yield* git(root, "merge-base", "--is-ancestor", branch, target)).ok) yield* git(root, "branch", "-D", branch)
+    })
+
+    return { path, open, land, remove }
+  })
+export type Worktrees = Effect.Success<ReturnType<typeof makeWorktrees>>

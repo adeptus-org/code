@@ -26,7 +26,8 @@
 /.claude/skills/.adeptus-verify.target
 /.claude/skills/adeptus-ui
 /.claude/skills/.adeptus-ui.target
-node_modules/
+# No slash: a builder's worktree has a link here, which a folder pattern would not match.
+node_modules
 dist/
 .vp/
 .cloudflare/

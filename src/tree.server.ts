@@ -1,11 +1,15 @@
 import { execFile, spawn } from "node:child_process"
 import { watch } from "node:fs"
+import { join } from "node:path"
 import { Context, Duration, Effect, FiberHandle, Layer, Queue, Stream, SubscriptionRef } from "effect"
 import { CommitRefused, NothingToCommit } from "./threads"
+import { worktreesDir } from "./worktree.server"
 
 /** The files under `.git` whose change also changes the Changes panel: staging, commits and
  * switching branches. Other files there, such as objects and logs, change along with them. */
-const gitState = /^\.git\/(index|HEAD|refs\/heads\/.*)$/
+const gitState = /^\.git\/((worktrees\/[^/]+\/)?(index|HEAD)|refs\/heads\/.*)$/
+/** A path in a builder's worktree: its folder, and the path inside it. */
+const inWorktree = new RegExp(`^(${worktreesDir}/[^/]+)/(.+)$`)
 
 /** The paths of `paths` that git ignores in `cwd`. */
 const ignored = (cwd: string, paths: ReadonlyArray<string>) =>
@@ -27,10 +31,17 @@ const ignored = (cwd: string, paths: ReadonlyArray<string>) =>
 const relevant = (cwd: string, paths: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     if (paths.some((path) => gitState.test(path))) return true
-    const files = paths.filter((path) => path !== ".git" && !path.startsWith(".git/"))
-    if (files.length === 0) return false
-    const skip = yield* ignored(cwd, files)
-    return files.some((path) => !skip.has(path))
+    // The main checkout ignores the worktrees, so each is asked about its own files.
+    const folders = new Map<string, Array<string>>()
+    for (const path of paths) {
+      const [, folder = "", file = path] = inWorktree.exec(path) ?? []
+      if (file !== ".git" && !file.startsWith(".git/")) folders.set(folder, [...(folders.get(folder) ?? []), file])
+    }
+    for (const [folder, files] of folders) {
+      const skip = yield* ignored(join(cwd, folder), files)
+      if (files.some((path) => !skip.has(path))) return true
+    }
+    return false
   })
 
 export interface WorkingTreeOptions {

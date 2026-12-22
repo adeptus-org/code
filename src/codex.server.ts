@@ -46,22 +46,22 @@ const toolEvent = (item: typeof Item.Type, completed: boolean): TurnEvent | unde
 
 /** `.codex/rules` lets some commands out of the sandbox, whatever the turn's mode. Codex reads a
  * project's rules only if it trusts the folder, so a plan runs as if it didn't. */
-const appServer = ({ mode }: Choice): ReadonlyArray<string> => [
+const appServer = ({ mode }: Choice, cwd: string): ReadonlyArray<string> => [
   "codex",
-  ...(mode === "plan" ? ["-c", `projects={${JSON.stringify(process.cwd())}={trust_level="untrusted"}}`] : []),
+  // A worktree can get its trust from the main checkout, so a plan there names both.
+  ...(mode === "plan" ? ["-c", `projects={${[...new Set([process.cwd(), cwd])].map((dir) => `${JSON.stringify(dir)}={trust_level="untrusted"}`).join(",")}}`] : []),
   "app-server", "--listen", "stdio://",
 ]
 
 /** One app-server per turn. A new process must check its login before receiving any history. */
 export const codexTurn = (
   prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; replyTo?: ReadonlyArray<string> } | undefined,
-  command: ReadonlyArray<string> = appServer(choice), grace?: number,
+  command?: ReadonlyArray<string>, grace?: number, cwd = process.cwd(),
 ): Stream.Stream<TurnEvent> => Stream.callback<TurnEvent>(Effect.fnUntraced(function* (queue) {
-  const cwd = process.cwd()
   const env = { ...process.env }
   delete env.OPENAI_API_KEY
   delete env.CODEX_API_KEY
-  const child = yield* agentProcess(command, cwd, grace, env)
+  const child = yield* agentProcess(command ?? appServer(choice, cwd), cwd, grace, env)
   const send = (method: string, id?: number, params?: object) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n")
   let finished = false
   let accepted = false

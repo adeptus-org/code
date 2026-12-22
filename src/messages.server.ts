@@ -29,7 +29,9 @@ const SendMessage = Tool.make("send_message", {
 const CreateThread = Tool.make("create_thread", {
   description:
     "Create a thread of this Adeptus Code workspace and give it a job, such as planning, building or checking one thing. " +
-    "It works on its own while you do, with a separate context, in the same checkout. Its final reply comes back to you as your next prompt. " +
+    "It works on its own while you do, with a separate context. Its final reply comes back to you as your next prompt. " +
+    "In build mode it gets its own git worktree, made from the last commit: it can't see uncommitted edits, so commit what it needs first. " +
+    "What it commits is merged into the main checkout when its turn ends, if the checks pass. Otherwise its result says why not. " +
     "To give the same thread more work, such as a failed check to fix, use send_message with its id.",
   parameters: Schema.Struct({
     title: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(80)).annotate({ description: "A short name for the thread, shown in the sidebar." }),

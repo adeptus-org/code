@@ -10,7 +10,8 @@ import { agentHeader, continuation } from "./history.server"
 import { previewLine } from "./markdown"
 import { WorkingTree } from "./tree.server"
 import { feeds, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
-import { defaultEffort, providerOf, type ThreadState, type ThreadSummary } from "./threads"
+import { defaultEffort, providerOf, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
+import { branchOf, makeWorktrees, type Worktrees } from "./worktree.server"
 
 interface Log {
   readonly entries: ReadonlyArray<Entry>
@@ -19,7 +20,7 @@ interface Log {
 }
 type Prompt = Extract<TurnEvent, { _tag: "prompt" }>
 /** What a turn is asked, and by whom. */
-interface Request extends Pick<Prompt, "forwarded" | "parent" | "results"> {
+interface Request extends Pick<Prompt, "forwarded" | "parent" | "results" | "worktree"> {
   readonly prompt: string
   readonly choice: Choice
   /** How many messages between threads led here: 0 when a person asked. */
@@ -73,12 +74,32 @@ const titleOf = (entries: ReadonlyArray<Entry>) =>
   entries.flatMap(({ event }) => (event._tag === "title" ? [event.text] : [])).at(-1) ?? promptsOf(entries)[0]?.text ?? ""
 const nameOf = (entries: ReadonlyArray<Entry>) => titleOf(entries).split("\n")[0]!.trim()
 
-/** The newest entry of a turn, past any rename. */
-const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title")
+/** The newest entry of a turn, past any rename and what became of its work. */
+const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed")
+
+/** What became of the newest turn's work, once that is known. */
+const landedOf = (entries: ReadonlyArray<Entry>) => {
+  const event = entries.findLast(({ event }) => event._tag === "landed" || event._tag === "prompt")?.event
+  return event?._tag === "landed" ? event : undefined
+}
+/** Whether the newest turn built something in its worktree that hasn't been merged or held back
+ * yet. The log alone says so, so a restart in the middle of a merge starts it again. */
+const unlanded = (entries: ReadonlyArray<Entry>) => {
+  const asked = promptsOf(entries).at(-1)
+  const last = lastTurnEntry(entries)?.event
+  return asked?.worktree === true && asked.mode === "build" && last?._tag === "done" && last.ok && landedOf(entries) === undefined
+}
+const landedNote = (entries: ReadonlyArray<Entry>) => {
+  const landed = landedOf(entries)
+  if (landed === undefined) return ""
+  if (landed.commit) return `\n\nIts work passed the checks and was merged as ${landed.commit}.`
+  if (landed.ok) return "\n\nIt committed nothing, so there was nothing to merge."
+  return `\n\nIts work was NOT merged. ${landed.reason ?? ""}\nTo have it fixed, send it back with send_message.`
+}
 
 const stateOf = ({ entries, over }: Log): ThreadState => {
   const last = lastTurnEntry(entries)?.event
-  if (last?._tag === "prompt") return "running"
+  if (last?._tag === "prompt" || unlanded(entries)) return "running"
   if (last?._tag === "done") return last.ok ? "done" : "failed"
   if (last?._tag === "failed") return last.reason.startsWith("Stopped") ? "stopped" : "failed"
   return over ? "failed" : "running"
@@ -112,6 +133,9 @@ export interface TurnsOptions {
   readonly dir?: string
   /** Gives each turn's CLI the tools to message other threads, served at `/api/mcp`. */
   readonly messages?: boolean
+  /** Gives each builder that another thread creates its own worktree. Without them, every thread
+   * works in the main checkout. */
+  readonly worktrees?: Worktrees
 }
 
 /** Where this server answers, so a turn's CLI can reach its messaging tools. Each request
@@ -142,7 +166,7 @@ const parallelJobs = parallel - 1
 /** Where the process keeps, for each threads directory, how to retire the services that own it. */
 const ownersKey = Symbol.for("adeptus-code/turns-owners")
 
-export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messages = false }: TurnsOptions = {}) =>
+export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messages = false, worktrees }: TurnsOptions = {}) =>
   Effect.gen(function* () {
     // Owns every turn. Closing it, on release or when new services take over, stops them.
     const scope = yield* Scope.make()
@@ -276,7 +300,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           if (!due) return []
           const outcome = state === "done" ? "finished" : "did not finish: " + (reasonOf(turn) ?? "the agent reported an error.")
           const reply = clip(lastReply({ entries: turn, over: true })) || "(It wrote no reply.)"
-          return [{ thread, turn: index + 1, text: `"${nameOf(log.entries)}" (thread ${thread}) ${outcome}\n\n${reply}` }]
+          return [{ thread, turn: index + 1, text: `"${nameOf(log.entries)}" (thread ${thread}) ${outcome}\n\n${reply}${landedNote(turn)}` }]
         }),
       )
     })
@@ -301,15 +325,63 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       })
     })
 
+    /** Merges what the newest turn built in its worktree, if it did, and records how that went. */
+    const landing = Effect.fnUntraced(function* (id: string, run: Run) {
+      if (worktrees === undefined || !unlanded((yield* current(run)).entries)) return
+      yield* changed
+      yield* Effect.uninterruptibleMask((restore) =>
+        Effect.flatMap(worktrees.land(id, restore), (landed) => append(id, run, { _tag: "landed", ...landed })))
+    })
+
+    /** Records why a turn, or the merge after it, was cut short. */
+    const cutShort = Effect.fnUntraced(function* (id: string, run: Run) {
+      const log = yield* current(run)
+      if (stateOf(log) !== "running") return
+      if (!unlanded(log.entries)) return yield* append(id, run, { _tag: "failed", reason: retired ? restarted : run.cancelled ? cancelled : stopped })
+      // After a restart the merge starts again.
+      if (!retired) yield* append(id, run, { _tag: "landed", ok: false, reason: "It was stopped before the merge." })
+    })
+
+    /** Frees thread `id` once its turns have ended, then passes on what waited for that. */
+    const settle = Effect.fnUntraced(function* (id: string, run: Run, held: ReadonlyArray<Semaphore.Semaphore>) {
+      run.inbox = undefined
+      yield* SubscriptionRef.updateEffect(yield* run.log, (was) => Effect.as(unclaim(run), { ...was, over: true }))
+      yield* Effect.forEach(held, (lane) => Semaphore.release(lane, 1))
+      yield* changed
+      // The asking thread may be waiting for this result, and this one for a result that
+      // arrived as it was ending.
+      const parent = parentOf((yield* current(run)).entries)
+      if (parent) yield* wake(parent)
+      yield* wake(id)
+    })
+
+    /** Finishes a merge that a restart cut short. */
+    const reland = Effect.fnUntraced(function* (id: string) {
+      const run = runs.get(id)
+      if (run === undefined || worktrees === undefined || !unlanded((yield* current(run)).entries)) return
+      yield* claim(run)
+      run.cancelled = false
+      yield* SubscriptionRef.update(yield* run.log, (was) => ({ ...was, over: false }))
+      run.fiber = yield* landing(id, run).pipe(
+        Effect.onInterrupt(() => cutShort(id, run)),
+        Effect.ensuring(settle(id, run, [])),
+        Effect.forkIn(scope, { startImmediately: true }),
+      )
+    }, (work) => Effect.ignore(Effect.uninterruptible(work)))
+
     /** Write the prompt before acknowledging a start. The returned work owns the CLI, not the request. */
     const prepare = Effect.fn("Turns.prepare")(function* (id: string, run: Run, request: Request) {
       const { readers } = run
       const { prompt, choice, hops, senders, forwarded = false, parent, results } = request
       const log = yield* run.log
       const provider = providerOf(choice.model)
-      const { session, input } = continuation((yield* SubscriptionRef.get(log)).entries, provider, prompt)
+      const { entries: before } = yield* SubscriptionRef.get(log)
+      const { session, input } = continuation(before, provider, prompt)
+      // A thread stays where it began: Claude Code finds a session only from the folder it ran in.
+      const home = worktrees !== undefined && (request.worktree ?? promptsOf(before)[0]?.worktree) ? worktrees : undefined
+      const cwd = home?.path(id) ?? process.cwd()
       const began = yield* Clock.currentTimeMillis
-      const asked: Entry = { at: 0, began, event: { _tag: "prompt", text: prompt, forwarded, parent, results, ...choice } }
+      const asked: Entry = { at: 0, began, event: { _tag: "prompt", text: prompt, forwarded, parent, results, worktree: home && true, ...choice } }
       yield* save(id, asked)
       yield* SubscriptionRef.update(log, (was) => ({ entries: [...was.entries, asked], over: false }))
       const until = (ready: (count: number) => boolean) =>
@@ -332,16 +404,19 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const stream = Match.value(provider).pipe(
         Match.when("codex", () => {
           const replyTo = hops > 0 && hops < maxHops ? senders : undefined
-          return codexTurn(input, choice, session, messages ? { url: origin + "/api/mcp", token, replyTo } : undefined, command, grace)
+          return codexTurn(input, choice, session, messages ? { url: origin + "/api/mcp", token, replyTo } : undefined, command, grace, cwd)
         }),
         Match.when("claude", () => {
           const tools = messages ? messagingArgs(origin, token) : []
           const resume = Option.match(session, { onNone: () => [], onSome: (id) => ["--resume", id] })
-          return claudeTurn(input, process.cwd(), [...(command ?? claudeCommand), ...choiceArgs(choice), ...tools, ...resume], grace)
+          return claudeTurn(input, cwd, [...(command ?? claudeCommand), ...choiceArgs(choice), ...tools, ...resume], grace)
         }),
         Match.exhaustive,
       )
-      const work = Stream.runForEach(stream, (event) => append(id, run, event))
+      const work = Effect.matchEffect(home?.open(id) ?? Effect.succeed(cwd), {
+        onFailure: (reason) => append(id, run, { _tag: "failed", reason }),
+        onSuccess: () => Stream.runForEach(stream, (event) => append(id, run, event)),
+      })
       return Effect.suspend(() => {
         tokens.set(token, id)
         run.hops = hops
@@ -353,6 +428,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         // The losing side is interrupted, which stops the CLI when the turn was forgotten.
         Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (reason) => append(id, run, { _tag: "failed", reason }) })),
         Effect.ensuring(Effect.sync(() => tokens.delete(token))),
+        Effect.andThen(landing(id, run)),
       )
     })
 
@@ -415,21 +491,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         }
       }).pipe(
         // Also ends a turn that was still waiting for its slot.
-        Effect.onInterrupt(() => Effect.flatMap(current(run), (log) =>
-          stateOf(log) === "running"
-            ? append(id, run, { _tag: "failed", reason: retired ? restarted : run.cancelled ? cancelled : stopped })
-            : Effect.void)),
-        Effect.ensuring(Effect.gen(function* () {
-          run.inbox = undefined
-          yield* SubscriptionRef.updateEffect(yield* run.log, (was) => Effect.as(unclaim(run), { ...was, over: true }))
-          yield* Effect.forEach(held, (lane) => Semaphore.release(lane, 1))
-          yield* changed
-          // The asking thread may be waiting for this result, and this one for a result that
-          // arrived as it was ending.
-          const parent = parentOf((yield* current(run)).entries)
-          if (parent) yield* wake(parent)
-          yield* wake(id)
-        })),
+        Effect.onInterrupt(() => cutShort(id, run)),
+        Effect.ensuring(settle(id, run, held)),
         // Started at once: a Stop that came before the first step would skip the cleanup above.
         Effect.forkIn(scope, { startImmediately: true }),
       )
@@ -556,6 +619,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       // Finish any log repair and the turn's last write before removing its file.
       yield* run.log
       yield* Effect.ignore(stop(id))
+      if (promptsOf((yield* current(run)).entries)[0]?.worktree) yield* worktrees?.remove(id) ?? Effect.void
       runs.delete(id)
       yield* forget(id)
       yield* changed
@@ -575,6 +639,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const reply = log.entries.slice(index + 1).map(({ event }) =>
           event._tag === "text" ? event.text : event._tag === "text-start" ? "\n" : "",
         ).join("")
+        const landed = landedOf(log.entries)
+        const worktree: Worktree | undefined = prompts[0]?.worktree ? {
+          branch: branchOf(id),
+          state: unlanded(log.entries) ? "merging" : landed === undefined ? "working" : landed.commit ? "merged" : landed.ok ? "unchanged" : "held",
+          detail: landed?.commit ?? landed?.reason,
+        } : undefined
         return {
           id,
           prompt: prompts[0]?.text ?? "",
@@ -587,6 +657,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           state,
           parent: prompts[0]?.parent,
           helpers: (yield* working(id, log.entries)).length,
+          worktree,
           mode: latest?.mode ?? "plan",
           model: latest?.model ?? "default",
           effort: latest?.effort,
@@ -608,8 +679,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     })
     const get = (id: string) => Option.map(find(id), (run) => summary(id, run))
 
-    const jobPrompt = (from: string, text: string) =>
-      `${agentHeader}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message.\n\n${text}`
+    const jobPrompt = (from: string, text: string, worktree = false) =>
+      `${agentHeader}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message.` +
+      (worktree
+        ? " You work in your own git worktree, on your own branch. Commit your work with git add and git commit before your turn ends. The server then merges it, runs the checks and moves the main branch, so don't merge or push yourself. Don't add or upgrade packages: node_modules is shared."
+        : "") + `\n\n${text}`
     const jobSent = "The thread is working. Its result arrives as your next prompt, so end your turn when you have nothing else to do. Don't wait or poll."
 
     /** Refuses thread `id` more work for its helpers once it has given `maxJobs` since a person wrote. */
@@ -650,7 +724,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           "agent",
           () =>
             job
-              ? jobPrompt(from, text)
+              ? jobPrompt(from, text, receiver.worktree !== undefined)
               : `${agentHeader}${from}\nIf asked to reply, use send_message with thread set to the sender ID.\n\n${text}`,
         ),
         Match.exhaustive,
@@ -690,18 +764,22 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       if (parentOf(entries)) return yield* Effect.fail("A thread created by another thread can't create its own. Say in your reply what else is needed.")
       yield* allowJob(from)
       const id = crypto.randomUUID()
+      // Only builders need one: a thread that just reads works from the main checkout.
+      const worktree = worktrees !== undefined && (mode ?? "build") === "build"
+      if (worktree) yield* worktrees.open(id)
       // The parent's note comes first: a restart between the two finds no thread, not a lost one.
       yield* append(from, run, { _tag: "child", thread: id })
       const child = yield* fresh([])
       yield* append(id, child, { _tag: "title", text: title })
       yield* begin(id, child, {
-        prompt: jobPrompt(from, brief),
+        prompt: jobPrompt(from, brief, worktree),
+        worktree,
         choice: { model: model ?? asked.model, mode: mode ?? "build", effort: effort ?? asked.effort ?? defaultEffort },
         hops: run.hops ?? 0,
         forwarded: true,
         parent: from,
       })
-      return { id, note: jobSent }
+      return { id, note: worktree ? jobSent + " It started from the last commit, so it can't see uncommitted edits." : jobSent }
     })
 
     /** The other threads an agent holding `token` can message, newest first. */
@@ -749,7 +827,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const resume = Effect.suspend(() => {
       if (resumed) return Effect.void
       resumed = true
-      return Effect.forEach([...runs.keys()].slice(-recent), wake, { discard: true }).pipe(Effect.forkIn(scope), Effect.asVoid)
+      return Effect.forEach([...runs.keys()].slice(-recent), (id) => Effect.andThen(reland(id), wake(id)), { discard: true }).pipe(Effect.forkIn(scope), Effect.asVoid)
     })
 
     return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, others, list, get, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
@@ -763,7 +841,7 @@ delete process.env.ADEPTUS_CODE_THREADS
 /** The turns this server is running or has run, built once for the server in `appLayer`. */
 export class Turns extends Context.Service<Turns, Effect.Success<ReturnType<typeof makeTurns>>>()("harness/Turns") {
   // Threads are kept in the repository they work on, which .gitignore leaves out.
-  static readonly layer = Layer.effect(Turns, makeTurns({ dir: threadsDir, messages: true }))
+  static readonly layer = Layer.effect(Turns, Effect.flatMap(makeWorktrees(), (worktrees) => makeTurns({ dir: threadsDir, messages: true, worktrees })))
 }
 
 const cursor = Schema.decodeUnknownOption(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))

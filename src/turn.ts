@@ -31,6 +31,9 @@ export const TurnEvent = Schema.Union([
     // The turns of other threads whose results this prompt carries. Being listed here is what
     // marks a result as delivered.
     results: Schema.optional(Schema.Array(Result)),
+    // True when the turn runs in the thread's own worktree. A build turn there that ends well
+    // isn't over until `landed` says what became of its work.
+    worktree: Schema.optional(Schema.Boolean),
     ...Choice,
     // Left out by logs written before turns recorded an effort: what they ran at isn't known.
     effort: Schema.optional(Effort),
@@ -54,13 +57,16 @@ export const TurnEvent = Schema.Union([
     cost: Schema.optional(Schema.Number),
   }),
   Schema.TaggedStruct("failed", { reason: Schema.String }),
+  // Whether the work of the turn that just ended was merged, as which commit, or why not. Without
+  // a commit there was nothing to merge.
+  Schema.TaggedStruct("landed", { ok: Schema.Boolean, commit: Schema.optional(Schema.String), reason: Schema.optional(Schema.String) }),
   // The thread's new name. It belongs to the thread, not a turn, so turns skip it.
   Schema.TaggedStruct("title", { text: Schema.String }),
   // A thread this one's agent created.
   Schema.TaggedStruct("child", { thread: Schema.String }),
 ])
 export type TurnEvent = typeof TurnEvent.Type
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "done", "failed", "title", "child"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "done", "failed", "landed", "title", "child"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -270,7 +276,8 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       }
       case "failed":
         return Effect.andThen(settle("failed", at), SubscriptionRef.set(status, { _tag: "Failed", reason: event.reason }))
-      // The page reads the thread's name and the threads it created from its query.
+      // The page reads the thread's name, the threads it created and its merge from its query.
+      case "landed":
       case "title":
       case "child":
         return Effect.void

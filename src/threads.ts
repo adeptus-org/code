@@ -23,6 +23,15 @@ export const Effort = Schema.Literals(["low", "medium", "high", "xhigh", "max"])
 export type Effort = typeof Effort.Type
 export const defaultEffort = "medium" as const
 
+/** A builder's own worktree, and how far its newest work has come: merged as commit `detail`,
+ * held back for the reason in `detail`, or with nothing to merge. */
+export const Worktree = Schema.Struct({
+  branch: Schema.String,
+  state: Schema.Literals(["working", "merging", "merged", "held", "unchanged"]),
+  detail: Schema.optional(Schema.String),
+})
+export type Worktree = typeof Worktree.Type
+
 export const ThreadSummary = Schema.Struct({
   id: Schema.String,
   /** The first prompt. */
@@ -40,6 +49,8 @@ export const ThreadSummary = Schema.Struct({
   parent: Schema.optional(Schema.String),
   /** How many threads are working for this one now. It continues when they finish. */
   helpers: Schema.optional(Schema.Number),
+  /** Where it works, when that isn't the main checkout. */
+  worktree: Schema.optional(Worktree),
   /** How the newest turn ran, which a follow-up starts from. */
   mode: Mode,
   model: Model,
@@ -102,6 +113,8 @@ export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
     threads: Schema.Array(ThreadSummary),
     paths: Schema.Array(Schema.String),
     files: Schema.Array(FileChange),
+    /** What each builder has changed in its own worktree and not merged yet. */
+    builders: Schema.Array(Schema.Struct({ thread: Schema.String, files: Schema.Array(FileChange) })),
   }),
   error: Query.TransportError,
 }) {}

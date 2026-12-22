@@ -71,8 +71,8 @@ const toolDetail = (input: unknown): string => {
   const first = [fields.command, fields.file_path, fields.pattern, fields.url, fields.description].find(
     (value) => typeof value === "string",
   )
-  // Paths inside the repository read shorter relative to it.
-  return typeof first === "string" ? first.replaceAll(process.cwd() + "/", "") : JSON.stringify(fields).slice(0, 120)
+  // Paths inside the repository, or a builder's worktree in it, read shorter relative to it.
+  return typeof first === "string" ? first.replaceAll(process.cwd() + "/", "").replace(/\.adeptus-code\/worktrees\/[\w-]+\//g, "") : JSON.stringify(fields).slice(0, 120)
 }
 
 /** Turns one line of `claude -p --output-format stream-json` into the events the page draws.

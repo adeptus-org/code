@@ -5,18 +5,20 @@ import { basename, delimiter, join } from "node:path"
 import { Cache, Effect, Exit, Layer, Option } from "effect"
 import { WorkingTree } from "./tree.server"
 import { Turns } from "./turns.server"
+import { openWorktrees } from "./worktree.server"
 import { Thread, ThreadNotFound, Workspace, type DiffLine, type FileChange } from "./threads"
 
 // A git failure here is the server's fault, not the reader's, so it fails as a defect (a 500).
-const git = (...args: ReadonlyArray<string>) =>
+const gitIn = (cwd: string) => (...args: ReadonlyArray<string>) =>
   Effect.promise(
     () =>
       new Promise<string>((resolve, reject) =>
-        execFile("git", args, { cwd: process.cwd(), maxBuffer: 16 * 1024 * 1024 }, (error, stdout) =>
+        execFile("git", args, { cwd, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) =>
           error ? reject(error) : resolve(stdout),
         ),
       ),
   )
+const git = gitIn(process.cwd())
 
 /** How many lines of one file's diff the panel shows. */
 const lineLimit = 400
@@ -33,14 +35,17 @@ const diffLines = (patch: string): ReadonlyArray<DiffLine> =>
       return { sign: sign === "+" || sign === "-" ? sign : " ", code: line.slice(1) }
     })
 
-const tracked = Effect.gen(function* () {
-  const stats = (yield* git("diff", "HEAD", "--numstat", "-z")).split("\0").filter(Boolean)
+/** What differs from the commit `base` in the checkout at `cwd`, in files git tracks. */
+const tracked = Effect.fnUntraced(function* (cwd: string, base: string) {
+  const git = gitIn(cwd)
+  // A rename is a removal and an addition here; with -z git would report one in another format.
+  const stats = (yield* git("diff", base, "--no-renames", "--numstat", "-z")).split("\0").filter(Boolean)
   return yield* Effect.forEach(stats, (stat) =>
     Effect.gen(function* () {
       const [added, removed, path = ""] = stat.split("\t")
       // Binary files report "-" and have no lines to show.
       const binary = added === "-"
-      const lines = binary ? [] : diffLines(yield* git("diff", "HEAD", "--no-color", "-U2", "--", path))
+      const lines = binary ? [] : diffLines(yield* git("diff", base, "--no-renames", "--no-color", "-U2", "--", path))
       return {
         path,
         added: binary ? 0 : Number(added),
@@ -52,11 +57,11 @@ const tracked = Effect.gen(function* () {
   )
 })
 
-const untracked = Effect.gen(function* () {
-  const paths = (yield* git("ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean)
+const untracked = Effect.fnUntraced(function* (cwd: string) {
+  const paths = (yield* gitIn(cwd)("ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean)
   return yield* Effect.forEach(paths, (path) =>
     Effect.map(
-      Effect.promise(() => readFile(path, "utf8").catch(() => "")),
+      Effect.promise(() => readFile(join(cwd, path), "utf8").catch(() => "")),
       (text): FileChange => {
         const lines = text.split("\n")
         if (lines.at(-1) === "") lines.pop()
@@ -82,13 +87,25 @@ const installed = (name: string) => process.env.PATH?.split(delimiter).some(dir 
 }) ?? false
 const repository = { project: basename(process.cwd()), providers: { claude: installed("claude"), codex: installed("codex") } }
 
+const byPath = (files: ReadonlyArray<FileChange>) => [...files].sort((a, b) => a.path.localeCompare(b.path))
+
+/** What each builder has changed since it left the main branch, committed or not. */
+const builders = Effect.gen(function* () {
+  const all = yield* Effect.forEach(yield* openWorktrees(), ({ id, cwd, base }) =>
+    Effect.all([tracked(cwd, base), untracked(cwd)]).pipe(
+      Effect.map(([changed, added]) => ({ thread: id, files: byPath([...changed, ...added]) })),
+      // Its worktree can be removed while it is read, which must not take the whole page down.
+      Effect.catchCause(() => Effect.succeed({ thread: id, files: [] })),
+    ), { concurrency: 4 })
+  return all.filter(({ files }) => files.length > 0)
+})
+
 const snapshot = Effect.gen(function* () {
-  const [head, changed, added, trackedPaths] = yield* Effect.all([
-    git("rev-parse", "--abbrev-ref", "HEAD"), tracked, untracked, git("ls-files", "-z"),
-  ], { concurrency: 4 })
-  const files = [...changed, ...added].sort((a, b) => a.path.localeCompare(b.path))
+  const [head, changed, added, trackedPaths, theirs] = yield* Effect.all([
+    git("rev-parse", "--abbrev-ref", "HEAD"), tracked(process.cwd(), "HEAD"), untracked(process.cwd()), git("ls-files", "-z"), builders,
+  ], { concurrency: 5 })
   const paths = trackedPaths.split("\0").filter(Boolean).concat(added.map(file => file.path))
-  return { branch: head.trim(), files, paths }
+  return { branch: head.trim(), files: byPath([...changed, ...added]), paths, builders: theirs }
 })
 
 // Keep one Git snapshot per server, shared by concurrent readers. Thread-only changes

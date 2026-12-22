@@ -33,6 +33,7 @@ import {
   type ThreadSummary,
   type ThreadView,
   type Versions,
+  type Worktree,
 } from "./threads"
 
 /** The reads the browser fetches from the server; the generated entries wire them. */
@@ -523,7 +524,25 @@ interface ChangesProps {
   readonly files: ReadonlyArray<FileChange>
   readonly branch: string
   readonly intent: Intent<"commit">
+  /** Set when the changes are a builder's, in its own worktree. */
+  readonly worktree: Worktree | undefined
 }
+
+/** What takes the commit form's place for a builder's changes, which the server merges itself. */
+const mergeStatus = (ui: Page.TemplateUI, { branch, state, detail }: Worktree) =>
+  ui.el(
+    "div",
+    { class: "commit" },
+    ui.el("p", { class: "commit-said merge-said", role: "status", "data-tone": state === "held" ? "bad" : "ok" },
+      Match.value(state).pipe(
+        Match.when("working", () => `On ${branch}. Its commits are merged when it finishes, if the checks pass.`),
+        Match.when("merging", () => "Running the checks, then merging…"),
+        Match.when("merged", () => `Merged as ${detail ?? "a new commit"}.`),
+        Match.when("held", () => `Not merged. ${detail ?? ""}`),
+        Match.when("unchanged", () => "Finished with nothing to merge."),
+        Match.exhaustive,
+      )),
+  )
 
 const ChangesDrawer = Page.component(
   { state: () => ({ open: false, drawer: Drawer.local({ id: "changes-drawer", side: "end" }) }) },
@@ -556,7 +575,7 @@ const ChangesDrawer = Page.component(
               Drawer.Close(ui, drawer, { attrs: { class: "bar-button", "aria-label": "Close changes" } }, "✕"),
             ),
             ChangesPanel(ui, { files: props.files }),
-            DrawerCommit(ui, { intent: props.intent, branch: props.branch, files: props.files.length }),
+            props.worktree ? mergeStatus(ui, props.worktree) : DrawerCommit(ui, { intent: props.intent, branch: props.branch, files: props.files.length }),
           ),
         ),
       ),
@@ -593,8 +612,10 @@ const Progress = Page.component(
       Match.tag("Failed", ({ reason }): ThreadState => (reason.startsWith("Stopped") ? "stopped" : "failed")),
       Match.orElse((): ThreadState => "running"),
     )
-    const waiting = waitingFor({ ...thread, state })
-    const label = waiting || Match.value(state).pipe(
+    // A builder's work is checked and merged after its turn, which the thread's own read reports.
+    const merge = state === "failed" || state === "stopped" ? undefined : thread.worktree?.state
+    const waiting = merge === "merging" ? "Checking and merging…" : waitingFor({ ...thread, state })
+    const label = waiting || (state === "done" && merge === "held" && "Finished, but not merged") || Match.value(state).pipe(
       Match.when("running", () => "Working…"),
       Match.when("done", () => (prompt && status._tag === "Done" ? `Finished in ${took(status.ms)}` : "Finished")),
       Match.when("stopped", () => "Stopped"),
@@ -1762,6 +1783,10 @@ export const shell = App.layout({
         }),
       })),
     }
+    // Changes follows the open thread: a builder's are in its own worktree.
+    const open = Option.getOrUndefined(Page.paramsOf(page.under, threadPage))?.id
+    const worktree = page.data.threads.find(({ id }) => id === open)?.worktree
+    const files = worktree ? page.data.builders.find(({ thread }) => thread === open)?.files ?? [] : page.data.files
     return ui.el(
       "div",
       { class: "app", ref: followServer(page.data.versions) },
@@ -1773,7 +1798,7 @@ export const shell = App.layout({
         { class: "topbar", ref: fitScreen() },
         ThreadsDrawer(ui, threads),
         ui.el("span", { class: "spacer" }),
-        ChangesDrawer(ui, { files: page.data.files, branch: page.data.branch, intent: page.intent("commit") }),
+        ChangesDrawer(ui, { files, worktree, branch: page.data.branch, intent: page.intent("commit") }),
       ),
       ui.outlet(),
       ui.el(
@@ -1784,8 +1809,8 @@ export const shell = App.layout({
         ui.el(
           "div",
           { class: "panel" },
-          ChangesPanel(ui, { files: page.data.files }),
-          PanelCommit(ui, { intent: page.intent("commit"), branch: page.data.branch, files: page.data.files.length }),
+          ChangesPanel(ui, { files }),
+          worktree ? mergeStatus(ui, worktree) : PanelCommit(ui, { intent: page.intent("commit"), branch: page.data.branch, files: files.length }),
         ),
       ),
     )

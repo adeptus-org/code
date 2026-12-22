@@ -1,0 +1,185 @@
+import { execFileSync } from "node:child_process"
+import { existsSync } from "node:fs"
+import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Effect, Exit, Option, Scope } from "effect"
+import { expect, it } from "@effect/vitest"
+import { makeTurns } from "./turns.server"
+import { branchOf, makeWorktrees, openWorktrees } from "./worktree.server"
+
+// Real git in a temporary repository. Its one check fails while a file named "broken" exists.
+const repository = Effect.acquireRelease(
+  Effect.promise(async () => {
+    const dir = await mkdtemp(join(tmpdir(), "worktree-"))
+    const git = (cwd: string, ...args: ReadonlyArray<string>) => execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim()
+    git(dir, "init", "-q", "-b", "main")
+    git(dir, "config", "user.name", "t")
+    git(dir, "config", "user.email", "t@t")
+    await mkdir(join(dir, "node_modules"))
+    await writeFile(join(dir, ".gitignore"), "node_modules\n.adeptus-code/\n")
+    await writeFile(join(dir, "a.txt"), "one\n")
+    git(dir, "add", ".")
+    git(dir, "commit", "-qm", "first")
+    const write = async (cwd: string, name: string, text: string) => {
+      await writeFile(join(cwd, name), text)
+      git(cwd, "add", "-A")
+      git(cwd, "commit", "-qm", "write " + name)
+    }
+    return { dir, git, write }
+  }),
+  ({ dir }) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+)
+const check = [process.execPath, "-e", `if (require("node:fs").existsSync("broken")) { console.log("a.test.ts broke"); process.exit(1) }`]
+const land = (trees: Effect.Success<ReturnType<typeof makeWorktrees>>, id: string) =>
+  Effect.uninterruptibleMask((restore) => trees.land(id, restore))
+const text = (dir: string, name: string) => Effect.promise(() => readFile(join(dir, name), "utf8"))
+
+it.live("merges what passes, and gives a conflict back to the builder to resolve", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    const trees = yield* makeWorktrees({ root: dir, checks: [check] })
+    const one = yield* trees.open("11111111-one")
+    const two = yield* trees.open("22222222-two")
+    // The linked dependencies are not work of theirs.
+    expect(git(one, "status", "--porcelain")).toBe("")
+    expect(yield* land(trees, "11111111-one")).toEqual({ ok: true })
+
+    yield* Effect.promise(() => write(one, "a.txt", "from one\n"))
+    yield* Effect.promise(() => write(two, "a.txt", "from two\n"))
+    const landed = yield* land(trees, "11111111-one")
+    expect(landed).toEqual({ ok: true, commit: git(dir, "rev-parse", "HEAD").slice(0, 7) })
+    expect(yield* text(dir, "a.txt")).toBe("from one\n")
+
+    const conflict = yield* land(trees, "22222222-two")
+    expect(conflict).toMatchObject({ ok: false, reason: expect.stringContaining("conflicts with main in a.txt") })
+    expect(yield* text(dir, "a.txt")).toBe("from one\n")
+    // Its next turn finds the markers, and only needs to edit, add and commit.
+    yield* trees.open("22222222-two")
+    expect(yield* text(two, "a.txt")).toContain("<<<<<<<")
+    yield* Effect.promise(() => write(two, "a.txt", "from both\n"))
+    expect(yield* land(trees, "22222222-two")).toMatchObject({ ok: true, commit: expect.any(String) })
+    expect(yield* text(dir, "a.txt")).toBe("from both\n")
+  }), 20_000)
+
+it.live("leaves main alone when work is uncommitted, fails its checks or would overwrite edits", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    const trees = yield* makeWorktrees({ root: dir, checks: [check] })
+    const id = "33333333-three"
+    const cwd = yield* trees.open(id)
+    const first = git(dir, "rev-parse", "HEAD")
+    const reason = Effect.map(land(trees, id), (landed) => landed.reason)
+
+    yield* Effect.promise(() => writeFile(join(cwd, "a.txt"), "two\n"))
+    expect(yield* reason).toContain("uncommitted changes")
+    yield* Effect.promise(() => write(cwd, "broken", "x"))
+    expect(yield* reason).toContain("a.test.ts broke")
+    git(cwd, "rm", "-q", "broken")
+    git(cwd, "commit", "-qm", "fix")
+    yield* Effect.promise(() => writeFile(join(dir, "a.txt"), "my own edit\n"))
+    expect(yield* reason).toContain("in the way")
+    expect(yield* text(dir, "a.txt")).toBe("my own edit\n")
+    expect(git(dir, "rev-parse", "HEAD")).toBe(first)
+
+    // An edit elsewhere is no obstacle.
+    git(dir, "checkout", "-q", "a.txt")
+    yield* Effect.promise(() => writeFile(join(dir, "notes.txt"), "mine\n"))
+    expect(yield* land(trees, id)).toMatchObject({ ok: true })
+    expect(git(dir, "status", "--porcelain")).toBe("?? notes.txt")
+  }), 20_000)
+
+it.live("removes a worktree, and keeps the branch only when it has work that was not merged", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    const trees = yield* makeWorktrees({ root: dir, checks: [] })
+    const merged = "44444444-four"
+    const unfinished = "55555555-five"
+    yield* Effect.promise(async () => write(await Effect.runPromise(trees.open(merged)), "b.txt", "b\n"))
+    yield* land(trees, merged)
+    const cwd = yield* trees.open(unfinished)
+    yield* Effect.promise(() => writeFile(join(cwd, "c.txt"), "c\n"))
+    expect((yield* openWorktrees(dir)).map(({ id }) => id).sort()).toEqual([merged, unfinished])
+
+    yield* trees.remove(merged)
+    yield* trees.remove(unfinished)
+    expect(yield* openWorktrees(dir)).toEqual([])
+    expect(git(dir, "branch", "--format=%(refname:short)").split("\n")).toEqual([branchOf(unfinished), "main"])
+    expect(git(dir, "show", branchOf(unfinished) + ":c.txt")).toBe("c")
+    // The link went, not what it points to.
+    expect(existsSync(join(dir, "node_modules"))).toBe(true)
+  }), 20_000)
+
+it.live("runs a created builder in its worktree, and tells the lead how the merge went, also after a restart", () =>
+  Effect.gen(function* () {
+    const { dir, git } = yield* repository
+    const threads = join(dir, ".adeptus-code", "threads")
+    const calls = join(dir, ".adeptus-code", "calls")
+    yield* Effect.promise(() => mkdir(threads, { recursive: true }))
+    yield* Effect.promise(() => writeFile(calls, ""))
+    // The stand-in agent notes where it runs. A builder commits a file; the lead waits to be let go.
+    const script = `
+      const fs = require("node:fs"), { execFileSync } = require("node:child_process")
+      const token = JSON.parse(process.argv[process.argv.indexOf("--mcp-config") + 1]).mcpServers["adeptus-code"].headers.Authorization.slice(7)
+      const say = (line) => console.log(JSON.stringify(line))
+      let prompt = ""
+      process.stdin.on("data", (c) => (prompt += c)).on("end", () => {
+        say({ type: "system", subtype: "init", model: "m", session_id: "s" })
+        fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ token, prompt, cwd: process.cwd() }) + "\\n")
+        const file = /BUILD (\\S+)/.exec(prompt)?.[1]
+        const end = () => say({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 })
+        if (file && !prompt.includes("Results from")) {
+          fs.writeFileSync(file, "built")
+          execFileSync("git", ["add", "-A"])
+          execFileSync("git", ["commit", "-qm", "build"])
+          return end()
+        }
+        const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(calls)} + token)) { clearInterval(timer); end() } }, 10)
+      })`
+    // The check waits for a file, so the server can be stopped in the middle of it.
+    const gate = join(dir, ".adeptus-code", "gate")
+    const slow = [process.execPath, "-e", `setInterval(() => { if (require("node:fs").existsSync(${JSON.stringify(gate)})) process.exit(0) }, 10)`]
+    const start = Effect.gen(function* () {
+      const scope = yield* Scope.make()
+      const worktrees = yield* makeWorktrees({ root: dir, checks: [slow] })
+      const turns = yield* Scope.provide(
+        makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir: threads, messages: true, worktrees }), scope)
+      yield* turns.resume
+      return { turns, shutdown: Scope.close(scope, Exit.void) }
+    })
+    const call = (part: string) =>
+      Effect.promise(async () => (await readFile(calls, "utf8")).split("\n").filter(Boolean)
+        .map((line): { token: string; prompt: string; cwd: string } => JSON.parse(line)).find(({ prompt }) => prompt.includes(part))).pipe(
+        Effect.delay("10 millis"), Effect.repeat({ until: (found) => found !== undefined }), Effect.timeout("8 seconds"), Effect.map((found) => found!))
+    const build = { mode: "build", model: "default", effort: "medium" } as const
+
+    const before = yield* start
+    const lead = yield* before.turns.start("Lead the work", build)
+    const leading = yield* call("Lead the work")
+    const builder = yield* before.turns.create(leading.token, { title: "Builder", brief: "BUILD new.txt" })
+    expect((yield* call("BUILD new.txt")).cwd).toMatch(new RegExp(builder.id + "$"))
+    const summary = (turns: typeof before.turns, id: string) => Option.getOrThrow(turns.get(id))
+    const reaches = (turns: typeof before.turns, state: string) =>
+      summary(turns, builder.id).pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ worktree }) => worktree?.state === state }), Effect.timeout("8 seconds"))
+    // Not finished, and nothing told to the lead, until the merge is.
+    expect((yield* reaches(before.turns, "merging")).state).toBe("running")
+    expect((yield* summary(before.turns, lead)).worktree).toBeUndefined()
+    yield* before.shutdown
+    expect(existsSync(join(dir, "new.txt"))).toBe(false)
+
+    const after = yield* start
+    yield* reaches(after.turns, "merging")
+    // Written whole, then moved into place.
+    yield* Effect.promise(async () => {
+      await appendFile(gate + ".part", "")
+      await rename(gate + ".part", gate)
+    })
+    const merged = yield* reaches(after.turns, "merged")
+    expect(merged).toMatchObject({ state: "done", worktree: { detail: git(dir, "rev-parse", "HEAD").slice(0, 7) } })
+    expect(yield* text(dir, "new.txt")).toBe("built")
+    expect((yield* call("Results from")).prompt).toContain("merged as " + merged.worktree!.detail)
+
+    yield* after.turns.remove(builder.id)
+    expect(yield* openWorktrees(dir)).toEqual([])
+    yield* after.shutdown
+  }), 30_000)

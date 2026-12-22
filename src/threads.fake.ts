@@ -13,6 +13,7 @@ export const fakeThreads = Layer.mergeAll(
       branch: "main",
       threads: [thread],
       paths: ["src/app.ts"],
+      builders: [],
       files: [{ path: "src/app.ts", added: 1, removed: 1, cut: false, lines: [{ sign: "+" as const, code: "const added = 1" }] }],
     }),
   ),
