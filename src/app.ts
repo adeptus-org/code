@@ -1616,7 +1616,7 @@ const InboxItem = Page.component(
     return ui.el("section", { class: "plan ask", "aria-labelledby": "ask-" + thread.id },
       ui.el("h2", { id: "ask-" + thread.id }, ui.el("a", { href }, titleOf(thread.title)), ui.el("span", { class: "plan-state" }, command !== undefined ? "Approval" : thread.ask ? "Question" : "Turn failed")),
       ui.el("p", { class: "ask-text" }, question || thread.preview || "The agent stopped with an error. Open the thread to see it."),
-      ...(command === undefined ? [] : [ui.el("pre", { class: "ask-command", tabindex: "0", "aria-label": "The command" }, command)]),
+      ...(command === undefined ? [] : [ui.el("pre", { class: "ask-command" }, command)]),
       ...(thread.state === "running" ? [ui.el("p", { role: "status" }, "Still working. You can answer when this turn ends.")] : []),
       // The server can't know whether to recommend a command it held back.
       ...(command === undefined ? [ui.el("p", { class: "ask-label" }, "Recommended")] : []),
