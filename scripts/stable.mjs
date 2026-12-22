@@ -109,7 +109,8 @@ const mine = Object.values(networkInterfaces()).flatMap((addresses) => addresses
 const hosts = (process.env.HARNESS_HOSTS ?? "").split(",").map((host) => host.trim())
   .filter((host) => host.endsWith(":" + port)).map((host) => host.slice(0, host.lastIndexOf(":")))
 const servers = [server]
-for (const host of hosts) {
+// It already listens on 127.0.0.1.
+for (const host of new Set(hosts).difference(new Set(["127.0.0.1"]))) {
   if (mine.includes(host)) servers.push(await listen(host))
   else console.error(`Skipped ${host}: this Mac doesn't have that address now.`)
 }
