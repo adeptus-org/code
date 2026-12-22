@@ -27,7 +27,7 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(html).toMatch(/name="mode" value="build"/)
     expect(html).not.toMatch(/name="mode" value="plan"/)
     expect(html).toMatch(/name="model" value="sonnet"/)
-    expect(html).toMatch(/data-slot="select-value"[^>]*>Claude · Sonnet 5.5</)
+    expect(html).toMatch(/data-slot="select-value"[^>]*><span[^>]*>Claude · <\/span>Sonnet 5.5</)
     // Before its log arrives, the newest turn's author is the model and mode it was asked for.
     expect(html).toMatch(/<strong>Sonnet<\/strong>/)
     expect(html).toContain(">build mode<")

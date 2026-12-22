@@ -103,7 +103,7 @@ body {
 }
 
 main {
-  height: 100vh;
+  height: var(--screen, 100dvh);
   outline: none;
 }
 
@@ -166,8 +166,7 @@ button {
     "side top changes" auto
     "side main changes" minmax(0, 1fr)
     / var(--sidebar-width) minmax(0, 1fr) 360px;
-  height: 100vh;
-  height: 100dvh;
+  height: var(--screen, 100dvh);
 }
 
 .app > .sidebar { grid-area: side; }
@@ -805,6 +804,7 @@ button.quiet {
 
 .agent-message {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -913,6 +913,11 @@ button.quiet {
 .reply table { border-collapse: collapse; font-size: 13px; }
 .reply th,
 .reply td { padding: 4px 10px; border: 1px solid var(--line); text-align: left; }
+
+/* What the agent said on the way to its answer */
+.notes { margin-bottom: 12px; color: var(--text2); }
+.notes summary { color: var(--text3); font-size: 12px; cursor: pointer; }
+.notes[open] summary { margin-bottom: 8px; }
 
 /* The turn trace */
 .trace {
@@ -1053,6 +1058,19 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--bad-soft); 
   padding: 0 20px 18px;
 }
 
+/* Whether the agent is still working, always in view */
+.progress { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 2px; color: var(--text2); font-size: 12px; }
+.progress::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.progress strong { flex: none; font-weight: 500; }
+.progress span { overflow: hidden; color: var(--text3); font: 11px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.progress[data-state="stopped"]::before { background: var(--text3); }
+.progress[data-state="failed"]::before { background: var(--k-shell); }
+.progress[data-state="failed"] strong { color: var(--warn-text); }
+@media (prefers-reduced-motion: no-preference) {
+  .progress[data-state="running"]::before { animation: pulse 1.2s ease-in-out infinite alternate; }
+}
+@keyframes pulse { to { opacity: .25; transform: scale(.7); } }
+
 .fresh .composer-area {
   width: min(704px, 100%);
   margin: 0 auto;
@@ -1158,8 +1176,31 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--bad-soft); 
   cursor: pointer;
 }
 
+/* A model name too long for a narrow thread is cut short, so Send always stays in the box. */
+.controls,
+.model,
+.model-trigger,
+.model-trigger [data-slot="select-value"] {
+  min-width: 0;
+}
+
+.model-trigger {
+  max-width: 100%;
+}
+
+.model-trigger [data-slot="select-value"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.modes,
+.send {
+  flex-shrink: 0;
+}
+
 .model-trigger::after {
   content: "";
+  flex-shrink: 0;
   width: 6px;
   height: 6px;
   margin-top: -3px;
@@ -1305,14 +1346,15 @@ button.file:hover {
 .file .del { color: var(--bad-text); font-size: 11px; }
 
 .turn-tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; flex: none; }
-.edit-preview { text-decoration: none; }
-.edit-preview:hover { border-color: var(--accent); }
-.edit-heading { display: flex; gap: 10px; padding: 0 12px 8px; }
-.edit-heading strong { color: var(--k-edit); }
-.edit-heading span:first-of-type { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edits ul { margin: 0; padding: 4px 12px 8px; border-top: 1px solid var(--line); list-style: none; }
+.edits .file { display: flex; gap: 8px; padding: 6px 0; color: inherit; font: 12px var(--mono); text-decoration: none; }
+.edits .file:hover .path { color: var(--accent-text); }
+.trace-head .add { color: var(--ok-text); }
+.trace-head .del { color: var(--bad-text); }
 
 .diff {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin: 0;
   padding: 10px 0;
   border: 1px solid var(--line);
@@ -1484,12 +1526,15 @@ button.file:hover {
   .mode { padding-inline: 6px; }
   .controls { gap: 4px; }
   .model-trigger { padding-inline: 6px; font-size: 11px; }
+  /* The "Claude ·" before the name is left to screen readers; the name says enough. */
+  .trigger-kind { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   /* The ⌘ ↵ hint gives up its room so a long model name never pushes Send onto a second line. */
   .hint { display: none; }
   .trace-head { flex-wrap: wrap; }
   .trace-head .label { white-space: nowrap; }
   .steps { padding-left: 12px; }
   .trace-head .total { order: 1; flex-basis: 100%; }
+  .trace-head .total:empty { display: none; }
   .step { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
   .step .kind { grid-column: 1; }
   .step .dur { grid-column: 2; grid-row: 1; }

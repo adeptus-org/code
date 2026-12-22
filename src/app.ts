@@ -25,6 +25,7 @@ import {
   type Mode,
   type Model,
   type Providers,
+  type ThreadState,
   type ThreadSummary,
   type ThreadView,
   type Versions,
@@ -236,7 +237,7 @@ const composer = (at: string) =>
                   ui,
                   models,
                   { attrs: { class: "model-trigger" } },
-                  Select.Value(ui, models, {}, (provider === "claude" ? "Claude · " : "Codex · ") + modelOptions.find((option) => option.value === model)!.label),
+                  Select.Value(ui, models, {}, ui.el("span", { class: "trigger-kind" }, provider === "claude" ? "Claude · " : "Codex · "), modelOptions.find((option) => option.value === model)!.label),
                 ),
                 Select.Content(
                   ui,
@@ -513,18 +514,50 @@ const ChangesDrawer = Page.component(
 
 // ---------------------------------------------------------------- Thread
 
-const statusText = (status: Status): string => {
-  switch (status._tag) {
-    case "Connecting":
-      return "Starting…"
-    case "Running":
-      return "Running…"
-    case "Done":
-      return status.ok ? "" : "Ended with an error"
-    case "Failed":
-      return status.reason
-  }
+/** A thread page's two turns: its own, and the one opened beside it. A component follows
+ * the one its `pane` prop names. */
+const panes = { main: Turn, side: SideTurn }
+
+const took = (ms: number) => {
+  const total = Math.round(ms / 1000)
+  return total < 60 ? `${total} s` : `${Math.floor(total / 60)} min ${total % 60} s`
 }
+
+/** Why a turn didn't end well, which its trace shows. */
+const problem = (status: Status): string =>
+  Match.value(status).pipe(
+    Match.tag("Done", ({ ok }) => (ok ? "" : "Ended with an error")),
+    Match.tag("Failed", ({ reason }) => reason),
+    Match.orElse(() => ""),
+  )
+
+/** Always in view above the composer: whether the agent is still working, on what, and how the
+ * turn ended. Until the turn's log arrives, it is what the server last knew. */
+const Progress = Page.component(
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, status: turns[pane].status, steps: turns[pane].steps }) },
+  ({ thread }: { readonly pane: Pane; readonly thread: ThreadSummary }, _services, ui, { prompt, status, steps }) => {
+    const state: ThreadState = prompt === "" ? thread.state : Match.value(status).pipe(
+      Match.tag("Done", ({ ok }): ThreadState => (ok ? "done" : "failed")),
+      Match.tag("Failed", ({ reason }): ThreadState => (reason.startsWith("Stopped") ? "stopped" : "failed")),
+      Match.orElse((): ThreadState => "running"),
+    )
+    const waiting = waitingFor({ ...thread, state })
+    const label = waiting || Match.value(state).pipe(
+      Match.when("running", () => "Working…"),
+      Match.when("done", () => (prompt && status._tag === "Done" ? `Finished in ${took(status.ms)}` : "Finished")),
+      Match.when("stopped", () => "Stopped"),
+      Match.when("failed", () => "Turn failed"),
+      Match.exhaustive,
+    )
+    const step = steps.at(-1)
+    return ui.el(
+      "p",
+      { class: "progress", "data-state": waiting ? "running" : state },
+      ui.el("strong", { role: "status" }, label),
+      ...(state === "running" && step?.state === "running" ? [ui.el("span", {}, describeStep(step).title)] : []),
+    )
+  },
+)
 
 const drawAuthor = (ui: Page.TemplateUI, model: string, mode: Mode) =>
   ui.el(
@@ -535,19 +568,24 @@ const drawAuthor = (ui: Page.TemplateUI, model: string, mode: Mode) =>
     ui.el("span", { class: "via" }, providerOf(model) === "codex" ? "via Codex · ChatGPT plan · " : "via your Claude subscription · ", ui.el("span", { class: "mode-name", "data-mode": mode }, modeLabel(mode))),
   )
 
-// No aria-live on a reply: it would re-announce it on every token. The trace's status
+// No aria-live on a reply: it would re-announce it on every token. The progress line
 // announces when the turn ends, and aria-busy tells readers the reply is still coming.
-const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, busy: boolean) =>
-  ui.el(
+const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, busy: boolean) => {
+  // Once the turn ends, what the agent said on the way folds away. The answer starts at its longest
+  // part, so one followed by a last tool call and a closing line still shows.
+  const answer = busy ? 0 : reply.reduce((best, text, index) => (text.length > reply[best]!.length ? index : best), 0)
+  // Each part of the reply is Markdown, drawn again as it streams in.
+  const parts = reply.map((text, index) => ui.el("div", { key: index, class: "part" }, ...markdown(ui, text)))
+  const notes = parts.slice(0, answer)
+  return ui.el(
     "div",
     { class: "reply", "aria-busy": busy ? "true" : "false" },
-    // Each part of the reply is Markdown, drawn again as it streams in.
-    ...reply.map((text, index) => ui.el("div", { key: index, class: "part" }, ...markdown(ui, text))),
+    ...(notes.length ? [ui.el("details", { class: "notes" },
+      ui.el("summary", {}, `${notes.length} ${notes.length === 1 ? "note" : "notes"} while working`), ...notes)] : []),
+    ...parts.slice(answer),
   )
+}
 
-/** A thread page's two turns: its own, and the one opened beside it. A component follows
- * the one its `pane` prop names. */
-const panes = { main: Turn, side: SideTurn }
 const turnIn = (pane: Pane): Effect.Effect<TurnState, never, Turn | SideTurn> => panes[pane]
 
 /** Who answers the newest turn. Until its log arrives, such as on the server, it is the mode
@@ -588,8 +626,8 @@ const History = Page.component(
           { key: index, class: "exchange" },
           divider(ui, index, exchange.began),
           ui.el("div", { class: "user-message" }, exchange.prompt),
-          ui.el("div", { class: "agent-message" }, drawAuthor(ui, exchange.model, exchange.mode), drawReply(ui, exchange.reply, false)),
-          drawTrace(ui, exchange.steps, exchange.status, exchange.elapsed, false, links),
+          ui.el("div", { class: "agent-message" }, drawAuthor(ui, exchange.model, exchange.mode),
+            drawTrace(ui, exchange.steps, exchange.status, exchange.elapsed, links), drawReply(ui, exchange.reply, false)),
         ),
       ),
       ...(history.length ? [divider(ui, history.length, began)] : []),
@@ -631,13 +669,13 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLin
   )
 }
 
-/** A turn's tool calls on its clock. Only the live trace announces its status. */
+/** A turn's tool calls on its clock, and the files it edited. The code itself is a tap away, in
+ * each step and in Changes, so it never buries the answer. */
 const drawTrace = (
   ui: Page.TemplateUI,
   steps: ReadonlyArray<Step>,
   status: Status,
   elapsed: number,
-  live: boolean,
   links: StepLinks,
 ) => {
     const total = Math.max(elapsed, ...steps.map((step) => step.ended ?? step.at))
@@ -645,10 +683,12 @@ const drawTrace = (
     const metric = (label: string, value?: string) => ui.el("span", {
       title: value === undefined ? `${label} not reported for this turn` : label,
     }, value ?? "—")
-    const meta = ui.el("div", { class: "total", ...(live ? { role: "status" } : {}) },
-      ...(statusText(status) ? [ui.el("span", { class: "outcome" }, statusText(status))] : []),
-      ...(steps.length ? [metric("Model calls", done?.turns === undefined ? undefined : `${done.turns} ${done.turns === 1 ? "call" : "calls"}`)] : []),
-      ...(steps.length || done ? [
+    // Nothing is measured until the turn ends, so a running one shows no empty metrics.
+    const measured = steps.length > 0 && status._tag !== "Running" && status._tag !== "Connecting"
+    const meta = ui.el("div", { class: "total" },
+      ...(problem(status) ? [ui.el("span", { class: "outcome" }, problem(status))] : []),
+      ...(measured ? [metric("Model calls", done?.turns === undefined ? undefined : `${done.turns} ${done.turns === 1 ? "call" : "calls"}`)] : []),
+      ...(measured || done ? [
         metric("Duration", done ? seconds(done.ms / 1000) : undefined),
         metric(done?.tokens === undefined ? "Tokens" : `${done.tokens.toLocaleString("en-US")} tokens`, done?.tokens === undefined ? undefined
           : `${done.tokens < 1000 ? done.tokens : Math.round(done.tokens / 1000) + "k"} tok`),
@@ -675,23 +715,28 @@ const drawTrace = (
       ),
       ui.el("ol", { class: "steps" }, ...steps.map((step) => traceRow(ui, step, total, links))),
     )
+    const edits = new Map<string, { readonly step: string; readonly added: number; readonly removed: number }>()
+    for (const step of steps) for (const { path, lines } of editPreviews(step)) {
+      const removed = lines.filter((line) => line.startsWith("-")).length
+      const before = edits.get(path)
+      edits.set(path, { step: step.id, added: (before?.added ?? 0) + lines.length - removed, removed: (before?.removed ?? 0) + removed })
+    }
+    const sum = (key: "added" | "removed") => [...edits.values()].reduce((total, edit) => total + edit[key], 0)
+    const count = (added: number, removed: number) => [ui.el("span", { class: "add" }, `+${added}`), ui.el("span", { class: "del" }, `−${removed}`)]
     return ui.el("div", { class: "turn-tools" }, trace,
-      ...steps.flatMap(step => editPreviews(step).map(({ path, lines }) => {
-        const removed = lines.filter(line => line.startsWith("-")).length
-        return ui.el("a", { class: "diff edit-preview", href: links.href(step.id) },
-          ui.el("span", { class: "edit-heading" }, ui.el("strong", {}, "Edit"), ui.el("span", {}, path),
-            ui.el("span", { class: "add" }, `+${lines.length - removed}`), ui.el("span", { class: "del" }, `−${removed}`)),
-          ...lines.slice(0, 6).map(line => ui.el("span", { class: "line", "data-sign": line[0]! },
-            ui.el("span", { class: "sign" }, line[0]!), line.slice(1, 241))),
-          ...(lines.length > 6 || lines.some(line => line.length > 241) ? [ui.el("span", { class: "line cut" }, "… Open full step")] : []),
-        )
-      })),
+      ...(edits.size ? [ui.el("details", { class: "trace edits", key: "edits" },
+        ui.el("summary", { class: "trace-head" },
+          ui.el("span", { class: "label" }, `Edited ${edits.size} ${edits.size === 1 ? "file" : "files"}`),
+          ...count(sum("added"), sum("removed"))),
+        ui.el("ul", {}, ...[...edits].map(([path, { step, added, removed }]) =>
+          ui.el("li", { key: path }, ui.el("a", { class: "file", href: links.href(step) }, ui.el("span", { class: "path" }, path), ...count(added, removed))))),
+      )] : []),
     )
 }
 
 const Trace = Page.component(
   { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ steps: turns[pane].steps, status: turns[pane].status, elapsed: turns[pane].elapsed }) },
-  (links: StepLinks, _services, ui, { steps, status, elapsed }) => drawTrace(ui, steps, status, elapsed, true, links),
+  (links: StepLinks, _services, ui, { steps, status, elapsed }) => drawTrace(ui, steps, status, elapsed, links),
 )
 
 /** One step's full input and result, in a drawer opened by the page's `?step=`. Closing it goes
@@ -1042,15 +1087,27 @@ const watch = Page.ref<HTMLElement, { readonly pane: Pane; readonly id: string; 
 )
 
 /** Keeps a conversation at its newest message as it grows, such as a turn the thread beside
- * started, while the reader is at the bottom. One who scrolled up to read stays where they are. */
+ * started, while the reader is at the bottom. One who scrolled up to read stays where they are.
+ * When a turn has ended, it shows its answer from the start instead of the answer's last lines. */
 const followNewest = Page.ref<HTMLElement>()((element) =>
   Effect.asVoid(
     Effect.acquireRelease(
       Effect.sync(() => {
         let atEnd = true
         let height = element.scrollHeight
+        let placed = -1
+        let turns = 0
         const toEnd = () => {
-          if (atEnd) element.scrollTop = element.scrollHeight
+          // A new turn is where the reader wants to be, wherever they were in the last one.
+          const ended = element.querySelectorAll(".exchange").length
+          if (ended > turns) atEnd = true
+          turns = ended
+          if (!atEnd) return
+          const answer = element.querySelector(':scope > .agent-message > .reply[aria-busy="false"] > .part')
+          element.scrollTop = answer
+            ? element.scrollTop + answer.getBoundingClientRect().top - element.getBoundingClientRect().top - 16
+            : element.scrollHeight
+          placed = element.scrollTop
         }
         // A scroll is the reader's when it follows their wheel, touch, key or pointer, or when the
         // content kept its height. Otherwise the content changed under it, such as a turn redrawn
@@ -1064,7 +1121,7 @@ const followNewest = Page.ref<HTMLElement>()((element) =>
           holding = down
         }
         const onScroll = () => {
-          if (byReader || holding || element.scrollHeight === height)
+          if (Math.abs(element.scrollTop - placed) > 1 && (byReader || holding || element.scrollHeight === height))
             atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 80
           byReader = false
           height = element.scrollHeight
@@ -1082,7 +1139,7 @@ const followNewest = Page.ref<HTMLElement>()((element) =>
         const resized = new ResizeObserver(toEnd)
         element.addEventListener("scroll", onScroll, { passive: true })
         for (const [name, listener] of inputs) element.addEventListener(name, listener, { passive: true })
-        grown.observe(element, { childList: true, subtree: true, characterData: true })
+        grown.observe(element, { childList: true, subtree: true, characterData: true, attributeFilter: ["aria-busy"] })
         resized.observe(element)
         toEnd()
         return () => {
@@ -1415,14 +1472,14 @@ const SidePane = (
       { class: "conversation", ref: followNewest() },
       History(ui, props.links),
       Asked(ui, { pane: "side", latest: thread.latest }),
-      ui.el("div", { class: "agent-message" }, Author(ui, { pane: "side", mode: thread.mode, model: thread.model }), Reply(ui, { pane: "side" })),
-      Trace(ui, props.links),
+      ui.el("div", { class: "agent-message" }, Author(ui, { pane: "side", mode: thread.mode, model: thread.model }), Trace(ui, props.links), Reply(ui, { pane: "side" })),
       SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, finished: thread.state === "done" }),
     ),
     ui.el(
       "form",
       { method: "post", class: "composer-area" },
       target,
+      Progress(ui, { pane: "side", thread }),
       SideComposer(ui, { providers: props.providers, key: thread.id, thread, intent: props.reply, placeholder: "Ask a follow-up in this thread…", choice: thread }),
     ),
   )
@@ -1482,7 +1539,7 @@ export const threadPage = Page.define({
   }),
   // ADEPTUS-WORKAROUND: with `actions` as a callback, an unannotated `head` parameter stops
   // Page.define from inferring the page, and every action fails to type-check.
-  head: (page: { readonly data: ThreadView }) => ({ title: titleOf(page.data.title) + " · Adeptus Code" }),
+  head: (page: { readonly data: ThreadView }) => ({ title: (page.data.state === "running" ? "● " : "") + titleOf(page.data.title) + " · Adeptus Code" }),
   screens: {
     error: (_, ui) =>
       ui.el(
@@ -1540,14 +1597,15 @@ export const threadPage = Page.define({
           "div",
           { class: "agent-message" },
           Author(ui, { pane: "main", mode: page.data.mode, model: page.data.model }),
+          Trace(ui, links("main")),
           Reply(ui, { pane: "main" }),
         ),
-        Trace(ui, links("main")),
         ...(page.data.beside === null ? [] : [SendBeside(ui, { from: page.params.id, to: page.data.beside.id, intent: page.intent("sendBeside"), finished: page.data.state === "done" })]),
       ),
       ui.el(
         "form",
         { method: "post", class: "composer-area" },
+        Progress(ui, { pane: "main", thread: page.data }),
         Composer(ui, {
           providers: page.data.providers,
           // A new turn may arrive mid-keystroke. Keep the same textarea until the thread changes.
@@ -1596,6 +1654,22 @@ export const threadPage = Page.define({
 // Starts the layout's change feed once the shell is in the browser.
 const followServer = Page.ref<HTMLElement, Versions>()((_, versions) => Effect.flatMap(LiveFeed, (feed) => feed.watch(versions)))
 
+/** Fits the app to the part of the screen left over by the browser's bars and the phone's keyboard,
+ * so the composer stays at its bottom and the page behind it has nothing to scroll. */
+const fitScreen = Page.ref<HTMLElement>()((element, _, signal) => Effect.sync(() => {
+  const screen = window.visualViewport
+  if (!screen) return
+  const fit = () => {
+    if (screen.scale > 1.01) return
+    element.ownerDocument.documentElement.style.setProperty("--screen", screen.height + "px")
+    // iOS scrolls the page to show a focused field, which now fits without that.
+    window.scrollTo(0, 0)
+  }
+  screen.addEventListener("resize", fit, { signal })
+  screen.addEventListener("scroll", fit, { signal })
+  fit()
+}))
+
 /** The shell from design/harness.pen: threads on the left, the thread, and its changes. */
 export const shell = App.layout({
   path: "/",
@@ -1627,7 +1701,7 @@ export const shell = App.layout({
       // Narrow screens hide the sidebar or the Changes panel; this bar opens each in a drawer.
       ui.el(
         "div",
-        { class: "topbar" },
+        { class: "topbar", ref: fitScreen() },
         ThreadsDrawer(ui, threads),
         ui.el("span", { class: "spacer" }),
         ChangesDrawer(ui, { files: page.data.files, branch: page.data.branch, intent: page.intent("commit") }),
