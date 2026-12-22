@@ -410,7 +410,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .thread-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 48px; padding: 9px 10px 9px 20px; }
 .thread-title { display: flex; flex: 1 1 0; align-items: center; gap: 4px; min-width: 0; }
 .thread-title > .octicon { flex: none; color: var(--text3); }
-.thread-title > .lead-link { flex: 0 1 auto; max-width: 45%; margin-left: -8px; }
+.thread-title > .lead-link { flex: 0 0.3 auto; max-width: 45%; margin-left: -8px; }
 .lead-link + .octicon + h1 { margin-left: 6px; }
 .lead-link .tx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crew-button { flex: none; }
@@ -931,8 +931,9 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .map-scroll { display: flex; margin: 0 -20px 0 -24px; padding: 0 20px 0 24px; overflow-x: auto; overflow-y: hidden; }
 .lane-names { position: sticky; left: -24px; z-index: 2; flex: none; width: 240px; margin: 0 0 0 -24px; padding: 14px 10px 0 24px; background: var(--bg); list-style: none; }
 .lane-names li { height: 70px; }
-.lane-names a { display: flex; align-items: center; gap: 9px; height: 40px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
+.lane-names a { display: flex; align-items: center; gap: 9px; height: 40px; margin-inline: -8px -4px; padding-inline: 8px 4px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
 .lane-names a:hover b { text-decoration: underline; }
+.lane-names li:not(:first-child) a[aria-current] { background: var(--raised); }
 .lane-names .words { flex: 1; min-width: 0; }
 .lane-names :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lane-names b { font-weight: 500; line-height: 20px; }
@@ -960,13 +961,19 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .lane-end .crew-state[data-tone="fault"] { color: var(--fault); }
 .lane-end .crew-state[data-tone="accent"] { color: var(--accent-text); }
 .lane-end code { color: var(--text3); font: 11px var(--mono); }
-.crew-map .messages { max-width: 712px; padding: 0; }
+.crew-map .messages { max-width: 712px; margin-top: -8px; padding: 0; }
 .crew-map .messages h3 { padding-bottom: 8px; }
 .crew-map .messages li { border-top: 1px solid var(--line); }
 .crew-map .messages a { margin: 0; padding: 8px 0; border-radius: 0; }
 .crew-map .messages a:hover { background: none; }
 .crew-map .messages a:hover .message-text { color: var(--text); }
 .message-head .number { display: flex; flex: none; align-items: center; justify-content: center; min-width: 16px; height: 16px; border: 1px solid color-mix(in srgb, var(--text3) 45%, transparent); border-radius: 4.5px; color: var(--text); font-size: 10px; font-weight: 500; line-height: 1; }
+@media (max-width: 760px), (pointer: coarse) { .lane-names a { height: 44px; margin-block: -2px; } }
+/* On a low screen the lanes get the room. */
+@media (max-height: 480px) {
+  .crew-map { gap: 10px; padding-top: 0; }
+  .crew-map h2 { font-size: 14px; line-height: 20px; }
+}
 @media (prefers-reduced-motion: no-preference) { .live { animation: pulse 1s ease-in-out infinite alternate; } }
 @keyframes pulse { from { opacity: 0.35; } }
 

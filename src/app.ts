@@ -866,8 +866,8 @@ type Known = Pick<OpenThread, "others" | "exchanges">
 const nameIn = (ui: Page.TemplateUI, thread: ThreadSummary | undefined, name = "A deleted thread") =>
   thread ? ui.el("a", { href: threadHref(thread.id) }, titleOf(thread.title)) : ui.el("strong", {}, titleOf(name))
 
-/** A message from another thread: who wrote it, when, and only what they wrote. A question and its
- * answer show together, in both threads. The link goes to the turn that wrote it. */
+/** A message from another thread: who wrote it, when, and only what they wrote. It shows with what
+ * came back for it, in both threads. The link goes to the turn that wrote it. */
 const drawNote = (ui: Page.TemplateUI, { thread: id, name, turn, at, text }: Note, { others, exchanges }: Known, began?: number) => {
   const thread = others.find((other) => other.id === id)
   const exchange = exchanges.find((exchange) => exchange.thread === id && exchange.at === at)
@@ -881,7 +881,7 @@ const drawNote = (ui: Page.TemplateUI, { thread: id, name, turn, at, text }: Not
   return ui.el("section", { class: "note", "aria-label": (exchange ? "Exchange with " : "Message from ") + titleOf(thread?.title ?? name ?? "a deleted thread"), ...(thread && thread.state !== "running" && { "data-resting": "" }) },
     thread ? ui.el("a", { class: "note-head", href: threadHref(thread.id, { turn }) }, ...head, ui.el("small", { class: "go" }, "Open", icon(ui, "chevronRight", { size: 12 }))) : ui.el("div", { class: "note-head" }, ...head),
     ...(exchange === undefined ? [said(text)]
-      : [ui.el("dl", {}, ui.el("dt", {}, "Asked"), ui.el("dd", {}, said(exchange.asked)), ui.el("dt", {}, "Answered"), ui.el("dd", {}, said(exchange.answered)))]))
+      : [ui.el("dl", {}, ui.el("dt", {}, "Sent"), ui.el("dd", {}, said(exchange.sent)), ui.el("dt", {}, "Replied"), ui.el("dd", {}, said(exchange.replied)))]))
 }
 
 /** What came of a helper's turn. A log from before that was kept says nothing. */
@@ -2305,8 +2305,12 @@ const toCrewButton = { click: () => Effect.sync(() => document.querySelector<HTM
 const mapLink = (ui: Page.TemplateUI, href: string) =>
   ui.el("a", { class: "icon-button", href, title: "Open the crew map", "aria-label": "Open the crew map", on: toCrewButton }, icon(ui, "screenFull"))
 
-/** Scrolls a map that is too wide for the page to what happens now. */
-const showNow = Page.ref<HTMLElement>()((element) => Effect.sync(() => { element.scrollLeft = element.scrollWidth }))
+/** Scrolls a map that is too wide for the page to what happens now, or in a crew that finished, to
+ * where its last helper did. The commander's lane can go on long after. */
+const showNewest = Page.ref<HTMLElement>()((element) => Effect.sync(() => {
+  const plot = element.querySelector<HTMLElement>(".plot")
+  element.scrollLeft = plot?.dataset.ended ? plot.offsetLeft + Number(plot.dataset.ended) - element.clientWidth : element.scrollWidth
+}))
 
 /** When each thread of the crew worked and waited, and what they wrote to each other, over time. It
  * takes the conversation's place. */
@@ -2326,7 +2330,9 @@ const CrewMap = (ui: Page.TemplateUI, { crew, shown, close }: { readonly crew: C
       + members.map(({ title }, index) => `${index ? titleOf(title) : "The commander"}: ${states[index]!.words.toLowerCase()}.`).join(" ")
       + (arrows.length ? ` ${plural(arrows.length, "message")}, listed below.` : "")
     const helpers = lanes.map((lane, index) => ({ ...lane, index })).slice(1)
-    return ui.el("div", { class: "plot", style: `width: ${width}px; height: ${height}px` },
+    // With room for the words at the end of its lane.
+    const ended = Math.max(...helpers.map(({ end = 0 }) => end)) + 148
+    return ui.el("div", { class: "plot", ...(now === undefined && helpers.length && { "data-ended": String(ended) }), style: `width: ${width}px; height: ${height}px` },
       ui.svg("svg", { role: "img", "aria-label": label, width: String(width), height: String(height), viewBox: `0 0 ${width} ${height}` },
         ui.svg("g", { class: "grid" }, ...ticks.flatMap(({ at, x }) => [
           line(`M${x} 10V${height - 26}`),
@@ -2353,9 +2359,9 @@ const CrewMap = (ui: Page.TemplateUI, { crew, shown, close }: { readonly crew: C
   return ui.el("section", { class: "crew-map", key: "map", "aria-label": "Crew map", ...(isBusy(crew) && { ref: refreshCrew() }) },
     ui.el("header", {}, ui.el("h2", {}, "Crew"), ui.el("span", { class: "counts" }, [...counts].map(([words, count]) => `${count} ${words}`).join(", ")),
       ui.el("a", { class: "button", href: close, on: toCrewButton }, ico(ui, "x"), tx(ui, "Close map"))),
-    ui.el("div", { class: "map-scroll", ref: showNow() },
+    ui.el("div", { class: "map-scroll", ref: showNewest() },
       ui.el("ol", { class: "lane-names", "aria-label": "Threads" }, ...members.map((thread, index) => ui.el("li", { key: thread.id },
-        ui.el("a", { href: threadHref(thread.id), ...(thread.id === shown && { "aria-current": "page" as const }) }, glyph(ui, thread),
+        ui.el("a", { href: threadHref(thread.id), ...((thread.state !== "running" || thread.waiting) && { "data-resting": "" }), ...(thread.id === shown && { "aria-current": "page" as const }) }, glyph(ui, thread),
           ui.el("span", { class: "words" }, ui.el("b", {}, titleOf(thread.title)), ui.el("small", {}, index === 0 ? "Commander" : troubleOf(thread) || thread.state === "running" ? crewLine(thread, crew.doing[thread.id]) : states[index]!.words)))))),
       ...(drawing ? [drawing] : [])),
     ...crewMessages(ui, crew, { numbered: true }))

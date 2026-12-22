@@ -34,10 +34,11 @@ export const laneOf = (entries: ReadonlyArray<Entry>, now?: "working" | "waiting
         if (time !== undefined) until(time, waiting)
         waiting = _tag === "waiting"
       }),
-      // The checks run between the end of a turn and its merge.
+      // Between the end of a turn and its merge the thread waits: for the checks, or for a server that
+      // was off.
       Match.tag("landed", (landed) => {
         if (time === undefined) return
-        until(time, false)
+        until(time, true)
         if (landed.commit) merges.push(time)
       }),
       Match.orElse(() => undefined),
@@ -62,7 +63,11 @@ export const laneY = (index: number) => row.first + index * row.height
  * from which the times under the drawing are counted. */
 export const layoutOf = ({ lead, helpers, lanes, messages, now }: Pick<CrewView, "lead" | "helpers" | "lanes" | "messages" | "now">, midnight: (at: number) => number) => {
   const ids = [lead.id, ...helpers.map(({ id }) => id)]
-  const known = ids.map((id): Lane => lanes[id] ?? { spans: [], merges: [] })
+  const [own = { spans: [], merges: [] }, ...others] = ids.map((id): Lane => lanes[id] ?? { spans: [], merges: [] })
+  // Work that a helper merges after the commander's last turn still arrives on its lane.
+  const last = own.spans.at(-1)
+  const latest = Math.max(...others.flatMap(({ merges }) => merges))
+  const known = [last?.to !== undefined && latest > last.to ? { ...own, spans: [...own.spans, { from: last.to, to: latest, waiting: true }] } : own, ...others]
   const spans = known.flatMap((lane) => lane.spans)
   if (spans.length === 0) return undefined
   const live = spans.some(({ to }) => to === undefined)

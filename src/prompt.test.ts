@@ -29,11 +29,11 @@ it("never takes someone's own words for a message from another thread", () => {
   expect(readPrompt({ text: pasted, forwarded: true, from: [{ thread: b, turn: 2, at: 5, text: pasted }] })).toEqual({ _tag: "Notes", notes: [{ thread: b, turn: 2, at: 5, text: pasted }] })
 })
 
-it("pairs a question with the first message that its turn sent back", () => {
+it("pairs a message with the one that its turn sent back", () => {
   const from = (thread: string, turn: number, at: number, text: string) => ({ thread, turn, at, text })
   const logs: Record<string, ReadonlyArray<{ parent?: string; from?: ReadonlyArray<ReturnType<typeof from>> }>> = {
-    // Its first turn asks b and c. Then b answers, adds something, and later asks a question of its own.
-    a: [{}, { from: [from("b", 2, 20, "theme"), from("b", 2, 25, "Also: dark")] }, { from: [from("b", 3, 40, "Which default?")] }],
+    // Its first turn asks b and c. Then b answers, and later asks a question of its own.
+    a: [{}, { from: [from("b", 2, 20, "theme")] }, { from: [from("b", 3, 40, "Which default?")] }],
     b: [{ parent: "lead", from: [from("lead", 1, 1, "Build it")] }, { from: [from("a", 1, 10, "What is it called?")] }, {}, { from: [from("a", 3, 50, "system")] }],
     // It never answered.
     c: [{ from: [from("a", 1, 11, "Are you there?")] }],
@@ -42,36 +42,36 @@ it("pairs a question with the first message that its turn sent back", () => {
   }
   const read = (id: string) => exchangesOf(id, (thread) => logs[thread] ?? [])
   expect(read("a")).toEqual([
-    { thread: "b", at: 20, asked: "What is it called?", answered: "theme" },
-    { thread: "b", at: 40, asked: "Which default?", answered: "system" },
+    { thread: "b", at: 20, sent: "What is it called?", replied: "theme" },
+    { thread: "b", at: 40, sent: "Which default?", replied: "system" },
   ])
   expect(read("b")).toEqual([
-    { thread: "a", at: 10, asked: "What is it called?", answered: "theme" },
-    { thread: "a", at: 50, asked: "Which default?", answered: "system" },
+    { thread: "a", at: 10, sent: "What is it called?", replied: "theme" },
+    { thread: "a", at: 50, sent: "Which default?", replied: "system" },
   ])
   expect(read("c")).toEqual([])
   expect(read("lead")).toEqual([])
 })
 
-it("doesn't take a reply to an answer for another answer", () => {
+it("doesn't pair a reply with what follows it", () => {
   const logs: Record<string, ReadonlyArray<{ from?: ReadonlyArray<{ thread: string; turn: number; at: number; text: string }> }>> = {
     a: [{}, { from: [{ thread: "b", turn: 1, at: 2, text: "Blue" }] }],
     b: [{ from: [{ thread: "a", turn: 1, at: 1, text: "Which color?" }] }, { from: [{ thread: "a", turn: 2, at: 3, text: "Thanks" }] }],
   }
-  expect(exchangesOf("b", (id) => logs[id] ?? [])).toEqual([{ thread: "a", at: 1, asked: "Which color?", answered: "Blue" }])
+  expect(exchangesOf("b", (id) => logs[id] ?? [])).toEqual([{ thread: "a", at: 1, sent: "Which color?", replied: "Blue" }])
 })
 
-it("leaves messages alone when their order doesn't say what answers what", () => {
-  const between = (asked: ReadonlyArray<string>, back: string) => {
+it("leaves messages alone when more than one could have been replied to, or be the reply", () => {
+  const between = (sent: ReadonlyArray<string>, ...back: ReadonlyArray<string>) => {
     const logs: Record<string, ReadonlyArray<{ from?: ReadonlyArray<{ thread: string; turn: number; at: number; text: string }> }>> = {
-      a: [{}, { from: [{ thread: "b", turn: 1, at: 9, text: back }] }],
-      b: [{ from: asked.map((text, index) => ({ thread: "a", turn: 1, at: index + 1, text })) }],
+      a: [{}, { from: back.map((text, index) => ({ thread: "b", turn: 1, at: index + 9, text })) }],
+      b: [{ from: sent.map((text, index) => ({ thread: "a", turn: 1, at: index + 1, text })) }],
     }
     return [exchangesOf("a", (id) => logs[id] ?? []).length, exchangesOf("b", (id) => logs[id] ?? []).length]
   }
   expect(between(["Which size?"], "Size 4")).toEqual([1, 1])
-  // Two questions read in one turn, news, and a question sent back.
+  // Nothing here depends on the words, since they don't say what is a question.
+  expect(between(["The docs are at http://x.test/?q=1 now."], "Which field? There are two.")).toEqual([1, 1])
   expect(between(["Which color?", "Which size?"], "Size 4")).toEqual([0, 0])
-  expect(between(["I renamed config.ts."], "Thanks, I use the new name now.")).toEqual([0, 0])
-  expect(between(["What is the field called?"], "Which field do you mean?")).toEqual([0, 0])
+  expect(between(["Which size?"], "Blue", "Size 4")).toEqual([0, 0])
 })

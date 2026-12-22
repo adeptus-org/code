@@ -13,13 +13,13 @@ const done: TurnEvent = { _tag: "done", ok: true, ms: 1 }
 it("reads when a thread worked, waited and merged from its log", () => {
   const log = [
     prompt(1000), at(1, start), at(10, { _tag: "waiting", tasks: 1 }), at(30, start), at(40, done),
-    // A rename has no time of its own, and the checks after a turn are work.
+    // A rename has no time of its own, and the thread waits for the checks after a turn.
     at(0, { _tag: "title", text: "New name" }), at(50, { _tag: "landed", ok: true, commit: "abc" }),
     prompt(100_000), at(5, { _tag: "failed", reason: "No." }), at(6, { _tag: "landed", ok: true }),
   ]
   const past = [
-    { from: 1000, to: 11_000, waiting: false }, { from: 11_000, to: 31_000, waiting: true }, { from: 31_000, to: 51_000, waiting: false },
-    { from: 51_000, to: 100_000, waiting: true }, { from: 100_000, to: 106_000, waiting: false },
+    { from: 1000, to: 11_000, waiting: false }, { from: 11_000, to: 31_000, waiting: true }, { from: 31_000, to: 41_000, waiting: false },
+    { from: 41_000, to: 100_000, waiting: true }, { from: 100_000, to: 105_000, waiting: false }, { from: 105_000, to: 106_000, waiting: true },
   ]
   expect(laneOf(log)).toEqual({ spans: past, merges: [51_000] })
   expect(laneOf(log, "waiting").spans).toEqual([...past, { from: 106_000, waiting: true }])
@@ -51,6 +51,10 @@ it("draws a crew against the clock, with a line for now only while someone goes 
 
   const over = layout(crew(9000, [{ spans: [span(2, 9)], merges: [] }]))
   expect([over.now, over.end]).toEqual([undefined, 9 * minute])
+  // A merge after the commander's last turn still ends on its lane.
+  const late = layout(crew(60, [{ spans: [span(2, 9)], merges: [] }, { spans: [span(3, 20)], merges: [20 * minute] }]))
+  expect(late.lanes[0]!.end).toBe(late.lanes[1]!.merges[0])
+  expect(late.lanes[0]!.lines.at(-1)).toMatchObject({ right: late.lanes[1]!.merges[0], waiting: true })
   // Days fit in the same width as minutes.
   expect(layout(crew(6 * 1440, [{ spans: [span(0)], merges: [] }])).width).toBeLessThan(1100)
   expect(layoutOf(crew(5, [{ spans: [], merges: [] }]), () => 0)).toBeUndefined()

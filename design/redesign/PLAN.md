@@ -42,7 +42,7 @@ How `SPEC.md` lands in this app: what each board changes, what the app doesn't r
 | Failed check and its first error | Partly: the reason names the check and keeps the last 3,000 characters of its output, so the first error can be gone | Record the check and its first error as optional fields on new `landed` entries. For older ones, show the kept text without calling it the first error |
 | **Which check is running, and how long each took** | **No** | While checking, list both checks without marking one as running. No times on checks |
 | Message sender, receiver, time and text | The sender is an ID inside the prompt's text. Messages to a busy thread are joined into one prompt, without their times. A reply a person forwards has only the sender's name | Record an optional `from` list on new prompts, with each message's thread, turn, time and text. In old logs, name a sender only when the text has exactly one. No old log is rewritten |
-| **The message it answers** | **No** | A commander's job and its result are already paired. Between other threads this is **inferred**: the first message sent back to the asker from the turn its question started. Anything else shows as a message of its own, never as an answer |
+| **The message it answers** | **No** | A commander's job and its result are already paired. Between other threads, a message shows with the only one that its turn sent back, as "Sent" and "Replied" (conflict 35). Anything else shows as a message of its own |
 
 Also on the boards and not recorded, so left out:
 
@@ -86,10 +86,10 @@ Also on the boards and not recorded, so left out:
 29. **A focused message box has a thin moss line**, where SPEC.md asks every control for a 2px ring and the boards draw none. The message box has focus most of the time, so the full ring would always be there.
 30. **A model's name, the crew's count and the tabs are weight 500**, as `redesign.css` sets it. The boards draw them at 400, because their style for buttons overrides it.
 31. **A failed turn's reason shows only in the dock** while it is the newest turn. Once another turn follows, the transcript shows it.
-32. **The crew map says "Waiting", not for whom**, since no agent records it (question 5). A lane is dashed whenever its thread waits: for background commands, for its helpers, for an answer, or between two turns.
+32. **The crew map says "Waiting", not for whom**, since no agent records it (question 5). A lane is dashed whenever its thread waits: for background commands, for its helpers, for an answer, for the checks before a merge, or between two turns.
 33. **The map has its own address, `?panel=map`**, so Back, a link and a page without JavaScript work. It counts "not merged" where the board says "needs you", since a held merge is the commander's to fix first.
 34. **The line for now shows only while someone works or waits.** A finished crew ends at its last turn. The times under the map go from minutes to days, so that the crew fits in about the page's width.
-35. **"Asked" and "Answered" show only for a clear pair**: one question, then the first message its turn sent back. No log says what a message answers, so anything else shows as single messages.
+35. **A pair of messages says "Sent" and "Replied"**, where the boards say "Asked" and "Answered". No log says whether a message is a question or answers one, and guessing from the words showed wrong pairs. A pair is one message that started a turn and the only message that turn sent back. Anything else shows as single messages.
 
 ## Approving a command
 

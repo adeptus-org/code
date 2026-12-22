@@ -860,8 +860,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const lanes = members.flatMap(({ id, entries }) => {
           const thread = known.get(id)
           if (thread === undefined) return []
-          // A question waits for the person, and a commander for its helpers.
-          const waits = thread.state === "running" ? thread.waiting : thread.ask !== undefined || (thread.helpers ?? 0) > 0
+          // A question waits for the person, a commander for its helpers, and finished work for the checks.
+          const waits = thread.state === "running" ? thread.waiting || thread.worktree?.state === "merging" : thread.ask !== undefined || (thread.helpers ?? 0) > 0
           return [[id, laneOf(entries, waits ? "waiting" : thread.state === "running" ? "working" : undefined)] as const]
         })
         return { now: yield* Clock.currentTimeMillis, lead: commander, helpers, lanes: Object.fromEntries(lanes), doing: Object.fromEntries(doing), messages }

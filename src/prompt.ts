@@ -84,9 +84,9 @@ export const namedIn = (asked: Asked): ReadonlyArray<string> =>
   asked._tag === "Results" ? asked.results.map(({ thread }) => thread)
     : asked._tag === "Notes" ? asked.notes.flatMap(({ thread }) => thread ?? []) : []
 
-/** A question and its answer, as either thread shows them. `thread` and `at` name the message that
- * arrived, which is one of the two. */
-export const Exchange = Schema.Struct({ thread: Schema.String, at: Schema.Number, asked: Schema.String, answered: Schema.String })
+/** A message and what came back, as either thread shows them. `thread` and `at` name the one that
+ * arrived. */
+export const Exchange = Schema.Struct({ thread: Schema.String, at: Schema.Number, sent: Schema.String, replied: Schema.String })
 export type Exchange = typeof Exchange.Type
 
 /** What started a turn, as far as it can hold messages. `parent` waits for the turn's result. */
@@ -95,26 +95,25 @@ interface Started {
   readonly from?: ReadonlyArray<Message> | undefined
 }
 
-/** The questions and answers among the messages that thread `id` got. No log says what a message
- * answers, so only a clear case is a pair: one message with a question mark, and the first one that
- * the turn it started sent back, unless that ends with a question itself. The rest stand alone. A
- * job is answered by its result, not by a message. */
+/** The messages that thread `id` got, paired with what came back. No log says whether one answers the
+ * other, so a pair says only what the logs do: the turn that one message started sent one message
+ * back. With more of either, each stands alone, and so does what follows a reply. A job is answered
+ * by its result, not by a message. */
 export const exchangesOf = (id: string, turnsOf: (thread: string) => ReadonlyArray<Started>): ReadonlyArray<Exchange> => {
   const got = (thread: string) => turnsOf(thread).flatMap(({ from = [] }) => from)
-  /** The question that `message`, which `to` got, answers. */
-  const questionOf = (to: string, message: Message): Message | undefined => {
+  /** The message that `message`, which `to` got, came back for. */
+  const sentFor = (to: string, message: Message): Message | undefined => {
     const turn = turnsOf(message.thread)[message.turn - 1]
-    const first = got(to).find((other) => other.thread === message.thread && other.turn === message.turn)
-    if (turn === undefined || turn.parent === to || first?.at !== message.at || /[?？]\s*$/.test(message.text)) return undefined
-    const [asked, ...more] = (turn.from ?? []).filter((asked) => asked.thread === to && asked.at < message.at && questionOf(message.thread, asked) === undefined)
-    return asked !== undefined && more.length === 0 && /[?？]/.test(asked.text) ? asked : undefined
+    const back = got(to).filter(({ thread, turn }) => thread === message.thread && turn === message.turn)
+    const [sent, ...more] = (turn?.from ?? []).filter(({ thread }) => thread === to)
+    return turn?.parent !== to && back.length === 1 && sent !== undefined && more.length === 0 && sent.at < message.at
+      && sentFor(message.thread, sent) === undefined ? sent : undefined
   }
-  const answerTo = (message: Message, turn: number) =>
-    got(message.thread).find((back) => back.thread === id && back.turn === turn && questionOf(message.thread, back)?.at === message.at)
   return turnsOf(id).flatMap(({ from = [] }, index) => from.flatMap((message) => {
     const { thread, at, text } = message
-    const question = questionOf(id, message)
-    const answer = question === undefined ? answerTo(message, index + 1) : undefined
-    return question ? [{ thread, at, asked: question.text, answered: text }] : answer ? [{ thread, at, asked: text, answered: answer.text }] : []
+    const sent = sentFor(id, message)
+    if (sent) return [{ thread, at, sent: sent.text, replied: text }]
+    const back = got(thread).find((back) => back.thread === id && back.turn === index + 1 && sentFor(thread, back)?.at === at)
+    return back ? [{ thread, at, sent: text, replied: back.text }] : []
   }))
 }
