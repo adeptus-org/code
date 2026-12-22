@@ -5,6 +5,7 @@ import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, H
 import { Accounts } from "./accounts.server"
 import { clip, standingInstructions } from "./agent.server"
 import { claudeBrowser } from "./browser.server"
+import { claudeGuard, guardEnv, riskOf } from "./guard.server"
 import { choiceArgs, claudeCommand, claudeTurn, readArgs } from "./claude.server"
 import { codexTurn } from "./codex.server"
 import { agentHeader, continuation } from "./history.server"
@@ -28,6 +29,8 @@ interface Request extends Pick<Prompt, "forwarded" | "parent" | "results" | "wor
   readonly hops: number
   /** The threads that wait for an answer by `send_message`. */
   readonly senders?: ReadonlyArray<string>
+  /** The command the user approved with this prompt. */
+  readonly approved?: string
 }
 /** A thread: its turns share one log, each starting with a `prompt` entry. */
 interface Run {
@@ -40,6 +43,8 @@ interface Run {
   fiber?: Fiber.Fiber<void>
   /** How many messages between threads led to the newest turn: 0 when a person asked for it. */
   hops?: number
+  /** A command the user approved for the newest turn, until it runs. */
+  approved?: string
   /** Exists only while this thread owns a turn slot. Stop and shutdown cancel pending work. */
   inbox?: Array<{ prompt: string; from: string; hops: number; mode: Choice["mode"]; parent?: string }>
   /** True while Stop on the thread that asked for this turn is ending it too. */
@@ -80,7 +85,7 @@ const nameOf = (entries: ReadonlyArray<Entry>) => titleOf(entries).split("\n")[0
  * start another turn meanwhile. */
 const askOf = (entries: ReadonlyArray<Entry>): Ask | undefined => {
   const event = entries.findLast(({ event }) => event._tag === "ask" || (event._tag === "prompt" && !event.forwarded))?.event
-  return event?._tag === "ask" ? { question: event.question, recommended: event.recommended, others: event.others } : undefined
+  return event?._tag === "ask" ? { question: event.question, recommended: event.recommended, others: event.others, command: event.command } : undefined
 }
 
 /** The newest entry of a turn, past any rename and what became of its work. */
@@ -111,6 +116,12 @@ const landedNote = (entries: ReadonlyArray<Entry>) => {
   if (landed.ok) return "\n\nIt committed nothing, so there was nothing to merge."
   return `\n\nIts work was NOT merged. ${landed.reason ?? ""}\nTo have it fixed, send it back with send_message.`
 }
+
+/** How the prompt that carries the user's approval starts, which the agent is told to expect. */
+const approvedPrompt = "The user approved this in the Adeptus Code inbox."
+
+/** Without it, a lead asks the user about the same command, and that answer approves nothing. */
+const heldNote = "\n\nIt waits for the user to approve a command, and that request is already in their inbox. Don't ask them about it or run it yourself: once they decide, the thread goes on and its next result comes to you."
 
 const stateOf = ({ entries, over }: Log): ThreadState => {
   const last = lastTurnEntry(entries)?.event
@@ -304,6 +315,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const putQuestion = Effect.fnUntraced(function* (id: string, run: Run, { question, recommended, others }: Ask) {
       const { entries } = yield* current(run)
       const lead = parentOf(entries)
+      // The approval would be lost, and an answer to a question doesn't let a command through.
+      if (askOf(entries)?.command !== undefined) return yield* Effect.fail("A command of yours already waits for the user's approval in their inbox. Put the question in your final reply.")
       if (lead !== undefined && runs.has(lead)) return yield* Effect.fail("The thread that gave you this job decides, not the user. Put the question in your final reply.")
       yield* append(id, run, { _tag: "ask", question, recommended, others })
       yield* changed
@@ -349,7 +362,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           const left = last?._tag === "done" && last.left ? `. It ended with ${backgroundCommands(last.left)} still running, which the server stopped.` : ""
           const outcome = state === "done" ? "finished" + left : "did not finish: " + (reasonOf(turn) ?? "the agent reported an error.")
           const reply = clip(lastReply({ entries: turn, over: true })) || "(It wrote no reply.)"
-          return [{ thread, turn: index + 1, text: `"${nameOf(log.entries)}" (thread ${thread}) ${outcome}\n\n${reply}${landedNote(turn)}` }]
+          return [{ thread, turn: index + 1, text: `"${nameOf(log.entries)}" (thread ${thread}) ${outcome}\n\n${reply}${landedNote(turn)}${askOf(log.entries)?.command === undefined ? "" : heldNote}` }]
         }),
       )
     })
@@ -425,7 +438,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** Write the prompt before acknowledging a start. The returned work owns the CLI, not the request. */
     const prepare = Effect.fn("Turns.prepare")(function* (id: string, run: Run, request: Request) {
       const { readers } = run
-      const { prompt, choice, hops, senders, forwarded = false, parent, results } = request
+      const { prompt, choice, hops, senders, forwarded = false, parent, results, approved } = request
       const log = yield* run.log
       const provider = providerOf(choice.model)
       const { entries: before } = yield* SubscriptionRef.get(log)
@@ -460,15 +473,15 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const streamOf = ({ session, input }: ReturnType<typeof continuation>) => Match.value(provider).pipe(
         Match.when("codex", () => {
           const replyTo = hops > 0 && hops < maxHops ? senders : undefined
-          return codexTurn(input, choice, session, messages ? { url: origin + "/api/mcp", token, replyTo } : undefined, command, grace, cwd, browser)
+          return codexTurn(input, choice, session, messages ? { url: origin + "/api/mcp", token, replyTo, env: guardEnv(origin, token) } : undefined, command, grace, cwd, browser)
         }),
         Match.when("claude", () => {
-          const tools = messages ? messagingArgs(origin, token) : []
+          const tools = messages ? [...messagingArgs(origin, token), ...claudeGuard] : []
           // A worktree's dependencies, with the guides AGENTS.md points to, are outside its folder.
           // So are the browser's screenshots.
           const reads = [...(home?.modules(id) ?? []), ...(browser === undefined ? [] : [browser])]
           const resume = Option.match(session, { onNone: () => [], onSome: (id) => ["--resume", id] })
-          return claudeTurn(input, cwd, [...(command ?? claudeCommand), ...choiceArgs(choice), ...(reads.length ? readArgs(reads) : []), ...tools, ...(browser === undefined ? [] : claudeBrowser(browser)), ...resume], grace)
+          return claudeTurn(input, cwd, [...(command ?? claudeCommand), ...choiceArgs(choice), ...(reads.length ? readArgs(reads) : []), ...tools, ...(browser === undefined ? [] : claudeBrowser(browser)), ...resume], grace, undefined, messages ? guardEnv(origin, token) : {})
         }),
         Match.exhaustive,
       )
@@ -501,6 +514,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return Effect.suspend(() => {
         tokens.set(token, id)
         run.hops = hops
+        run.approved = approved
         return Effect.raceFirst(
           Effect.as(work, Option.none<string>()),
           Effect.as(forgotten, Option.some("Stopped because nobody had this turn open.")),
@@ -880,15 +894,55 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         "The question is in the user's inbox. Their answer arrives as your next prompt, so finish what doesn't depend on it, then end your turn. Don't wait or poll."
     })
 
+    /** Lets the running turn that holds `token` run `command`, or holds it back and asks the user,
+     * whichever thread it is: a helper's lead can't approve this. */
+    const guard = Effect.fn("Turns.guard")(function* (token: string, command: string) {
+      const id = yield* caller(token)
+      const question = riskOf(command)
+      if (question === undefined) return
+      const run = runs.get(id)!
+      if (run.approved?.trim() === command.trim()) {
+        run.approved = undefined
+        return
+      }
+      const { entries } = yield* current(run)
+      if (promptsOf(entries).at(-1)?.mode === "plan") return yield* Effect.fail("Adeptus Code did not run this. " + question + " This turn only plans.")
+      // The inbox shows one request for each thread, and the user hasn't seen to the first one yet.
+      const open = askOf(entries)
+      if (open !== undefined) return yield* Effect.fail(
+        `Adeptus Code did not run this. ${question} It needs the user's approval, but it was NOT added to their inbox, because ` +
+        (open.command === undefined ? "a question of yours" : open.command === command ? "this same command" : "another command of yours") +
+        " already waits there. Don't run it another way. Say in your final reply that this one is still to be approved, then end your turn. Once they have answered, run it again to ask for it.",
+      )
+      yield* append(id, run, { _tag: "ask", question, command, recommended: "Yes, run it once", others: ["No, don't run it"] })
+      yield* changed
+      return yield* Effect.fail(
+        `Adeptus Code did not run this. ${question} It needs the user's approval, and the request is now in their inbox. ` +
+        "Don't run it another way, give it to another thread or ask again. Finish what doesn't depend on it, say in your final reply that it waits for them to approve it in their inbox, then end your turn. " +
+        // Told that a reply in the thread doesn't approve it, Codex took the approval for such a reply.
+        `If they approve it, your next prompt starts with "${approvedPrompt}" Then run exactly this command, once. This server checks the approval again as it runs.`,
+      )
+    })
+
     /** Answers the question thread `id` asked, or, with no question, tells a failed thread how to go
      * on. Refuses once that is settled, say from another tab. */
-    const answer = Effect.fn("Turns.answer")(function* (id: string, question: string, text: string) {
+    const answer = Effect.fn("Turns.answer")(function* (id: string, question: string, text: string, command = "") {
       const thread = yield* Option.getOrElse(get(id), () => Effect.fail("This thread is not on the server any more."))
       // A form sends each line break as "\r\n", whatever the agent wrote.
       const lines = (text: string) => text.replace(/\r\n?/g, "\n")
-      if (lines(thread.ask?.question ?? "") !== lines(question) || (question === "" && thread.state !== "failed"))
+      const held = thread.ask?.command
+      if (lines(thread.ask?.question ?? "") !== lines(question) || lines(held ?? "") !== lines(command) || (question === "" && thread.state !== "failed"))
         return yield* Effect.fail("This was already answered. Open the thread to see where it stands.")
-      return yield* reply(id, text, { mode: thread.mode, model: thread.model, effort: thread.effort ?? defaultEffort })
+      const choice = { mode: thread.mode, model: thread.model, effort: thread.effort ?? defaultEffort }
+      if (held === undefined) return yield* reply(id, text, choice)
+      // A helper goes on with its job, so what comes of it still returns to its lead.
+      const parent = thread.parent !== undefined && runs.has(thread.parent) ? thread.parent : undefined
+      const approved = text === thread.ask?.recommended ? held : undefined
+      // Says where the approval comes from: an agent was told that a reply in its thread isn't one.
+      const about = approved === undefined
+        ? `${text}\n\nThis is about the command that was held back:`
+        : approvedPrompt + " The server has recorded the approval and lets this command through once. Run exactly this now, as a command of its own:"
+      return yield* reply(id, `${about}\n\n${held}`, choice, { hops: 0, parent, approved })
     })
 
     /** The other threads an agent holding `token` can message, newest first. */
@@ -939,7 +993,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return Effect.forEach([...runs.keys()].slice(-recent), (id) => Effect.andThen(reland(id), wake(id)), { discard: true }).pipe(Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, ask, answer, others, list, get, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, ask, guard, answer, others, list, get, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not

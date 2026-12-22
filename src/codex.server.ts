@@ -2,6 +2,7 @@ import { createInterface } from "node:readline"
 import { Effect, Option, Queue, Schema, Stream } from "effect"
 import { agentProcess, clip, resultBlocks, standingInstructions } from "./agent.server"
 import { codexBrowser } from "./browser.server"
+import { codexGuard, codexGuardKey } from "./guard.server"
 import type { Ask } from "./threads"
 import type { Choice, TurnEvent } from "./turn"
 
@@ -20,6 +21,9 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
     account: Schema.optional(Schema.NullOr(Schema.Struct({ type: Schema.String }))),
     thread: Schema.optional(Schema.Struct({ id: Schema.String })), model: optionalText, modelProvider: optionalText,
     sandbox: Schema.optional(Schema.Struct({ type: Schema.String })), approvalPolicy: optionalText, approvalsReviewer: optionalText,
+    data: Schema.optional(Schema.Array(Schema.Struct({
+      hooks: Schema.optional(Schema.Array(Schema.Struct({ key: Schema.String, currentHash: Schema.String, trustStatus: Schema.String, enabled: Schema.Boolean }))),
+    }))),
   })),
   params: Schema.optional(Schema.Struct({
     threadId: optionalText, itemId: optionalText, delta: optionalText, item: Schema.optional(Item),
@@ -60,12 +64,41 @@ const askEvent = ({ questions, text }: typeof Item.Type): ({ readonly _tag: "ask
 
 /** `.codex/rules` lets some commands out of the sandbox, whatever the turn's mode. Codex reads a
  * project's rules only if it trusts the folder, so a plan runs as if it didn't. */
-const appServer = ({ mode }: Choice, cwd: string): ReadonlyArray<string> => [
+const appServer = ({ mode }: Choice, cwd: string, guard: ReadonlyArray<string>): ReadonlyArray<string> => [
   "codex",
   // A worktree can get its trust from the main checkout, so a plan there names both.
   ...(mode === "plan" ? ["-c", `projects={${[...new Set([process.cwd(), cwd])].map((dir) => `${JSON.stringify(dir)}={trust_level="untrusted"}`).join(",")}}`] : []),
+  ...guard,
   "app-server", "--listen", "stdio://",
 ]
+
+const rpcTo = (child: { readonly stdin: { write: (text: string) => unknown } }) => (method: string, id?: number, params?: object) =>
+  child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n")
+const hello = { clientInfo: { name: "adeptus_code", version: "1" } }
+
+/** The hook that holds back risky commands, as Codex lists it. */
+const guardIn = (rpc: Option.Option.Value<ReturnType<typeof decode>>) =>
+  rpc.result?.data?.flatMap(({ hooks = [] }) => hooks).find(({ key, enabled }) => key === codexGuardKey && enabled)
+
+/** The hash that this version of Codex wants for the hook, or nothing if it doesn't say. The hook
+ * must be trusted when Codex starts, so this asks a first one, which gets no prompt. */
+const guardHash = (cwd: string, env: NodeJS.ProcessEnv) => Effect.scoped(Effect.gen(function* () {
+  const child = yield* agentProcess(["codex", ...codexGuard(), "app-server", "--listen", "stdio://"], cwd, 0, env)
+  const send = rpcTo(child)
+  return yield* Effect.callback<string | undefined>((resume) => {
+    child.stderr.resume()
+    child.on("error", () => resume(Effect.succeed(undefined)))
+    child.on("close", () => resume(Effect.succeed(undefined)))
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      const rpc = Option.getOrUndefined(decode(line))
+      if (rpc?.id === 1) {
+        send("initialized")
+        send("hooks/list", 2, { cwds: [cwd] })
+      } else if (rpc?.id === 2) resume(Effect.succeed(guardIn(rpc)?.currentHash))
+    })
+    send("initialize", 1, hello)
+  })
+})).pipe(Effect.timeoutOption("15 seconds"), Effect.map(Option.getOrUndefined))
 
 /** What a turn may do, as Codex is asked for it, and the sandbox it must confirm. Nobody is there to
  * approve anything, so in Build Codex's own reviewer decides what may leave the sandbox. The sandbox
@@ -78,14 +111,15 @@ const permissions = {
 
 /** One app-server per turn. A new process must check its login before receiving any history. */
 export const codexTurn = (
-  prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; replyTo?: ReadonlyArray<string> } | undefined,
+  prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; replyTo?: ReadonlyArray<string>; env: Readonly<Record<string, string>> } | undefined,
   command?: ReadonlyArray<string>, grace?: number, cwd = process.cwd(), browser?: string,
 ): Stream.Stream<TurnEvent> => Stream.callback<TurnEvent>(Effect.fnUntraced(function* (queue) {
-  const env = { ...process.env }
+  const env: NodeJS.ProcessEnv = { ...process.env, ...messaging?.env }
   delete env.OPENAI_API_KEY
   delete env.CODEX_API_KEY
-  const child = yield* agentProcess(command ?? appServer(choice, cwd), cwd, grace, env)
-  const send = (method: string, id?: number, params?: object) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n")
+  const guard = command === undefined && messaging ? codexGuard(yield* guardHash(cwd, env)) : []
+  const child = yield* agentProcess(command ?? appServer(choice, cwd, guard), cwd, grace, env)
+  const send = rpcTo(child)
   let finished = false
   let accepted = false
   let threadId: string | undefined
@@ -113,6 +147,17 @@ export const codexTurn = (
   // Codex's reasoning efforts stop at xhigh, so a turn asked to run at max runs at xhigh.
   const effort = choice.effort === "max" ? "xhigh" : choice.effort
   const startTurn = () => send("turn/start", 4, { threadId, input: [{ type: "text", text: prompt, text_elements: [] }], effort })
+  const openThread = () => {
+    const config = { ...(choice.mode === "build" && { sandbox_workspace_write: { network_access: true } }), mcp_servers: { ...(browser !== undefined && { browser: codexBrowser(browser) }), ...(messaging && { "adeptus-code": {
+      url: messaging.url, http_headers: { Authorization: "Bearer " + messaging.token },
+      enabled_tools: plan ? ["list_threads", "ask_user"] : ["list_threads", "ask_user", "send_message", "create_thread"],
+      tools: { ask_user: { approval_mode: "approve" }, ...(!plan && { send_message: { approval_mode: "approve" }, create_thread: { approval_mode: "approve" } }) },
+    } }) } }
+    send(Option.isSome(session) ? "thread/resume" : "thread/start", 3, {
+      threadId: Option.getOrUndefined(session), cwd, model: choice.model, modelProvider: "openai",
+      ...ask, config, ...(messaging && { developerInstructions: standingInstructions }),
+    })
+  }
   createInterface({ input: child.stdout }).on("line", (line) => {
     const rpc = Option.getOrUndefined(decode(line))
     if (!rpc || finished) return
@@ -124,15 +169,11 @@ export const codexTurn = (
       send("account/read", 2, {})
     } else if (id === 2) {
       if (result?.account?.type !== "chatgpt") return fail("ChatGPT isn't connected to your plan. Connect your plans to continue. API billing is disabled.")
-      const config = { ...(choice.mode === "build" && { sandbox_workspace_write: { network_access: true } }), mcp_servers: { ...(browser !== undefined && { browser: codexBrowser(browser) }), ...(messaging && { "adeptus-code": {
-        url: messaging.url, http_headers: { Authorization: "Bearer " + messaging.token },
-        enabled_tools: plan ? ["list_threads", "ask_user"] : ["list_threads", "ask_user", "send_message", "create_thread"],
-        tools: { ask_user: { approval_mode: "approve" }, ...(!plan && { send_message: { approval_mode: "approve" }, create_thread: { approval_mode: "approve" } }) },
-      } }) } }
-      send(Option.isSome(session) ? "thread/resume" : "thread/start", 3, {
-        threadId: Option.getOrUndefined(session), cwd, model: choice.model, modelProvider: "openai",
-        ...ask, config, ...(messaging && { developerInstructions: standingInstructions }),
-      })
+      if (messaging) send("hooks/list", 6, { cwds: [cwd] })
+      else openThread()
+    } else if (id === 6) {
+      if (guardIn(rpc)?.trustStatus !== "trusted") return fail("Codex did not accept the check that holds back deploys and force-pushes, so the turn did not start. Update Codex, or use a Claude model.")
+      openThread()
     } else if (id === 3) {
       if (!result?.thread || result.model !== choice.model || result.modelProvider !== "openai" || result.approvalPolicy !== ask.approvalPolicy ||
         ("approvalsReviewer" in ask && result.approvalsReviewer !== ask.approvalsReviewer) || result.sandbox?.type !== confirmed) return fail("Codex did not confirm the requested provider or workspace permissions.")
@@ -175,5 +216,5 @@ export const codexTurn = (
       }
     }
   })
-  send("initialize", 1, { clientInfo: { name: "adeptus_code", version: "1" } })
+  send("initialize", 1, hello)
 }))

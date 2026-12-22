@@ -1,11 +1,12 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Option, Stream } from "effect"
 import { codexTurn } from "./codex.server"
+import { codexGuardKey } from "./guard.server"
 
 // Exercise the stdio boundary, including the order of login, permission checks and prompt delivery.
 const run = (scenario: string) => codexTurn(
   "review", { mode: scenario === "build" || scenario === "delivery" || scenario === "unreviewed" ? "build" : scenario === "full" ? "full" : "plan", model: "gpt-6.2-sol", effort: "max" }, Option.some("saved"),
-  { url: "http://localhost/api/mcp", token: "fixture", replyTo: scenario === "build" || scenario === "full" ? undefined : ["verified-sender"] },
+  { url: "http://localhost/api/mcp", token: "fixture", replyTo: scenario === "build" || scenario === "full" ? undefined : ["verified-sender"], env: {} },
   [process.execPath, "-e", `
     const scenario = process.argv[1]
     let routed = false
@@ -16,6 +17,7 @@ const run = (scenario: string) => codexTurn(
       if (method === 'initialize') return result({})
       if (method === 'initialized') return
       if (method === 'account/read') return result({account: scenario === 'missing' ? null : {type: scenario === 'apiKey' ? 'apiKey' : 'chatgpt'}})
+      if (method === 'hooks/list') return result({data:[{hooks: scenario === 'unguarded' ? [] : [{key:${JSON.stringify(codexGuardKey)}, currentHash:'h', trustStatus: scenario === 'untrusted' ? 'untrusted' : 'trusted', enabled: scenario !== 'disabled'}]}]})
       if (method === 'thread/resume' && params.threadId === 'saved') {
         const mode = ['build', 'delivery', 'unreviewed'].includes(scenario) ? 'build' : scenario === 'full' ? 'full' : 'plan'
         const build = mode !== 'plan'
@@ -96,6 +98,10 @@ it.live("refuses non-plan accounts and sandbox changes, and preserves usage erro
     }
     expect(yield* run("unreviewed")).toEqual([{ _tag: "failed", reason: expect.stringContaining("permissions") }])
     expect(yield* run("unsafe")).toEqual([{ _tag: "failed", reason: expect.stringContaining("permissions") }])
+    // The hook that holds back risky commands must run, or the turn doesn't.
+    for (const scenario of ["unguarded", "untrusted", "disabled"]) {
+      expect(yield* run(scenario)).toEqual([{ _tag: "failed", reason: expect.stringContaining("force-pushes") }])
+    }
     expect((yield* run("limit")).at(-1)).toEqual({ _tag: "failed", reason: "Usage limit reached" })
   }),
 )

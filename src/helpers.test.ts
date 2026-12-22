@@ -298,6 +298,67 @@ live("keeps an agent's question for the user until they answer it, and only once
     expect(yield* waiting).toEqual([{ id: helper.id, ask: question }])
   }), 60_000)
 
+live("holds back a risky command until the user approves it, for that command and once", () =>
+  Effect.gen(function* () {
+    const { server, turn, finish } = yield* setup()
+    const turns = yield* server
+    const lead = yield* turns.start("Lead the release", build)
+    const first = yield* turn("Lead the release")
+    const helper = yield* turns.create(first.token, { title: "Push it", brief: "Push the release" })
+    const pushing = yield* turn("Push the release")
+    const waiting = Effect.map(turns.list, (threads) => needsYou(threads).map(({ id, ask }) => ({ id, command: ask?.command })))
+    const push = "git push --force origin main"
+    const question = "This force-push replaces commits that are already pushed."
+
+    yield* turns.guard(pushing.token, "git push origin main")
+    expect(yield* waiting).toEqual([])
+    // The helper's lead can't approve this, so it reaches the user.
+    expect(yield* Effect.flip(turns.guard(pushing.token, push))).toContain("approval")
+    expect(yield* waiting).toEqual([{ id: helper.id, command: push }])
+    // Neither another command nor a question takes the place of the first request.
+    expect(yield* Effect.flip(turns.guard(pushing.token, "git push origin --delete old"))).toContain("NOT added")
+    expect(yield* waiting).toEqual([{ id: helper.id, command: push }])
+    expect(yield* Effect.flip(turns.ask(pushing.token, { question: "May I?", recommended: "Yes", others: [] }))).toContain("already waits")
+    yield* finish(pushing, "It waits for approval")
+    yield* settled(turns, helper.id, "done")
+    yield* finish(first, "Waiting")
+    const told = yield* turn(results)
+    expect(told.prompt).toContain("already in their inbox")
+    yield* finish(told, "Still waiting")
+    yield* settled(turns, lead, "done")
+
+    // A page that still shows another command can't approve this one.
+    expect(yield* Effect.flip(turns.answer(helper.id, question, "Yes, run it once", "git push -f"))).toContain("already answered")
+    // Any other answer, such as a no, lets nothing through.
+    yield* turns.answer(helper.id, question, "No, don't run it", push)
+    const refused = yield* turn("No, don't run it")
+    expect(yield* Effect.flip(turns.guard(refused.token, push))).toContain("approval")
+    yield* finish(refused, "Tried again")
+    yield* settled(turns, helper.id, "done")
+    yield* finish(yield* turn("Tried again"), "Noted")
+    yield* settled(turns, lead, "done")
+
+    yield* turns.answer(helper.id, question, "Yes, run it once", push)
+    const approved = yield* turn("approved this in the Adeptus Code inbox")
+    expect(approved.prompt).toContain(push)
+    expect(yield* waiting).toEqual([])
+    expect(yield* Effect.flip(turns.guard(approved.token, push + " --tags"))).toContain("approval")
+    yield* turns.guard(approved.token, push)
+    expect(yield* Effect.flip(turns.guard(approved.token, push))).toContain("approval")
+    // What came of it returns to the lead.
+    yield* finish(approved, "Pushed at last")
+    yield* turn("Pushed at last")
+    // The approval ends with its turn.
+    expect(yield* Effect.flip(turns.guard(approved.token, push))).toContain("ended")
+
+    // An open question stays too.
+    const asking = yield* turns.start("Ask first", build)
+    const { token } = yield* turn("Ask first")
+    yield* turns.ask(token, { question: "Which branch?", recommended: "main", others: [] })
+    expect(yield* Effect.flip(turns.guard(token, push))).toContain("NOT added")
+    expect((yield* turns.list).find(({ id }) => id === asking)?.ask?.question).toBe("Which branch?")
+  }), 60_000)
+
 live("frees a thread whose sender left while it waited for a turn to end", () =>
   Effect.gen(function* () {
     const { server, turn, finish } = yield* setup()

@@ -1,6 +1,7 @@
 import { Effect, Layer, Option, Schema } from "effect"
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai"
-import { HttpServerRequest } from "effect/http"
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { guardPath } from "./guard.server"
 import { Effort, Mode, Model } from "./threads"
 import { ServerOrigin, Turns } from "./turns.server"
 
@@ -123,6 +124,17 @@ const handlers = Messaging.toLayer(
     }),
   ),
 )
+
+const HeldCommand = HttpServerRequest.schemaBodyJson(Schema.Struct({ tool_input: Schema.Struct({ command: Schema.String }) }))
+
+/** Answers the hook that asks before each shell command of a running turn. Whatever isn't let
+ * through is refused, with what to tell the agent. */
+export const guardRoute = HttpRouter.add("POST", guardPath, Effect.gen(function* () {
+  const { token } = yield* calling
+  const { tool_input } = yield* Effect.mapError(HeldCommand, () => "Adeptus Code could not read this command, so it did not run.")
+  yield* (yield* Turns).guard(token, tool_input.command)
+  return HttpServerResponse.empty()
+}).pipe(Effect.catch((reason) => Effect.succeed(HttpServerResponse.text(reason, { status: 403 })))))
 
 /** The messaging tools, at `/api/mcp`, for the CLI of each running turn. The server runs in this
  * layer's scope; the routes it adds are all it gives the server entry. */

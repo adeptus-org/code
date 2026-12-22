@@ -1598,6 +1598,8 @@ button.file:hover {
 .ask h2 a { min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
 .ask .plan-state { flex: none; color: var(--warn-text); }
 .ask .ask-text { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* All of the command, since approving it approves every line. */
+.ask .ask-command { margin: 0; max-height: 40vh; overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); background: var(--bg); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask .ask-label { margin-bottom: -6px; color: var(--text2); font-size: 11px; }
 .answer { display: flex; gap: 8px; }
 .answer button { min-height: 36px; padding-block: 8px; line-height: 1.4; text-align: start; overflow-wrap: anywhere; }

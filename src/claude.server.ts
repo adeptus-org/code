@@ -170,11 +170,12 @@ export const claudeTurn = (
   command: ReadonlyArray<string> = claudeCommand,
   grace = 3000,
   linger: { readonly exit: Duration.Input; readonly tasks: Duration.Input } = patience,
+  extraEnv: Readonly<Record<string, string>> = {},
 ): Stream.Stream<TurnEvent> =>
   Stream.callback<TurnEvent>(
     Effect.fnUntraced(function* (queue) {
       const [file] = command
-      const env = { ...process.env }
+      const env: NodeJS.ProcessEnv = { ...process.env, ...extraEnv }
       delete env.ANTHROPIC_API_KEY
       delete env.ANTHROPIC_AUTH_TOKEN
       if (file === "claude") {

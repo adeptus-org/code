@@ -35,8 +35,14 @@ export const Worktree = Schema.Struct({
 })
 export type Worktree = typeof Worktree.Type
 
-/** A decision an agent needs from the user, with the answers it offers. */
-export const Ask = Schema.Struct({ question: Schema.String, recommended: Schema.String, others: Schema.Array(Schema.String) })
+/** A decision an agent needs from the user, with the answers it offers. Only the server sets
+ * `command`, one it held back: the recommended answer lets the agent run exactly that, once. */
+export const Ask = Schema.Struct({
+  question: Schema.String,
+  recommended: Schema.String,
+  others: Schema.Array(Schema.String),
+  command: Schema.optional(Schema.String),
+})
 export type Ask = typeof Ask.Type
 
 export const ThreadSummary = Schema.Struct({

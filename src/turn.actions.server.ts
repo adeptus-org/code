@@ -20,7 +20,7 @@ export default [
     cancel: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.cancel(input.provider)),
   }),
   ...ServerActions.forPage(inboxPage, {
-    answer: ({ input }) => Effect.flatMap(Turns, (turns) => turns.answer(input.thread, input.question, input.prompt)),
+    answer: ({ input }) => Effect.flatMap(Turns, (turns) => turns.answer(input.thread, input.question, input.prompt, input.command)),
   }),
   // The thread page builds its actions in a callback, for the rename's optimistic title, so
   // each is bound to its contract by name.

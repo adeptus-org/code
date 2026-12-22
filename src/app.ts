@@ -1579,7 +1579,7 @@ export const connectPage = Page.define({
 /** Answers a thread's open question, named so that a stale page can't answer a newer one. A thread
  * that failed has none. */
 const answer = FormAction.define({
-  input: Schema.Struct({ thread: Schema.String, question: Schema.String, prompt: Schema.Trim.check(Schema.isNonEmpty({ message: "Write an answer." })) }),
+  input: Schema.Struct({ thread: Schema.String, question: Schema.String, command: Schema.optional(Schema.String), prompt: Schema.Trim.check(Schema.isNonEmpty({ message: "Write an answer." })) }),
   success: Schema.String,
   error: Schema.String,
 })
@@ -1600,24 +1600,27 @@ const InboxItem = Page.component(
     state: ({ thread }: { readonly thread: ThreadSummary }) => ({ own: Input.local({ id: "answer-" + thread.id }) }),
   },
   ({ thread, href, intent }: { readonly thread: ThreadSummary; readonly href: string; readonly intent: Intent<"answer"> }, _services, ui, { run }) => {
-    const { question, recommended, others } = thread.ask ?? { question: "", recommended: "Try again from where you stopped.", others: [] }
+    const { question, recommended, others, command } = thread.ask ?? { question: "", recommended: "Try again from where you stopped.", others: [], command: undefined }
     const mine = run._tag !== "Idle" && run.input.thread === thread.id
     const said = !mine ? "" : run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message
       : run._tag === "Invalid" ? run.issues.map(({ message }) => message).join(" ") : ""
     // An answer starts a turn, and a thread runs one at a time.
     const busy = thread.state === "running" || (mine && run._tag === "Pending")
     const form = (key: string, ...controls: ReadonlyArray<Page.TemplateNode>) =>
-      ui.el("form", { key, method: "post", class: "answer" }, threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "question", value: question }), ...controls)
+      ui.el("form", { key, method: "post", class: "answer" }, threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "question", value: question }),
+        ...(command === undefined ? [] : [ui.el("input", { type: "hidden", name: "command", value: command })]), ...controls)
     const button = (key: string, kind: "primary" | "plain", text: string) => AnswerButton(ui, { id: `answer-${thread.id}-${key}`, kind, text, busy, intent })
     const choice = (key: string, kind: "primary" | "plain", text: string) =>
       form(key, ui.el("input", { type: "hidden", name: "prompt", value: text }), button(key, kind, text))
     const { own } = ui.state.value
     return ui.el("section", { class: "plan ask", "aria-labelledby": "ask-" + thread.id },
-      ui.el("h2", { id: "ask-" + thread.id }, ui.el("a", { href }, titleOf(thread.title)), ui.el("span", { class: "plan-state" }, thread.ask ? "Question" : "Turn failed")),
+      ui.el("h2", { id: "ask-" + thread.id }, ui.el("a", { href }, titleOf(thread.title)), ui.el("span", { class: "plan-state" }, command !== undefined ? "Approval" : thread.ask ? "Question" : "Turn failed")),
       ui.el("p", { class: "ask-text" }, question || thread.preview || "The agent stopped with an error. Open the thread to see it."),
+      ...(command === undefined ? [] : [ui.el("pre", { class: "ask-command", tabindex: "0", "aria-label": "The command" }, command)]),
       ...(thread.state === "running" ? [ui.el("p", { role: "status" }, "Still working. You can answer when this turn ends.")] : []),
-      ui.el("p", { class: "ask-label" }, "Recommended"),
-      choice("recommended", "primary", recommended),
+      // The server can't know whether to recommend a command it held back.
+      ...(command === undefined ? [ui.el("p", { class: "ask-label" }, "Recommended")] : []),
+      choice("recommended", command === undefined ? "primary" : "plain", recommended),
       ...others.map((text, index) => choice("other-" + index, "plain", text)),
       form("own", own.render({}, () =>
         Input.Root(ui, own, { attrs: { name: "prompt", required: true, autocomplete: "off", placeholder: "Or write your own", "aria-label": "Your answer to " + titleOf(thread.title) } })),

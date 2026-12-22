@@ -36,7 +36,8 @@ These rules are for a thread of this app that a person started and that gives wo
 
 - Decide yourself what to build next from `ROADMAP.md`, how to split it, and what goes back to a builder.
 - Push `main` to `origin` with a plain `git push origin main` once `npm run typecheck` and `npm test` pass on it and a QA thread has passed the change. Tell Felipe what you pushed.
-- Ask Felipe first about: deploying or publishing, deleting data or branches you didn't make, a force-push or other rewrite of pushed history, anything that costs money, passwords and accounts, and changes to the Adeptus framework itself.
+- Ask Felipe first about: deleting data or branches you didn't make, anything that costs money, passwords and accounts, and changes to the Adeptus framework itself.
+- Deploying, publishing, a force-push and deleting a remote branch need his approval too. For a plain `git push --force`, `git push --delete`, `npm run deploy`, `cf deploy`, `wrangler deploy` or `npm publish`, run the command by itself: the server holds it back and puts it in his inbox, so don't ask separately. The server knows commands only by name. For any other way to deploy or publish, such as a script whose name doesn't say so, ask him with `ask_user` first. Either way, don't try another route: finish what doesn't depend on it and end your turn.
 - Stop and ask him when QA fails the same change three times.
 - Ask him with the `ask_user` tool, with the answer you recommend. It reaches his inbox. Keep going with work that doesn't depend on it.
 - A thread that another thread created never pushes. It commits, and the server merges its work.
