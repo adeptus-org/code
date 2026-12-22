@@ -1623,7 +1623,12 @@ const InboxItem = Page.component(
       choice("recommended", command === undefined ? "primary" : "plain", recommended),
       ...others.map((text, index) => choice("other-" + index, "plain", text)),
       form("own", own.render({}, () =>
-        Input.Root(ui, own, { attrs: { name: "prompt", required: true, autocomplete: "off", placeholder: "Or write your own", "aria-label": "Your answer to " + titleOf(thread.title) } })),
+        Input.Root(ui, own, { attrs: {
+          name: "prompt", required: true, autocomplete: "off",
+          // Nothing but the button's own words approves a command.
+          placeholder: command === undefined ? "Or write your own" : "Or say what to do",
+          "aria-label": (command === undefined ? "Your answer to " : "What to do instead, for ") + titleOf(thread.title),
+        } })),
         button("send", "plain", "Send")),
       ui.el("p", { class: "plan-error", role: "status" }, said),
     )
