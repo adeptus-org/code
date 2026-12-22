@@ -2296,14 +2296,21 @@ const paneActions = (ui: Page.TemplateUI, pane: Pane, ...items: Page.TemplateNod
     ui.el("div", { class: "menu action-list" }, ...items),
   )
 
+/** The commander of a helper, before the helper's title. */
+const leadLink = (ui: Page.TemplateUI, lead: ThreadSummary, href: string) => [
+  ui.el("a", { class: "picker lead-link", href, "aria-label": "Commander: " + titleOf(lead.title) }, ui.el("span", { class: "ico" }, glyph(ui, lead)), tx(ui, titleOf(lead.title))),
+  icon(ui, "chevronRight", { size: 12 }),
+]
+
 const sideHead = (
   ui: Page.TemplateUI,
-  props: { readonly title: string; readonly close: string; readonly open?: string; readonly swap?: string },
+  props: { readonly title: string; readonly lead?: ReadonlyArray<Page.TemplateNode>; readonly close: string; readonly open?: string; readonly swap?: string },
 ) =>
   ui.el(
     "header",
     { class: "thread-head" },
     ui.el("div", { class: "thread-title" },
+      ...(props.lead ?? []),
       ui.el("h2", { tabindex: "-1" }, props.title),
       paneActions(ui, "side",
         ...(props.swap === undefined ? [] : [ui.el("a", { href: props.swap }, "Swap sides")]),
@@ -2507,10 +2514,13 @@ const SidePane = (
   },
 ) => {
   const { thread } = props
+  const lead = thread.others.find(({ id }) => id === thread.parent)
   return ui.el(
     "section",
     { ...sideAttrs, key: props.key, ref: watch({ pane: "side", id: thread.id, turns: thread.turns }) },
-    sideHead(ui, { title: titleOf(thread.title), close: props.close, open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }),
+    sideHead(ui, { title: titleOf(thread.title), close: props.close,
+      // The commander takes the helper's place, unless it is the thread on the left.
+      ...(lead && { lead: leadLink(ui, lead, props.main === null || props.main === lead.id ? threadHref(lead.id) : pairHref(props.main, lead.id)) }), open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }),
     ui.el(
       "div",
       { class: "conversation", "data-turns": String(thread.turns), ref: followNewest({ id: thread.id }) },
@@ -2653,10 +2663,7 @@ export const threadPage = Page.define({
         "header",
         { class: "thread-head" },
         ui.el("div", { class: "thread-title" },
-        ...(crew && !leads ? [
-          ui.el("a", { class: "picker lead-link", href: threadHref(crew.lead.id), "aria-label": "Commander: " + titleOf(crew.lead.title) }, ui.el("span", { class: "ico" }, glyph(ui, crew.lead)), tx(ui, titleOf(crew.lead.title))),
-          icon(ui, "chevronRight", { size: 12 }),
-        ] : []),
+        ...(crew && !leads ? leadLink(ui, crew.lead, threadHref(crew.lead.id)) : []),
         ui.el("h1", focusHere, titleOf(page.data.title)),
         ...(crew && !leads && crew.helpers.length > 1 ? [HelperSwitch(ui, crew, page.data.id)] : []),
         paneActions(ui, "main", ...(page.data.beside ? [

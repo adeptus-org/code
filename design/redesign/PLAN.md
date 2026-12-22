@@ -97,6 +97,8 @@ Also on the boards and not recorded, so left out:
 40. **A sideways phone gets the layout of a wide screen**, as before, with sizes for a finger. The sheets and the list as home are for screens up to 760px wide.
 41. **Without JavaScript a phone keeps the ⋯ menu beside the title**, since a sheet needs JavaScript, and New thread shows the message box instead of the cards.
 42. **In a split view on a phone** the tabs stand between the way back and the changes, and each thread keeps its own title row and menu.
+43. **A helper on the right of a split view names its commander too.** The link opens the commander in the helper's place, or alone when it is already on the left.
+44. **The palette's list of keys is hidden on touch screens**, and its highlighted row is grey like a menu's, since moss marks what the person must answer.
 
 ## Approving a command
 
