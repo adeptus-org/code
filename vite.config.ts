@@ -18,6 +18,8 @@ export default defineConfig({
   // The stable copy builds in here. Vite would reload the app, and end its turns, for each build's
   // tsconfig.json.
   server: { watch: { ignored: ["**/.adeptus-code/**"] } },
+  // The tests start real processes, which take seconds on a busy machine.
+  test: { globalSetup: "./scripts/test-queue.mjs", testTimeout: 60_000 },
   plugins: [
     adeptus({ devtools: true }),
   ],

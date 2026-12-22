@@ -107,7 +107,7 @@ it.live("returns each helper's result once, to a busy or an idle thread, for as 
     yield* settled(turns, lead, "done")
     yield* Effect.sleep("200 millis")
     expect((yield* received).filter(({ prompt }) => prompt.includes(results))).toHaveLength(7)
-  }), 20_000)
+  }))
 
 it.live("reports a helper that failed or that a person stopped", () =>
   Effect.gen(function* () {
@@ -160,7 +160,7 @@ it.live("stops the helpers with the thread that asked, whether it is working or 
     yield* turns.reply(id, "Carry on", build)
     yield* finish(yield* turn("Carry on"), "Right")
     expect((yield* turn(results)).prompt).toContain("Kept result")
-  }), 10_000)
+  }))
 
 it.live("delivers after a restart what was still owed, and not what was already acted on", () =>
   Effect.gen(function* () {
@@ -198,7 +198,7 @@ it.live("delivers after a restart what was still owed, and not what was already 
     expect(yield* state(four.turns, id)).toBe("stopped")
     expect((yield* four.turns.list).find((thread) => thread.id === ready.id)?.parent).toBe(id)
     yield* four.shutdown
-  }), 10_000)
+  }))
 
 it.live("limits who can create threads and how much work they give out before a person writes", () =>
   Effect.gen(function* () {
@@ -222,4 +222,4 @@ it.live("limits who can create threads and how much work they give out before a 
     const next = yield* turn("Go on")
     yield* turns.create(next.token, { title: "After", brief: "Do one more" })
     yield* finish(next, "Fine")
-  }), 10_000)
+  }))

@@ -560,8 +560,13 @@ it.live("ends a CLI's commands in groups of their own when the server is told to
         child.stdout.pipe(process.stdout)
         yield* Effect.never
       })))
+      // Ends with the test's process, however that ends. Vitest would wait for it for ever.
+      process.stdin.resume().on("end", () => process.exit())
       setInterval(() => {}, 1000)`
-    const server = spawn(process.execPath, ["--input-type=module", "-e", host], { stdio: ["ignore", "pipe", "inherit"] })
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() => spawn(process.execPath, ["--input-type=module", "-e", host], { stdio: ["pipe", "pipe", "inherit"] })),
+      (server) => Effect.sync(() => server.kill("SIGTERM")),
+    )
     const tool = yield* Effect.promise(() => new Promise<number>((resolve) => server.stdout.once("data", (data) => resolve(Number(data)))))
     expect(alive(tool)).toBe(true)
     const closed = new Promise((resolve) => server.once("exit", resolve))
