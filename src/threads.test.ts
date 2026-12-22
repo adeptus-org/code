@@ -3,13 +3,13 @@ import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Effect, Layer, Stream } from "effect"
+import { Effect, Layer } from "effect"
 import { expect, it } from "@effect/vitest"
 import { Testing } from "@adeptus/core/testing"
 import { app } from "./app"
 import { options } from "./app.server"
 import { threadServices } from "./threads.server"
-import { WorkingTree } from "./tree.server"
+import { makeWorkingTree, WorkingTree } from "./tree.server"
 import { makeTurns, Turns } from "./turns.server"
 import { makeWorktrees } from "./worktree.server"
 
@@ -49,7 +49,7 @@ it.live("reads a deleted thread as missing in its own pane, and never one that i
       setInterval(() => {}, 1000)`
     const worktrees = yield* makeWorktrees({ root, checks: [] })
     const turns = yield* makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir, messages: true, worktrees })
-    const tree = Layer.succeed(WorkingTree, WorkingTree.of({ version: Effect.succeed(0), changes: Stream.never, commit: () => Effect.die("unused") }))
+    const tree = Layer.effect(WorkingTree, makeWorkingTree({ cwd: root }))
     const server = yield* Testing.server(app, {
       ...options,
       services: threadServices.pipe(Layer.provide(Layer.mergeAll(Layer.succeed(Turns, turns), tree))),
