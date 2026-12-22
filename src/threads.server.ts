@@ -28,8 +28,8 @@ const diffLines = (patch: string): ReadonlyArray<DiffLine> =>
     .split("\n")
     // Skip the header: "diff --git", "index", "---" and "+++" lines come before the first hunk.
     .slice(Math.max(0, patch.split("\n").findIndex((line) => line.startsWith("@@"))))
-    // A new file is one hunk, with nothing before it to name.
-    .filter((line) => line !== "" && !line.startsWith("\\") && !line.startsWith("@@ -0,0 "))
+    // A hunk that starts at the first line, as a new file's does, has nothing before it to name.
+    .filter((line) => line !== "" && !line.startsWith("\\") && !/^@@ -[01][, ]/.test(line))
     .map((line): DiffLine => {
       const sign = line[0]
       if (sign === "@") return { sign: "@", code: line.replace(/^@@[^@]*@@ ?/, "") }
