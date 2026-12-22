@@ -234,7 +234,7 @@ const shells = /^(sh|bash|zsh|dash|ksh)$/
 const interpreters = /^(node|tsx|deno|python|python3|ruby)$/
 const interpreterValues = /^(-r|-C|-W|--(import|require|loader|experimental-loader|env-file|conditions|config))$/
 /** Programs that run tasks by name. */
-const taskRunners = /^(make|gmake|just|task|rake|turbo|mise|gradle|gradlew|mvn|mvnw)$/
+const taskRunners = /^(make|gmake|just|task|rake|turbo|mise|fastlane|gradle|gradlew|mvn|mvnw)$/
 const taskValues = /^(-[CfIoWFp]|--(directory|file|filter|project|projects|justfile|working-directory|cwd))$/
 
 /** What a script, a task or a file does, by a name such as `deploy:prod` or `scripts/release.sh`. */
@@ -244,9 +244,10 @@ const named = (name: string): string | undefined => {
   // Alchemy's file deploys when it runs, and an entry file does what its folder says.
   if (/^alchemy\.run\.\w+$/.test(file) || /(^|\/)deploy\/(index|main|mod|run)\.\w+$/.test(name)) return deploy
   const parts = file.split(/[:_.-]/)
-  if (parts.some((part) => /^(notes|changelog|dry|check|lint|validate|status|logs|diff|plan)$/.test(part))) return
-  // `build:release` builds, but `build-and-release` also releases.
-  if (!parts.includes("and") && (parts[0] === "test" || (parts[0] === "build" && !parts.includes("deploy")))) return
+  // `deploy:check` only checks and `build:release` only builds, but `check-and-deploy` also deploys.
+  const several = parts.some((part) => /^(and|with|then)$/.test(part))
+  if (!several && parts.some((part) => /^(notes|changelog|dry|check|lint|validate|status|logs|diff|plan)$/.test(part))) return
+  if (!several && (parts[0] === "test" || (parts[0] === "build" && !parts.includes("deploy") && !parts.includes("publish")))) return
   return parts.includes("deploy") ? deploy : parts.some((part) => part === "publish" || part === "release") ? publish : undefined
 }
 
@@ -261,7 +262,6 @@ const deploys: Record<string, RegExp> = {
   firebase: /^deploy$/,
   railway: /^(up|deploy|redeploy|down)$/,
   heroku: /^(container:release|releases:rollback|pipelines:promote|apps:destroy)$/,
-  supabase: /^(deploy|push)$/,
   convex: /^deploy$/,
   prisma: /^deploy$/,
   eas: /^(submit|update|deploy)$/,
@@ -270,9 +270,6 @@ const deploys: Record<string, RegExp> = {
   cdk: /^(deploy|destroy)$/,
   serverless: /^(deploy|remove)$/,
   sls: /^(deploy|remove)$/,
-  terraform: /^(apply|destroy)$/,
-  tofu: /^(apply|destroy)$/,
-  terragrunt: /^(apply|destroy)$/,
   pulumi: /^(up|destroy)$/,
   helm: /^(install|upgrade|uninstall|rollback)$/,
   aws: /^(deploy|create-deployment|update-service|update-function-code)$/,
@@ -301,7 +298,8 @@ const publishes: Record<string, RegExp> = {
   goreleaser: /^release$/,
 }
 const releasers = /^(semantic-release|release-it|np)$/
-/** Asks a program what it would do, or how it works, and changes nothing. */
+/** Asks a program what it would do, or how it works, and changes nothing. Only for programs known
+ * to heed it: a script of the project may ignore it and deploy. */
 const harmless = /^(--dry-run(=(client|server))?|--dryrun|--dry|-?-help|--version)$/
 
 const pushRisk = (args: ReadonlyArray<string>): string | undefined => {
@@ -324,7 +322,7 @@ const gitHubRisk = (args: ReadonlyArray<string>): string | undefined => {
     Match.when("release edit", () => (args.includes("--draft=false") ? publish : undefined)),
     Match.whenOr("release delete", "repo delete", () => erased),
     Match.when("workflow run", () => "This starts a GitHub workflow, which can deploy."),
-    Match.whenOr("pr merge", "pr close", () => (args.some((word) => /^(--delete-branch|-[a-z]*d[a-z]*)$/.test(word)) ? deletion : undefined)),
+    Match.whenOr("pr merge", "pr close", () => (args.some((word) => /^(--delete-branch(=true)?|-[a-z]*d[a-z]*)$/.test(word)) ? deletion : undefined)),
     Match.when((text) => text.startsWith("api "), () => {
       const at = args.findIndex((word) => /^(-X|--method)/.test(word))
       // With a field to send, it posts.
@@ -366,7 +364,7 @@ const commandRisk = ({ words, input }: Command, depth: number): string | undefin
     const verb = args[index] ?? ""
     if (/^(run|run-script|rum)$/.test(verb)) {
       // A script named for a program, such as `cdk`, hands it the rest.
-      return args.includes("--help") || next < 0 ? undefined : named(args[next]!) ?? command(args.slice(next))
+      return next < 0 ? undefined : named(args[next]!) ?? command(args.slice(next))
     }
     if (/^(publish|unpublish|deprecate)$/.test(verb) || (verb === "dist-tag" && /^(add|rm)$/.test(args[next] ?? ""))) return asks ? undefined : publish
     if (/^(exec|x|dlx)$/.test(verb)) return command(args.slice(next < 0 ? args.length : next))
@@ -395,17 +393,17 @@ const commandRisk = ({ words, input }: Command, depth: number): string | undefin
       return command(/timeout$/.test(name) ? rest.slice(1) : rest)
     }),
     Match.when((name) => shells.test(name), () => {
-      const { options, rest: [file = "", ...more] } = opening(args, /^(-[a-zA-Z]*[oO]|--rcfile|--init-file)$/)
+      const { options, rest: [file = ""] } = opening(args, /^(-[a-zA-Z]*[oO]|--rcfile|--init-file)$/)
       if (options.some((word) => /^-[a-zA-Z]*c$/.test(word))) return script(file)
-      // It only checks the syntax, or the script explains itself.
-      if (options.some((word) => /^-[a-z]*n$/.test(word)) || more.includes("--help")) return
+      // It only checks the syntax.
+      if (options.some((word) => /^-[a-z]*n$/.test(word))) return
       // Without a file, a shell runs what it is fed.
       return named(file) ?? script([file, input].join("\n"))
     }),
     Match.when((name) => interpreters.test(name), () => {
       const { options, rest } = opening(args, interpreterValues)
       if (options.includes("-m")) return command(rest)
-      if (options.some((word) => /^(--test|--check|--eval|--print|-[cep])$/.test(word)) || rest.includes("--help")) return
+      if (options.some((word) => /^(--test|--check|--eval|--print|-[cep])$/.test(word))) return
       const [file = "", task = ""] = operands(rest, interpreterValues)
       if (file.includes("/.bin/")) return command(rest)
       return named(program === "deno" && /^(run|task)$/.test(file) ? task : file)
@@ -419,31 +417,39 @@ const commandRisk = ({ words, input }: Command, depth: number): string | undefin
       // `nx deploy web`, `nx run web:deploy:production`, `nx affected --target=deploy`
       const [verb = "", task = ""] = operands(args, /^(-[tpc]|--(target|targets|project|projects|configuration))$/)
       const at = args.findIndex((word) => /^(-t|--targets?)(=|$)/.test(word))
-      const target = at < 0 ? "" : args[at]!.split("=")[1] ?? args[at + 1] ?? ""
-      return named(verb === "run" ? task.replace(/^[^:]*:/, "") : verb) ?? target.split(",").map(named).find((risk) => risk !== undefined)
+      // `-t lint deploy` names several, up to the next option.
+      const after = args.slice(at + 1)
+      const end = after.findIndex((word) => word.startsWith("-"))
+      const targets = at < 0 ? [] : [args[at]!.split("=")[1] ?? "", ...after.slice(0, end < 0 ? undefined : end)]
+      return named(verb === "run" ? task.replace(/^[^:]*:/, "") : verb) ?? targets.flatMap((target) => target.split(",")).map(named).find((risk) => risk !== undefined)
     }),
     Match.when((name) => releasers.test(name), () => (asks ? undefined : publish)),
     Match.orElse((name) => {
-      if (asks) return
-      const plain = operands(args, /^(-[nCStp]|--(namespace|context|kubeconfig|scope|token|cwd|directory|manifest-path|profile|region))$/)
+      // A script by its path, or the one in `uv run deploy.py`.
+      const own = first.includes("/") || /\.\w+$/.test(first) ? named(first) : undefined
+      if (own ?? asks) return own
+      const files = /^(docker|podman|kubectl|helm)$/.test(name) ? args.filter((word, index) => !/^(-[fH]|--(file|host|project-name|filename))$/.test(args[index - 1] ?? "")) : args
+      const plain = operands(files, /^(-[nCStp]|--(namespace|context|kubeconfig|scope|token|cwd|directory|manifest-path|profile|region))$/)
       const [verb = "", then = ""] = plain.filter((word) => !word.startsWith("+"))
       if (/^(wrangler|cf)$/.test(name) && args.includes("--local") && verb !== "deploy") return
       // These only look things up, such as `cf cli search deploy`.
       if (name === "cf" && /^(cli|schema)$/.test(verb)) return
       if (name === "render" && verb === "deploys" && then === "create") return deploy
       if (name === "amp" && verb === "boxes" && then === "deploy") return deploy
-      if (name === "wrangler" && args.includes("--remote") && plain.some((word) => /^(apply|execute)$/.test(word))) return deploy
+      if (/^(wrangler|cf)$/.test(name) && args.includes("--remote") && plain.some((word) => /^(apply|execute)$/.test(word))) return deploy
       if (name === "aws" && plain[0] === "s3" && (plain[1] === "rm" || (/^(sync|cp|mv)$/.test(plain[1] ?? "") && plain[3]?.startsWith("s3:")))) return deploy
       // On its own, or with only options, it deploys the folder.
-      if (name === "vercel" && (!verb || /^[./]/.test(verb)) && !args.some((word) => /^-[vh]$/.test(word))) return deploy
+      if (name === "vercel" && (!verb || /^[./]/.test(verb) || args.includes("--prod")) && !args.some((word) => /^-[vh]$/.test(word))) return deploy
       if (name === "vercel" && verb === "alias" && /^(ls|list)$/.test(then)) return
+      if (name === "gh-pages") return deploy
+      if (name === "supabase") return /^(deploy|push)$/.test(then) ? deploy : undefined
+      if (/^(terraform|tofu|terragrunt)$/.test(name)) return /^(apply|destroy)$/.test(verb === "run-all" || verb === "run" ? then : verb) ? deploy : undefined
       if (name === "kubectl") return kubectlChanges.test(verb + " " + then) ? deploy : undefined
       if (running[name] !== undefined && verb === running[name]) return command(pastOptions(args.slice(args.indexOf(verb) + 1), runningValues))
       // `aws deploy` is a service of its own, which mostly only lists.
       if (plain.slice(name === "aws" ? 1 : 0).some((word) => deploys[name]?.test(word))) return deploy
       if (publishes[name]?.test(/^(image|compose|manifest)$/.test(verb) ? then : verb)) return publish
       if (/^(docker|podman)$/.test(name) && args.includes("--push")) return publish
-      return first.includes("/") ? named(first) : undefined
     }),
   )
 }

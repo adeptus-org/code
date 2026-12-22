@@ -217,6 +217,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const jobs = yield* Semaphore.make(parallelJobs)
     // One wake at a time, so two results arriving together can't each leave it to the other.
     const waking = yield* Semaphore.make(1)
+    // One request for the user at a time, so two that an agent sends together can't both find the
+    // inbox free, which would hide the first.
+    const asking = yield* Semaphore.make(1)
     // Counts every start and end, so a reader of the thread list knows when to read it again.
     const version = yield* SubscriptionRef.make(0)
     const changed = SubscriptionRef.update(version, (n) => n + 1)
@@ -321,7 +324,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       yield* append(id, run, { _tag: "ask", question, recommended, others })
       yield* changed
       return askOf(entries) !== undefined
-    })
+    }, Semaphore.withPermit(asking))
 
     /** The threads `entries`' agent created that are still here. */
     const childrenOf = (entries: ReadonlyArray<Entry>) =>
@@ -922,7 +925,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         // Told that a reply in the thread doesn't approve it, Codex took the approval for such a reply.
         `If they approve it, your next prompt starts with "${approvedPrompt}" Then run exactly this command, once. This server checks the approval again as it runs.`,
       )
-    })
+    }, Semaphore.withPermit(asking))
 
     /** Answers the question thread `id` asked, or, with no question, tells a failed thread how to go
      * on. Refuses once that is settled, say from another tab. */

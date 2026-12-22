@@ -312,8 +312,9 @@ live("holds back a risky command until the user approves it, for that command an
 
     yield* turns.guard(pushing.token, "git push origin main")
     expect(yield* waiting).toEqual([])
-    // The helper's lead can't approve this, so it reaches the user.
-    expect(yield* Effect.flip(turns.guard(pushing.token, push))).toContain("approval")
+    // The helper's lead can't approve this, so it reaches the user. Of several sent together, one does.
+    const together = yield* Effect.all(Array.from({ length: 8 }, () => Effect.flip(turns.guard(pushing.token, push))), { concurrency: "unbounded" })
+    expect(together.filter((reason) => reason.includes("is now in their inbox"))).toHaveLength(1)
     expect(yield* waiting).toEqual([{ id: helper.id, command: push }])
     // Neither another command nor a question takes the place of the first request.
     expect(yield* Effect.flip(turns.guard(pushing.token, "git push origin --delete old"))).toContain("NOT added")
