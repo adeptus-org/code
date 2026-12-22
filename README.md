@@ -33,3 +33,11 @@ To update it, commit and run the command again. Running turns stop, and waiting 
 soon as the new copy starts. If the new version fails to build
 or start, the old copy keeps running. Set `PORT` to use
 another port.
+
+To open it from a phone on the same Wi-Fi, name this Mac's address each time you run it:
+
+```sh
+HARNESS_HOSTS=$(ipconfig getifaddr en0):5180 npm run stable
+```
+
+There is no sign-in: anyone who can reach that address can read the threads and start agents.

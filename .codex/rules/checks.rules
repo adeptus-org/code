@@ -1,0 +1,6 @@
+# What a Codex builder may run outside its sandbox: the tests, which watch files and list
+# processes, and recording its work, since the sandbox can keep .git read-only.
+# Claude's list is `checks` in src/claude.server.ts.
+prefix_rule(pattern=["npm", "test"], decision="allow")
+prefix_rule(pattern=["git", "add"], decision="allow")
+prefix_rule(pattern=["git", "commit"], decision="allow")

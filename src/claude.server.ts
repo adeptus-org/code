@@ -119,11 +119,17 @@ export const claudeCommand = [
   "--include-partial-messages",
 ] as const
 
-/** The CLI flags for a turn's mode and model. Build accepts file edits without asking; a
- * command that would need approval is still refused, since nobody is there to approve it. */
+/** The commands a builder may run without asking: the project's checks, and recording its work.
+ * It isn't a sandbox, since the checks run code the builder can edit. Codex runs most of these in its
+ * own sandbox and takes the rest from `.codex/rules/checks.rules`; keep the two in step. */
+const checks = ["npm run typecheck", "npm test", "npm test *", "npm run build", "git add *", "git commit *"]
+
+/** The CLI flags for a turn's mode and model. Build accepts file edits and `checks` without asking;
+ * any other command that needs approval is refused, since nobody is there to approve it. */
 export const choiceArgs = ({ mode, model }: Choice): ReadonlyArray<string> => [
   "--permission-mode",
   mode === "plan" ? "plan" : "acceptEdits",
+  ...(mode === "plan" ? [] : ["--allowedTools", checks.map((command) => `Bash(${command})`).join(",")]),
   ...(model === "default" ? [] : ["--model", model]),
 ]
 

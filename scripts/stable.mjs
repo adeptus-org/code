@@ -12,13 +12,13 @@ const start = async (release, threads, port) => {
   process.env.ADEPTUS_CODE_THREADS = threads
   const { serve } = await import("@adeptus/core/node")
   const entry = await import(pathToFileURL(join(release, "dist/server/entry.server.js")).href)
-  const server = await serve(entry, { clientDir: join(release, "dist/client"), port, shutdownTimeout: 1000 })
-  return { entry, server }
+  const listen = (host) => serve(entry, { clientDir: join(release, "dist/client"), host, port, shutdownTimeout: 1000 })
+  return { entry, listen, server: await listen("127.0.0.1") }
 }
 const openPage = async (port) => {
   const page = await fetch(`http://localhost:${port}/`, { headers: { accept: "text/html" } })
-  await page.text()
-  return page.ok
+  // A page whose view throws still answers 200, without its content.
+  return (await page.text()).includes("<h1") && page.ok
 }
 
 // The script runs itself like this to try a new build, with no threads, on any free port.
@@ -98,8 +98,21 @@ for (const name of readdirSync(home)) {
 
 process.env[mark] = "1"
 delete process.env.PORT
-const { entry, server } = await start(release, join(home, "threads"), port)
+const { entry, listen, server } = await start(release, join(home, "threads"), port)
 writeFileSync(pidFile, String(process.pid))
+
+// A listener for each address of this Mac that HARNESS_HOSTS trusts, since forms are accepted only
+// from the address a listener was opened with. One that is gone, say on another network, is skipped.
+const hosts = (process.env.HARNESS_HOSTS ?? "").split(",").map((host) => host.trim())
+  .filter((host) => host.endsWith(":" + port)).map((host) => host.slice(0, host.lastIndexOf(":")))
+const servers = [server]
+for (const host of hosts) {
+  try {
+    servers.push(await listen(host))
+  } catch (error) {
+    console.error(`Could not listen on ${host}: ${error.message}`)
+  }
+}
 
 let closing = false
 const close = async () => {
@@ -107,7 +120,7 @@ const close = async () => {
   closing = true
   // Turns end first, so each is recorded as cut short by the restart, not as a failure.
   await entry.dispose().catch(console.error)
-  await server.close().catch(console.error)
+  await Promise.all(servers.map((server) => server.close().catch(console.error)))
   process.exit()
 }
 process.on("SIGTERM", close)
@@ -115,4 +128,4 @@ process.on("SIGINT", close)
 
 // The first request resumes work that the last run left waiting, so don't wait for a browser.
 await openPage(port).catch(console.error)
-console.log(`Adeptus Code ${commit} is running at http://localhost:${port}`)
+console.log(`Adeptus Code ${commit} is running at ${servers.map(({ url }) => url).join(" and ")}`)
