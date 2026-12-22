@@ -4,7 +4,9 @@ import { Testing } from "@adeptus/core/testing"
 import { Store } from "@adeptus/core/advanced"
 import { TestClock } from "effect/testing"
 import { Thread } from "./threads"
-import { app } from "./app"
+import { vi } from "vitest"
+import { Turn } from "./turn"
+import { app, noticeFor, trackPaneFocus } from "./app"
 import { fakeThreads, thread } from "./threads.fake"
 
 // The router runs without a browser: in-memory history, no session, no cache and
@@ -44,4 +46,40 @@ it.effect("refreshes either deleted pane in place even with a stale sidebar", ()
       yield* router.navigate("/")
     }
   }),
+)
+
+it.effect("recovers a deleted pane's draft and moves only the focus its removal lost", () =>
+  Effect.gen(function* () {
+    const turn = yield* Turn
+    class Source extends EventTarget { close() {} }
+    const saved = JSON.stringify({ ...thread, text: "Keep this draft" })
+    yield* Effect.acquireRelease(
+      Effect.sync(() => vi.stubGlobal("EventSource", Source).stubGlobal("sessionStorage", {
+        getItem: (key: string) => key === "adeptus-code:draft:a1" ? saved : null,
+      })),
+      () => Effect.sync(() => vi.unstubAllGlobals()),
+    )
+    yield* turn.watch("a1", 1)
+    yield* TestClock.adjust(0)
+    for (const location of ["composer", "elsewhere", "other pane", "blurred"]) {
+      const focus = vi.fn()
+      const field = { isConnected: true }
+      const body = {}
+      const doc = Object.assign(new EventTarget(), { body, activeElement: location === "elsewhere" ? body : field })
+      const pane = Object.assign(new EventTarget(), {
+        ownerDocument: doc,
+        contains: (node: unknown) => node === field,
+        closest: () => ({ querySelector: () => ({ focus }) }),
+      }) as unknown as HTMLElement
+      const controller = new AbortController()
+      trackPaneFocus(pane, turn, controller.signal)
+      doc.activeElement = location === "other pane" ? {} : body
+      pane.dispatchEvent(new Event("focusout"))
+      if (location === "blurred") yield* Effect.yieldNow
+      field.isConnected = false
+      controller.abort()
+      expect(yield* noticeFor(turn, "a1", pane)).toEqual({ deleted: true, draft: "Keep this draft" })
+      expect(focus).toHaveBeenCalledTimes(location === "composer" ? 1 : 0)
+    }
+  }).pipe(Effect.provide(Turn.layer)),
 )

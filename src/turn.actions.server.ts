@@ -20,11 +20,11 @@ export default [
     Effect.flatMap(Turns, (turns) => turns.reply(params.id, prompt, choice))),
   ServerActions.bind(threadPage, "replyBeside", replyBeside, ({ input: { thread, prompt, ...choice } }) =>
     Effect.flatMap(Turns, (turns) => turns.reply(thread, prompt, choice))),
-  ServerActions.bind(threadPage, "stopBeside", stopBeside, ({ input }) => Effect.flatMap(Turns, (turns) => turns.stop(input.thread))),
+  ServerActions.bind(threadPage, "stopBeside", stopBeside, ({ input }) => Effect.flatMap(Turns, (turns) => turns.stop(input.thread)), { fields: ["thread", "turns"] }),
   // Either pane's reply, sent to the other thread as its next follow-up.
   ServerActions.bind(threadPage, "sendBeside", sendBeside, ({ input }) => Effect.flatMap(Turns, (turns) => turns.forward(input.from, input.to))),
   ServerActions.bind(threadPage, "sendBack", sendBack, ({ input }) => Effect.flatMap(Turns, (turns) => turns.forward(input.from, input.to))),
-  ServerActions.bind(threadPage, "stop", stop, ({ params }) => Effect.flatMap(Turns, (turns) => turns.stop(params.id))),
+  ServerActions.bind(threadPage, "stop", stop, ({ params }) => Effect.flatMap(Turns, (turns) => turns.stop(params.id)), { fields: ["turns"] }),
   ServerActions.bind(threadPage, "rename", rename, ({ input, params }) => Effect.flatMap(Turns, (turns) => turns.rename(params.id, input.title)), {
     fields: ["title"],
   }),
