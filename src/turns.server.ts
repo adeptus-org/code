@@ -1290,6 +1290,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       }
       return (yield* Effect.forEach([...ids].flatMap((id) => Option.toArray(get(id))), readable)).flat()
     })
+    /** Every thread that isn't in `listed`, what `list` gave, with only what a tab needs. So a thread is always
+     * in one of the two. The first listing has read their files, so this looks at logs in memory. */
+    const older = (listed: ReadonlyArray<ThreadSummary>) => Effect.suspend(() => {
+      const known = new Set(listed.map(({ id }) => id))
+      return Effect.map(Effect.forEach([...runs].filter(([id]) => !known.has(id)), ([id, run]) => readable(summary(id, run))), (read) =>
+        read.flat().map((thread): ThreadSummary => ({ ...thread, title: thread.title.split("\n")[0]!, prompt: "", latest: "", pulse: undefined, goals: undefined, step: undefined })))
+    })
     const get = (id: string) => Option.map(find(id), (run) => summary(id, run))
 
     /** The pulses of the helpers that work or wait for an answer, every two seconds. What an agent does
@@ -1740,7 +1747,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return Effect.forEach([...runs.keys()].slice(-recent), (id) => Effect.andThen(reland(id), wake(id)), { discard: true }).pipe(Effect.andThen(watchHelpers), Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, reopenGoal, stopHelper, ask, guard, answer, retry, others, list, get, pulses, acts, open, crew, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, reopenGoal, stopHelper, ask, guard, answer, retry, others, list, older, get, pulses, acts, open, crew, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not

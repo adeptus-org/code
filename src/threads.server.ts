@@ -143,7 +143,7 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
     const gitState = yield* Cache.get(snapshots, tree.edited(""))
     const picked = yield* layout
     const threads = yield* turns.list
-    return { ...repository, layout: picked, versions, ...gitState, builders: yield* builders, threads }
+    return { ...repository, layout: picked, versions, ...gitState, builders: yield* builders, threads, ...(picked === "sides" && { older: yield* turns.older(threads) }) }
   }))
 }))
 

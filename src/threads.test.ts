@@ -87,4 +87,32 @@ live("reads a deleted thread as missing in its own pane, and never one that is o
     expect(yield* page(`/t/${lead}?with=${helper.id}`)).toMatchObject({ status: 200, main: "Lead", side: missing })
     yield* turns.remove(lead)
     expect(yield* page(`/t/${lead}?with=${helper.id}`)).toMatchObject({ status: 404, main: missing, side: missing })
+
+    // Without a sidebar every conversation has one tab, by when it was started, also those that the list of 50
+    // leaves out. The one that was deleted above is gone.
+    const strip = Effect.gen(function* () {
+      const html = yield* Effect.flatMap(server.fetch("/connect", { headers: { cookie: "adeptus-code-layout=sides" } }), (response) => Effect.promise(() => response.text()))
+      const listed = new Set((yield* turns.list).map(({ id }) => id))
+      return [...html.matchAll(/<li[^>]*data-thread="([^"]+)".*?class="title">([^<]*)</gs)].map(([, id, title]) => ({ id: id!, title, listed: listed.has(id!) }))
+    })
+    const started = ["old", ...Array.from({ length: 50 }, (_, n) => "n" + n), "pair"]
+    const first = yield* strip
+    expect(first.map(({ id }) => id)).toEqual(started)
+    expect(first.filter(({ listed }) => !listed).map(({ id }) => id)).toEqual(["old", "n0"])
+    expect(yield* turns.older(yield* turns.list)).toMatchObject([{ id: "old", title: "Title old", prompt: "", latest: "" }, { id: "n0" }])
+    // A new name shows, and doesn't bring the thread into the list.
+    yield* turns.rename("old", "Renamed")
+    expect((yield* strip)[0]).toEqual({ id: "old", title: "Renamed", listed: false })
+    // A new turn does, which pushes another one out. Both keep their one tab, in its place.
+    yield* turns.reply("old", "Go on", build)
+    const moved = yield* strip
+    expect(moved.map(({ id }) => id)).toEqual(started)
+    expect(moved.filter(({ listed }) => !listed).map(({ id }) => id)).toEqual(["n0", "n1"])
+    expect(moved[0]).toMatchObject({ title: "Renamed", listed: true })
+    // Deleting a listed one brings another back, and deleting one that isn't takes its tab away.
+    yield* turns.remove("old")
+    yield* turns.remove("n0")
+    const left = yield* strip
+    expect(left.map(({ id }) => id)).toEqual(started.slice(2))
+    expect(left.filter(({ listed }) => !listed)).toEqual([])
   }))
