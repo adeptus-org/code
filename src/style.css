@@ -835,6 +835,7 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .crew-now { flex: 1; min-height: 0; padding: 12px max(24px, (100% - 1110px) / 2) 24px; overflow-y: auto; }
 .crew-now > header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 20px; }
 .crew-now > header > div { flex: 1; min-width: 0; }
+.crew-now > .notice { padding-bottom: 8px; }
 .crew-now h2 { margin: 8px 0 0; color: var(--text); font-size: 20px; font-weight: 500; line-height: 1.4; letter-spacing: -0.01em; }
 .crew-now h2.report { max-width: 760px; }
 .crew-now h2:not(.report)::first-letter { text-transform: uppercase; }

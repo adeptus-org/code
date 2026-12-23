@@ -59,11 +59,34 @@ Run `npm run typecheck` and `npm test` after every change. Run `npm test`, `git 
 ## Files
 
 - `src/app.ts`: the pages. `App.define` and `Page.define` from `@adeptus/core/web` declare URLs, data and views.
-- `src/style.css`: global styles, included automatically.
+- `src/design/`: the design system, the parts that every screen is built from. See below.
+- `src/style.css`: the styles of the screens, included automatically. It imports `src/design/index.css`, then `src/sides.css` for the layout without a sidebar.
 - `src/app.test.ts`: a navigation test with `Testing.router` from `@adeptus/core/testing`. Add tests next to it.
 - `src/server.test.ts`: the document the server answers, in process, with `Testing.server`.
 - `src/app.server.ts`: server-only `appLayer`, built once for the server, and `services`, a Layer or a function from `Request` to a Layer built for each request.
 - `src/**/*.actions.server.ts`: form action handlers, discovered by the Vite plugin.
+
+### The design system
+
+A new screen uses what `src/design` has before it writes its own. Import it only from `./design`, its one entry. Each file has the CSS of the same name beside it.
+
+| File | What it has |
+| --- | --- |
+| `tokens.css`, `base.css` | Every color, radius, shadow and font. The page's defaults and the focus ring |
+| `icons.ts` | `icon`, by name. Add a new icon here |
+| `button.ts` | `Button`, `buttonLink`, `IconButton`, `iconLink`, `split`, the key hints, and `Press` for a button that a screen draws itself |
+| `field.ts` | `TextField` with a label and an error, and `TextInput` for one line without an error |
+| `menu.ts` | `choices` with `choice` for radio buttons, and `actions` for links and buttons. Both work without JavaScript |
+| `dialog.ts`, `drawer.ts`, `float.ts` | `Dialog`, `ConfirmDialog` and `dialogForm`. `Drawer`, also as a phone's sheet. `Tooltip` and `HoverCard` |
+| `panel.ts` | `toolbar`, `panelHead`, `tabs` for views that each have a URL, and `spacer` |
+| `disclosure.ts` | `disclosure`: content that folds away below a line |
+| `tile.ts` | `tile`, the colored square of a state, and `notMerged` |
+| `text.ts` | `notice` for what became of an action, `codeBlock`, and `unseen` for a screen reader |
+
+- The library knows nothing about threads, turns, crews or agents. It gets its data and labels as arguments and imports only packages. A part made for one feature stays beside its screen and is built from the library.
+- What a second place needs moves into the library. Don't add a variant that nothing uses.
+- The place of a part, and the room around it, are the screen's: give it a `class`, or select it by where it stands.
+- `src/design/design.test.ts` fails when a color is written outside `tokens.css`, when the library imports from the app, and when a screen imports a control of `@adeptus/ui` that the library already wraps.
 
 ## Inspect the running app
 
