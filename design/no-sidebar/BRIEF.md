@@ -15,6 +15,8 @@ Each is in `boards/` as HTML and in `screens/` as an image.
 | NoSideNow | A project: the commander on the left, its crew on the right |
 | NoSideHelper | A helper opens in the crew's place, and the commander stays |
 | NoSideAway | In another project, when the first one needs the person |
+| NoSideHistory | The History tab. Its rules are in `design/redesign/SPEC.md`, "History's lines" |
+| NoSideHistoryYours, NoSideHistoryYoursDark | History with a real thread, only the right part |
 
 To compare: `design/redesign/screens/NextPulse.png` is the same crew with the sidebar.
 
