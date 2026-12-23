@@ -548,7 +548,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         return [...(reason === undefined || same ? [] : [note + reason]), ...Option.toArray(merge)]
       })
       const helper = about === undefined ? undefined : runs.get(about)
-      const named = helper === undefined ? [] : (yield* readable(current(helper))).map(({ entries }) =>
+      const named = about === undefined ? [] : helper === undefined
+        ? [`Note from the server: the user wrote this about your helper with thread ${about}, which was deleted since. It can't get messages any more, so decide what to do with this yourself and tell the user.`] : (yield* readable(current(helper))).map(({ entries }) =>
         `Note from the server: the user wrote this about your helper "${nameOf(entries)}" (thread ${about}). They can't write to a helper, so you decide what it needs to hear. Pass that on with send_message to that thread in this turn: the user sees what you sent and what comes of it.`)
       const work = Effect.matchEffect(opened, {
         onFailure: (reason) => append(id, run, { _tag: "failed", reason }),

@@ -31,7 +31,7 @@ export default [
     Effect.flatMap(Turns, (turns) => turns.reply(thread, prompt, choice, about))),
   ServerActions.bind(threadPage, "stopBeside", stopBeside, ({ input }) => Effect.flatMap(Turns, (turns) => turns.stop(input.thread)), { fields: ["thread", "turns"] }),
   ServerActions.bind(threadPage, "answer", answer, ({ input }) =>
-    Effect.flatMap(Turns, (turns) => turns.answer(input.thread, input.question, input.prompt, input.command))),
+    Effect.flatMap(Turns, (turns) => turns.answer(input.thread, input.question, input.prompt, input.command)), { fields: ["thread", "at"] }),
   ServerActions.bind(threadPage, "retry", retry, ({ input: { thread, turns: turn, ...choice } }) =>
     Effect.flatMap(Turns, (turns) => turns.retry(thread, turn, choice)), { fields: ["thread", "turns"] }),
   // Either pane's reply, sent to the other thread as its next follow-up.

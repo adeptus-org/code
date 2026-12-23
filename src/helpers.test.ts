@@ -344,6 +344,13 @@ live("keeps what a person writes to a busy thread, and has its commander pass on
     yield* turn("After it")
     expect((yield* view(two.turns)).ask).toBeUndefined()
 
+    // The commander is told that the helper a message is about was deleted before it read that.
+    yield* two.turns.reply(id, "Undo the switch", build, helper.id)
+    yield* two.turns.remove(helper.id)
+    expect((yield* view(two.turns)).queued).toMatchObject([{ text: "Undo the switch", about: helper.id }])
+    yield* finish(yield* turn("After it"), "Fine")
+    expect((yield* turn("Undo the switch")).prompt).toContain("deleted since")
+
     // Stop ends the turn, and the thread goes on to what was written since. A deleted one doesn't.
     yield* two.turns.reply(id, "Do this instead", build)
     yield* two.turns.stop(id)

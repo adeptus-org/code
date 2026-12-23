@@ -162,6 +162,12 @@ if (set === "cases") {
   write(conflict, "Conflicts", turn(6, job("Rename the page.", asks), opus, [...edit(3, "src/app.ts", "a", "b"), ...say(8, "Renamed."), ...done(9), [12, { _tag: "landed", ok: false, reason: "It conflicts with main in src/app.ts. The conflict markers are in its worktree." }]], part))
   write(asks, "A crew that needs you", turn(12, "Test and publish the settings page.", opus, [...[browser, push, broke, conflict].map((thread, i) => [i + 1, { _tag: "child", thread }]), ...say(5, "Four helpers work on it."), ...done(6)]),
     turn(5, "Results from the threads you gave work to.", opus, [...say(4, "I can't approve that for you. It publishes the package, and the other helpers don't need it."), ...done(5)], { forwarded: true, results: [browser, push, broke, conflict].map((thread) => ({ thread, turn: 1 })) }))
+  // A commander whose last turn failed, with a helper that was stopped after its work was held back.
+  const [broken, held] = [150, 151].map(id)
+  write(held, "Held then stopped", turn(14, job("Rename the menu.", broken), opus, [...edit(3, "src/app.ts", "a", "b"), ...say(8, "Renamed."), ...done(9), [12, { _tag: "landed", ok: false, reason: "It conflicts with main in src/app.ts." }]], { ...helper, parent: broken }),
+    turn(12, job("Try again.", broken), opus, [...read(3, "src/app.ts"), [9, { _tag: "failed", reason: "Stopped." }]], { ...helper, parent: broken }))
+  write(broken, "A commander that failed", turn(15, "Rename the menu.", opus, [[1, { _tag: "child", thread: held }], ...say(5, "One helper does it."), ...done(6)]),
+    turn(11, "Results from the threads you gave work to.", opus, [[4, { _tag: "failed", reason: "Claude Code reached its usage limit. Try again later." }]], { forwarded: true, results: [{ thread: held, turn: 1 }, { thread: held, turn: 2 }] }))
   write(id(130), long, turn(12, long, opus, [...say(5, `${long}. `.repeat(6)), ...done(6)]))
   write(id(131), "Averyveryverylongtitlewithoutasinglespaceinitwhichcannotwrap", turn(11, "Try it.", astra, [[3, { _tag: "failed", reason: `${long}. `.repeat(4) }]]))
   const command = ["npx wrangler deploy \\", ...Array.from({ length: 18 }, (_, i) => `  --var SETTING_NUMBER_${i + 1}:value-${i + 1} \\`), "  --env production"].join("\n")

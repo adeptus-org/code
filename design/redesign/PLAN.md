@@ -184,13 +184,15 @@ The second version settled some of these. Their numbers stay, because commits an
 
 51. **A helper that waits for an approval says so in its bar**, with "See the request" in the place of "Message the commander". Its own thread doesn't show the command, since only the commander's can answer it.
 52. **The merge card names "main"**, not the commander, as the dock did. "Failed 3 times" comes with the pulse, which counts them.
+53. **A message about a helper keeps the message box, also while the commander asks for an approval or its last turn failed.** That stands in a line above it, with a way there. Otherwise the message would answer the other request.
+54. **A commander in Needs you keeps its count and chevron**, before its tile. The board shows neither, but then its helpers couldn't be folded.
 
 ## Approving a command
 
 - Every control in a question or an approval posts `answer` with the thread, the question and the command, never `reply`.
 - The whole command shows, wrapped. When the dock is taller than the thread, the whole dock scrolls from its top. The buttons come after the command and never stick to the screen, so reaching them means passing all of it. This holds on phones and without JavaScript.
 - If the message box had focus when the approval appears, focus goes to the dock's own text field, so a key being typed can't approve.
-- A key counts only when it is pressed fresh, without a modifier, after that command has been on screen for a moment, with the whole command and its button in view, and in the focused pane.
+- A key counts only when it is pressed fresh, without a modifier, after that command has been on screen for a moment, with no other key pressed in that time, with the whole command and its button in view, and in the focused pane.
 
 ## Which dock shows
 
