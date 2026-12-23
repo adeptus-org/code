@@ -2,7 +2,7 @@ import { Context, Effect, Layer, SubscriptionRef } from "effect"
 import { Navigator, Page } from "@adeptus/core/web"
 import { Command } from "@adeptus/ui/command"
 import { Dialog } from "@adeptus/ui/dialog"
-import { icon } from "./icons"
+import { icon } from "./design"
 import { layoutCookie, providerOf, type Layout, type ThreadSummary } from "./threads"
 
 interface SearchProps {

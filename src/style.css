@@ -1,7 +1,6 @@
 /* The UI controls' base layer comes first, so these app styles always win. */
 @import "@adeptus/ui/layer.css";
-@import "./tokens.css";
-@import "./parts.css";
+@import "./design/index.css";
 @import "./sides.css";
 
 * {
