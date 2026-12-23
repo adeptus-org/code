@@ -36,6 +36,7 @@ Use these words in the UI. Never show thread IDs, or text written only for an ag
 | NextHelper | Inside a helper: read, stop, or message the commander |
 | NextCommand | Telling the commander about one helper |
 | NextAsk | A helper needs the person, so the commander asks |
+| NextBar | What each kind of bar says when the person points at it, both themes |
 | NextStop | Stopping one helper: the row, the bar and the card in every state, both themes |
 | NextStopped | The commander's thread after the person stopped a helper |
 | NextHelperStopped | Inside a helper that the person stopped |
@@ -145,10 +146,31 @@ Every icon that carries meaning has a word beside it or an accessible label.
 
 **Crew view.** Two tabs, Now and History.
 - *Now* starts with the commander's report: two sentences at most, on who is fine, who isn't, and what it already did about it. It is rewritten when someone's health changes, not on every action. Below are the steps of the plan in order: the step, who has it, what it is based on, the pulse, the goals and the health. When the commander stepped in, its action is a line under that step. A step opens its helper.
-- *Stop in Now* is the plain 32px button with the word Stop, at the right end of the row, centered on the pulse. It shows while the pointer is on the row, and while the row or the button has keyboard focus. Its place, 54px wide, is always kept, so nothing moves and no text is covered. For that, the rows are up to 1110px wide, in the columns 16, 264, 356, the rest, 164 and 54, with 20px between them. In the keyboard order it comes right after the step, and its label names the helper: "Stop Theme switch". While it is hidden it can't be clicked. On a screen without hover it isn't shown, so the person opens the helper and stops it there. After Stop, focus goes to the step in the same row.
+- *Stop in Now* is the plain 32px button with the word Stop, at the right end of the row, centered on the pulse. It shows while the pointer is on the row, and while the row or the button has keyboard focus. Its place, 54px wide, is always kept, so nothing moves and no text is covered. For that, the rows are up to 1110px wide, in the columns 16, 264, 356, the rest, 164 and 54, with 20px between them. In the keyboard order it is the last stop of its row, and its label names the helper: "Stop Theme switch". While it is hidden it can't be clicked. On a screen without hover it isn't shown, so the person opens the helper and stops it there. After Stop, focus goes to the step in the same row.
 - *History* has one row per event, newest at the top: started, asked, answered, not merged, sent back, merged, waiting. What runs now is above the rest. Each helper has a line that leaves the commander where it started and returns where it merged. A dotted line is waiting. A row says how long the work took and opens the turn behind it. The same failure several times in a row is one row with a count.
 
 **Pulse.** One bar per action, newest on the right, 4px wide with 5px between. All bars are centered on one line. Read: 28% of the height, `text3`. Change: 58%, `text2`. Check passed: 100%, `accent`. Check failed: 100%, `fault`. A change outside the brief: 58%, `text`. Waiting: one 2.6px dot per 20 seconds, `text3`, at most 10. Quiet: a flat `fault` line. Never draw a bar that isn't an action in the log. When the same check fails with the same error 3 times, underline that part and write "Same error 3 times". The strip has a text label with the health and its reason. New bars push the strip left; with Reduce Motion they just appear.
+
+**One bar.** See NextBar. Pointing at a bar shows a small card above it that says what the action was.
+
+| Bar | First line | Second line |
+|---|---|---|
+| Read | Read, and the file | Time, and how long it took |
+| Change | Changed, the file, and its +/− lines | The same. Outside the brief, also "Its brief doesn't name this file" |
+| Check | The command, then passed or failed. A failure adds its first error | The same. From the second time on, "3rd time with this error" |
+| Another action | The command, at most two lines, then "…" | The same |
+| Still running | The same line, in the present: "Running npm test" | "8 s so far" |
+| Waiting | "Waiting for" and the thread | Since when, and how long |
+| Quiet | "No action for 6 min" | Since when, and the last action |
+
+- *Where.* In every large pulse: Now, the crew panel and the hover card. Not in the sidebar, where the bars are too thin to point at and the hover card has them larger. Not on a phone, where the helper's thread lists the same actions.
+- *Target.* Each bar answers in its full 9px step and 4px above and below the strip, so there is no gap between two bars. A wait and a silence each answer as one piece. The bar in focus gets a `line` background.
+- *Card.* At most 320px wide, `raised`, 1px `line`, radius 9, 6px above the target and centered on it. Keep it 8px from the edges of the window, and put it under the pulse when there is no room above. It covers what is near it and moves nothing.
+- *Timing.* It opens after 100 ms, then follows the pointer from bar to bar without a delay. It closes at once, or with Esc. The pointer never lands on the card.
+- *Click.* A bar opens the helper's thread at that action.
+- *Keyboard.* The pulse is one stop. It starts at the newest bar, Left and Right move, Home and End go to the ends, and Enter opens the action. A screen reader hears the words of the card. In a row of Now the order is: the step, the pulse, the goals, Stop.
+- *New bars.* While a card is open, it stays with its action as the strip moves left, and closes when that action leaves the strip.
+- Show only what the log has. Leave out a missing duration or line count.
 
 **Health.** Checked in this order, the first match wins:
 
@@ -192,7 +214,7 @@ Keep 3, 5 minutes and 80% in one settings file, because they will be tuned. A lo
 - For each thread: the thread that started it, and when.
 - The plan: steps, who has each one, and which steps or answers each is based on.
 - For each helper: its brief, its goals and which are done, and the files its brief names.
-- An action log for each helper: time, kind (read, change, check, other), the file or command, and the result. For a failed check, its first error, so two failures can be compared.
+- An action log for each helper: time, kind (read, change, check, other), the file or command, how long it took, the lines a change added and removed, and the result. For a failed check, its first error, so two failures can be compared.
 - Which thread it waits for and since when, and how much of its context it has used.
 - Who stopped a helper, the person or the commander, and when.
 - The merge: state, time, hash, failed check and its first error.

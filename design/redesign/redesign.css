@@ -537,6 +537,48 @@
 .ph .cmd {
   padding:12px 14px;
 }
+/* The card of one bar in the pulse. .at only holds it open for the boards. Leave it out of the app. */
+.bars>svg {
+  position:relative;
+  z-index:1;
+  pointer-events:none;
+}
+.hit {
+  position:absolute;
+  top:-4px;
+  bottom:-4px;
+  border-radius:4.5px;
+}
+.hit:hover,.hit.at {
+  background:var(--line);
+}
+.tip {
+  display:none;
+  position:absolute;
+  z-index:5;
+  bottom:calc(100% + 6px);
+  left:50%;
+  translate:-50% 0;
+  flex-direction:column;
+  gap:3px;
+  width:max-content;
+  max-width:320px;
+  padding:8px 11px;
+  border:1px solid var(--line);
+  border-radius:var(--ri);
+  background:var(--raised);
+  box-shadow:0 1px 3px rgba(9,11,9,.18);
+  pointer-events:none;
+}
+.hit:hover .tip,.hit.at .tip {
+  display:flex;
+}
+.ui:has(.hit:hover) .hit.at:not(:hover) {
+  background:none;
+}
+.ui:has(.hit:hover) .hit.at:not(:hover) .tip {
+  display:none;
+}
 /* Stop in a row of Now. .on only holds a state still for the boards. Leave it out of the app. */
 .ui .stp {
   opacity:0;
