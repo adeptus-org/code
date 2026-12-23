@@ -170,6 +170,7 @@ it.effect("draws what each helper and all of them worked and used, by the server
       // Its pulse has read more of its log than the list has.
       helper("works", { state: "running", worked: 60_000, workingSince: now - 41 * 60_000, tokens: 5, cached: 5, pulse: pulse({ tokens: 1_200_000, cached: 1_100_000 }) }),
       helper("old", { worked: 9000, tokens: 940 }),
+      helper("fresh", { worked: 30_000, tokens: 2000, cached: 0 }),
       helper("queued", { state: "running", worked: 0, tokens: 0 }),
     ]
     const crew = { now, lead: { ...thread, worked: 9e9, tokens: 9e9 }, helpers, doing: {}, events: [], plan: [] }
@@ -180,7 +181,7 @@ it.effect("draws what each helper and all of them worked and used, by the server
       const html = yield* Effect.flatMap(server.fetch("/t/a1?panel=" + panel), (response) => Effect.promise(() => response.text()))
       const said = [...html.matchAll(/class="spent".*?class="visually-hidden">([^<]*)</gs)].map(([, words]) => words)
       // The commander's own work isn't in it, and the helper that waits to start has no line.
-      expect(said.sort()).toEqual(["42 minutes of work, 1.2 million tokens", "9 seconds of work, 940 tokens", "Helpers: 42 minutes of work, 1.2 million tokens"])
+      expect(said.sort()).toEqual(["30 seconds of work, 2 thousand tokens", "42 minutes of work, 1.2 million tokens", "9 seconds of work, 940 tokens", "Helpers: 42 minutes of work, 1.2 million tokens"])
       expect(html).not.toContain("from the cache")
     }
   }),

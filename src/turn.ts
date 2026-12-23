@@ -1,4 +1,4 @@
-import { Cause, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
+import { Cause, Clock, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
 import type { RefreshStatus } from "@adeptus/core/web"
 import { Decision, Message, Notice, readPrompt, Result, Stopped, type Asked } from "./prompt"
 import { Actions, Ask, Check, defaultEffort, Effort, Mode, Model, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type Versions } from "./threads"
@@ -429,12 +429,20 @@ const decodePulses = Schema.decodeUnknownOption(pulsesWire)
 const serverChanges = (initial: Versions) => {
   // Only skip the first matching counts. A restart can reset both counters to zero.
   const pending = new Set(feeds)
-  return Stream.callback<Feed | Pulses, "closed">(
+  return Stream.callback<Feed | "lost" | "back" | Pulses, "closed">(
     Effect.fnUntraced(function* (queue) {
-      const source = yield* connect("/api/events", () => Queue.failCauseUnsafe(queue, Cause.fail("closed" as const)))
+      const source = yield* connect("/api/events", () => {
+        Queue.offerUnsafe(queue, "lost")
+        Queue.failCauseUnsafe(queue, Cause.fail("closed" as const))
+      })
+      // Also while the browser connects again by itself.
+      source.addEventListener("error", () => Queue.offerUnsafe(queue, "lost"))
       for (const feed of feeds) source.addEventListener(feed, (message) => {
-        if (pending.delete(feed) && message instanceof MessageEvent && message.data === String(initial[feed])) return
-        Queue.offerUnsafe(queue, feed)
+        const known = pending.delete(feed) && message instanceof MessageEvent && message.data === String(initial[feed])
+        if (!known) Queue.offerUnsafe(queue, feed)
+        // Each connection starts with the counts. Only once the threads are read again is it known what
+        // still works after a restart.
+        if (feed === "threads") Queue.offerUnsafe(queue, "back")
       })
       source.addEventListener("pulses", (message) => Option.map(message instanceof MessageEvent ? decodePulses(message.data) : Option.none(),
         (pulses) => Queue.offerUnsafe(queue, pulses)))
@@ -470,6 +478,8 @@ export class LiveFeed extends Context.Service<LiveFeed, {
   readonly readThreads: Effect.Effect<void>
   /** The newest pulses of the helpers that work, by thread. Those of the others come with the threads. */
   readonly pulses: SubscriptionRef.SubscriptionRef<Pulses>
+  /** Since when the server can't be heard, by this computer's clock. Nobody knows then what still works. */
+  readonly lost: SubscriptionRef.SubscriptionRef<number | undefined>
   /** What the bars of one helper's pulse were: the one that someone points at. */
   readonly acts: SubscriptionRef.SubscriptionRef<ReadActs | undefined>
   readonly readActs: (id: string) => Effect.Effect<void>
@@ -482,6 +492,7 @@ export class LiveFeed extends Context.Service<LiveFeed, {
     Effect.gen(function* () {
       const started = yield* Deferred.make<readonly [Versions, SubscriptionRef.SubscriptionRef<RefreshStatus>]>()
       const pulses = yield* SubscriptionRef.make<Pulses>({})
+      const lost = yield* SubscriptionRef.make<number | undefined>(undefined)
       const refreshThreads = Effect.andThen(Effect.ignore(Workspace.invalidate({})), Thread.invalidateAll)
       yield* Deferred.await(started).pipe(
         Effect.flatMap(([versions, refresh]) => Effect.all([
@@ -494,6 +505,9 @@ export class LiveFeed extends Context.Service<LiveFeed, {
               Match.when("threads", () => refreshThreads),
               Match.when("tree", () => Effect.ignore(Workspace.invalidate({}))),
               Match.when("accounts", () => Effect.ignore(Plans.invalidate({}))),
+              // Each failed attempt to connect says so again. The first one counts.
+              Match.when("lost", () => Effect.flatMap(Clock.currentTimeMillis, (now) => SubscriptionRef.update(lost, (since) => since ?? now))),
+              Match.when("back", () => Effect.flatMap(SubscriptionRef.get(lost), (since) => since === undefined ? Effect.void : SubscriptionRef.set(lost, undefined))),
               Match.orElse((read) => SubscriptionRef.set(pulses, read)),
             ),
           ),
@@ -504,6 +518,7 @@ export class LiveFeed extends Context.Service<LiveFeed, {
       const reads = yield* Effect.context<Effect.Services<ReturnType<typeof Actions.get>>>()
       return {
         pulses,
+        lost,
         acts,
         // A card that can't be read stays as it is, and is read again soon.
         readActs: (id) => Actions.get({ id }).pipe(Effect.flatMap((read) => SubscriptionRef.set(acts, { id, ...read })), Effect.ignore, Effect.provideContext(reads)),

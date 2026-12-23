@@ -2,7 +2,7 @@ import { Context, Effect, Layer, Match, Option, Schema, Stream, SubscriptionRef 
 import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { railOf, type Row } from "./events"
-import { byHealth, fixable, foldedOf, groupsOf, heldReason, requestsOf, spentBy, tabOf, tokenCount, tokenWords, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
+import { byHealth, fixable, foldedOf, groupsOf, heldReason, requestsOf, spentBy, tabOf, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
 import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
@@ -820,35 +820,39 @@ const goalsLine = (ui: Page.TemplateUI, { goals = [] }: ThreadSummary) => goals.
 const goalItem = (ui: Page.TemplateUI, text: string, state: "done" | "now" | "next") =>
   ui.el("li", { "data-state": state }, state === "done" ? icon(ui, "check", { size: 14, label: "Done" }) : ui.el("i", { "aria-hidden": "true" }), ui.el("span", {}, text))
 
-/** Draws the time again when its words change, and rests while the page is hidden. */
-const keepTime = Page.ref<HTMLElement, { readonly now: number | undefined; readonly wait: number | undefined; readonly set: (now: number) => Effect.Effect<void> }>()((element, { now, wait, set }) => Effect.suspend(() => {
+/** Draws the time again when its words change, and rests while the page is hidden. `own` when it goes by
+ * this computer's clock. */
+const keepTime = Page.ref<HTMLElement, { readonly now: number | undefined; readonly own: boolean; readonly wait: number | undefined; readonly set: (now: number) => Effect.Effect<void> }>()((element, { now, own, wait, set }) => Effect.suspend(() => {
   if (wait === undefined) return Effect.void
   const from = Date.now()
   const page = element.ownerDocument
-  return Effect.sleep(wait).pipe(
+  // Time went on while the feed was lost, so its own clock may already be past the change. What the
+  // server says of the thread by then is drawn first.
+  return Effect.sleep(own && now !== undefined ? Math.max(500, now + wait - from) : wait).pipe(
     Effect.andThen(Effect.suspend(() => page.hidden ? Stream.runDrain(Stream.fromEventListener(page, "visibilitychange").pipe(Stream.filter(() => !page.hidden), Stream.take(1))) : Effect.void)),
-    Effect.andThen(Effect.suspend(() => set((now ?? from) + Date.now() - from))),
+    Effect.andThen(Effect.suspend(() => set(own || now === undefined ? Date.now() : now + Date.now() - from))),
   )
 }))
 
 /** How long helpers worked and how many tokens they used. It goes on by itself while one works, from
- * `read`, the server's time, so that the browser first draws what the server did. `card` also says what
+ * `read`, the server's time, so that the browser first draws what the server did. It stands still while
+ * the server can't be heard, which then tells the time again. `card` also says what
  * came from the cache, and `crew` whose sum it is. */
 const SpentLine = Page.component(
-  { state: () => undefined as number | undefined },
-  ({ spent, read, look = "row" }: { readonly spent: Spent; readonly read: number | undefined; readonly look?: "row" | "card" | "crew" }, _services, ui) => {
+  { uses: { feed: LiveFeed }, follows: ({ feed }) => ({ lost: feed.lost }), state: () => undefined as number | undefined },
+  ({ spent, read, look = "row" }: { readonly spent: Spent; readonly read: number | undefined; readonly look?: "row" | "card" | "crew" }, _services, ui, { lost }) => {
     const ticked = ui.state.value
-    const now = read === undefined ? ticked : Math.max(read, ticked ?? 0)
+    const now = read === undefined ? ticked ?? lost : Math.max(read, ticked ?? 0)
     const worked = workedBy(spent, now)
     // The time is told in whole units, so a moment past the change is enough.
-    const wait = spent.since.length === 0 ? undefined : now === undefined ? 0 : untilNext(worked) / spent.since.length + 20
+    const wait = spent.since.length === 0 || lost !== undefined ? undefined : now === undefined ? 0 : untilNext(worked) / spent.since.length + 20
     const said = (inWords: boolean) => [
       ...(worked || spent.since.length ? [workTime(worked, inWords) + (inWords || look !== "row" ? " of work" : "")] : []),
       ...(spent.tokens ? [tokenWords(spent.tokens, inWords)] : []),
-      ...(look === "card" && spent.tokens && spent.cached !== undefined ? [tokenCount(spent.cached, inWords) + " from the cache"] : []),
+      ...(look === "card" && spent.tokens && spent.cached ? [tokenCount(spent.cached, inWords) + " from the cache"] : []),
     ]
     const whose = look === "crew" ? "Helpers: " : ""
-    return ui.el("span", { class: "spent", ref: keepTime({ now, wait, set: ui.state.set }) },
+    return ui.el("span", { class: "spent", ref: keepTime({ now, own: read === undefined, wait, set: ui.state.set }) },
       ui.el("span", { "aria-hidden": "true" }, whose, ...said(false).flatMap((part, index) => [...(index ? [look === "card" ? ", " : " · "] : []), ui.el("span", {}, part)])),
       unseen(ui, whose + said(true).join(", ")))
   },
@@ -1240,12 +1244,6 @@ interface DetailsProps {
 /** A thread page's two turns: its own, and the one opened beside it. A component follows
  * the one its `pane` prop names. */
 const panes = { main: Turn, side: SideTurn }
-
-/** How long one turn or action lasted. Seconds say little after ten minutes, so they are left out. */
-const took = (seconds: number) => {
-  const total = Math.round(seconds)
-  return total < 60 ? `${total} s` : workTime(total * 1000) + (total < 600 && total % 60 ? ` ${total % 60} s` : "")
-}
 
 /** Why a turn didn't end well, which its trace shows. */
 const problem = (status: Status): string =>

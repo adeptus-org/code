@@ -122,6 +122,11 @@ export const workTime = (ms: number, inWords = false) => {
   return seconds < 60 ? unit(Math.max(1, seconds), "s", "second")
     : [...(hours ? [unit(hours, "h", "hour")] : []), ...(minutes ? [unit(minutes, "min", "minute")] : [])].join(" ")
 }
+/** How long one turn or action lasted, in `seconds`. They say little after ten minutes, so they are left out. */
+export const took = (seconds: number) => {
+  const rest = Math.floor(seconds) % 60
+  return workTime(seconds * 1000) + (seconds >= 60 && seconds < 600 && rest ? ` ${rest} s` : "")
+}
 /** How many more milliseconds of work change what `workTime` says of `ms`. */
 export const untilNext = (ms: number) => {
   const unit = ms < 60_000 ? 1000 : 60_000
@@ -133,8 +138,9 @@ export const tokenCount = (tokens: number, inWords = false) => {
   if (tokens < 1000) return String(tokens)
   // What would round to a thousand thousands is a million.
   if (tokens < 999_500) return Math.round(tokens / 1000) + (inWords ? " thousand" : "k")
-  const millions = tokens / 1_000_000
-  return Number(millions.toFixed(millions < 99.95 ? 1 : 0)) + (inWords ? " million" : "M")
+  const [size, short, long] = tokens < 999_500_000 ? [1e6, "M", " million"] as const : [1e9, "B", " billion"] as const
+  const count = tokens / size
+  return Number(count.toFixed(count < 99.95 ? 1 : 0)) + (inWords ? long : short)
 }
 export const tokenWords = (tokens: number, inWords = false) => tokenCount(tokens, inWords) + (tokens === 1 ? " token" : " tokens")
 
