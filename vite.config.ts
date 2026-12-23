@@ -1,5 +1,5 @@
 import { lstatSync } from "node:fs"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { defineConfig } from "vite-plus"
 import { adeptus } from "@adeptus/core/vite"
 
@@ -10,7 +10,12 @@ import { adeptus } from "@adeptus/core/vite"
 // a rebuild in ../adeptus shows up after a restart.
 const linked = lstatSync("node_modules/@adeptus/core").isSymbolicLink()
 
+// A builder's worktree links to this checkout's node_modules, where Vite keeps its bundled
+// dependencies. Each needs a folder of its own, or its dev server replaces files another one serves.
+const borrowed = lstatSync("node_modules").isSymbolicLink()
+
 export default defineConfig({
+  ...(borrowed && { cacheDir: "node_modules/.vite-" + basename(import.meta.dirname) }),
   ...(linked && {
     resolve: { preserveSymlinks: true },
     ssr: { noExternal: [/^@adeptus\//] },
