@@ -2895,9 +2895,9 @@ const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs }
   const live = helpers.filter(({ state }) => state === "running").sort((a, b) => (b.began ?? 0) - (a.began ?? 0))
   const open = new Set([lead, ...helpers].filter(({ state, ask }) => state === "running" || ask).map(({ id }) => id))
   const { rows, columns } = railOf(events, lead.id, live.map(({ id, waiting, worktree }) => ({ id, waits: waiting === true || worktree?.state === "merging" })), open)
-  // Many helpers side by side stand closer together.
-  const pitch = Math.max(7, Math.min(20, 100 / (columns - 1)))
-  const x = (column: number) => 10 + column * pitch
+  // Many helpers side by side stand closer together, but leave room for an arrow from the commander.
+  const pitch = Math.max(7, Math.min(20, 80 / Math.max(1, columns - 2)))
+  const x = (column: number) => column === 0 ? 10 : 30 + (column - 1) * pitch
   const line = (d: string, attrs: Record<string, string> = {}) => ui.svg("path", { d, ...attrs })
   // Rows are as high as their words, so what goes to a row's end is a line with its end in percent.
   const upright = (at: number, y1: string, y2: string, kind: string) => ui.svg("line", { x1: String(at), x2: String(at), y1, y2, "data-line": kind })
@@ -2905,7 +2905,8 @@ const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs }
     ...[...cells].reverse().map(({ thread, column, up, down, bend }) => {
       const at = x(column)
       return ui.svg("g", { "data-provider": providerOf(threads.get(thread)?.model ?? "default") },
-        ...(up ? [upright(at, "0", bend === "leaves" ? "12" : "18", up)] : []),
+        // From the middle up, so that the dots of a line that waits go on evenly from row to row.
+        ...(up ? [upright(at, bend === "leaves" ? "12" : "18", "0", up)] : []),
         ...(down ? [upright(at, bend === "returns" ? "24" : "18", "100%", down)] : []),
         ...(bend === "leaves" ? [line(`M10 18H${at - 6}Q${at} 18 ${at} 12`)] : bend === "returns" ? [line(`M10 18H${at - 6}Q${at} 18 ${at} 24`)] : []))
     }),
@@ -2948,7 +2949,7 @@ const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs }
   }
   return ui.el("section", { class: tabs ? "crew-history" : "crew-history panel-body", "aria-label": "Crew history", ...(isBusy(crew) && { ref: refreshCrew() }) },
     ...(tabs ? [ui.el("header", {}, ui.el("h2", {}, "History"), crewTabs(ui, "history", tabs))] : []),
-    ui.el("ol", { "aria-label": "What happened, newest first", style: `--rail: ${x(columns - 1) + 26}px` },
+    ui.el("ol", { "aria-label": "What happened, newest first", ...(columns > 7 && { "data-crowded": "" }), style: `--rail: ${x(columns - 1) + 26}px` },
       ...live.map((thread, index) => row("now " + thread.id, threadHref(thread.id), titleOf(thread.title), [], [crewLine(thread, crew.doing[thread.id])],
         { took: thread.began === undefined ? "" : ageOf(now - thread.began) + " so far", when: "Now" }, rows[events.length + index]!)).reverse(),
       ...events.map((event, index) => told(event, rows[index]!)).reverse()))

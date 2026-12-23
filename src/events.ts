@@ -169,6 +169,8 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, live: Rea
     }
     if (by !== undefined) for (const thread of helpers) {
       const known = now.has(thread)
+      // A message from another helper doesn't take up work that is over. What comes of it does.
+      if (!known && by !== lead) continue
       const span = spanOf(thread, row, by === lead)
       span.to = row
       if (known && by === lead) arrows.set(row, span)
@@ -191,7 +193,8 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, live: Rea
       cells: placed.flatMap(({ span, column }): ReadonlyArray<Cell> => {
         const { thread, from, to, leaves, returns, dots } = span
         if (row < from || row > to) return []
-        const line = (below: number): Line => [...dots].findLast(([at]) => at < below)?.[1] === "waits" ? "dotted" : "solid"
+        // That its work wasn't merged doesn't end the wait for an answer.
+        const line = (below: number): Line => [...dots].findLast(([at, dot]) => at < below && dot !== "fault")?.[1] === "waits" ? "dotted" : "solid"
         const top = to === count - 1 && (thread === lead ? open.size > 0 : open.has(thread) && now.get(thread) === span) && dots.get(row) !== "live"
         return [{
           thread, column, dot: dots.get(row),

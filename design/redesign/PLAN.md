@@ -208,6 +208,8 @@ The second version settled some of these. Their numbers stay, because commits an
 72. **A row with keyboard focus isn't folded** when its helper finishes, until the focus is on another row.
 73. **The phone's Crew sheet keeps the ⋯ button**, which opens the details of the thread on screen. The board has no other way to them, since the title opens the crew.
 74. **Without JavaScript a phone shows the crew view as a page**, since a sheet needs JavaScript.
+75. **History hides the lines of more than 6 helpers in a pane under 360px.** They would leave no room for the words, which say the same.
+76. **On a screen under 480px high, the crew view and the dock scroll as one page.** A request would otherwise leave the crew no room.
 
 ## Approving a command
 

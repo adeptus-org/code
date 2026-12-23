@@ -81,4 +81,11 @@ it("draws a line per helper that leaves the commander's and returns to it", () =
   expect([cell(5, "b"), cell(6, "b")]).toEqual([[2, "solid", "", "", "waits"], undefined])
   expect(cell(6, "d")).toEqual([2, "", "", "", "live"])
   expect(columns).toBe(3)
+
+  // Work that isn't merged doesn't end the wait for an answer, and a message after the end draws nothing.
+  const held = { kind: "held", by: "c", to: [], at: 0, open: { thread: "c", turn: 1 } } as const
+  const wrote = { kind: "wrote", by: "c", to: ["a"], at: 0, open: { thread: "a", turn: 2 } } as const
+  const later = railOf([open("started", "lead", "a", "c"), open("merged", "a"), open("wants", "c"), held, wrote], "lead", [], new Set(["c"]))
+  const lineOf = (row: number, thread: string) => later.rows[row]!.cells.find((cell) => cell.thread === thread)
+  expect([lineOf(3, "c")?.up, lineOf(4, "a")]).toEqual(["dotted", undefined])
 })
