@@ -1,13 +1,13 @@
 import { execFile } from "node:child_process"
 import { createInterface } from "node:readline"
-import { Effect, Option, Queue, Schema, Stream } from "effect"
+import { Duration, Effect, FiberHandle, Option, Queue, Schema, Stream } from "effect"
 import { agentProcess, clip, resultBlocks } from "./agent.server"
 import { pinnedModel } from "./threads"
 import type { Choice, TurnEvent } from "./turn"
 
 // The lines of `claude -p --output-format stream-json` the page uses, trimmed to the fields it
 // reads. Any other line, or one whose fields don't match, decodes to nothing.
-const Blocks = Schema.Struct({ content: Schema.Array(Schema.Unknown) })
+const Blocks = Schema.Struct({ content: Schema.Array(Schema.Unknown), usage: Schema.optional(Schema.Unknown) })
 const Line = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({
@@ -29,7 +29,11 @@ const Line = Schema.fromJsonString(
         }),
       ]),
     }),
-    Schema.Struct({ type: Schema.Literals(["assistant", "user"]), message: Blocks }),
+    Schema.Struct({
+      type: Schema.Literals(["assistant", "user"]), message: Blocks,
+      // Set on what a subagent does, whose context isn't the thread's.
+      parent_tool_use_id: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
     Schema.Struct({
       type: Schema.Literal("result"),
       is_error: Schema.optional(Schema.Boolean),
@@ -37,6 +41,7 @@ const Line = Schema.fromJsonString(
       num_turns: Schema.optional(Schema.Number),
       usage: Schema.optional(Schema.Unknown),
       total_cost_usd: Schema.optional(Schema.Number),
+      modelUsage: Schema.optional(Schema.Unknown),
     }),
   ]),
 )
@@ -53,6 +58,61 @@ const usage = Schema.decodeUnknownOption(Schema.Struct({
   cache_creation_input_tokens: Schema.optional(Schema.Number), cache_read_input_tokens: Schema.optional(Schema.Number),
 }))
 
+const tokensOf = (of: unknown) => Option.getOrUndefined(Option.map(usage(of), (u) =>
+  u.input_tokens + u.output_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)))
+const cachedOf = (of: unknown) => Option.getOrUndefined(Option.map(usage(of), (u) => u.cache_read_input_tokens ?? 0))
+
+/** The lines that tell what a call to the model used. It has read everything when its message starts,
+ * and only the delta at the end says how much it wrote. */
+const parent = { parent_tool_use_id: Schema.optional(Schema.NullOr(Schema.String)) }
+const Told = Schema.Struct({ id: Schema.String, usage: Schema.Unknown })
+const callLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([
+  Schema.Struct({ type: Schema.Literal("assistant"), ...parent, message: Told }),
+  Schema.Struct({ type: Schema.Literal("stream_event"), ...parent, event: Schema.Struct({ type: Schema.Literal("message_start"), message: Told }) }),
+  Schema.Struct({ type: Schema.Literal("stream_event"), ...parent, event: Schema.Struct({ type: Schema.Literal("message_delta"), usage: Schema.Struct({ output_tokens: Schema.Number }) }) }),
+])))
+
+/** Counts what a turn's calls to the model use, from its lines. Several lines can tell of one message,
+ * so each message counts once, with the most that any of them says. */
+const makeSpending = () => {
+  const calls = new Map<string, { readonly helper: boolean; readonly read: number; readonly cached: number; readonly wrote: number }>()
+  // The message being written, by the agent itself or by a subagent.
+  const writing = new Map<string, string>()
+  const total = (onlyHelpers = false) => [...calls.values()].filter(({ helper }) => helper || !onlyHelpers).reduce(
+    (sum, { read, cached, wrote }) => ({ tokens: sum.tokens + read + wrote, cached: sum.cached + cached }), { tokens: 0, cached: 0 })
+  /** Whether `line` says that more was used. */
+  const add = (line: string) => {
+    // Most lines are bits of text.
+    const told = line.includes('"usage"') ? Option.getOrUndefined(callLine(line)) : undefined
+    if (told === undefined) return false
+    const by = told.parent_tool_use_id ?? ""
+    const before = total().tokens
+    const keep = (id: string, read: number, cached: number, wrote: number) => {
+      const was = calls.get(id)
+      calls.set(id, { helper: by !== "", read: Math.max(read, was?.read ?? 0), cached: Math.max(cached, was?.cached ?? 0), wrote: Math.max(wrote, was?.wrote ?? 0) })
+    }
+    const message = told.type === "assistant" ? told.message : told.event.type === "message_start" ? told.event.message : undefined
+    if (told.type === "stream_event" && message) writing.set(by, message.id)
+    const read = message && Option.getOrUndefined(usage(message.usage))
+    const open = writing.get(by)
+    if (message && read) {
+      const cached = read.cache_read_input_tokens ?? 0
+      keep(message.id, read.input_tokens + (read.cache_creation_input_tokens ?? 0) + cached, cached, read.output_tokens)
+    } else if (told.type === "stream_event" && told.event.type === "message_delta" && open !== undefined) keep(open, 0, 0, told.event.usage.output_tokens)
+    return total().tokens > before
+  }
+  return { add, total }
+}
+
+const windows = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Struct({ contextWindow: Schema.Number, cacheReadInputTokens: Schema.Number })))
+/** How many tokens the context of a turn's model holds. A turn can use other models too, such as a
+ * subagent's, and Claude Code plans on Sonnet when it is asked for Haiku. So without `model`, it is the
+ * one that read the most. */
+const limitOf = (modelUsage: unknown, model: string) => {
+  const used = Option.getOrUndefined(windows(modelUsage)) ?? {}
+  return (used[model] ?? Object.values(used).sort((a, b) => b.cacheReadInputTokens - a.cacheReadInputTokens)[0])?.contextWindow
+}
+
 /** A tool result's text: its string, or its text blocks, with other blocks such as images named. */
 const resultText = (content: string | ReadonlyArray<unknown> | undefined) =>
   clip(
@@ -61,6 +121,10 @@ const resultText = (content: string | ReadonlyArray<unknown> | undefined) =>
       : resultBlocks(content ?? []),
   )
 const decodeLine = Schema.decodeUnknownOption(Line)
+/** The commands and agents still running in the background, reported each time one starts or ends. */
+const backgroundTasks = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
+  type: Schema.Literal("system"), subtype: Schema.Literal("background_tasks_changed"), tasks: Schema.Array(Schema.Unknown),
+})))
 const blocksOf = <A>(decode: (block: unknown) => Option.Option<A>, content: ReadonlyArray<unknown>) =>
   content.flatMap((block) => Option.toArray(decode(block)))
 const toolUse = Schema.decodeUnknownOption(ToolUse)
@@ -76,8 +140,9 @@ const toolDetail = (input: unknown): string => {
 }
 
 /** Turns one line of `claude -p --output-format stream-json` into the events the page draws.
- * Lines the page has no use for, such as hooks, thinking and rate limits, give none. */
-export const toEvents = (line: string): ReadonlyArray<TurnEvent> => {
+ * Lines the page has no use for, such as hooks, thinking and rate limits, give none. `model` is the
+ * one that the turn started with. */
+export const toEvents = (line: string, model = ""): ReadonlyArray<TurnEvent> => {
   const decoded = decodeLine(line)
   if (Option.isNone(decoded)) return []
   const message = decoded.value
@@ -88,26 +153,31 @@ export const toEvents = (line: string): ReadonlyArray<TurnEvent> => {
       return message.event.type === "content_block_start"
         ? [{ _tag: "text-start" }]
         : [{ _tag: "text", text: message.event.delta.text }]
-    case "assistant":
+    case "assistant": {
+      const used = message.parent_tool_use_id ? undefined : tokensOf(message.message.usage)
       return blocksOf(toolUse, message.message.content).map(
-        (block): TurnEvent => ({ _tag: "tool", id: block.id, name: block.name, detail: toolDetail(block.input), input: clip(JSON.stringify(block.input ?? null, null, 2)) }),
+        (block): TurnEvent => ({ _tag: "tool", id: block.id, name: block.name, detail: toolDetail(block.input), input: clip(JSON.stringify(block.input ?? null, null, 2)), ...(used !== undefined && { used }) }),
       )
+    }
     case "user":
       return blocksOf(toolResult, message.message.content).map(
         (block): TurnEvent => ({ _tag: "tool-done", id: block.tool_use_id, ok: !block.is_error, output: resultText(block.content) }),
       )
-    case "result":
+    case "result": {
+      const limit = limitOf(message.modelUsage, model)
       return [
         {
           _tag: "done",
           ok: !message.is_error,
           ms: message.duration_ms ?? 0,
           turns: message.num_turns,
-          tokens: Option.getOrUndefined(Option.map(usage(message.usage), (u) =>
-            u.input_tokens + u.output_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0))),
+          tokens: tokensOf(message.usage),
+          cached: cachedOf(message.usage),
           ...(message.total_cost_usd === undefined ? {} : { cost: message.total_cost_usd }),
+          ...(limit !== undefined && { limit }),
         },
       ]
+    }
   }
 }
 
@@ -121,9 +191,9 @@ export const claudeCommand = [
 ] as const
 
 /** The commands a builder always needs, which skip Claude Code's automatic review: the project's
- * checks, and recording its work. Codex runs most of these in its own sandbox and takes the rest
+ * checks, its dev server, and recording its work. Codex runs most of these in its own sandbox and takes the rest
  * from `.codex/rules/checks.rules`; keep the two in step. */
-const checks = ["npm run typecheck", "npm test", "npm test *", "npm run build", "git add *", "git commit *"]
+const checks = ["npm run typecheck", "npm test", "npm test *", "npm run build", "npm run dev", "npm run dev *", "git add *", "git commit *"]
 
 const permissionModes = { plan: "plan", build: "auto", full: "bypassPermissions" } as const
 
@@ -149,19 +219,29 @@ const subscription =Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Stru
   loggedIn: Schema.Literal(true), authMethod: Schema.Literal("claude.ai"), apiProvider: Schema.Literal("firstParty"),
 })))
 
+/** How long the CLI may stay after a result: to exit, or for its background tasks to end. It wakes
+ * up when one ends and continues the turn, but a server left running never does. */
+const patience = { exit: "10 seconds", tasks: "4 minutes" } as const
+
+type Done = Extract<TurnEvent, { _tag: "done" }>
+const plus = (a: number | undefined, b: number | undefined) => (a === undefined ? b : a + (b ?? 0))
+
 /** One Claude Code turn on the signed-in subscription, in `cwd`, run by `command` with the
- * flags for its mode and model. Closing the stream stops it.
- * `command` and `grace` are for tests, which run a stand-in for the CLI. */
+ * flags for its mode and model. It is done once the CLI has nothing left to wait for, not at its
+ * first result. Closing the stream stops it.
+ * `command`, `grace` and `linger` are for tests, which run a stand-in for the CLI. */
 export const claudeTurn = (
   prompt: string,
   cwd: string,
   command: ReadonlyArray<string> = claudeCommand,
   grace = 3000,
+  linger: { readonly exit: Duration.Input; readonly tasks: Duration.Input } = patience,
+  extraEnv: Readonly<Record<string, string>> = {},
 ): Stream.Stream<TurnEvent> =>
   Stream.callback<TurnEvent>(
     Effect.fnUntraced(function* (queue) {
       const [file] = command
-      const env = { ...process.env }
+      const env: NodeJS.ProcessEnv = { ...process.env, ...extraEnv }
       delete env.ANTHROPIC_API_KEY
       delete env.ANTHROPIC_AUTH_TOKEN
       if (file === "claude") {
@@ -171,7 +251,7 @@ export const claudeTurn = (
           return Effect.sync(() => { check.kill() })
         })
         if (!signedIn) {
-          Queue.offerUnsafe(queue, { _tag: "failed", reason: "Claude isn't connected to your plan. Open New thread, then Connect your plans. API billing is disabled." })
+          Queue.offerUnsafe(queue, { _tag: "failed", reason: "Claude isn't connected to your plan. Connect your plans to continue. API billing is disabled." })
           return void Queue.endUnsafe(queue)
         }
       }
@@ -186,14 +266,47 @@ export const claudeTurn = (
       }
       child.stderr.on("data", (chunk) => (stderr = (stderr + chunk).slice(-2000)))
       child.on("error", (error) => fail("Could not start " + file + ": " + error.message))
+      let tasks = 0
+      // The results so far as one, and whether the CLI is past the last of them.
+      let result: Done | undefined
+      let waiting = false
+      let model: string | undefined
+      const spending = makeSpending()
+      /** What the whole turn used. A result leaves out what subagents did. Without one that tells, the
+       * turn's own count is all there is. */
+      const spent = ({ tokens, cached }: Done) => {
+        const { tokens: more, cached: moreCached } = spending.total(tokens !== undefined)
+        return tokens === undefined ? (more > 0 ? { tokens: more, cached: moreCached } : {}) : { tokens: tokens + more, cached: (cached ?? 0) + moreCached }
+      }
+      const finish = (left?: number) => {
+        if (finished || result === undefined) return
+        finished = true
+        Queue.offerUnsafe(queue, { ...result, ...spent(result), ...(left && { left }) })
+        Queue.endUnsafe(queue)
+      }
+      const timer = yield* FiberHandle.make()
+      const runTimer = yield* FiberHandle.runtime(timer)<never>()
       createInterface({ input: child.stdout }).on("line", (line) => {
-        for (const e of toEvents(line)) {
+        if (finished) return
+        tasks = Option.match(backgroundTasks(line), { onNone: () => tasks, onSome: (changed) => changed.tasks.length })
+        if (spending.add(line)) Queue.offerUnsafe(queue, { _tag: "spent", ...spending.total() })
+        for (const e of toEvents(line, model)) {
+          if (e._tag === "start") model = e.model
+          waiting = e._tag === "done"
+          if (e._tag === "done") {
+            // The cost already counts the results before it. If one doesn't tell its tokens, their sum isn't the turn's.
+            const both = (of: "tokens" | "cached") => result === undefined ? e[of] : result[of] === undefined || e[of] === undefined ? undefined : result[of] + e[of]
+            result = { ...e, ms: e.ms + (result?.ms ?? 0), turns: plus(result?.turns, e.turns), tokens: both("tokens"), cached: both("cached") }
+            if (tasks > 0) Queue.offerUnsafe(queue, { _tag: "waiting", tasks })
+            runTimer(Effect.andThen(Effect.sleep(tasks > 0 ? linger.tasks : linger.exit), Effect.sync(() => finish(tasks))))
+            continue
+          }
+          runTimer(Effect.void)
           Queue.offerUnsafe(queue, e)
-          if (e._tag === "done") finished = true
         }
       })
       child.on("close", (code) => {
-        if (finished) return void Queue.endUnsafe(queue)
+        if (waiting) return finish()
         fail(stderr.trim() || file + " exited with code " + code)
       })
       // The prompt goes in on stdin, so one that starts with "-" is never read as a flag.

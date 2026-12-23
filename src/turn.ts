@@ -1,5 +1,7 @@
-import { Cause, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
-import { defaultEffort, Effort, Mode, Model, Plans, Thread, Workspace, type Versions } from "./threads"
+import { Cause, Clock, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
+import type { RefreshStatus } from "@adeptus/core/web"
+import { Decision, Message, Notice, readPrompt, Result, Stopped, type Asked } from "./prompt"
+import { Actions, Ask, Check, defaultEffort, Effort, Mode, Model, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -16,9 +18,6 @@ export interface Choice {
 
 const kept = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("")))
 
-/** A turn of a thread that another thread asked for, counted from 1. */
-const Result = Schema.Struct({ thread: Schema.String, turn: Schema.Number })
-
 /** What a turn reports, in order, from either agent's output. */
 export const TurnEvent = Schema.Union([
   // What the user asked, and how; each turn of a thread starts with one.
@@ -31,6 +30,20 @@ export const TurnEvent = Schema.Union([
     // The turns of other threads whose results this prompt carries. Being listed here is what
     // marks a result as delivered.
     results: Schema.optional(Schema.Array(Result)),
+    // The helpers whose health this prompt tells their commander about. Being listed here is what
+    // marks that as told.
+    notices: Schema.optional(Schema.Array(Notice)),
+    // The helpers that the person stopped, which this prompt tells their commander. Being listed here
+    // is what marks that as told.
+    stops: Schema.optional(Schema.Array(Stopped)),
+    // The messages from other threads that `text` carries to the agent.
+    from: Schema.optional(Schema.Array(Message)),
+    // What the person decided about a command that was held back, which this prompt passes on.
+    decision: Schema.optional(Decision),
+    // The message in the thread's queue that this turn answers.
+    queued: Schema.optional(Schema.String),
+    // The helper that the person's message is about.
+    about: Schema.optional(Schema.String),
     // True when the turn runs in the thread's own worktree. A build turn there that ends well
     // isn't over until `landed` says what became of its work.
     worktree: Schema.optional(Schema.Boolean),
@@ -47,26 +60,61 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("text", { text: Schema.String }),
   // A tool call's full input and result, which the step inspector shows. Logs written before
   // they were kept read as empty.
-  Schema.TaggedStruct("tool", { id: Schema.String, name: Schema.String, detail: Schema.String, input: kept }),
+  // `used` is how many tokens of its context the agent had used by then, and `limit` how many it can.
+  Schema.TaggedStruct("tool", { id: Schema.String, name: Schema.String, detail: Schema.String, input: kept, used: Schema.optional(Schema.Number), limit: Schema.optional(Schema.Number) }),
   Schema.TaggedStruct("tool-done", { id: Schema.String, ok: Schema.Boolean, output: kept }),
+  // The agent has answered, but stays for the commands it left running in the background. It
+  // continues with another `start` when one ends.
+  Schema.TaggedStruct("waiting", { tasks: Schema.Number }),
+  // What the turn has used so far, each time that grows, so that one cut short keeps it. Each replaces
+  // the one before, and the numbers of `done` replace them all: never add two of them. `tokens` is
+  // everything the model read and wrote, and `cached` the part of it that came from the cache.
+  Schema.TaggedStruct("spent", { tokens: Schema.Number, cached: Schema.optional(Schema.Number) }),
   Schema.TaggedStruct("done", {
     ok: Schema.Boolean,
+    // How many background commands were stopped with the turn, because they ran for too long.
+    left: Schema.optional(Schema.Number),
     ms: Schema.Number,
     turns: Schema.optional(Schema.Number),
+    // As in `spent`, for the whole turn. Older logs don't have `cached`, or leave out what subagents used.
     tokens: Schema.optional(Schema.Number),
+    cached: Schema.optional(Schema.Number),
     cost: Schema.optional(Schema.Number),
+    // How many tokens the model's context can hold.
+    limit: Schema.optional(Schema.Number),
   }),
   Schema.TaggedStruct("failed", { reason: Schema.String }),
   // Whether the work of the turn that just ended was merged, as which commit, or why not. Without
   // a commit there was nothing to merge.
-  Schema.TaggedStruct("landed", { ok: Schema.Boolean, commit: Schema.optional(Schema.String), reason: Schema.optional(Schema.String) }),
+  Schema.TaggedStruct("landed", { ok: Schema.Boolean, commit: Schema.optional(Schema.String), reason: Schema.optional(Schema.String), checks: Schema.optional(Schema.Array(Check)) }),
   // The thread's new name. It belongs to the thread, not a turn, so turns skip it.
   Schema.TaggedStruct("title", { text: Schema.String }),
   // A thread this one's agent created.
   Schema.TaggedStruct("child", { thread: Schema.String }),
+  // A question for the user, which the inbox shows.
+  Schema.TaggedStruct("ask", Ask.fields),
+  // What a commander sent to a helper from the person's message about it. The helper's log has it only
+  // once it is read, which a Stop or a restart can prevent.
+  Schema.TaggedStruct("passed", { thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String }),
+  // A commander's plan, each time it sets it, and its report for the person. A step is based on others,
+  // by their numbers from 1.
+  Schema.TaggedStruct("plan", { steps: Schema.Array(PlanStep) }),
+  Schema.TaggedStruct("report", { text: Schema.String }),
+  // A helper marked goal `goal`, counted from 1, as done, or its commander undid that.
+  Schema.TaggedStruct("goal", { goal: Schema.Number, done: Schema.Boolean }),
+  // The agent asked `thread` something, and can't go on without the answer. `at` is that message's time.
+  // That thread's log has the message only once it reads it.
+  Schema.TaggedStruct("asked", { thread: Schema.String, at: Schema.Number, text: Schema.optional(Schema.String) }),
+  // The thread was stopped, whatever it did then: by the person, with its crew or by its commander. It
+  // stays so until its next prompt. A turn that ran also ends with `failed` or `landed`.
+  Schema.TaggedStruct("halted", { by: StoppedBy }),
+  // What the person wrote while the thread worked. It becomes a turn of its own once this one ends.
+  Schema.TaggedStruct("queued", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), ...Choice }),
 ])
 export type TurnEvent = typeof TurnEvent.Type
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "done", "failed", "landed", "title", "child"] as const
+
+export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -95,8 +143,8 @@ export interface Step {
 
 export type Status =
   | { readonly _tag: "Connecting" }
-  | { readonly _tag: "Running"; readonly model: string }
-  | { readonly _tag: "Done"; readonly ok: boolean; readonly ms: number; readonly turns?: number; readonly tokens?: number; readonly cost?: number }
+  | { readonly _tag: "Running"; readonly model: string; readonly waiting?: number }
+  | { readonly _tag: "Done"; readonly ok: boolean; readonly left?: number; readonly ms: number; readonly turns?: number; readonly tokens?: number; readonly cached?: number; readonly cost?: number }
   | { readonly _tag: "Failed"; readonly reason: string }
 
 const decode = Schema.decodeUnknownOption(wire)
@@ -135,10 +183,13 @@ const entries = (id: string, turns: number, after: number) =>
     }),
   )
 
+/** What became of a turn's work. */
+export type Landed = Extract<TurnEvent, { _tag: "landed" }>
+
 /** A turn that has ended, kept as it was last drawn. */
 export interface Exchange {
   readonly began?: number
-  readonly prompt: string
+  readonly asked: Asked
   readonly mode: Mode
   readonly effort?: Effort | undefined
   readonly status: Status
@@ -146,6 +197,7 @@ export interface Exchange {
   readonly reply: ReadonlyArray<string>
   readonly model: string
   readonly elapsed: number
+  readonly landed: Landed | undefined
 }
 
 /** The thread the page shows. The newest turn's parts are each their own ref, so a token
@@ -155,6 +207,8 @@ export interface TurnState {
   readonly history: SubscriptionRef.SubscriptionRef<ReadonlyArray<Exchange>>
   /** What the newest turn was asked, once its log says so. */
   readonly prompt: SubscriptionRef.SubscriptionRef<string>
+  /** The same prompt as a person reads it. */
+  readonly asked: SubscriptionRef.SubscriptionRef<Asked>
   /** The mode the newest turn runs in. */
   readonly mode: SubscriptionRef.SubscriptionRef<Mode>
   /** The effort the newest turn was asked to run at, if its log says. */
@@ -183,6 +237,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
   const sessionCosts = new Map<string, number>()
   let session: string | undefined
   const prompt = yield* SubscriptionRef.make("")
+  const asked = yield* SubscriptionRef.make<Asked>({ _tag: "Words", text: "" })
   const mode = yield* SubscriptionRef.make<Mode>("plan")
   const effort = yield* SubscriptionRef.make<Effort | undefined>(undefined)
   const status = yield* SubscriptionRef.make<Status>({ _tag: "Connecting" })
@@ -190,6 +245,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
   const reply = yield* SubscriptionRef.make<ReadonlyArray<string>>([])
   const model = yield* SubscriptionRef.make("")
   const elapsed = yield* SubscriptionRef.make(0)
+  let landed: Landed | undefined
   const reading = yield* FiberHandle.make()
 
   // A tool still running when the turn ends never reports back: it ends with the turn.
@@ -202,13 +258,13 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
     )
 
   // Clears the newest turn's parts, keeping them in history first when they hold a turn.
-  const next = (asked: string, asMode: Mode, requested: Model = "default", atEffort?: Effort, start?: number) =>
+  const next = (text: string, reads: Asked, asMode: Mode, requested: Model = "default", atEffort?: Effort, start?: number) =>
     Effect.gen(function* () {
       const was = yield* SubscriptionRef.get(prompt)
       if (was) {
         const exchange: Exchange = {
           began: yield* SubscriptionRef.get(began),
-          prompt: was,
+          asked: yield* SubscriptionRef.get(asked),
           mode: yield* SubscriptionRef.get(mode),
           effort: yield* SubscriptionRef.get(effort),
           status: yield* SubscriptionRef.get(status),
@@ -216,13 +272,15 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
           reply: yield* SubscriptionRef.get(reply),
           model: yield* SubscriptionRef.get(model),
           elapsed: yield* SubscriptionRef.get(elapsed),
+          landed,
         }
         yield* SubscriptionRef.update(history, (all) => [...all, exchange])
       }
       partsAtTool = 0
       session = undefined
       yield* SubscriptionRef.set(began, start)
-      yield* SubscriptionRef.set(prompt, asked)
+      yield* SubscriptionRef.set(asked, reads)
+      yield* SubscriptionRef.set(prompt, text)
       yield* SubscriptionRef.set(mode, asMode)
       yield* SubscriptionRef.set(effort, atEffort)
       yield* SubscriptionRef.set(status, { _tag: "Connecting" })
@@ -230,12 +288,13 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       yield* SubscriptionRef.set(reply, [])
       yield* SubscriptionRef.set(model, requested === "default" ? "" : requested)
       yield* SubscriptionRef.set(elapsed, 0)
+      landed = undefined
     })
 
   const apply = ({ at, event, began: start }: Entry): Effect.Effect<void> => {
     switch (event._tag) {
       case "prompt":
-        return next(event.text, event.mode, event.model, event.effort, start)
+        return next(event.text, readPrompt(event), event.mode, event.model, event.effort, start)
       case "start":
         session = event.provider === "claude" ? event.session : undefined
         return Effect.andThen(SubscriptionRef.set(model, event.model), SubscriptionRef.set(status, { _tag: "Running", model: event.model }))
@@ -268,6 +327,8 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
             ),
           ),
         )
+      case "waiting":
+        return Effect.flatMap(SubscriptionRef.get(model), (model) => SubscriptionRef.set(status, { _tag: "Running", model, waiting: event.tasks }))
       case "done": {
         const { _tag, cost: total, ...result } = event
         // Claude reports cumulative API-equivalent cost, including on replay of old logs.
@@ -278,10 +339,21 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       }
       case "failed":
         return Effect.andThen(settle("failed", at), SubscriptionRef.set(status, { _tag: "Failed", reason: event.reason }))
-      // The page reads the thread's name, the threads it created and its merge from its query.
       case "landed":
+        landed = event
+        return Effect.void
+      // The page reads the thread's name and the threads it created from its query.
       case "title":
       case "child":
+      case "ask":
+      case "passed":
+      case "queued":
+      case "plan":
+      case "report":
+      case "goal":
+      case "asked":
+      case "halted":
+      case "spent":
         return Effect.void
     }
   }
@@ -320,7 +392,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       yield* Ref.set(position, { id, seen: 0, ended: 0 })
       yield* SubscriptionRef.set(prompt, "")
       yield* SubscriptionRef.set(history, [])
-      yield* next("", "plan")
+      yield* next("", { _tag: "Words", text: "" }, "plan")
       yield* resume(id, turns)
     })
 
@@ -330,7 +402,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
     return true
   })
 
-  return { history, began, prompt, mode, effort, status, steps, reply, model, elapsed, watch, missing, apply }
+  return { history, began, prompt, asked, mode, effort, status, steps, reply, model, elapsed, watch, missing, apply }
 })
 
 export class Turn extends Context.Service<Turn, TurnState>()("harness/Turn") {
@@ -348,6 +420,8 @@ export type Pane = "main" | "side"
 /** The server's change feed, `/api/events`: what each event says changed. */
 export const feeds = ["threads", "tree", "accounts"] as const
 type Feed = (typeof feeds)[number]
+export const pulsesWire = Schema.fromJsonString(Pulses)
+const decodePulses = Schema.decodeUnknownOption(pulsesWire)
 
 // Each time a turn starts or ends, or the working tree changes, whichever page is open. The
 // browser reconnects on its own after a dropped connection; the server sends each count first,
@@ -355,44 +429,102 @@ type Feed = (typeof feeds)[number]
 const serverChanges = (initial: Versions) => {
   // Only skip the first matching counts. A restart can reset both counters to zero.
   const pending = new Set(feeds)
-  return Stream.callback<Feed, "closed">(
+  return Stream.callback<Feed | "lost" | "back" | Pulses, "closed">(
     Effect.fnUntraced(function* (queue) {
-      const source = yield* connect("/api/events", () => Queue.failCauseUnsafe(queue, Cause.fail("closed" as const)))
-      for (const feed of feeds) source.addEventListener(feed, (message) => {
-        if (pending.delete(feed) && message instanceof MessageEvent && message.data === String(initial[feed])) return
-        Queue.offerUnsafe(queue, feed)
+      const source = yield* connect("/api/events", () => {
+        Queue.offerUnsafe(queue, "lost")
+        Queue.failCauseUnsafe(queue, Cause.fail("closed" as const))
       })
+      // Also while the browser connects again by itself.
+      source.addEventListener("error", () => Queue.offerUnsafe(queue, "lost"))
+      for (const feed of feeds) source.addEventListener(feed, (message) => {
+        const known = pending.delete(feed) && message instanceof MessageEvent && message.data === String(initial[feed])
+        if (!known) Queue.offerUnsafe(queue, feed)
+        // Each connection starts with the counts. Only once the threads are read again is it known what
+        // still works after a restart.
+        if (feed === "threads") Queue.offerUnsafe(queue, "back")
+      })
+      source.addEventListener("pulses", (message) => Option.map(message instanceof MessageEvent ? decodePulses(message.data) : Option.none(),
+        (pulses) => Queue.offerUnsafe(queue, pulses)))
     }),
   ).pipe(Stream.retry(backoff))
 }
 
+/** Loads again what is on screen but could not be refreshed, until it works. The feed says only once
+ * that something changed, so without this a thread deleted during an outage would stay on screen. */
+const retryRefreshes = (refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>) =>
+  SubscriptionRef.changes(refresh).pipe(
+    Stream.debounce("2 seconds"),
+    Stream.runForEach((status) => status._tag === "Idle" ? Effect.void : Effect.forEach(status.failures, ({ key }) =>
+      Match.value(key).pipe(
+        Match.when((key) => key === Workspace.keyOf({}), () => Effect.ignore(Workspace.invalidate({}))),
+        Match.when((key) => key === Plans.keyOf({}), () => Effect.ignore(Plans.invalidate({}))),
+        Match.orElse(() => Thread.invalidateAll),
+      ), { discard: true })),
+  )
+
+interface ReadActs {
+  readonly id: string
+  readonly now: number
+  readonly acts: ReadonlyArray<Act>
+}
+
 /** Keeps the shell's reads current: the thread list, so a turn that ends after you left its page
  * still shows it, and the Changes panel, which follows edits as Claude Code makes them. */
-export class LiveFeed extends Context.Service<LiveFeed, { readonly watch: (versions: Versions) => Effect.Effect<void> }>()("harness/LiveFeed") {
+export class LiveFeed extends Context.Service<LiveFeed, {
+  /** Starts from the versions on screen. `refresh` says which reads failed. */
+  readonly watch: (versions: Versions, refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>) => Effect.Effect<void>
+  /** Reads the thread page again, for what the feed doesn't tell. */
+  readonly readThreads: Effect.Effect<void>
+  /** The newest pulses of the helpers that work, by thread. Those of the others come with the threads. */
+  readonly pulses: SubscriptionRef.SubscriptionRef<Pulses>
+  /** Since when the server can't be heard, by this computer's clock. Nobody knows then what still works. */
+  readonly lost: SubscriptionRef.SubscriptionRef<number | undefined>
+  /** What the bars of one helper's pulse were: the one that someone points at. */
+  readonly acts: SubscriptionRef.SubscriptionRef<ReadActs | undefined>
+  readonly readActs: (id: string) => Effect.Effect<void>
+}>()("harness/LiveFeed") {
   // Given with the layout's `provides`, so it lives as long as the shell. Built during server
   // rendering too, where it only waits: the layout's ref starts it in the browser. The
   // listener runs in this layer's scope, which can refresh the layout's queries.
   static readonly layer = Layer.effect(
     LiveFeed,
     Effect.gen(function* () {
-      const started = yield* Deferred.make<Versions>()
+      const started = yield* Deferred.make<readonly [Versions, SubscriptionRef.SubscriptionRef<RefreshStatus>]>()
+      const pulses = yield* SubscriptionRef.make<Pulses>({})
+      const lost = yield* SubscriptionRef.make<number | undefined>(undefined)
+      const refreshThreads = Effect.andThen(Effect.ignore(Workspace.invalidate({})), Thread.invalidateAll)
       yield* Deferred.await(started).pipe(
-        Effect.flatMap((versions) =>
+        Effect.flatMap(([versions, refresh]) => Effect.all([
+          retryRefreshes(refresh),
           // The shell reads threads, branch and changes in one query, so either feed reloads it.
           // A turn that starts or ends also reloads the thread page's read: a turn started from
           // another tab, or by the thread beside, changes its count, and its pane reads it live.
           Stream.runForEach(serverChanges(versions), (feed) =>
             Match.value(feed).pipe(
-              Match.when("threads", () => Effect.andThen(Effect.ignore(Workspace.invalidate({})), Thread.invalidateAll)),
+              Match.when("threads", () => refreshThreads),
               Match.when("tree", () => Effect.ignore(Workspace.invalidate({}))),
               Match.when("accounts", () => Effect.ignore(Plans.invalidate({}))),
-              Match.exhaustive,
+              // Each failed attempt to connect says so again. The first one counts.
+              Match.when("lost", () => Effect.flatMap(Clock.currentTimeMillis, (now) => SubscriptionRef.update(lost, (since) => since ?? now))),
+              Match.when("back", () => Effect.flatMap(SubscriptionRef.get(lost), (since) => since === undefined ? Effect.void : SubscriptionRef.set(lost, undefined))),
+              Match.orElse((read) => SubscriptionRef.set(pulses, read)),
             ),
           ),
-        ),
+        ], { concurrency: "unbounded", discard: true })),
         Effect.forkScoped,
       )
-      return { watch: (versions: Versions) => Effect.asVoid(Deferred.succeed(started, versions)) }
+      const acts = yield* SubscriptionRef.make<ReadActs | undefined>(undefined)
+      const reads = yield* Effect.context<Effect.Services<ReturnType<typeof Actions.get>>>()
+      return {
+        pulses,
+        lost,
+        acts,
+        // A card that can't be read stays as it is, and is read again soon.
+        readActs: (id) => Actions.get({ id }).pipe(Effect.flatMap((read) => SubscriptionRef.set(acts, { id, ...read })), Effect.ignore, Effect.provideContext(reads)),
+        watch: (versions, refresh) => Effect.asVoid(Deferred.succeed(started, [versions, refresh])),
+        readThreads: Effect.provideContext(Thread.invalidateAll, yield* Effect.context<Effect.Services<typeof Thread.invalidateAll>>()),
+      }
     }),
   )
 }

@@ -1,6 +1,7 @@
 import { Effect, Layer, Option, Schema } from "effect"
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai"
-import { HttpServerRequest } from "effect/http"
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { guardPath } from "./guard.server"
 import { Effort, Mode, Model } from "./threads"
 import { ServerOrigin, Turns } from "./turns.server"
 
@@ -14,10 +15,12 @@ const SendMessage = Tool.make("send_message", {
     "and that thread's agent answers it in its own turn, and can message you back the same way. " +
     "A busy thread queues the message. Do not resend a queued message. " +
     "Agents can pass at most 3 messages between threads before the user has to send the next one. " +
-    "A message to a thread you created is another job for it: it doesn't count, and the result comes back to you.",
+    "A message to a thread you created is another job for it: it doesn't count, and the result comes back to you. " +
+    "Such a thread reads it only when its turn ends, so call stop_helper first if it can't wait.",
   parameters: Schema.Struct({
     thread: Schema.String.annotate({ description: "The id of the thread to message, from list_threads." }),
     text: Schema.String.check(Schema.isNonEmpty()).annotate({ description: "The message, written for the other agent." }),
+    needs_reply: Schema.Boolean.annotate({ description: "true when you can't go on without its answer. The user then sees that you wait for that thread. false for everything else." }),
   }),
   success: Schema.String,
   failure: Schema.String,
@@ -31,13 +34,22 @@ const CreateThread = Tool.make("create_thread", {
     "Create a thread of this Adeptus Code workspace and give it a job, such as planning, building or checking one thing. " +
     "It works on its own while you do, with a separate context. Its final reply comes back to you as your next prompt. " +
     "In build mode it gets its own git worktree, made from the last commit: it can't see uncommitted edits, so commit what it needs first. " +
-    "What it commits is merged into the main checkout when its turn ends, if the checks pass. Otherwise its result says why not. " +
-    "To give the same thread more work, such as a failed check to fix, use send_message with its id.",
+    "What it commits is merged into the main checkout when its turn ends, if the checks pass. Otherwise its result says why not. With tests_only nothing is merged. " +
+    "To give the same thread more work, such as a failed check to fix, use send_message with its id. " +
+    "Before you start more than one, write the plan with set_plan.",
   parameters: Schema.Struct({
     title: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(80)).annotate({ description: "A short name for the thread, shown in the sidebar." }),
     brief: Schema.String.check(Schema.isNonEmpty()).annotate({
       description: "The job, written for an agent that has not seen this conversation: the goal, what is known, the limits, and what to report back.",
     }),
+    goals: Schema.Array(Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(200))).check(Schema.isMinLength(1), Schema.isMaxLength(20)).annotate({
+      description: "The results you expect, which the thread marks as it reaches them and the user sees. Make each one checkable and short, such as \"The theme stays after a reload\". Aim for 7 or fewer: with more, consider splitting the job.",
+    }),
+    files: Schema.Array(Schema.String).annotate({
+      description: "The files and folders it may change, from the repository's root, such as [\"src/theme.ts\", \"docs\"]. You are told when it changes another. Leave the list empty when you can't know them.",
+    }),
+    tests_only: Schema.Boolean.annotate({ description: "true for a job that only tests or reviews: nothing it changes is ever merged, so it can check out any commit to test it. false for a job whose changes you want." }),
+    step: Schema.optionalKey(Schema.Number).annotate({ description: "The number of the step in your plan that it does." }),
     model: Schema.optionalKey(Model).annotate({ description: "The model to use: claude-opus-5-6, sonnet and haiku are Claude, the gpt- models are Codex. Leave it out to use yours." }),
     effort: Schema.optionalKey(Effort).annotate({ description: "How hard the thread thinks, from low to max. Codex runs max as xhigh. Leave it out to use yours." }),
     mode: Schema.optionalKey(Mode.pick(["plan", "build"])).annotate({ description: "plan only reads; build can also edit files and run commands. Leave it out to use yours." }),
@@ -48,6 +60,61 @@ const CreateThread = Tool.make("create_thread", {
   dependencies: [HttpServerRequest.HttpServerRequest, Turns],
 })
 
+const turnTool = { failure: Schema.String, failureMode: "return" as const, dependencies: [HttpServerRequest.HttpServerRequest, Turns] }
+const helperId = Schema.String.annotate({ description: "The id of a thread you created." })
+
+const SetPlan = Tool.make("set_plan", {
+  description:
+    "Write the steps of your plan, in the order they can be done, before you start helpers with create_thread. The user watches the work by these steps. " +
+    "Call it again with all of the steps when the plan changes or you finish a step yourself, and keep the titles of those that a helper already has.",
+  parameters: Schema.Struct({
+    steps: Schema.Array(Schema.Struct({
+      title: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(80)).annotate({ description: "What gets done, in a few words, such as \"Save preferences between visits\"." }),
+      based_on: Schema.Array(Schema.Number).annotate({ description: "The numbers of the earlier steps that it needs first, counted from 1. Empty when it needs none." }),
+      done: Schema.optionalKey(Schema.Boolean).annotate({ description: "true for a step you did yourself, also when you finished it for a helper. The others are marked for you." }),
+    })).check(Schema.isMinLength(1), Schema.isMaxLength(40)).annotate({ description: "All steps, also those you do yourself." }),
+  }),
+  success: Schema.String,
+  ...turnTool,
+  // It changes no files, and a plan needs it.
+}).annotate(Tool.Readonly, true)
+
+const Report = Tool.make("report", {
+  description:
+    "Tell the user how your crew stands: who is fine, who isn't, and what you already did about it. It shows above the crew and replaces your last report. " +
+    "Call it when results of your helpers arrive, and when you are told that a helper is in trouble. With more than 7 steps in your plan, start with how many are done and how many are running.",
+  parameters: Schema.Struct({
+    text: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(240)).annotate({
+      description: "Two sentences at most, 240 characters, with helpers by their names. Such as \"Theme switch is steady and Settings tests is waiting. Saved preferences is going in circles, so I gave it the type it was missing.\"",
+    }),
+  }),
+  success: Schema.String,
+  ...turnTool,
+}).annotate(Tool.Readonly, true)
+
+const StopHelper = Tool.make("stop_helper", {
+  description:
+    "Stop the running turn of a thread you created, for example because it goes the wrong way. It keeps its files and what it knows, and send_message starts its next turn. " +
+    "You get no result for the turn you stopped.",
+  parameters: Schema.Struct({ thread: helperId }),
+  success: Schema.String,
+  ...turnTool,
+})
+
+const GoalDone = Tool.make("goal_done", {
+  description: "Mark one of the goals of your job as reached, once you have checked that it is. The thread that gave you the job and the user see it.",
+  parameters: Schema.Struct({ goal: Schema.Number.annotate({ description: "The goal's number, from 1, as your job lists it." }) }),
+  success: Schema.String,
+  ...turnTool,
+}).annotate(Tool.Readonly, true)
+
+const ReopenGoal = Tool.make("reopen_goal", {
+  description: "Undo that a thread you created marked a goal as reached, when you found that it isn't.",
+  parameters: Schema.Struct({ thread: helperId, goal: Schema.Number.annotate({ description: "The goal's number, from 1." }) }),
+  success: Schema.String,
+  ...turnTool,
+})
+
 const ListThreads = Tool.make("list_threads", {
   description: "List the other threads of this workspace that you can message, newest first.",
   success: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String, state: Schema.String })),
@@ -56,7 +123,31 @@ const ListThreads = Tool.make("list_threads", {
   dependencies: [HttpServerRequest.HttpServerRequest, Turns],
 }).annotate(Tool.Readonly, true)
 
-const Messaging = Toolkit.make(SendMessage, CreateThread, ListThreads)
+const AskUser = Tool.make("ask_user", {
+  description:
+    "Ask the user for a decision that is theirs, such as one your instructions reserve for them. It appears in their inbox, " +
+    "where they can pick an answer with one tap, often from a phone and without having read this thread. " +
+    "Decide everything else yourself. A thread has one open question: asking again replaces it, so put what you need into one. " +
+    "Say the question in your final reply too. Their answer arrives as your next prompt.",
+  parameters: Schema.Struct({
+    question: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(600)).annotate({
+      description: "The question, with what they need to know to decide, in plain words. One to three sentences.",
+    }),
+    recommended: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(160)).annotate({
+      description: "The answer you recommend, as the user would write it and clear on its own, such as \"Yes, publish 0.6.0 to npm\".",
+    }),
+    others: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(160))).check(Schema.isMaxLength(3))).annotate({
+      description: "Up to 3 other answers, written the same way. They can always write their own.",
+    }),
+  }),
+  success: Schema.String,
+  failure: Schema.String,
+  failureMode: "return",
+  dependencies: [HttpServerRequest.HttpServerRequest, Turns],
+  // It changes no files. Claude Code refuses any tool without this in Plan.
+}).annotate(Tool.Readonly, true)
+
+const Messaging = Toolkit.make(SendMessage, CreateThread, ListThreads, AskUser, SetPlan, Report, StopHelper, GoalDone, ReopenGoal)
 
 const bearer = /^Bearer (\S+)$/
 
@@ -72,17 +163,27 @@ const calling = Effect.map(HttpServerRequest.HttpServerRequest, (request) => ({
 const handlers = Messaging.toLayer(
   Effect.succeed(
     Messaging.of({
-      send_message: ({ thread, text }) =>
+      send_message: ({ thread, text, needs_reply }) =>
         Effect.gen(function* () {
           const { token, origin } = yield* calling
           const turns = yield* Turns
-          return yield* turns.message(token, thread, text).pipe(Effect.provideService(ServerOrigin, origin))
+          return yield* turns.message(token, thread, text, needs_reply).pipe(Effect.provideService(ServerOrigin, origin))
         }),
-      create_thread: (job) =>
+      create_thread: ({ tests_only: testsOnly, ...job }) =>
         Effect.gen(function* () {
           const { token, origin } = yield* calling
           const turns = yield* Turns
-          return yield* turns.create(token, job).pipe(Effect.provideService(ServerOrigin, origin))
+          return yield* turns.create(token, { ...job, testsOnly }).pipe(Effect.provideService(ServerOrigin, origin))
+        }),
+      set_plan: ({ steps }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.setPlan(token, steps))),
+      report: ({ text }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.report(token, text))),
+      goal_done: ({ goal }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.goalDone(token, goal))),
+      reopen_goal: ({ thread, goal }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.reopenGoal(token, thread, goal))),
+      stop_helper: ({ thread }) => Effect.flatMap(calling, ({ token, origin }) => Effect.flatMap(Turns, (turns) => turns.stopHelper(token, thread).pipe(Effect.provideService(ServerOrigin, origin)))),
+      ask_user: ({ others = [], ...question }) =>
+        Effect.gen(function* () {
+          const { token } = yield* calling
+          return yield* (yield* Turns).ask(token, { ...question, others })
         }),
       list_threads: () =>
         Effect.gen(function* () {
@@ -95,6 +196,17 @@ const handlers = Messaging.toLayer(
   ),
 )
 
+const HeldCommand = HttpServerRequest.schemaBodyJson(Schema.Struct({ tool_input: Schema.Struct({ command: Schema.String }) }))
+
+/** Answers the hook that asks before each shell command of a running turn. Whatever isn't let
+ * through is refused, with what to tell the agent. */
+export const guardRoute = HttpRouter.add("POST", guardPath, Effect.gen(function* () {
+  const { token } = yield* calling
+  const { tool_input } = yield* Effect.mapError(HeldCommand, () => "Adeptus Code could not read this command, so it did not run.")
+  yield* (yield* Turns).guard(token, tool_input.command)
+  return HttpServerResponse.empty()
+}).pipe(Effect.catch((reason) => Effect.succeed(HttpServerResponse.text(reason, { status: 403 })))))
+
 /** The messaging tools, at `/api/mcp`, for the CLI of each running turn. The server runs in this
  * layer's scope; the routes it adds are all it gives the server entry. */
 export const messagingRoutes = Layer.effectDiscard(
@@ -102,7 +214,7 @@ export const messagingRoutes = Layer.effectDiscard(
     McpServer.layerHttp({
       name: "adeptus-code",
       version: "1.0.0",
-      instructions: "Tools for creating and messaging the other threads of this Adeptus Code workspace.",
+      instructions: "Tools for creating and messaging the other threads of this Adeptus Code workspace, and for asking the user to decide.",
       path: "/api/mcp",
       protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26],
       registrations: McpServer.toolkit(Messaging).pipe(Layer.provide(handlers)),

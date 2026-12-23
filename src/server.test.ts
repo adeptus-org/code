@@ -1,13 +1,14 @@
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { expect, it } from "@effect/vitest"
 import { ServerActions } from "@adeptus/core/server"
 import { Testing } from "@adeptus/core/testing"
 import { options } from "./app.server"
 import { App, Page } from "@adeptus/core/web"
-import { app, missingContent, stop, stopBeside, threadPage } from "./app"
+import { app, missingContent, Posted, stop, stopBeside, threadPage } from "./app"
 import { fakeThreads, thread } from "./threads.fake"
+import { Thread, Workspace, type CrewEvent, type Pulse, type ThreadSummary } from "./threads"
 
-it.effect("says why a Stop was refused, in the header of the pane it was pressed in", () =>
+it.effect("says why a Stop was refused, above the message box of the pane it was pressed in", () =>
   Effect.gen(function* () {
     let gone = true
     const answer = (reason: string) => Effect.suspend(() => (gone ? Effect.fail(reason) : Effect.void))
@@ -23,11 +24,11 @@ it.effect("says why a Stop was refused, in the header of the pane it was pressed
       ],
     })
     const pair = "/t/a1?with=b2"
-    // What each pane's header announces, the main pane's first.
+    // What stands above each pane's message box, the main pane's first.
     const said = (response: Response) =>
       Effect.map(Effect.promise(() => response.text()), (html) =>
-        [...html.matchAll(/<header class="thread-head">.*?<\/header>/gs)].map(([header]) =>
-          [...header.matchAll(/role="status"[^>]*>([^<]+)</g)].map(([, text]) => text)))
+        [...html.matchAll(/<section[^>]*data-pane="(?:main|side)".*?<\/section>/gs)].map(([pane]) =>
+          [...pane.matchAll(/class="notice" role="status"[^>]*>([^<]+)</g)].map(([, text]) => text)))
     const main = yield* server.submit(pair, "stop", {})
     expect(main.status).toBe(422)
     expect(yield* said(main)).toEqual([["Not stopped: The main turn is gone."], []])
@@ -69,29 +70,30 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(html).toContain("What does src/app.ts do?</h1>")
     expect(html).toContain("Keep it short.")
     expect(html).toContain('title="main">demo')
-    expect(html).toContain('aria-label="Claude, local checkout, done"')
-    // The Changes panel and its commit form are in the first HTML, not a template only
-    // JavaScript moves into place, so they work without it.
-    expect(html).not.toContain("<template")
-    expect(html).toMatch(/class="path">src\/app.ts</)
-    expect(html).toMatch(/name="intent" value="commit"/)
+    expect(html).toContain('aria-label="Claude"')
+    expect(html).not.toContain('value="commit"')
+    // The link in the toolbar opens the Changes panel. It and its commit form are in the first HTML,
+    // not a template only JavaScript moves into place, so they work without it.
+    expect(html).toContain('href="/t/a1?panel=changes"')
+    const changes = yield* Effect.flatMap(server.fetch("/t/a1?panel=changes"), (r) => Effect.promise(() => r.text()))
+    expect(changes).not.toContain("<template")
+    expect(changes).toContain('aria-label="Diff of src/app.ts"')
+    expect(changes).toMatch(/name="intent" value="commit"/)
+    // The page's own links keep it open, and those to other threads don't.
+    expect(changes.match(/href="\/t\/a1\?([^"]*)">Rename</)?.[1]?.split("&amp;").sort()).toEqual(["manage=rename", "panel=changes"])
     expect(html).toContain('aria-current="page"')
     // A follow-up starts from the newest turn's mode and model, even before the page hydrates.
-    expect(html).toMatch(/name="mode" value="build"/)
-    expect(html).not.toMatch(/name="mode" value="plan"/)
-    expect(html).toMatch(/name="model" value="sonnet"/)
-    expect(html).toMatch(/data-slot="select-value"[^>]*><span[^>]*>Claude · <\/span>Sonnet 5.5</)
-    // Before its log arrives, the newest turn's author is the model and mode it was asked for.
-    expect(html).toMatch(/<strong>Sonnet<\/strong>/)
-    expect(html).toContain(">build mode<")
-    // Without JavaScript, `?manage=` draws the rename and delete forms, posting to the thread.
-    expect(html).not.toContain("manage-panel")
+    expect(html.match(/name="mode" value="[a-z]+" checked/g)).toEqual(['name="mode" value="build" checked'])
+    expect(html.match(/name="model" value="[a-z0-9.-]+" checked/g)).toEqual(['name="model" value="sonnet" checked'])
+    expect(html).toMatch(/<summary class="picker">.*?Sonnet 5\.5.*?<\/summary>/s)
+    // `?manage=` draws its dialog in the first HTML, posting to the thread, so it works without JavaScript.
+    expect(html).not.toContain('class="dialog"')
     const text = (path: string) => Effect.flatMap(server.fetch(path), (r) => Effect.promise(() => r.text()))
     const renaming = yield* text("/t/a1?manage=rename")
-    expect(renaming).toMatch(/<form method="post" action="\/t\/a1" class="manage-panel[^"]*">/)
-    expect(renaming).toMatch(/id="rename-plain"[^>]*value="What does src\/app.ts do\?"/)
+    expect(renaming).toMatch(/<form method="post" action="\/t\/a1" class="dialog-form"/)
+    expect(renaming).toMatch(/<input[^>]*name="title"[^>]*value="What does src\/app.ts do\?"/)
     const deleting = yield* text("/t/a1?manage=delete")
-    expect(deleting).toMatch(/class="manage-panel[^"]*">.*name="intent" value="remove"/s)
+    expect(deleting).toMatch(/<form method="post" action="\/t\/a1" class="dialog-form">.*name="intent" value="remove"/s)
     // A thread beside that is gone still splits the page, and says so in its own pane.
     expect(html).not.toContain("data-split")
     expect(html).not.toContain('class="beside"')
@@ -109,16 +111,16 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(missingMain).not.toContain('value="reply"')
     expect(missingMain).not.toContain('value="sendBack"')
     expect(missingMain).toContain('value="replyBeside"')
-    const pair = yield* text("/t/a1?with=b2")
+    const pair = yield* text("/t/a1?with=b2&panel=changes")
     // Chromium inspects the server HTML before Field can wire up its nested controls.
     const labels = [...pair.matchAll(/<label\b[^>]*>/g)]
-    expect(labels).toHaveLength(7)
+    expect(labels.length).toBeGreaterThan(20)
     for (const [label] of labels) {
       const target = label.match(/\bfor="([^"]+)"/)?.[1]
       expect(target).toBeDefined()
       expect(pair.match(new RegExp(`<(?:textarea|button|input)\\b[^>]* id="${target}"`, "g"))).toHaveLength(1)
     }
-    expect(pair).toContain('href="/t/b2?with=a1"')
+    expect(pair).toMatch(/href="\/t\/b2\?with=a1"/)
     expect(pair).toContain('value="sendBeside"')
     expect(pair).toContain('value="sendBack"')
     expect(pair.match(/name="turns" value="1"/g)).toHaveLength(2)
@@ -141,5 +143,95 @@ it.effect("draws a confirmed deletion and its draft together on every render", (
       expect(html).toContain("Unsent draft\n\nKeep &lt;this&gt; text")
       expect(html).not.toContain("link is incorrect")
     }
+  }),
+)
+
+it.effect("leads a helper to its commander without a sidebar, but never a form posted to it", () =>
+  Effect.gen(function* () {
+    const helper = { ...thread, id: "b2", parent: "a1" }
+    const services = fakeThreads(new Set(), helper, () => false, { layout: "sides", threads: [thread, helper] })
+    const stopped: string[] = []
+    const actions = [ServerActions.bind(threadPage, "stop", stop, ({ params }) => Effect.sync(() => void stopped.push(params.id)), { fields: ["turns"] })]
+    const opened = yield* Effect.flatMap(Testing.server(app, { ...options, services, actions }), (server) => server.fetch("/t/b2"))
+    expect([opened.status, opened.headers.get("location")]).toEqual([302, expect.stringContaining("/t/a1?with=b2")])
+    // What app.server.ts says of a POST.
+    const posting = yield* Testing.server(app, { ...options, services: Layer.merge(services, Layer.succeed(Posted, true)), actions })
+    yield* posting.submit("/t/b2", "stop", {})
+    expect(stopped).toEqual(["b2"])
+  }),
+)
+
+it.effect("draws what each helper and all of them worked and used, by the server's clock", () =>
+  Effect.gen(function* () {
+    const now = 10_000_000
+    const pulse = (more: Partial<Pulse> = {}): Pulse => ({ now, bars: "r", count: 1, health: { word: "Steady", reason: "Last action" }, ...more })
+    const helper = (id: string, more: Partial<ThreadSummary>): ThreadSummary => ({ ...thread, id, title: id, parent: "a1", pulse: pulse(), ...more })
+    const helpers = [
+      // Its pulse has read more of its log than the list has.
+      helper("works", { state: "running", worked: 60_000, workingSince: now - 41 * 60_000, tokens: 5, cached: 5, pulse: pulse({ tokens: 1_200_000, cached: 1_100_000 }) }),
+      helper("old", { worked: 9000, tokens: 940 }),
+      helper("fresh", { worked: 30_000, tokens: 2000, cached: 0 }),
+      helper("queued", { state: "running", worked: 0, tokens: 0 }),
+    ]
+    const crew = { now, lead: { ...thread, worked: 9e9, tokens: 9e9 }, helpers, doing: {}, events: [], plan: [] }
+    const { layout, project, providers } = { layout: "sidebar" as const, project: "demo", providers: { claude: true, codex: false } }
+    const read = Thread.toLayer(() => Effect.succeed({ layout, project, providers, beside: null, crew, ...thread, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
+    const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(), read) })
+    for (const panel of ["now", "crew"]) {
+      const html = yield* Effect.flatMap(server.fetch("/t/a1?panel=" + panel), (response) => Effect.promise(() => response.text()))
+      const said = [...html.matchAll(/class="spent".*?class="visually-hidden">([^<]*)</gs)].map(([, words]) => words)
+      // The commander's own work isn't in it, and the helper that waits to start has no line.
+      expect(said.sort()).toEqual(["30 seconds of work, 2 thousand tokens", "42 minutes of work, 1.2 million tokens", "9 seconds of work, 940 tokens", "Helpers: 42 minutes of work, 1.2 million tokens"])
+      expect(html).not.toContain("from the cache")
+    }
+  }),
+)
+
+it.effect("draws the tabs in the first page: the ones the browser kept, then who needs the person and what is open", () =>
+  Effect.gen(function* () {
+    const ask = { question: "Which one?", recommended: "A", others: [] }
+    const threads: ReadonlyArray<ThreadSummary> = [thread, { ...thread, id: "b2", parent: "a1" }, { ...thread, id: "c3", title: "Third" }, { ...thread, id: "d4", title: "Fourth", ask }]
+    const tabsAt = (path: string, tabs: ReadonlyArray<string>, layout: "sides" | "sidebar" = "sides") => Effect.gen(function* () {
+      const read = Workspace.toLayer(() => Effect.succeed({
+        project: "demo", providers: { claude: true, codex: false }, layout, tabs, versions: { threads: 0, tree: 0, accounts: 0 }, branch: "main", threads, paths: [], builders: [], files: [] }))
+      const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(new Set(), thread, () => false, { layout, threads }), read) })
+      const html = yield* Effect.flatMap(server.fetch(path), (response) => Effect.promise(() => response.text()))
+      const strip = /<ul class="tab-strip".*?<\/ul>/s.exec(html)?.[0] ?? ""
+      return [...strip.matchAll(/<li.*?<\/li>/gs)].map(([tab]) => [/data-thread="(\w+)"/.exec(tab)?.[1] ?? "new", tab.includes('aria-current="page"') ? "open" : "", tab.includes("tab-close") ? "closes" : ""].filter(Boolean).join(" "))
+    })
+    // One that needs the person can't be closed.
+    expect(yield* tabsAt("/t/a1", ["c3", "gone"])).toEqual(["c3 closes", "d4", "a1 open closes"])
+    // A helper opens beside its commander, whose tab is the open one.
+    expect(yield* tabsAt("/t/a1?with=b2", ["a1", "d4", "b2"])).toEqual(["a1 open closes", "d4"])
+    expect(yield* tabsAt("/?new=1", ["d4", "c3"])).toEqual(["d4", "c3 closes", "new open closes"])
+    expect(yield* tabsAt("/t/a1", ["c3"], "sidebar")).toEqual([])
+  }),
+)
+
+it.effect("tells in History who works, and says each outcome in words beside its mark", () =>
+  Effect.gen(function* () {
+    const now = 10_000_000
+    const helper = (id: string, more: Partial<ThreadSummary> = {}): ThreadSummary => ({ ...thread, id, title: id, parent: "a1", ...more })
+    const helpers = [helper("works", { state: "running", began: now - 120_000, preview: "Reading" }), helper("checked", { state: "running", began: now - 60_000, worktree: { branch: "b", state: "merging" } }), helper("fell")]
+    const at = { at: now - 180_000, open: { thread: "a1", turn: 1 } }
+    const events = [{ ...at, kind: "started" as const, by: "a1", to: ["works", "checked", "fell"] }, { ...at, kind: "held" as const, by: "fell", to: [], text: "Tests failed", times: 3 }]
+    const historyOf = Effect.fnUntraced(function* (standing: ReadonlyArray<ThreadSummary>, happened: ReadonlyArray<CrewEvent> = events) {
+      const read = Thread.toLayer(() => Effect.succeed({ layout: "sides" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, crew: { now, lead: thread, helpers: standing, doing: { works: "Running npm test" }, events: happened, plan: [] }, ...thread, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
+      const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(), read) })
+      const html = yield* Effect.flatMap(server.fetch("/t/a1?panel=history"), (response) => Effect.promise(() => response.text()))
+      const history = /<section[^>]*aria-label="Crew history".*?<\/section>/s.exec(html)![0]
+      // Without the drawings, which a screen reader skips.
+      return [...history.replace(/<svg[^>]*aria-hidden="true".*?<\/svg>/gs, "").matchAll(/<li.*?<\/li>/gs)].map(([row]) => row.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().replace(/( \d+ \w+,)? \d\d:\d\d$/, ""))
+    })
+    expect(yield* historyOf(helpers)).toEqual(["1 working", "1 waiting", "1 failed check",
+      "Working", "works Running npm test 2 min so far",
+      "Earlier", "checked Running the checks 1 min so far Now", "fell Not merged, tests failed, 3 times in a row", "Commander Started works, checked and fell"])
+    // Only a question that is still open says so.
+    const asked = { ...at, kind: "question" as const, by: "fell", to: ["works"], text: "Which port?" }
+    const told = (standing: ReadonlyArray<ThreadSummary>) => Effect.map(historyOf(standing, [...events, asked]), (rows) => rows.find((row) => row.includes("Asked")))
+    expect(yield* told([helpers[0]!, { ...helpers[2]!, pulse: { now, bars: "", count: 0, health: { word: "Waiting", reason: "For works" } } }])).toMatch(/^fell Asked works , still waiting for the answer .*Which port\?$/)
+    expect(yield* told(helpers)).not.toContain("still")
+    // Without anyone at work there are no groups.
+    expect(yield* historyOf(helpers.slice(2))).toEqual(["1 failed check", "fell Not merged, tests failed, 3 times in a row", "Commander Started A deleted thread, A deleted thread and fell"])
   }),
 )

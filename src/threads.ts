@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { Query } from "@adeptus/core"
+import { Asked, Exchange } from "./prompt"
 
 // The reads behind the thread screen. The server answers them in `threads.server.ts`; the
 // browser reaches the same answers through each endpoint.
@@ -26,14 +27,108 @@ export const Effort = Schema.Literals(["low", "medium", "high", "xhigh", "max"])
 export type Effort = typeof Effort.Type
 export const defaultEffort = "medium" as const
 
+/** A command that must pass before a builder's work is merged. `ok` once it ran, with the first
+ * line of its output that names an error if it failed. */
+export const Check = Schema.Struct({ command: Schema.String, ok: Schema.optional(Schema.Boolean), error: Schema.optional(Schema.String) })
+export type Check = typeof Check.Type
+
 /** A builder's own worktree, and how far its newest work has come: merged as commit `detail`,
  * held back for the reason in `detail`, or with nothing to merge. */
 export const Worktree = Schema.Struct({
   branch: Schema.String,
   state: Schema.Literals(["working", "merging", "merged", "held", "unchanged"]),
   detail: Schema.optional(Schema.String),
+  /** The branch its work goes to. */
+  target: Schema.optional(Schema.String),
+  /** While it merges, all the checks. When it was held back, those that ran. */
+  checks: Schema.optional(Schema.Array(Check)),
 })
 export type Worktree = typeof Worktree.Type
+
+/** A decision an agent needs from the user, with the answers it offers. Only the server sets
+ * `command`, one it held back: the recommended answer lets the agent run exactly that, once. */
+export const Ask = Schema.Struct({
+  question: Schema.String,
+  recommended: Schema.String,
+  others: Schema.Array(Schema.String),
+  command: Schema.optional(Schema.String),
+})
+export type Ask = typeof Ask.Type
+
+/** A step of a commander's plan, and the numbers of the steps it is based on, from 1. `done` is the
+ * commander's word for a step that it does itself: a helper's step goes by what became of its work. */
+export const PlanStep = Schema.Struct({ title: Schema.String, based_on: Schema.Array(Schema.Number), done: Schema.optional(Schema.Boolean) })
+export type PlanStep = typeof PlanStep.Type
+
+/** A result that a commander expects from a helper, and when the helper said it was reached. */
+export const Goal = Schema.Struct({ text: Schema.String, done: Schema.optional(Schema.Number) })
+export type Goal = typeof Goal.Type
+
+/** What a helper did, and how it is doing. */
+export const Pulse = Schema.Struct({
+  /** When the server read it. */
+  now: Schema.Number,
+  /** Its newest actions, oldest first, a letter for each: `r` for one that only reads or does something
+   * else, `c` for a change, `o` for one outside its brief, `p` and `f` for a check that passed or failed. */
+  bars: Schema.String,
+  /** How many actions it took in all. */
+  count: Schema.Number,
+  health: Schema.Struct({
+    /** The last four are how its turn ended, for one that isn't at work. */
+    word: Schema.Literals(["Done", "In circles", "Off its brief", "Quiet", "Waiting", "Running low", "Steady", "Failed", "Stopped", "Not merged", "Finished"]),
+    reason: Schema.String,
+    /** The time the reason speaks of. */
+    at: Schema.optional(Schema.Number),
+  }),
+  /** How many of its newest actions go in circles, from the first failure on. */
+  circles: Schema.optional(Schema.Number),
+  /** What its commander last wrote to it, after its job. */
+  told: Schema.optional(Schema.Struct({ text: Schema.String, at: Schema.Number })),
+  /** The thread's `tokens` and `cached` by then. They grow while it works, which its summary on screen
+   * only shows once that is read again. */
+  tokens: Schema.optional(Schema.Number),
+  cached: Schema.optional(Schema.Number),
+})
+export type Pulse = typeof Pulse.Type
+export const Pulses = Schema.Record(Schema.String, Pulse)
+export type Pulses = typeof Pulses.Type
+
+/** One action of a helper, in words: a bar of its pulse. */
+export const Act = Schema.Struct({
+  /** Its place in everything the helper did, from 0. */
+  number: Schema.Number,
+  kind: Schema.Literals(["read", "change", "check", "other"]),
+  /** Whether it worked. Missing while it runs. */
+  ok: Schema.optional(Schema.Boolean),
+  /** What it did, such as "Changed", and to what: a file or a command. A command that ended has no verb. */
+  verb: Schema.optional(Schema.String),
+  code: Schema.String,
+  at: Schema.optional(Schema.Number),
+  /** In seconds. */
+  took: Schema.optional(Schema.Number),
+  added: Schema.optional(Schema.Number),
+  removed: Schema.optional(Schema.Number),
+  /** The first error of a check, and how many times in a row it has come. */
+  error: Schema.optional(Schema.String),
+  times: Schema.optional(Schema.Number),
+  /** How many of the files it changed its brief doesn't name. */
+  outside: Schema.optional(Schema.Number),
+  turn: Schema.Number,
+  /** The step in its thread. */
+  step: Schema.optional(Schema.String),
+})
+export type Act = typeof Act.Type
+
+/** What the bars of a helper's pulse were, newest last. Read only while someone points at them. */
+export class Actions extends Query.Service<Actions>()("harness/Actions", {
+  args: { id: Schema.String },
+  success: Schema.Struct({ now: Schema.Number, acts: Schema.Array(Act) }),
+  error: Query.TransportError,
+}) {}
+
+/** Who stopped a thread. The person stops a crew by stopping its commander. */
+export const StoppedBy = Schema.Literals(["person", "crew", "commander"])
+export type StoppedBy = typeof StoppedBy.Type
 
 export const ThreadSummary = Schema.Struct({
   id: Schema.String,
@@ -45,13 +140,43 @@ export const ThreadSummary = Schema.Struct({
   latest: Schema.String,
   preview: Schema.optional(Schema.String),
   inactive: Schema.optional(Schema.Boolean),
+  /** When it was started, and when its newest turn began and last did something. */
+  created: Schema.optional(Schema.Number),
   began: Schema.optional(Schema.Number),
+  updated: Schema.optional(Schema.Number),
+  /** Milliseconds its agent worked, over all turns, up to `workingSince` if that is set. An agent works
+   * from when its CLI starts until it has answered, tools included. Waiting for a free slot, for
+   * background commands it left running, and for the merge and its checks is not work. A turn that ended
+   * counts the longer of what its log and its agent say, so the total never goes back at its end. */
+  worked: Schema.optional(Schema.Number),
+  /** Since when it works without a break. Only set while it does, so at any time `now` its total is
+   * `worked + (workingSince === undefined ? 0 : now - workingSince)`. */
+  workingSince: Schema.optional(Schema.Number),
+  /** Tokens it used over all turns, the running one included. Each call to the model counts everything
+   * it read, so most of them are usually `cached`: read again from the cache. A turn that was cut short
+   * before logs kept a running count adds none. `cached` is missing when a turn's log doesn't tell it. */
+  tokens: Schema.optional(Schema.Number),
+  cached: Schema.optional(Schema.Number),
   turns: Schema.Number,
   state: ThreadState,
   /** The thread whose agent created this one. */
   parent: Schema.optional(Schema.String),
   /** How many threads are working for this one now. It continues when they finish. */
   helpers: Schema.optional(Schema.Number),
+  /** Only a thread that another one started has these. `step` is the title of the commander's step it
+   * does. Neither is known for a helper from before there were plans. */
+  pulse: Schema.optional(Pulse),
+  goals: Schema.optional(Schema.Array(Goal)),
+  step: Schema.optional(Schema.String),
+  /** Whether its turn only waits for commands it left running in the background. */
+  waiting: Schema.optional(Schema.Boolean),
+  /** Who stopped it and when, until its next turn. */
+  stopped: Schema.optional(Schema.Struct({ by: StoppedBy, at: Schema.Number })),
+  /** Why its newest turn failed, in the agent's words. */
+  failure: Schema.optional(Schema.String),
+  /** What its agent asked the user, until they write to the thread again. */
+  ask: Schema.optional(Ask),
+  askedAt: Schema.optional(Schema.Number),
   /** Where it works, when that isn't the main checkout. */
   worktree: Schema.optional(Worktree),
   /** How the newest turn ran, which a follow-up starts from. */
@@ -60,6 +185,11 @@ export const ThreadSummary = Schema.Struct({
   effort: Schema.optional(Effort),
 })
 export type ThreadSummary = typeof ThreadSummary.Type
+
+/** The threads that wait for the user: those with an open question, and those that failed. A
+ * helper's failure goes to the thread that created it, which decides what to do. */
+export const needsYou = (threads: ReadonlyArray<ThreadSummary>) => threads.filter(({ ask, state, inactive, parent }) =>
+  ask !== undefined || (state === "failed" && !inactive && !threads.some(({ id }) => id === parent)))
 
 export const Provider = Schema.Literals(["claude", "codex"])
 export type Provider = typeof Provider.Type
@@ -76,21 +206,119 @@ export type Account = typeof Account.Type
 
 const Providers = Schema.Struct({ claude: Schema.Boolean, codex: Schema.Boolean })
 export type Providers = typeof Providers.Type
-const repository = { project: Schema.String, providers: Providers }
+/** How a wide window is laid out: the threads in a sidebar, or the open one on the left and its crew or
+ * its changes on the right. Each browser picks its own and keeps it in a cookie, so the server's first
+ * page already has it. */
+export const Layout = Schema.Literals(["sidebar", "sides"])
+export type Layout = typeof Layout.Type
+export const layoutCookie = "adeptus-code-layout"
+export const layoutIn = (cookies: string | null): Layout =>
+  (cookies ?? "").split(/;\s*/).includes(layoutCookie + "=sides") ? "sides" : "sidebar"
+
+/** The threads that have a tab in the layout without a sidebar, in order. Each browser keeps its own, in
+ * a cookie for the same reason. */
+export const tabsCookie = "adeptus-code-tabs"
+export const tabsIn = (cookies: string | null): ReadonlyArray<string> => {
+  const line = (cookies ?? "").split(/;\s*/).find((line) => line.startsWith(tabsCookie + "=")) ?? ""
+  return [...new Set(line.slice(tabsCookie.length + 1).split(".").filter((id) => /^[\w-]{1,64}$/.test(id)))]
+}
+/** A browser keeps 4 KB of a cookie, and one ID takes 37 bytes. */
+const mostTabs = 80
+/** `kept` with a tab at the end for each of `more`. An ID that isn't in `known` stays: it can be of a
+ * thread that this page hasn't read yet, or of another copy of the app, since ports share cookies. When
+ * there are too many, those go first, and then the oldest. */
+export const keepTabs = (kept: ReadonlyArray<string>, more: ReadonlyArray<string>, known: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const all = [...new Set([...kept, ...more])]
+  const spare = [...all.filter((id) => !known.includes(id) && !more.includes(id)), ...all.filter((id) => known.includes(id) && !more.includes(id))]
+  const gone = new Set(spare.slice(0, Math.max(0, all.length - mostTabs)))
+  return all.filter((id) => !gone.has(id))
+}
+
+const repository = { project: Schema.String, providers: Providers, layout: Layout }
 /** A thread page's read: its thread, and the one open beside it at `?with=`, if any. Both come in
  * one read so the server draws both panes, which a page without JavaScript needs. */
 // A failed background refresh keeps the last screen. Missing panes are successful reads
 // so the router can replace their composers even when the other pane is still live.
-const panes = { ...repository, beside: Schema.NullOr(ThreadSummary) }
+/** A helper's name and mark, for a commander's message box and its messages. */
+export const HelperName = Schema.Struct({ id: Schema.String, title: Schema.String, model: Model, state: ThreadState, parent: Schema.String })
+export type HelperName = typeof HelperName.Type
+
+/** What a commander passed on to a helper from the person, in its own words, and what came of it.
+ * It is `lost` when the helper was stopped, or the server restarted, before it read that.
+ * `turn` is the commander's. */
+export const Passed = Schema.Struct({
+  turn: Schema.Number, thread: Schema.String, at: Schema.Number, text: Schema.String,
+  state: Schema.Literals(["waiting", "working", "done", "held", "failed", "stopped", "lost"]),
+})
+export type Passed = typeof Passed.Type
+
+/** A thread on screen: also what its newest turn was asked, the threads its prompts name, which of
+ * the messages it got are a question and its answer, and its helpers that wait for the person, for
+ * which it asks. `crewed` are all of its helpers. */
+export const OpenThread = Schema.Struct({
+  ...ThreadSummary.fields,
+  asked: Asked,
+  others: Schema.Array(ThreadSummary),
+  exchanges: Schema.Array(Exchange),
+  asking: Schema.Array(ThreadSummary),
+  crewed: Schema.Array(HelperName),
+  passed: Schema.Array(Passed),
+  /** What the person wrote while it worked, which it hasn't read yet. */
+  queued: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String) })),
+})
+export type OpenThread = typeof OpenThread.Type
+
+/** Something that happened in a crew. */
+export const CrewEvent = Schema.Struct({
+  /** The person `asked`, `answered`, `approved` or `refused`, and then nobody is `by`. A helper `asks`
+   * the person something or `wants` to run a command. The commander `started` helpers, sent one `back`
+   * after its work came to nothing, or `passed` on what the person wrote. Threads send each other
+   * a `question` and its `reply`, or one `missed` to answer. */
+  kind: Schema.Literals(["question", "reply", "missed", "asked", "answered", "approved", "refused", "started", "wrote", "back", "passed", "asks", "wants", "held", "merged", "finished", "failed", "stopped"]),
+  by: Schema.optional(Schema.String),
+  to: Schema.Array(Schema.String),
+  at: Schema.Number,
+  /** The turn behind it, counted from 1. */
+  open: Schema.Struct({ thread: Schema.String, turn: Schema.Number }),
+  /** What was written, or why work wasn't merged. */
+  text: Schema.optional(Schema.String),
+  /** How many milliseconds the turn took until then, and whether that was more work on the same job. */
+  took: Schema.optional(Schema.Number),
+  more: Schema.optional(Schema.Boolean),
+  commit: Schema.optional(Schema.String),
+  /** The first error that kept work from being merged, and how many times in a row it did. */
+  error: Schema.optional(Schema.String),
+  times: Schema.optional(Schema.Number),
+})
+export type CrewEvent = typeof CrewEvent.Type
+
+/** A commander and the helpers it started, oldest first, with what happened between them. */
+export const CrewView = Schema.Struct({
+  /** When the server read it. */
+  now: Schema.Number,
+  lead: ThreadSummary,
+  helpers: Schema.Array(ThreadSummary),
+  /** What each one that runs a tool now does with it, by thread. */
+  doing: Schema.Record(Schema.String, Schema.String),
+  events: Schema.Array(CrewEvent),
+  /** The commander's newest plan and report, if it has set them. */
+  plan: Schema.Array(PlanStep),
+  report: Schema.optional(Schema.Struct({ text: Schema.String, at: Schema.Number })),
+})
+export type CrewView = typeof CrewView.Type
+// The crew is that of the page's own thread, if it is in one.
+const panes = { ...repository, beside: Schema.NullOr(OpenThread), crew: Schema.NullOr(CrewView) }
 export const MissingThread = Schema.Struct({ ...panes, id: Schema.Null })
 export const ThreadView = Schema.Union([
-  Schema.Struct({ ...panes, ...ThreadSummary.fields }),
+  Schema.Struct({ ...panes, ...OpenThread.fields }),
   MissingThread,
 ])
 export type ThreadView = typeof ThreadView.Type
 
 export class Thread extends Query.Service<Thread>()("harness/Thread", {
   args: { id: Schema.String, with: Schema.optional(Schema.String) },
+  // Long enough for the live feed to check that a reload worked without reading again.
+  staleTime: "5 seconds",
   success: ThreadView,
   error: Query.TransportError,
 }) {}
@@ -98,6 +326,8 @@ export class Thread extends Query.Service<Thread>()("harness/Thread", {
 export const DiffLine = Schema.Struct({
   sign: Schema.Literals([" ", "+", "-", "@"]),
   code: Schema.String,
+  /** Its number in the file: as it is now, or for a removed line, as it was. */
+  line: Schema.optional(Schema.Number),
 })
 export type DiffLine = typeof DiffLine.Type
 
@@ -108,6 +338,9 @@ export const FileChange = Schema.Struct({
   lines: Schema.Array(DiffLine),
   /** True when the diff was cut short for size. */
   cut: Schema.Boolean,
+  /** True for a file the last commit doesn't have. */
+  created: Schema.optional(Schema.Boolean),
+  deleted: Schema.optional(Schema.Boolean),
 })
 export type FileChange = typeof FileChange.Type
 
@@ -121,6 +354,8 @@ export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
   staleTime: "1 minute",
   success: Schema.Struct({
     ...repository,
+    /** What `tabsIn` read, only in the layout without a sidebar. */
+    tabs: Schema.optional(Schema.Array(Schema.String)),
     versions: Versions,
     branch: Schema.String,
     threads: Schema.Array(ThreadSummary),
@@ -160,3 +395,4 @@ export class CommitRefused extends Schema.TaggedError<CommitRefused>()(
 export const workspaceEndpoint = Query.endpoint(Workspace, { path: "/_data/workspace" })
 export const plansEndpoint = Query.endpoint(Plans, { path: "/_data/plans" })
 export const threadEndpoint = Query.endpoint(Thread, { path: "/_data/thread" })
+export const actionsEndpoint = Query.endpoint(Actions, { path: "/_data/actions" })

@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Effect, Stream } from "effect"
-import { expect, it } from "@effect/vitest"
+import { Effect, Fiber, Stream } from "effect"
+import { expect } from "@effect/vitest"
+import { live } from "./live.fake"
+import { makeGit } from "./git.server"
 import { makeWorkingTree } from "./tree.server"
 
 // A real repository in a temporary directory, with one commit and an ignored folder.
@@ -22,7 +24,7 @@ const repository = Effect.acquireRelease(
   ({ dir }) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
 )
 
-it.live("counts edits, new files and commits, but not ignored files", () =>
+live("counts edits, new files and commits, but not ignored files", () =>
   Effect.gen(function* () {
     const { dir, git } = yield* repository
     const tree = yield* makeWorkingTree({ cwd: dir, settle: 150 })
@@ -54,7 +56,7 @@ it.live("counts edits, new files and commits, but not ignored files", () =>
   }),
 )
 
-it.live("counts a builder's edits apart, so they don't have the main checkout read again", () =>
+live("counts a builder's edits apart, so they don't have the main checkout read again", () =>
   Effect.gen(function* () {
     const { dir, git } = yield* repository
     yield* Effect.promise(() => writeFile(join(dir, ".gitignore"), "logs/\n.adeptus-code/\n"))
@@ -72,7 +74,7 @@ it.live("counts a builder's edits apart, so they don't have the main checkout re
   20_000,
 )
 
-it.live("commits every change, untracked files included, and refuses a clean tree or a failing hook", () =>
+live("commits every change, untracked files included, and refuses a clean tree or a failing hook", () =>
   Effect.gen(function* () {
     const { dir, git } = yield* repository
     git("config", "user.name", "t")
@@ -81,6 +83,8 @@ it.live("commits every change, untracked files included, and refuses a clean tre
     expect((yield* Effect.flip(tree.commit("Nothing"))).message).toBe("There is nothing to commit.")
 
     yield* Effect.promise(() => Promise.all([writeFile(join(dir, "a.txt"), "two\n"), writeFile(join(dir, "new.txt"), "new\n")]))
+    // What a hook starts in the background goes on after git has exited.
+    yield* Effect.promise(() => writeFile(join(dir, ".git/hooks/post-commit"), "#!/bin/sh\n(sleep 1; touch logs/after) >/dev/null 2>&1 &\n", { mode: 0o755 }))
     // A message that looks like a flag stays a message.
     const before = yield* tree.version
     const sha = yield* tree.commit("--amend the docs")
@@ -88,6 +92,7 @@ it.live("commits every change, untracked files included, and refuses a clean tre
     expect(git("rev-parse", "--short", "HEAD").toString().trim()).toBe(sha)
     expect(git("log", "-1", "--format=%s").toString().trim()).toBe("--amend the docs")
     expect(git("status", "--porcelain").toString()).toBe("")
+    yield* Effect.tryPromise(() => access(join(dir, "logs/after"))).pipe(Effect.eventually, Effect.timeout("10 seconds"))
 
     // git's own reason reaches the reader.
     yield* Effect.promise(async () => {
@@ -102,5 +107,32 @@ it.live("commits every change, untracked files included, and refuses a clean tre
     expect(refused.message).toContain("lint failed: a.txt")
     // The refused commit leaves the staging as it was: only what the user staged.
     expect(git("status", "--porcelain").toString()).toBe(" M a.txt\nA  staged.txt\n?? loose.txt\n")
+  }),
+)
+
+live("stops git when a read is cancelled, but finishes a commit that has begun", () =>
+  Effect.gen(function* () {
+    const { dir, git } = yield* repository
+    git("config", "user.name", "t")
+    git("config", "user.email", "t@t")
+    const appears = (name: string) =>
+      Effect.tryPromise(() => access(join(dir, "logs", name))).pipe(Effect.eventually, Effect.timeout("10 seconds"))
+    const run = yield* makeGit
+    const reading = yield* Effect.forkScoped(run(dir, ["-c", "alias.wait=!echo $$ > logs/pid; touch logs/reading; exec sleep 60", "wait"]))
+    yield* appears("reading")
+    const pid = Number(yield* Effect.promise(() => readFile(join(dir, "logs/pid"), "utf8")))
+    yield* Fiber.interrupt(reading)
+    expect(() => process.kill(pid, 0)).toThrow()
+
+    const tree = yield* makeWorkingTree({ cwd: dir, settle: 50 })
+    yield* Effect.promise(async () => {
+      await writeFile(join(dir, ".git/hooks/pre-commit"), "#!/bin/sh\ntouch logs/committing\nsleep 0.5\n", { mode: 0o755 })
+      await writeFile(join(dir, "a.txt"), "two\n")
+    })
+    const committing = yield* Effect.forkScoped(tree.commit("second"))
+    yield* appears("committing")
+    yield* Fiber.interrupt(committing)
+    expect(git("log", "-1", "--format=%s").toString().trim()).toBe("second")
+    expect(git("status", "--porcelain").toString()).toBe("")
   }),
 )

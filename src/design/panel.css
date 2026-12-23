@@ -1,0 +1,20 @@
+.spacer { flex: 1; }
+
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 48px; padding: 9px 10px 9px 20px; }
+
+.panel-head { display: flex; flex: none; align-items: center; gap: 8px; height: 48px; padding: 0 10px 0 20px; color: var(--text3); }
+.panel-head h2 { min-width: 0; overflow: hidden; color: var(--text); font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+/* The first tab's words start where a title would. */
+.panel-head:has(> .tabs:first-child) { padding-left: 12px; }
+.panel-head > .tabs a { outline-offset: -2px; }
+
+.tabs { display: flex; flex: none; gap: 2px; }
+/* The raised color hardly differs from the page, and not at all from a sheet. */
+.tabs [aria-current] { color: var(--text); background-color: var(--line); }
+
+@media (max-width: 760px) {
+  .sheet .panel-head { height: 52px; padding: 4px 8px 4px 16px; }
+  .sheet .panel-head h2 { font-size: 16px; }
+  /* A tab looks lower than what a finger can hit. */
+  .sheet .tabs a { border-block: 8px solid transparent; border-radius: 23px; background-clip: padding-box; }
+}

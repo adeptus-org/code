@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process"
-import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Duration, Effect, Layer, Option, Schedule, Stream, SubscriptionRef } from "effect"
 import { expect, it } from "@effect/vitest"
+import { live } from "./live.fake"
 import { createServerEntry } from "@adeptus/core/server"
 import { app } from "./app"
 import { choiceArgs, claudeTurn, toEvents } from "./claude.server"
@@ -52,7 +54,7 @@ it("pins Opus 5.6 for the default and the retired opus alias, and always sends t
 })
 
 it("turns Claude Code's stream into the page's events", () => {
-  expect([...lines, "not json", "null"].flatMap(toEvents)).toEqual([
+  expect([...lines, "not json", "null"].flatMap((line) => toEvents(line))).toEqual([
     { _tag: "start", provider: "claude", model: "claude-opus-5-5", session: "s1" },
     { _tag: "text-start" },
     { _tag: "text", text: "Line one\nline two" },
@@ -64,6 +66,17 @@ it("turns Claude Code's stream into the page's events", () => {
   ])
 })
 
+it("reads how full the thread's own context is, and what its model can hold", () => {
+  const usage = { input_tokens: 2, cache_creation_input_tokens: 946, cache_read_input_tokens: 37_403, output_tokens: 4 }
+  const used = (parent: string | null) => toEvents(JSON.stringify({ type: "assistant", parent_tool_use_id: parent, message: { usage, content: [{ type: "tool_use", id: "t", name: "Read", input: {} }] } }))
+  expect(used(null)).toEqual([expect.objectContaining({ used: 38_355 })])
+  expect(used("agent")[0]).not.toHaveProperty("used")
+  const limit = (model: string) => toEvents(JSON.stringify({ type: "result", modelUsage: { small: { contextWindow: 200, cacheReadInputTokens: 5 }, main: { contextWindow: 1000, cacheReadInputTokens: 90 } } }), model)[0]
+  expect(limit("small")).toMatchObject({ limit: 200 })
+  // Claude Code plans on Sonnet when it is asked for Haiku.
+  expect(limit("claude-haiku-5-5")).toMatchObject({ limit: 1000 })
+})
+
 // A stand-in for the CLI: a Node script that reads the prompt and acts as told.
 // "--" hands the arguments the server adds, such as --resume, to the script instead of Node.
 const plan = { mode: "plan", model: "default", effort: "medium" } as const
@@ -71,7 +84,7 @@ const fake = (script: string) => [process.execPath, "-e", script, "--"]
 const turn = (script: string, grace?: number) => claudeTurn("hello", process.cwd(), fake(script), grace)
 const run = (script: string) => Stream.runCollect(turn(script))
 
-it.live("ends with done when the CLI reports a result, after reading the prompt", () =>
+live("ends with done when the CLI reports a result, after reading the prompt", () =>
   Effect.gen(function* () {
     const events = yield* run(`
       let prompt = ""
@@ -87,7 +100,72 @@ it.live("ends with done when the CLI reports a result, after reading the prompt"
   }),
 )
 
-it.live("fails with the CLI's own message when it exits with an error", () =>
+const says = (...lines: ReadonlyArray<object>) => lines.map((line) => `console.log(${JSON.stringify(JSON.stringify(line))})`).join(";")
+const init = { type: "system", subtype: "init", model: "m", session_id: "s" }
+const background = (...tasks: ReadonlyArray<object>) => ({ type: "system", subtype: "background_tasks_changed", tasks })
+const result = (cost: number) => ({ type: "result", is_error: false, duration_ms: 10, num_turns: 1, total_cost_usd: cost })
+const say = (text: string) => ({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } })
+
+live("stays one turn while a background command runs, and goes on when it ends", () =>
+  Effect.gen(function* () {
+    // The command outlasts the time the CLI gets to exit, so only the open task keeps the turn.
+    const events = yield* Stream.runCollect(claudeTurn("hello", process.cwd(), fake(`
+      ${says(init, background({ task_id: "a" }), say("Waiting"), result(1))}
+      setTimeout(() => { ${says(background(), init, say("Passed"), result(3))} }, 600)`), 200, { exit: "100 millis", tasks: "30 seconds" }))
+    expect(events).toEqual([
+      { _tag: "start", provider: "claude", model: "m", session: "s" },
+      { _tag: "text", text: "Waiting" },
+      { _tag: "waiting", tasks: 1 },
+      { _tag: "start", provider: "claude", model: "m", session: "s" },
+      { _tag: "text", text: "Passed" },
+      { _tag: "done", ok: true, ms: 20, turns: 2, cost: 3 },
+    ])
+  }),
+)
+
+/** What Claude Code writes of one call to the model: it has read `read` tokens anew and `cached` from its
+ * cache when it starts, and only the end says how much it `wrote`. */
+const call = (id: string, read: number, cached: number, wrote: number, parent: string | null = null) => {
+  const usage = { input_tokens: read, cache_creation_input_tokens: 0, cache_read_input_tokens: cached, output_tokens: 1 }
+  const line = { type: "assistant", parent_tool_use_id: parent, message: { id, usage, content: [{ type: "text", text: "" }] } }
+  // Each block of a message is a line of its own. A subagent's lines come without its stream.
+  return parent ? [line, line] : [
+    { type: "stream_event", parent_tool_use_id: null, event: { type: "message_start", message: { id, usage } } }, line, line,
+    { type: "stream_event", parent_tool_use_id: null, event: { type: "message_delta", delta: {}, usage: { output_tokens: wrote } } },
+  ]
+}
+const told = (read: number, cached: number, wrote: number) => ({ ...result(1), usage: { input_tokens: read, cache_read_input_tokens: cached, output_tokens: wrote } })
+
+live("counts what a turn uses while it runs, each message once, and a subagent's with it", () =>
+  Effect.gen(function* () {
+    const spending = (...lines: ReadonlyArray<object>) => Effect.map(run(says(init, ...lines)), (events) =>
+      events.flatMap((event) => event._tag === "spent" || event._tag === "done" ? [[event._tag, event.tokens, event.cached]] : []))
+    expect(yield* spending(...call("a", 10, 100, 5), ...call("b", 2, 110, 7), told(12, 210, 12))).toEqual([
+      ["spent", 111, 100], ["spent", 115, 100], ["spent", 228, 210], ["spent", 234, 210], ["done", 234, 210],
+    ])
+    // Claude Code's result leaves the subagent out.
+    expect((yield* spending(...call("a", 10, 100, 5), ...call("s", 20, 30, 9, "tool"), told(10, 100, 5))).slice(-2)).toEqual([["spent", 166, 130], ["done", 166, 130]])
+    // Several results are one turn's.
+    expect((yield* spending(...call("a", 10, 100, 5), told(10, 100, 5), init, ...call("b", 2, 110, 7), told(2, 110, 7))).at(-1)).toEqual(["done", 234, 210])
+    // One that doesn't tell leaves the turn's own count.
+    expect((yield* spending(...call("a", 10, 100, 5), result(1), init, ...call("b", 2, 110, 7), told(2, 110, 7))).at(-1)).toEqual(["done", 234, 210])
+  }),
+)
+
+live("ends a turn that left a server running, and stops the server", () =>
+  Effect.gen(function* () {
+    const events = yield* Stream.runCollect(claudeTurn("hello", process.cwd(), fake(`
+      const server = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"])
+      console.log(JSON.stringify({ type: "system", subtype: "init", model: process.pid + "," + server.pid, session_id: "s" }))
+      ${says(background({ task_id: "a" }), result(1))}`), 200, { exit: "30 seconds", tasks: "300 millis" })).pipe(Effect.timeout("20 seconds"))
+    expect(events.map(({ _tag }) => _tag)).toEqual(["start", "waiting", "done"])
+    expect(events.at(-1)).toMatchObject({ ok: true, left: 1 })
+    const [start] = events
+    expect(yield* gone(...(start?._tag === "start" ? start.model.split(",").map(Number) : []))).toBe(true)
+  }),
+)
+
+live("fails with the CLI's own message when it exits with an error", () =>
   Effect.gen(function* () {
     expect(yield* run(`process.stderr.write("Not signed in"); process.exit(1)`)).toEqual([
       { _tag: "failed", reason: "Not signed in" },
@@ -95,7 +173,7 @@ it.live("fails with the CLI's own message when it exits with an error", () =>
   }),
 )
 
-it.live("fails when the CLI exits without a result", () =>
+live("fails when the CLI exits without a result", () =>
   Effect.gen(function* () {
     expect(yield* run(`process.exit(0)`)).toEqual([{ _tag: "failed", reason: process.execPath + " exited with code 0" }])
   }),
@@ -118,7 +196,7 @@ const gone = (...pids: ReadonlyArray<number>) =>
     Effect.map(Option.isSome),
   )
 
-it.live("stops the CLI and what it started when the reader leaves, even if it ignores SIGTERM", () =>
+live("stops the CLI and what it started when the reader leaves, even if it ignores SIGTERM", () =>
   Effect.gen(function* () {
     let pids: Array<number> = []
     let aliveWhileRunning = false
@@ -147,7 +225,7 @@ it.live("stops the CLI and what it started when the reader leaves, even if it ig
   }),
 )
 
-it.live("stops a tool that ignores SIGTERM after the CLI itself has exited", () =>
+live("stops a tool that ignores SIGTERM after the CLI itself has exited", () =>
   Effect.gen(function* () {
     let pids: Array<number> = []
     yield* turn(
@@ -192,7 +270,7 @@ const serve = (
           Layer.effect(Turns, makeTurns({ command: fake(script), grace: 200, idleAfter, dir, messages })),
           Layer.effect(Accounts, makeAccounts({ commands: { claude: ["false"], codex: ["false"] } })),
           Layer.succeed(WorkingTree, { version: Stream.runHead(tree).pipe(Effect.map(Option.getOrThrow)), changes: tree, edited: () => 0, builders: Stream.never, touch: Effect.void, commit: () => Effect.succeed("abc1234") }),
-        ))),
+        )), Layer.provide(NodeServices.layer)),
         requestLayer: services,
         actions,
       }),
@@ -245,7 +323,7 @@ const startTurn = (entry: Entry, prompt = "hello") =>
     return id
   })
 
-it.live("starts a turn from the form and streams its log, resuming after Last-Event-ID", () =>
+live("starts a turn from the form and streams its log, resuming after Last-Event-ID", () =>
   Effect.gen(function* () {
     // A resumed session reports itself as the one it resumed, plus "+". Its model says the
     // prompt it read and the flags it was given for the turn's mode and model.
@@ -286,7 +364,7 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
     expect(answered.headers.get("location")).toBe("/t/" + id)
     expect(yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "3" }))).toEqual([
       { id: "4", event: "prompt", data: { _tag: "prompt", text: "again", forwarded: false, mode: "build", model: "haiku", effort: "high" } },
-      { id: "5", event: "start", data: { _tag: "start", provider: "claude", model: "again --permission-mode auto --allowedTools Bash(npm run typecheck),Bash(npm test),Bash(npm test *),Bash(npm run build),Bash(git add *),Bash(git commit *) --model haiku --effort high", session: "s+" } },
+      { id: "5", event: "start", data: { _tag: "start", provider: "claude", model: "again --permission-mode auto --allowedTools Bash(npm run typecheck),Bash(npm test),Bash(npm test *),Bash(npm run build),Bash(npm run dev),Bash(npm run dev *),Bash(git add *),Bash(git commit *) --model haiku --effort high", session: "s+" } },
       { id: "6", event: "done", data: { _tag: "done", ok: true, ms: 1, turns: 1 } },
     ])
 
@@ -308,7 +386,7 @@ it.live("starts a turn from the form and streams its log, resuming after Last-Ev
   }),
 )
 
-it.live("refuses a blank prompt or an unknown mode, and reads only from this app", () =>
+live("refuses a blank prompt or an unknown mode, and reads only from this app", () =>
   Effect.gen(function* () {
     const entry = yield* serve(`process.exit(0)`)
     expect((yield* post(entry, "/", "start", { prompt: "   " })).status).toBe(422)
@@ -330,7 +408,7 @@ it.live("refuses a blank prompt or an unknown mode, and reads only from this app
   }),
 )
 
-it.live("runs four turns at a time, one per thread, and Stop ends one and its process", () =>
+live("runs four turns at a time, one per thread, and Stop ends one and its process", () =>
   Effect.gen(function* () {
     const entry = yield* serve(`
       console.log(JSON.stringify({ type: "system", subtype: "init", model: String(process.pid), session_id: "s" }))
@@ -351,17 +429,18 @@ it.live("runs four turns at a time, one per thread, and Stop ends one and its pr
     expect(events.map((e) => e.data)).toEqual([
       { _tag: "prompt", text: "hello", forwarded: false, mode: "plan", model: "default", effort: "medium" },
       { _tag: "start", provider: "claude", model: expect.any(String), session: "s" },
+      { _tag: "halted", by: "person" },
       { _tag: "failed", reason: "Stopped." },
     ])
     expect(yield* gone(Number(events[1]!.data.model))).toBe(true)
-    // With a slot free, a thread still running takes no second turn.
-    expect((yield* post(entry, "/t/" + beside, "reply", { prompt: "more" })).status).toBe(422)
+    // With a slot free, a thread still running takes no second turn. The message waits for this one.
+    expect((yield* post(entry, "/t/" + beside, "reply", { prompt: "more" })).status).toBe(303)
     // The slot frees once the turn ends.
     yield* startTurn(entry)
   }),
 )
 
-it.live("takes one of two follow-ups sent to a thread at the same moment", () =>
+live("answers two follow-ups sent to a thread at the same moment one after the other", () =>
   Effect.gen(function* () {
     // On disk, as in the app: saving the prompt is the moment a second follow-up could slip in.
     const dir = yield* Effect.acquireRelease(
@@ -379,18 +458,19 @@ it.live("takes one of two follow-ups sent to a thread at the same moment", () =>
     const id = yield* startTurn(entry)
     yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
     // Two tabs, say, both answering the finished thread. Two slots are free, so only the
-    // thread itself can turn the second away.
+    // thread itself can make the second wait.
     const sent = yield* Effect.all(
       ["one", "two"].map((prompt) => post(entry, "/t/" + id, "reply", { prompt })),
       { concurrency: "unbounded" },
     )
-    expect(sent.map(({ status }) => status).sort()).toEqual([303, 422])
+    expect(sent.map(({ status }) => status)).toEqual([303, 303])
     const events = yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "3" }))
-    expect(events.map(({ data }) => data._tag)).toEqual(["prompt", "start", "done"])
+    expect(events.map(({ data }) => data._tag).filter((tag) => tag !== "queued")).toEqual(["prompt", "start", "done", "prompt", "start", "done"])
+    expect(events.flatMap(({ data }) => (data._tag === "prompt" ? [data.text] : [])).sort()).toEqual(["one", "two"])
   }),
 )
 
-it.live("sends one thread's newest reply to the thread beside, as its next follow-up", () =>
+live("sends one thread's newest reply to the thread beside, as its next follow-up", () =>
   Effect.gen(function* () {
     // Each turn answers with what it was asked, reversed, so a forwarded reply is recognisable.
     const entry = yield* serve(`
@@ -416,6 +496,7 @@ it.live("sends one thread's newest reply to the thread beside, as its next follo
       _tag: "prompt",
       forwarded: true,
       text: 'A message from the thread "left", which is open beside this one:\n\ntfel',
+      from: [{ thread: left, turn: 1, at: expect.any(Number), text: "tfel" }],
       mode: "plan",
       model: "default",
       effort: "medium",
@@ -443,7 +524,7 @@ const mcp = (entry: Entry, token: string, method: string, params: object, sessio
     return { session: response.headers.get("mcp-session-id") ?? "", body: (await response.json()) as any }
   })
 
-it.live("lets a running turn's agent list and message other threads, a few hops at most", () =>
+live("lets a running turn's agent list and message other threads, a few hops at most", () =>
   Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
@@ -501,16 +582,16 @@ it.live("lets a running turn's agent list and message other threads, a few hops 
     expect(JSON.parse(text(listed))).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: b, title: "b" })]),
     )
-    expect(text(yield* call(ta, "send_message", { thread: b, text: "one" }))).toContain("Sent")
+    expect(text(yield* call(ta, "send_message", { thread: b, text: "one", needs_reply: false }))).toContain("Sent")
     // Hops: a person asked A (0), A told B (1), B tells A (2), A tells B (3), and B may not go on.
     // Neither sender can finish until both tools return. Release the two recipients separately.
     const fromB = yield* nextToken(tb)
     const queued = yield* Effect.all([
-      call(fromB, "send_message", { thread: a, text: "two" }),
-      call(ta, "send_message", { thread: b, text: "crossing" }),
+      call(fromB, "send_message", { thread: a, text: "two", needs_reply: false }),
+      call(ta, "send_message", { thread: b, text: "crossing", needs_reply: false }),
     ], { concurrency: 2 }).pipe(Effect.timeout("30 seconds"))
     expect(queued.map(text)).toEqual([expect.stringContaining("Queued"), expect.stringContaining("Queued")])
-    expect(text(yield* call(fromB, "send_message", { thread: a, text: "second note" }))).toContain("Queued")
+    expect(text(yield* call(fromB, "send_message", { thread: a, text: "second note", needs_reply: false }))).toContain("Queued")
     const finish = (token: string) => Effect.promise(() => writeFile(tokens + token + ".finish", ""))
     const promptOf = (token: string) => Effect.promise(() => readFile(tokens + token, "utf8"))
     yield* finish(ta)
@@ -522,8 +603,8 @@ it.live("lets a running turn's agent list and message other threads, a few hops 
     yield* finish(fromB)
     const crossing = yield* nextToken(fromA)
     expect(yield* promptOf(crossing)).toContain("crossing")
-    expect(text(yield* call(crossing, "send_message", { thread: a, text: "cancel me" }))).toContain("Queued")
-    expect(text(yield* call(fromA, "send_message", { thread: b, text: "three" }))).toContain("Queued")
+    expect(text(yield* call(crossing, "send_message", { thread: a, text: "cancel me", needs_reply: false }))).toContain("Queued")
+    expect(text(yield* call(fromA, "send_message", { thread: b, text: "three", needs_reply: false }))).toContain("Queued")
     yield* finish(crossing)
     const last = yield* nextToken(crossing)
     expect(yield* promptOf(last)).toMatch(/three$/)
@@ -531,11 +612,11 @@ it.live("lets a running turn's agent list and message other threads, a few hops 
     const history = yield* read(yield* get(entry, `/api/turns/${a}/events`))
     expect(history.filter(({ event }) => event === "prompt")).toHaveLength(2)
     expect(history.at(-1)?.data).toEqual({ _tag: "failed", reason: "Stopped." })
-    const refused = yield* call(last, "send_message", { thread: a, text: "four" })
+    const refused = yield* call(last, "send_message", { thread: a, text: "four", needs_reply: false })
     expect(refused.isError).toBe(true)
     expect(text(refused)).toContain("already passed 3 messages")
     // A token from a turn that ended speaks for nobody.
-    const ended = yield* call(ta, "send_message", { thread: b, text: "late" })
+    const ended = yield* call(ta, "send_message", { thread: b, text: "late", needs_reply: false })
     expect(ended.isError).toBe(true)
     expect(text(ended)).toContain("This turn has ended")
     yield* post(entry, "/t/" + b, "remove")
@@ -543,7 +624,7 @@ it.live("lets a running turn's agent list and message other threads, a few hops 
   }),
 )
 
-it.live("resumes a waiting thread after a restart with tools on the port this server answers", () =>
+live("resumes a waiting thread after a restart with tools on the port this server answers", () =>
   Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
@@ -568,7 +649,7 @@ it.live("resumes a waiting thread after a restart with tools on the port this se
   }),
 )
 
-it.live("ends a CLI's commands in groups of their own when the server is told to exit", () =>
+live("ends a CLI's commands in groups of their own when the server is told to exit", () =>
   Effect.gen(function* () {
     // Like Codex, the CLI starts its command detached, so killing the CLI's group misses it.
     const cli = `
@@ -601,13 +682,17 @@ it.live("ends a CLI's commands in groups of their own when the server is told to
   }),
 )
 
-it.live("stops a turn nobody is reading, but not while someone reads it", () =>
+live("stops a turn nobody is reading, but not while someone reads it", () =>
   Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
+      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    )
     const entry = yield* serve(
       `
       console.log(JSON.stringify({ type: "system", subtype: "init", model: String(process.pid), session_id: "s" }))
       setInterval(() => {}, 1000)`,
-      "300 millis",
+      "300 millis", undefined, dir,
     )
     // The last entry of a turn's log, with when it happened.
     const last = (id: string) =>
@@ -616,25 +701,18 @@ it.live("stops a turn nobody is reading, but not while someone reads it", () =>
         const data = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)))
         return { pids: data.filter(({ event }) => event._tag === "start").map(({ event }) => Number(event.model)), last: data[data.length - 1] }
       })
-    // Waits until this many turns have ended, from the shell's feed, which counts each start and
-    // end: reading the turn itself would keep it going.
-    const ended = (turns: number) =>
-      Effect.flatMap(get(entry, "/api/events"), (response) =>
-        Effect.promise(async () => {
-          const feed = response.body!.pipeThrough(new TextDecoderStream()).getReader()
-          let text = ""
-          while (![...text.matchAll(/^event: ?threads\ndata: ?(\d+)$/gm)].some((match) => Number(match[1]) >= turns * 2)) {
-            const { done, value } = await feed.read()
-            if (done) throw new Error("The feed ended: " + text)
-            text += value
-          }
-          await feed.cancel()
-        })).pipe(Effect.timeout("30 seconds"))
+    // Waits until the turn has ended, from its file: reading the turn itself would keep it going.
+    const ended = (id: string) =>
+      Effect.promise(() => readFile(join(dir, id + ".jsonl"), "utf8")).pipe(
+        Effect.delay("20 millis"),
+        Effect.repeat({ until: (text) => text.includes('"_tag":"failed"') }),
+        Effect.timeout("30 seconds"),
+      )
     const reason = "Stopped because nobody had this turn open."
 
     // Nobody opens the turn's page.
     const unread = yield* startTurn(entry)
-    yield* ended(1)
+    yield* ended(unread)
     const forgotten = yield* last(unread)
     expect(forgotten.last.event).toEqual({ _tag: "failed", reason })
     // On a busy machine the limit can pass before the CLI gives its pid. The one below always does.
@@ -646,7 +724,7 @@ it.live("stops a turn nobody is reading, but not while someone reads it", () =>
     yield* started(entry, read)
     yield* Effect.sleep("800 millis")
     yield* Effect.promise(() => body.cancel())
-    yield* ended(2)
+    yield* ended(read)
     const watched = yield* last(read)
     expect(watched.last.event).toEqual({ _tag: "failed", reason })
     expect(watched.pids).toHaveLength(1)
@@ -656,7 +734,21 @@ it.live("stops a turn nobody is reading, but not while someone reads it", () =>
   }),
 )
 
-it.live("tells the shell when a turn starts or ends, and when the working tree changes", () =>
+live("gives a turn nobody watches the whole limit again after it waited for a background command", () =>
+  Effect.gen(function* () {
+    // The command ends after the limit for a turn nobody reads, and the rest takes most of another.
+    const turns = yield* makeTurns({ idleAfter: "2 seconds", grace: 200, command: fake(`
+      ${says(init, background({ task_id: "a" }), say("Answer"), result(1))}
+      setTimeout(() => { ${says(background(), init, say("More"))} }, 3000)
+      setTimeout(() => { ${says(result(2))}; process.exit(0) }, 4500)`) })
+    const id = yield* turns.start("hello", plan)
+    const ended = yield* Option.getOrThrow(turns.get(id)).pipe(
+      Effect.delay("10 millis"), Effect.repeat({ until: ({ state }) => state !== "running" }), Effect.timeout("20 seconds"))
+    expect(ended.state).toBe("done")
+  }),
+)
+
+live("tells the shell when a turn starts or ends, and when the working tree changes", () =>
   Effect.gen(function* () {
     const tree = yield* SubscriptionRef.make(0)
     const entry = yield* serve(`setTimeout(() => process.exit(0), 300)`, undefined, SubscriptionRef.changes(tree))
@@ -691,7 +783,7 @@ it.live("tells the shell when a turn starts or ends, and when the working tree c
   }),
 )
 
-it.live("accepts a reply as soon as the client receives done even if the CLI exits late", () =>
+live("accepts a reply as soon as the client receives done even if the CLI exits late", () =>
   Effect.gen(function* () {
     const turns = yield* makeTurns({ command: fake(`
       process.stdin.resume().on('end', () => {
@@ -704,7 +796,7 @@ it.live("accepts a reply as soon as the client receives done even if the CLI exi
   }),
 )
 
-it.live("keeps threads on disk, and ends a turn the server was running when it stopped", () =>
+live("keeps threads on disk, and ends a turn the server was running when it stopped", () =>
   Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
@@ -740,8 +832,9 @@ it.live("keeps threads on disk, and ends a turn the server was running when it s
       { id: ended, prompt: "First\nsecond line", state: "done", turns: 1 },
       { id: open, prompt: "Half done", state: "stopped", turns: 1 },
     ])
-    // Filesystems keep the time at their own precision, so compare to the millisecond.
-    expect(Math.round((yield* Effect.promise(() => stat(join(dir, open + ".jsonl")))).mtimeMs)).toBe(hourAgo.getTime())
+    // Filesystems keep the time at their own precision, and reading it rounds down to a millisecond.
+    const kept = (yield* Effect.promise(() => stat(join(dir, open + ".jsonl")))).mtimeMs
+    expect(Math.abs(kept - hourAgo.getTime())).toBeLessThan(2)
     const log = yield* Stream.runCollect(Option.getOrThrow(turns.read(ended, 0)))
     expect(log.map(({ entry }) => entry.event._tag)).toEqual(["prompt", "start", "done"])
     // A follow-up resumes the same Claude session after the restart.
@@ -754,7 +847,34 @@ it.live("keeps threads on disk, and ends a turn the server was running when it s
   }),
 )
 
-it.live("imports a missed provider turn once without writing the handoff into the log", () =>
+live("keeps the other threads when one's file can't be read, and lists it again once it can", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
+      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    )
+    const log = (text: string) => [{ _tag: "prompt", text }, { _tag: "done", ok: true, ms: 2, turns: 1 }]
+      .map((event) => JSON.stringify({ at: 0, event }) + "\n").join("")
+    const child = JSON.stringify({ at: 0, event: { _tag: "child", thread: "bad" } }) + "\n"
+    const bad = join(dir, "bad.jsonl")
+    // A folder in the file's place can't be read by any user, and a link to nothing can't be looked up.
+    yield* Effect.promise(async () => {
+      await writeFile(join(dir, "good.jsonl"), log("good") + child)
+      await mkdir(bad)
+      await symlink(join(dir, "nowhere"), join(dir, "lost.jsonl"))
+    })
+    const turns = yield* makeTurns({ dir })
+    expect((yield* turns.list).map(({ id }) => id)).toEqual(["good"])
+    expect(yield* Effect.flip(turns.reply("bad", "Again", plan))).toContain("can't be read")
+    yield* Effect.promise(async () => {
+      await rm(bad, { recursive: true })
+      await writeFile(bad, log("bad"))
+    })
+    expect((yield* turns.list).map(({ id, prompt }) => id + " " + prompt).sort()).toEqual(["bad bad", "good good"])
+  }),
+)
+
+live("imports a missed provider turn once without writing the handoff into the log", () =>
   Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
@@ -789,7 +909,7 @@ it.live("imports a missed provider turn once without writing the handoff into th
   }),
 )
 
-it.live("reopens a Claude bookmark outside the recent 50 and resumes its original session", () =>
+live("reopens a Claude bookmark outside the recent 50 and resumes its original session", () =>
   Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
@@ -828,7 +948,7 @@ it.live("reopens a Claude bookmark outside the recent 50 and resumes its origina
   }),
 )
 
-it.live("hands the threads over when new services build before the old ones are released", () =>
+live("hands the threads over when new services build before the old ones are released", () =>
   Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
@@ -857,7 +977,7 @@ it.live("hands the threads over when new services build before the old ones are 
   }),
 )
 
-it.live("ends an open change feed when new services take over, so the browser connects to them", () =>
+live("ends an open change feed when new services take over, so the browser connects to them", () =>
   Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
@@ -876,7 +996,7 @@ it.live("ends an open change feed when new services take over, so the browser co
   }),
 )
 
-it.live("commits from the Changes panel on any page, but not while a turn is running", () =>
+live("commits from the Changes panel on any page, but not while a turn is running", () =>
   Effect.gen(function* () {
     // A CLI that keeps its turn running until it is stopped.
     const entry = yield* serve(`
@@ -900,7 +1020,7 @@ it.live("commits from the Changes panel on any page, but not while a turn is run
   }),
 )
 
-it.live("renames a thread, keeping its name and place over a restart, and deletes one mid-turn", () =>
+live("renames a thread, keeping its name and place over a restart, and deletes one mid-turn", () =>
   Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
@@ -940,7 +1060,7 @@ it.live("renames a thread, keeping its name and place over a restart, and delete
   }),
 )
 
-it.live("renames and deletes from the thread page's forms", () =>
+live("renames and deletes from the thread page's forms", () =>
   Effect.gen(function* () {
     const entry = yield* serve(`
       console.log(JSON.stringify({ type: "system", subtype: "init", model: "m", session_id: "s" }))

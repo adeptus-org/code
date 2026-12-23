@@ -1,11 +1,12 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Option, Stream } from "effect"
 import { codexTurn } from "./codex.server"
+import { codexGuardKey } from "./guard.server"
 
 // Exercise the stdio boundary, including the order of login, permission checks and prompt delivery.
 const run = (scenario: string) => codexTurn(
   "review", { mode: scenario === "build" || scenario === "delivery" || scenario === "unreviewed" ? "build" : scenario === "full" ? "full" : "plan", model: "gpt-6.2-sol", effort: "max" }, Option.some("saved"),
-  { url: "http://localhost/api/mcp", token: "fixture", replyTo: scenario === "build" || scenario === "full" ? undefined : ["verified-sender"] },
+  { url: "http://localhost/api/mcp", token: "fixture", replyTo: scenario === "build" || scenario === "full" ? undefined : ["verified-sender"], env: {} },
   [process.execPath, "-e", `
     const scenario = process.argv[1]
     let routed = false
@@ -16,6 +17,7 @@ const run = (scenario: string) => codexTurn(
       if (method === 'initialize') return result({})
       if (method === 'initialized') return
       if (method === 'account/read') return result({account: scenario === 'missing' ? null : {type: scenario === 'apiKey' ? 'apiKey' : 'chatgpt'}})
+      if (method === 'hooks/list') return result({data:[{hooks: scenario === 'unguarded' ? [] : [{key:${JSON.stringify(codexGuardKey)}, currentHash:'h', trustStatus: scenario === 'untrusted' ? 'untrusted' : 'trusted', enabled: scenario !== 'disabled'}]}]})
       if (method === 'thread/resume' && params.threadId === 'saved') {
         const mode = ['build', 'delivery', 'unreviewed'].includes(scenario) ? 'build' : scenario === 'full' ? 'full' : 'plan'
         const build = mode !== 'plan'
@@ -24,8 +26,8 @@ const run = (scenario: string) => codexTurn(
         const server = params.config.mcp_servers['adeptus-code']
         if (params.approvalPolicy !== approval || params.approvalsReviewer !== reviewer || params.sandbox !== sandbox ||
             params.config.sandbox_workspace_write?.network_access !== (mode === 'build' ? true : undefined) ||
-            server.default_tools_approval_mode || server.enabled_tools.join() !== (build ? 'list_threads,send_message,create_thread' : 'list_threads') ||
-            JSON.stringify(server.tools) !== JSON.stringify(build ? {send_message:{approval_mode:'approve'},create_thread:{approval_mode:'approve'}} : undefined)) process.exit(1)
+            server.default_tools_approval_mode || server.enabled_tools.join() !== 'list_threads,ask_user,set_plan,report' + (build ? ',send_message,create_thread,stop_helper,reopen_goal' : '') ||
+            server.enabled_tools.some(name => (server.tools[name]?.approval_mode === 'approve') === (name === 'list_threads'))) process.exit(1)
         return result({thread:{id:'saved'}, model:params.model, modelProvider:params.modelProvider,
           approvalPolicy:params.approvalPolicy, approvalsReviewer:scenario === 'unreviewed' ? 'user' : params.approvalsReviewer,
           sandbox:{type:scenario === 'unsafe' ? 'workspaceWrite' : confirmed}})
@@ -40,14 +42,25 @@ const run = (scenario: string) => codexTurn(
       if (method !== 'turn/start' || params.input[0].text !== 'review' || params.effort !== 'xhigh' || routed !== (scenario === 'delivery')) process.exit(1)
       result({})
       const notify = (method, data) => send({method,params:{threadId:'saved', ...data}})
+      if (scenario.startsWith('ask')) {
+        const colour = {title:'Which colour?', options:['Blue (Recommended)','Green']}
+        const questions = scenario === 'ask' ? [colour] : scenario === 'ask-open' ? [{title:'Which name?', options:null}] : [colour, {title:'Which name?'}]
+        const item = {type:'agentMessage',id:'q',text:'As Codex words it',delivery:'async',questions}
+        notify('item/started',{item})
+        notify('item/completed',{item})
+        return notify('turn/completed',{turn:{status:'completed', durationMs:450}})
+      }
       if (scenario === 'limit') return notify('turn/completed',{turn:{status:'failed',error:{message:'Usage limit reached'}}})
+      notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens:1030,cachedInputTokens:820},last:{totalTokens:30,cachedInputTokens:20},modelContextWindow:400}})
       const item = {type:'commandExecution',id:'a',command:'pwd'}
       notify('item/started',{item})
       notify('item/completed',{item:{...item,status:'completed',aggregatedOutput:'home'}})
       notify('item/agentMessage/delta',{itemId:'b',delta:'yes'})
       notify('item/completed',{item:{type:'agentMessage',id:'b',text:'yes'}})
-      notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens:1050},last:{totalTokens:50}}})
-      notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens:1130},last:{totalTokens:80}}})
+      notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens:1050,cachedInputTokens:830},last:{totalTokens:20,cachedInputTokens:10}}})
+      // The last one comes twice.
+      for (const _ of 'ab') notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens:1130,cachedInputTokens:890},last:{totalTokens:80,cachedInputTokens:60}}})
+      if (scenario === 'cut') return notify('turn/completed',{turn:{status:'interrupted'}})
       notify('turn/completed',{turn:{status:'completed', durationMs:450}})
     })`, scenario], 0,
 ).pipe(Stream.runCollect)
@@ -56,10 +69,28 @@ it.live("resumes a ChatGPT session with read-only tools and emits streamed text 
   Effect.gen(function* () {
     expect(yield* run("ok")).toEqual([
       { _tag: "start", session: "saved", provider: "codex", model: "gpt-6.2-sol" },
-      expect.objectContaining({ _tag: "tool", name: "Bash", detail: "pwd" }),
+      { _tag: "spent", tokens: 30, cached: 20 },
+      expect.objectContaining({ _tag: "tool", name: "Bash", detail: "pwd", used: 30, limit: 400 }),
       { _tag: "tool-done", id: "a", ok: true, output: "home" },
-      { _tag: "text-start" }, { _tag: "text", text: "yes" }, { _tag: "done", ok: true, ms: 450, tokens: 130 },
+      { _tag: "text-start" }, { _tag: "text", text: "yes" },
+      { _tag: "spent", tokens: 50, cached: 30 }, { _tag: "spent", tokens: 130, cached: 90 }, { _tag: "done", ok: true, ms: 450, tokens: 130, cached: 90 },
     ])
+  }),
+)
+
+it.live("keeps what a turn had used by the time it was cut short", () =>
+  Effect.gen(function* () {
+    expect((yield* run("cut")).slice(-2)).toEqual([{ _tag: "spent", tokens: 130, cached: 90 }, { _tag: "failed", reason: "Codex interrupted the turn." }])
+  }),
+)
+
+it.live("reports a question asked with Codex's own tool, with the option it recommends", () =>
+  Effect.gen(function* () {
+    const asked = (scenario: string) => Effect.map(run(scenario), (events) => events.filter(({ _tag }) => _tag === "text" || _tag === "ask"))
+    const text = { _tag: "text", text: "As Codex words it" }
+    expect(yield* asked("ask")).toEqual([text, { _tag: "ask", question: "Which colour?", recommended: "Blue", others: ["Green"] }])
+    expect(yield* asked("ask-open")).toEqual([text, { _tag: "ask", question: "Which name?", recommended: "Decide this yourself.", others: [] }])
+    expect(yield* asked("ask-two")).toEqual([text, { _tag: "ask", question: text.text, recommended: "Go with what you recommend for each.", others: [] }])
   }),
 )
 
@@ -78,6 +109,10 @@ it.live("refuses non-plan accounts and sandbox changes, and preserves usage erro
     }
     expect(yield* run("unreviewed")).toEqual([{ _tag: "failed", reason: expect.stringContaining("permissions") }])
     expect(yield* run("unsafe")).toEqual([{ _tag: "failed", reason: expect.stringContaining("permissions") }])
+    // The hook that holds back risky commands must run, or the turn doesn't.
+    for (const scenario of ["unguarded", "untrusted", "disabled"]) {
+      expect(yield* run(scenario)).toEqual([{ _tag: "failed", reason: expect.stringContaining("force-pushes") }])
+    }
     expect((yield* run("limit")).at(-1)).toEqual({ _tag: "failed", reason: "Usage limit reached" })
   }),
 )

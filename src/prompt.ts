@@ -1,0 +1,166 @@
+import { Schema } from "effect"
+
+// What a turn was asked, as a person reads it. A prompt that the server writes for an agent also
+// holds thread IDs and instructions, which are only for that agent.
+
+/** Starts a message from one agent to another. The sender's ID follows on its own line. */
+export const agentHeader = "Message from another agent. Sender ID:\n"
+
+/** What one thread wrote to another, and from which turn of the sender, counted from 1. */
+export const Message = Schema.Struct({
+  thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String,
+  /** A commander passed on what the person wrote about the helper that got it. */
+  yours: Schema.optional(Schema.Boolean),
+  /** The sender can't go on without an answer. */
+  asks: Schema.optional(Schema.Boolean),
+  /** When the message that this one answers was sent. */
+  answers: Schema.optional(Schema.Number),
+  /** The server wrote this: no answer came, and `text` says why. */
+  missed: Schema.optional(Schema.Boolean),
+  /** For a helper's first message, its job: the commander's step that it does, by its title, what it
+   * has to reach, the files it may change, and whether it only tests, so nothing of it is merged. */
+  step: Schema.optional(Schema.String),
+  testsOnly: Schema.optional(Schema.Boolean),
+  goals: Schema.optional(Schema.Array(Schema.String)),
+  files: Schema.optional(Schema.Array(Schema.String)),
+})
+export type Message = typeof Message.Type
+
+/** A turn that another thread was asked for, counted from 1, and how it went. Logs written before
+ * that was kept only name the turn. */
+export const Result = Schema.Struct({
+  thread: Schema.String,
+  turn: Schema.Number,
+  ok: Schema.optional(Schema.Boolean),
+  /** How its reply ends. */
+  said: Schema.optional(Schema.String),
+  /** The commit its work was merged as. */
+  commit: Schema.optional(Schema.String),
+  /** Why its work was not merged. */
+  held: Schema.optional(Schema.String),
+})
+export type Result = typeof Result.Type
+
+/** What the person decided about a command that was held back. */
+export const Decision = Schema.Struct({ command: Schema.String, approved: Schema.Boolean, text: Schema.String })
+
+/** A helper that its commander is told about, because its health changed for the worse in this turn. */
+export const Notice = Schema.Struct({ thread: Schema.String, turn: Schema.Number, word: Schema.Literals(["In circles", "Off its brief", "Quiet", "Running low"]), reason: Schema.String })
+export type Notice = typeof Notice.Type
+
+/** A helper that the person stopped, and when. */
+export const Stopped = Schema.Struct({ thread: Schema.String, at: Schema.Number })
+export type Stopped = typeof Stopped.Type
+
+/** A message as an older log gives it: the sender's name or ID, whichever its text had. */
+const Note = Schema.Struct({
+  thread: Schema.optional(Schema.String),
+  name: Schema.optional(Schema.String),
+  /** The sender's turn it was written in. */
+  turn: Schema.optional(Schema.Number),
+  at: Schema.optional(Schema.Number),
+  text: Schema.String,
+  yours: Schema.optional(Schema.Boolean),
+  asks: Schema.optional(Schema.Boolean),
+  answers: Schema.optional(Schema.Number),
+  missed: Schema.optional(Schema.Boolean),
+})
+export type Note = typeof Note.Type
+
+export const Asked = Schema.Union([
+  // `about` is the helper that the person's words are about.
+  Schema.TaggedStruct("Words", { text: Schema.String, about: Schema.optional(Schema.String) }),
+  Schema.TaggedStruct("Notes", { notes: Schema.Array(Note) }),
+  Schema.TaggedStruct("Results", { results: Schema.Array(Result) }),
+  Schema.TaggedStruct("Notices", { notices: Schema.Array(Notice) }),
+  Schema.TaggedStruct("Stops", { stops: Schema.Array(Stopped) }),
+  Schema.TaggedStruct("Decision", Decision.fields),
+])
+export type Asked = typeof Asked.Type
+
+// The formats of logs written before a prompt recorded its messages. Each includes the server's own
+// next line, so an agent that only mentions the header doesn't start a new message.
+const fromAgents = new RegExp(`^${agentHeader.replace(".", "\\.")}(?<thread>[\\w-]+)\\n(?:If asked to reply, use send_message|Do this in your own thread\\.)[^\\n]*\\n\\n`, "gm")
+const fromNamedAgents = /^A message from the agent of the thread "(?<name>.+)" \(id (?<thread>[\w-]+)\), sent with the send_message tool[^\n]*\n\n/gm
+const fromBeside = /^A message from the thread "(.+)", which is open beside this one:\n\n/
+
+const legacyNotes = (text: string): ReadonlyArray<Note> => {
+  for (const header of [fromAgents, fromNamedAgents]) {
+    // Messages that waited for a busy thread went out as one prompt, each with its header.
+    const heads = [...text.matchAll(header)]
+    if (heads[0]?.index === 0)
+      return heads.map((head, i) => ({ ...head.groups, text: text.slice(head.index + head[0].length, heads[i + 1]?.index).trim() }))
+  }
+  const [beside, title] = fromBeside.exec(text) ?? []
+  return beside === undefined ? [] : [{ name: title!, text: text.slice(beside.length) }]
+}
+
+/** Reads a prompt from a thread's log. */
+export const readPrompt = ({ text, forwarded, from, results, notices, stops, decision, about }: {
+  readonly text: string
+  readonly forwarded?: boolean | undefined
+  readonly from?: ReadonlyArray<Message> | undefined
+  readonly results?: ReadonlyArray<Result> | undefined
+  readonly notices?: ReadonlyArray<Notice> | undefined
+  readonly stops?: ReadonlyArray<Stopped> | undefined
+  readonly decision?: typeof Decision.Type | undefined
+  readonly about?: string | undefined
+}): Asked => {
+  if (decision) return { _tag: "Decision", ...decision }
+  if (results?.length) return { _tag: "Results", results }
+  if (notices?.length) return { _tag: "Notices", notices }
+  if (stops?.length) return { _tag: "Stops", stops }
+  // A person can paste one of these headers. Only the server's own prompts are messages.
+  const notes = from ?? (forwarded === false ? [] : legacyNotes(text))
+  return notes.length ? { _tag: "Notes", notes: notes.map(({ thread, turn, at, text, name, yours, asks, answers, missed }: Note) => ({ thread, turn, at, text, name, yours, asks, answers, missed })) } : { _tag: "Words", text, about }
+}
+
+/** The threads a prompt names. */
+export const namedIn = (asked: Asked): ReadonlyArray<string> =>
+  asked._tag === "Results" ? asked.results.map(({ thread }) => thread)
+    : asked._tag === "Notices" ? asked.notices.map(({ thread }) => thread)
+    : asked._tag === "Stops" ? asked.stops.map(({ thread }) => thread)
+    : asked._tag === "Notes" ? asked.notes.flatMap(({ thread }) => thread ?? []) : []
+
+/** A message and what came back, as either thread shows them. `thread` and `at` name the one that
+ * arrived. */
+export const Exchange = Schema.Struct({ thread: Schema.String, at: Schema.Number, sent: Schema.String, replied: Schema.String,
+  /** The first is a question, and the other its answer, or why none came. */
+  asks: Schema.optional(Schema.Boolean), missed: Schema.optional(Schema.Boolean) })
+export type Exchange = typeof Exchange.Type
+
+/** What started a turn, as far as it can hold messages. `parent` waits for the turn's result. */
+interface Started {
+  readonly parent?: string | undefined
+  readonly from?: ReadonlyArray<Message> | undefined
+}
+
+/** The messages that thread `id` got, paired with what came back. An answer names its question. Of
+ * other messages no log says whether one answers the other, so a pair says only what the logs do: the
+ * turn that one message started sent one message back. With more of either, each stands alone, and so does what follows a reply. A job is answered
+ * by its result, not by a message, and a question only by an answer that names it. `asked` is what `id`
+ * asked, since a thread that never read a question doesn't have it. */
+export const exchangesOf = (id: string, turnsOf: (thread: string) => ReadonlyArray<Started>, asked: ReadonlyArray<{ readonly thread: string; readonly at: number; readonly text?: string | undefined }> = []): ReadonlyArray<Exchange> => {
+  const got = (thread: string) => turnsOf(thread).flatMap(({ from = [] }) => from)
+  /** The message that `message`, which `to` got, came back for. */
+  const sentFor = (to: string, message: Message): Pick<Message, "at" | "text" | "asks"> | undefined => {
+    if (message.answers !== undefined) {
+      const unread = to === id ? asked.find(({ thread, at }) => thread === message.thread && at === message.answers) : undefined
+      return got(message.thread).find(({ thread, at }) => thread === to && at === message.answers)
+        ?? (unread?.text === undefined ? undefined : { at: unread.at, text: unread.text, asks: true })
+    }
+    const turn = turnsOf(message.thread)[message.turn - 1]
+    const back = got(to).filter(({ thread, turn }) => thread === message.thread && turn === message.turn)
+    const [sent, ...more] = (turn?.from ?? []).filter(({ thread }) => thread === to)
+    return turn?.parent !== to && back.length === 1 && sent !== undefined && more.length === 0 && !sent.asks && sent.at < message.at
+      && sentFor(message.thread, sent) === undefined ? sent : undefined
+  }
+  return turnsOf(id).flatMap(({ from = [] }, index) => from.flatMap((message) => {
+    const { thread, at, text } = message
+    const sent = sentFor(id, message)
+    if (sent) return [{ thread, at, sent: sent.text, replied: text, ...(sent.asks && { asks: true }), ...(message.missed && { missed: true }) }]
+    // An answer can come from a later turn than the one its question started.
+    const back = got(thread).find((back) => back.thread === id && (message.asks || back.turn === index + 1) && sentFor(thread, back)?.at === at)
+    return back ? [{ thread, at, sent: text, replied: back.text, ...(message.asks && { asks: true }), ...(back.missed && { missed: true }) }] : []
+  }))
+}

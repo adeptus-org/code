@@ -1,7 +1,7 @@
-import { execFile, spawn } from "node:child_process"
 import { watch } from "node:fs"
 import { join } from "node:path"
 import { Context, Duration, Effect, FiberHandle, Layer, Queue, Stream, SubscriptionRef } from "effect"
+import { makeGit, type Git } from "./git.server"
 import { CommitRefused, NothingToCommit } from "./threads"
 import { worktreesDir } from "./worktree.server"
 
@@ -14,23 +14,13 @@ const worktreeState = /^\.git\/worktrees\/([^/]+)\/(index|HEAD)$/
 const inWorktree = new RegExp(`^${worktreesDir}/([^/]+)/(.+)$`)
 
 /** The paths of `paths` that git ignores in `cwd`. */
-const ignored = (cwd: string, paths: ReadonlyArray<string>) =>
-  Effect.promise(
-    () =>
-      new Promise<ReadonlySet<string>>((resolve) => {
-        // --stdin with -z reads and writes NUL-separated paths; it exits 1 when none is ignored.
-        const child = spawn("git", ["check-ignore", "--stdin", "-z"], { cwd, stdio: ["pipe", "pipe", "ignore"] })
-        let out = ""
-        child.stdout.on("data", (chunk) => (out += chunk))
-        child.on("error", () => resolve(new Set()))
-        child.on("close", () => resolve(new Set(out.split("\0").filter(Boolean))))
-        child.stdin.end(paths.join("\0") + "\0")
-      }),
-  )
+const ignored = (git: Git, cwd: string, paths: ReadonlyArray<string>) =>
+  // --stdin with -z reads and writes NUL-separated paths; it exits 1 when none is ignored.
+  Effect.map(git(cwd, ["check-ignore", "--stdin", "-z"], paths.join("\0") + "\0"), ({ out }) => new Set(out.split("\0").filter(Boolean)))
 
 /** The checkouts where one of `paths`, relative to `cwd`, can change what a diff or the untracked
  * files show: "" for the main one, and each builder's by its ID. */
-const checkoutsOf = (cwd: string, paths: ReadonlyArray<string>) =>
+const checkoutsOf = (git: Git, cwd: string, paths: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const found = new Set(paths.flatMap((path) => (gitState.test(path) ? [""] : worktreeState.exec(path)?.slice(1, 2) ?? [])))
     // The main checkout ignores the worktrees, so each is asked about its own files.
@@ -40,7 +30,7 @@ const checkoutsOf = (cwd: string, paths: ReadonlyArray<string>) =>
       if (!found.has(builder) && file !== ".git" && !file.startsWith(".git/")) edited.set(builder, [...(edited.get(builder) ?? []), file])
     }
     for (const [builder, files] of edited) {
-      const skip = yield* ignored(builder ? join(cwd, worktreesDir, builder) : cwd, files)
+      const skip = yield* ignored(git, builder ? join(cwd, worktreesDir, builder) : cwd, files)
       if (files.some((path) => !skip.has(path))) found.add(builder)
     }
     return found
@@ -57,6 +47,7 @@ export interface WorkingTreeOptions {
  * logs or a build, are not counted. */
 export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: WorkingTreeOptions = {}) =>
   Effect.gen(function* () {
+    const run = yield* makeGit
     const version = yield* SubscriptionRef.make(0)
     const pending = new Set<string>()
     // Counts per checkout, so an edit in one never makes the others be read again.
@@ -71,7 +62,7 @@ export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: 
       Effect.gen(function* () {
         const paths = [...pending]
         pending.clear()
-        const found = yield* checkoutsOf(cwd, paths)
+        const found = yield* checkoutsOf(run, cwd, paths)
         for (const checkout of found) edits.set(checkout, edited(checkout) + 1)
         if (found.has("")) yield* touch
         // A branch that moved can also change what a builder's work is compared with.
@@ -100,20 +91,13 @@ export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: 
         FiberHandle.run(settling, Effect.andThen(Effect.sleep(settle), flush)),
       ),
     ).pipe(Effect.forkScoped)
-    // Git's own answer, kept for the reader when it refuses. No shell runs, so a message is
-    // only ever an argument.
-    const git = (...args: ReadonlyArray<string>) =>
-      Effect.promise(
-        () =>
-          new Promise<{ readonly ok: boolean; readonly out: string; readonly err: string }>((resolve) =>
-            execFile("git", args, { cwd }, (error, out, err) => resolve({ ok: error === null, out, err })),
-          ),
-      )
+    const git = (...args: ReadonlyArray<string>) => run(cwd, args)
+    // Git's own answer, kept for the reader when it refuses.
     const refuse = (answer: { readonly out: string; readonly err: string }) =>
       new CommitRefused({ reason: (answer.err.trim() || answer.out.trim() || "git refused the commit.").slice(-600) })
 
     /** Commits every change the Changes panel shows, untracked files included, and answers
-     * with the new commit's short hash. */
+     * with the new commit's short hash. A reader who leaves doesn't stop it halfway. */
     const commit = Effect.fn("WorkingTree.commit")(function* (message: string) {
       const status = yield* git("status", "--porcelain")
       if (!status.ok) return yield* refuse(status)
@@ -129,7 +113,7 @@ export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: 
       edits.set("", edited("") + 1)
       yield* touch
       return (yield* git("rev-parse", "--short", "HEAD")).out.trim()
-    })
+    }, Effect.uninterruptible)
 
     return {
       version: SubscriptionRef.get(version),

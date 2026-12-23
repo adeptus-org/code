@@ -2,7 +2,9 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Two findings are open.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Eleven findings are open: items 1, 2, 3, 4, 6, 7, 8, 9, 10, 11 and 12. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
+
+Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
 ## Status
 
@@ -23,6 +25,16 @@ Adeptus `main` (through `ffa6b818`) addresses every finding from the first two r
 | Developing against a linked checkout needs three Vite settings | Open, item 1 |
 | `ui.outlet()` draws a wrapper the guides never mention | Addressed: the core skill's `App.layout` entry names `[data-router-outlet]` |
 | A live feed can't refresh a query without reaching for router internals | No API needed; the guide still lacks the pattern, item 2 |
+| A `Field` around an `Input` loses `invalid` and `disabled` in the server's HTML | Open, item 3 |
+| A drawer's `data-side` ignores the side that `render` gives | Open, item 4, with a workaround |
+| `Navigator.urlAt` gives entries of an earlier page load | Fixed in `7b0b5d0d`, not released yet, item 5, with a workaround |
+| A component that returns the wrong kind of node is told that `state` doesn't exist | Open, item 6 |
+| A component around a control can't pass on what its content needs | Open, item 7, with a workaround |
+| A helper that takes children has no documented type | Open, item 8 |
+| Every use of a control repeats three steps | Open, item 9 |
+| The guides hide how a page links to another page of its own kind | Open, item 10. The app's workaround was a mistake and is gone |
+| A wrapped control goes on as the next one drawn at its place, and keeps the focus | Open, item 11 |
+| The guides don't say when a ref runs again, nor how to draw a running time | Open, item 12 |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -50,6 +62,228 @@ Adeptus `main` (through `ffa6b818`) addresses every finding from the first two r
 - The layout's `provides` has a `LiveFeed` service. Its listener is forked in the layer's scope, so `Workspace.invalidate({})` needs no named types. The Changes panel was first a streamed layout resource, but `ui.stream` draws its ready view in a `<template>` only JavaScript moves into place, so the panel and its commit form never showed without JavaScript. Its files now come with the layout's `Workspace` query, which both events refresh in place. It waits on a `Deferred` until a `Page.ref` on the shell starts it, so server rendering never opens an `EventSource`.
 
 **Suggested change:** add this case to `live-events.md`: a feed that refreshes a layout query, in the layout's `provides`, with the listener forked in the layer and started by a ref. The `Deferred` that keeps it closed during server rendering is the part an agent is least likely to find alone; if a layer can tell it runs in the browser, say how.
+
+## 3. A `Field` around an `Input` loses `invalid` and `disabled` in the server's HTML
+
+**Expected:** `Field`'s documentation says that `Input.Root` can take the place of `Field.Control`, and that "`disabled` and `invalid` apply to either".
+
+**What happened (0.7.1):** they apply only once the page has hydrated. The server's HTML ties the label to the input and leaves out everything else. After a refused form without JavaScript, a screen reader isn't told which field is wrong or what the error is. A field that should be disabled can be edited and sent.
+
+```ts
+field.render({ invalid: true }, () =>
+  Field.Root(ui, field, {},
+    Field.Label(ui, field, {}, "B"),
+    line.render({}, () => Input.Root(ui, line, { attrs: { name: "b" } })),
+    Field.Error(ui, field, {}, "Bad")))
+// The server sends:           <input data-slot="input" name="b" id="b-control">
+// With Field.Control instead: <input … id="b-control" aria-describedby="b-description b-error" aria-invalid="true" …>
+```
+
+With `{ invalid: true, disabled: true }`, the nested input has no `disabled` either.
+
+**How it was checked:** both forms side by side in an app with nothing else, in the server's response and in Chrome. Only the nested input differs, and Chrome shows the right attributes after hydration. `Root` in `@adeptus/ui`'s `field.js` rewrites a nested input's `id` and copies nothing more.
+
+**Where:** `TextField` in `src/design/field.ts`, which every labelled field of the app uses. No workaround.
+
+**Suggested change:** have `Field.Root` give a nested `Input` or `Textarea` the same server attributes as `Field.Control`: `aria-invalid`, `aria-describedby` and `disabled`.
+
+## 4. A drawer's `data-side` ignores the side that `render` gives
+
+**Expected:** `side` is an option of `render`, so a drawer can come from the window's side on a desktop and from the bottom on a phone. Styles select it by `data-side`.
+
+**What happened (0.7.1, `@ui-sdk/core` 0.1.0-beta.26):** the drawer moves and is placed by the side from `render`, and `data-side` stays what `local` was given, or `bottom`.
+
+```ts
+state: () => ({ open: false, d: Drawer.local({ id: "d" }) })
+// …
+d.render({ open, side: "end", onOpenChange }, () => /* Trigger, Backdrop, Viewport, Content */)
+// Open, the content is at the right edge of the window, with data-side="bottom".
+```
+
+**How it was checked:** in the small app, in Chrome, and in the server's HTML for a drawer that starts open. In `@ui-sdk/core`, the drawer's `state` reads `side` once and its `sync` leaves it out, while `attachSheet` reads it live. So the fault is in the SDK that `@adeptus/ui` wraps.
+
+**Where:** `src/design/drawer.ts`. The width of the window is known only in the browser, so the side can't be right in `local`. The workaround names a side there only for the drawer that never changes it, and the one CSS rule on `data-side`, in `src/design/drawer.css`, can count on it only for that drawer. The rest selects by the library's own classes.
+
+**Suggested change:** add `side` to the drawer's `sync` in the SDK. Until then, say in `Drawer`'s documentation that `data-side` follows `local`.
+
+## 5. `Navigator.urlAt` gives entries of an earlier page load
+
+**Expected:** nothing for an entry that belongs to an earlier page load, as its documentation says.
+
+**What happened (0.7.1):** it returns that entry's URL. An app that goes Back when the entry before is the page it wants then loads the whole page again, and the focus is lost.
+
+```ts
+// Load "/" and then "/b", each as a full page load. On "/b":
+nav.urlAt(-1) // Some("/"), though navigation.entries() says sameDocument: false
+```
+
+**How it was checked:** in the small app, in Chrome. In this app without the workaround: load a thread, load the same thread with `?panel=changes`, press Escape. The page loads again and the focus is on `<body>`. With the workaround the document stays and the focus goes to the Changes button.
+
+**Where:** `closeTo` in `src/app.ts`, which looks at `window.navigation` itself.
+
+**Suggested change:** none beyond `7b0b5d0d`, which is on Adeptus `main`. When a release has it, remove the workaround.
+
+## 6. A component that returns the wrong kind of node is told that `state` doesn't exist
+
+**Expected:** an error at the returned value: a component must draw an element or a component, and this is a `TemplateNode`, which can also be text or a fragment.
+
+**What happened (0.7.1):** the error is at `state`, which is right.
+
+```ts
+const Bare = Page.component(
+  { state: () => ({ d: Dialog.local({ id: "x" }) }) },
+  (_: {}, _services, ui) => ui.state.value.d.render({ open: true }, () => Dialog.Content(ui, ui.state.value.d, {}, "Hi")),
+)
+// TS2769: No overload matches this call. The last overload gave the following error.
+//   Object literal may only specify known properties, and 'state' does not exist in type '{ readonly name?: …; readonly uses: {}; … }'.
+```
+
+A part that is drawn only while its control is open, such as `Dialog.Content`, returns a `TemplateNode`, so this is easy to write. The answer is an element around it.
+
+**How it was checked:** the lines above in a file of their own. TypeScript reports the last of `Page.component`'s four overloads, and only the first one has `state`.
+
+**Where:** met while typing the components of `src/design`. No workaround needed once the cause was clear.
+
+**Suggested change:** put the overload with `state` last, or let the overloads accept any node and refuse a wrong one in the return type with a message that names the fix, as `ServerCheck` does. Add a sentence on `TemplateRoot` and `TemplateNode` to the interactions skill.
+
+## 7. A component around a control can't pass on what its content needs
+
+**Expected:** an app wraps a dialog once, gives it any content, and the page is still asked to provide the services that content uses. `ui.el` does this for its children.
+
+**What happened (0.7.1):** the props of `Page.component` have one fixed type. If `content` is `ReadonlyArray<Page.TemplateNode>`, a component that uses a service is refused. If it is `TemplateNode<unknown, unknown>`, the result needs `unknown`, and what the content really uses is lost.
+
+```ts
+const Box = Page.component(
+  { state: () => ({ d: Dialog.local({ id: "x" }) }) },
+  ({ content }: { readonly content: ReadonlyArray<Page.TemplateNode> }, _, ui) => /* draws the dialog around content */,
+)
+Box(ui, { content: [UsesAService(ui, {})] })
+// TS2322: Type 'TemplateElement<S, never>' is not assignable to type 'TemplateNode<never, never>'.
+```
+
+**How it was checked:** both types in a file of their own. The guides don't cover components that take content.
+
+**Where:** `Dialog`, `Drawer`, `Tooltip` and `HoverCard` in `src/design`. Each is a component typed with `never`, and a generic function around it that casts the props and writes the needs back in its return type. A mistake in that cast would hide a missing service until the page is drawn.
+
+**Suggested change:** let a component take children after its props, `Box(ui, props, ...children)`, and add their needs to its own as `ui.el` does. Otherwise, document the generic function as the way to do it.
+
+## 8. A helper that takes children has no documented type
+
+**Expected:** a function that draws an element around its children is a common part of a component library, so the guides would show its type.
+
+**What happened (0.7.1):** the obvious type works until two children use different services.
+
+```ts
+const row = <N, C>(ui: Page.TemplateUI, ...children: ReadonlyArray<Page.TemplateNode<N, C>>) => ui.el("div", {}, ...children)
+row(ui, UsesA(ui, {}), UsesB(ui, {}))
+// TS2345: Type 'TemplateElement<B, never>' is not assignable to type 'TemplateElement<A, never>'.
+```
+
+This works, and the needs of every child reach the page:
+
+```ts
+const row = <const C extends ReadonlyArray<Page.TemplateNode<unknown, unknown>>>(ui: Page.TemplateUI, ...children: C) => ui.el("div", {}, ...children)
+```
+
+The agent found it by reading the declaration of `ui.el`. Its return type can only be inferred: `NeedsOf` and `ClientNeedsOf` aren't in the `Page` namespace, only in `@adeptus/core/renderer/template`.
+
+**How it was checked:** both versions in a file of their own.
+
+**Where:** `toolbar` in `src/design/panel.ts` and `disclosure` in `src/design/disclosure.ts`.
+
+**Suggested change:** show the second version in the interactions skill, under a heading on shared parts, and export the two types from `Page`.
+
+## 9. Every use of a control repeats three steps
+
+**Expected:** a button with a text and a posted value takes about one line.
+
+**What happened (0.7.1):** each control needs a component with `state`, a `local` handle with an ID of its own, `render` with a snapshot, and its parts inside a callback, even when it has no state to keep. The ID of a `Button` doesn't show in the HTML, and it still has to be unique on the page.
+
+```ts
+const Save = Page.component(
+  { state: () => ({ save: Button.local({ id: "save", type: "submit" }) }) },
+  ({ busy }: { readonly busy: boolean }, _, ui) => {
+    const { save } = ui.state.value
+    return save.render({ disabled: busy, focusableWhenDisabled: true }, () => Button.Root(ui, save, { attrs: { class: "button" } }, "Save"))
+  },
+)
+```
+
+The guides show every control this way and never suggest wrapping one. So `src/app.ts` had 33 `local` calls, each with its class names and its own idea of what busy looks like. Moving them to `src/design` left 11 in the whole app.
+
+**How it was checked:** by counting `.local(` before (`f7b99fd`) and after. The steps are the documented ones.
+
+**Where:** `src/design/button.ts`, `field.ts`, `dialog.ts`, `drawer.ts` and `float.ts` now do this once each.
+
+**Suggested change:** give the controls without state of their own, `Button` and `Input` first, a form for a single use, such as `Button.simple(ui, { id, type, disabled, attrs }, "Save")`. Add a recipe to the UI skill: "Wrap each control once, in your app's own component", with a button, a labelled field and a dialog.
+
+## 10. The guides hide how a page links to another page of its own kind
+
+**Expected:** to find how a thread's page links to another thread with typed parameters.
+
+**What happened (0.7.1):** `page.href(threadPage, …)` inside `threadPage`'s own view makes its type refer to itself (TS7022). The core README names that problem and offers `page.hrefSelf`, which changes only the search. The routing skill lists `page.href`, `page.hrefSelf` and `app.href` without saying which one fits here. So the agent built the URL from strings and marked it as a workaround.
+
+**The app was wrong:** the answer is one sentence in `adeptus-core/references/interactive-pages.md`, under a slideshow: "A typed helper with an explicit return type breaks the inference cycle when a page links to itself."
+
+```ts
+const threadHref = (id: string): string => app.href(threadPage, { id })
+```
+
+**How it was checked:** it compiles, and gives the same URLs as the string version for every combination the app uses. Only a space in a search value differs: `+` instead of `%20`. The links in the crew view, its history, the crew panel and the inbox open the right thread without a page load.
+
+**Where:** `threadHref` in `src/app.ts`. The workaround is gone.
+
+**Suggested change:** put this helper next to `page.hrefSelf` in the core README and in step 3 of the routing skill. The new lint rule `no-built-href`, on Adeptus `main`, would send an agent the same wrong way: its message names `page.href`, `page.hrefSelf` and `app.href`, and not this case.
+
+## 11. A wrapped control goes on as the next one drawn at its place
+
+**Expected:** a component that builds its control from an `id` prop gives a new control when another `id` is drawn at the same place, or says that it doesn't.
+
+**What happened (0.7.1):** `state` runs once, so the component keeps the control of the first `id`. When the two buttons differ only in their words, the DOM element stays too, and with it the focus. On `/connect`, pressing "Connect Claude" replaces that button with a code field and "Finish". "Finish" was the same element, so it had the focus. Before, each control was a `local` handle of its own in the card's state, and the focus went to the card's heading.
+
+```ts
+const Press = Page.component(
+  { state: ({ id }: { readonly id: string; readonly text: string }) => ({ control: Button.local({ id }) }) },
+  ({ text }, _, ui) => {
+    const { control } = ui.state.value
+    return control.render({}, () => Button.Root(ui, control, {}, text))
+  },
+)
+// In a component whose state is `false` until the button is pressed:
+ui.el("div", { on: { click: () => ui.state.set(true) } },
+  ui.state.value ? Press(ui, { id: "finish", text: "Finish" }) : Press(ui, { id: "connect", text: "Connect" }))
+```
+
+After the press the button says "Finish", is the same DOM element, and still has the focus. With `key: id` on both calls it is a new element without the focus.
+
+**How it was checked:** with this component on a page of its own, once without and once with the key, in Chrome.
+
+**What the guides say:** the type documentation of `Page.component` has it right: later props "do not initialize the state again: give the call another key for that". The skills name `key` only for a list (`adeptus-core/SKILL.md`, section 4), and nothing there speaks of two controls that take turns. `@adeptus/ui`'s guide doesn't mention it. The mistake is easy to make in the wrapper that item 9 asks for, and no error shows it.
+
+**Where:** `src/design/keyed.ts` gives every control of the library its `id` as its key, unless the screen gives another. It isn't marked as a workaround, since `key` is the documented way.
+
+**Suggested change:** in development, warn when a component draws a control whose `local` was made from another `id` than its props now have, or let `Page.component` take `key: ({ id }) => id` in its definition, so that a wrapper says once what makes it another instance. Add to section 4 of the core skill: "Two controls that take turns at one place need a `key` each, as in a list."
+
+## 12. The guides don't say when a ref runs again, nor how to draw a running time
+
+**Expected:** to find in the skills how to draw a time that goes on by itself, such as "42 min": the server draws it first, and the browser must first draw the same.
+
+**What happened (0.7.1):** the interactions skill lists timers in its description. Its only example starts a slide's timer, which navigates and draws nothing. A ref that ticks has to know when it is run again, since each tick draws the component again. The skills and the README don't say. The type documentation of `Page.ref` does: it runs again only when a field of its capture changes, compared with `Equal.equals`. An older comment in this app had it as "on every draw", which is only so for a capture with a new function in it.
+
+**What the app does:** the capture holds the time that is drawn and how long its words stay true. The ref sleeps that long and sets the time, which changes the capture and starts the next sleep. The first draw counts up to the server's own `now`, which comes with the data, so nothing differs at hydration.
+
+```ts
+const tick = Page.ref<HTMLElement, { readonly now: number; readonly wait: number; readonly set: (now: number) => Effect.Effect<void> }>()(
+  (_, { now, wait, set }) => Effect.andThen(Effect.sleep(wait), Effect.suspend(() => set(now + wait))))
+const Elapsed = Page.component({ state: () => undefined as number | undefined }, ({ since, read }: { readonly since: number; readonly read: number }, _, ui) => {
+  const now = Math.max(read, ui.state.value ?? 0)
+  return ui.el("span", { ref: tick({ now, wait: 60_000 - (now - since) % 60_000, set: ui.state.set }) }, `${Math.floor((now - since) / 60_000)} min`)
+})
+```
+
+**Where:** `keepTime` and `SpentLine` in `src/app.ts`. It isn't a workaround.
+
+**Suggested change:** say in section 4 of the core skill when a ref runs again, and add this example to the interactions skill, with the server's `now` and what to do while the page is hidden.
 
 ## What worked
 

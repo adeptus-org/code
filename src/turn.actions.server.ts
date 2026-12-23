@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect"
 import { ServerActions } from "@adeptus/core/server"
-import { app, connectPage, newThread, remove, rename, reply, replyBeside, sendBack, sendBeside, shell, stop, stopBeside, threadPage } from "./app"
+import { app, connectPage, inboxPage, newThread, answer, remove, rename, reply, replyBeside, retry, sendBack, sendBeside, shell, stop, stopBeside, threadPage } from "./app"
 import { Accounts } from "./accounts.server"
 import { WorkingTree } from "./tree.server"
 import { CommitRefused } from "./threads"
@@ -19,14 +19,21 @@ export default [
     finish: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.finish(input.code)),
     cancel: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.cancel(input.provider)),
   }),
+  ...ServerActions.forPage(inboxPage, {
+    answer: ({ input }) => Effect.flatMap(Turns, (turns) => turns.answer(input.thread, input.question, input.prompt, input.command)),
+  }),
   // The thread page builds its actions in a callback, for the rename's optimistic title, so
   // each is bound to its contract by name.
   // A follow-up stays on the page it was sent from, so a thread open beside stays open.
-  ServerActions.bind(threadPage, "reply", reply, ({ input: { prompt, ...choice }, params }) =>
-    Effect.flatMap(Turns, (turns) => turns.reply(params.id, prompt, choice))),
-  ServerActions.bind(threadPage, "replyBeside", replyBeside, ({ input: { thread, prompt, ...choice } }) =>
-    Effect.flatMap(Turns, (turns) => turns.reply(thread, prompt, choice))),
+  ServerActions.bind(threadPage, "reply", reply, ({ input: { prompt, about, ...choice }, params }) =>
+    Effect.flatMap(Turns, (turns) => turns.reply(params.id, prompt, choice, about))),
+  ServerActions.bind(threadPage, "replyBeside", replyBeside, ({ input: { thread, prompt, about, ...choice } }) =>
+    Effect.flatMap(Turns, (turns) => turns.reply(thread, prompt, choice, about))),
   ServerActions.bind(threadPage, "stopBeside", stopBeside, ({ input }) => Effect.flatMap(Turns, (turns) => turns.stop(input.thread)), { fields: ["thread", "turns"] }),
+  ServerActions.bind(threadPage, "answer", answer, ({ input }) =>
+    Effect.flatMap(Turns, (turns) => turns.answer(input.thread, input.question, input.prompt, input.command)), { fields: ["thread", "at"] }),
+  ServerActions.bind(threadPage, "retry", retry, ({ input: { thread, turns: turn, ...choice } }) =>
+    Effect.flatMap(Turns, (turns) => turns.retry(thread, turn, choice)), { fields: ["thread", "turns"] }),
   // Either pane's reply, sent to the other thread as its next follow-up.
   ServerActions.bind(threadPage, "sendBeside", sendBeside, ({ input }) => Effect.flatMap(Turns, (turns) => turns.forward(input.from, input.to))),
   ServerActions.bind(threadPage, "sendBack", sendBack, ({ input }) => Effect.flatMap(Turns, (turns) => turns.forward(input.from, input.to))),

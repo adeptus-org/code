@@ -1,10 +1,10 @@
 import { Match, Option, Schema } from "effect"
 import { Prompt } from "effect/ai"
+import { agentHeader } from "./prompt"
 import type { Entry, TurnEvent } from "./turn"
 
 type Provider = Extract<TurnEvent, { _tag: "start" }>["provider"]
 const encode = Schema.encodeSync(Schema.fromJsonString(Prompt.Prompt))
-export const agentHeader = "Message from another agent. Sender ID:\n"
 
 // Filter after joining deltas: a credential can span several text events.
 const visible = (text: string) => text

@@ -1,44 +1,45 @@
-import { execFile } from "node:child_process"
-import { readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
-import { Cache, Effect, Exit, Layer, Option, Stream } from "effect"
+import { Cache, Effect, Exit, FileSystem, Layer, Option, Stream } from "effect"
+import { CurrentRequest } from "@adeptus/core/server"
 import { Accounts, installed } from "./accounts.server"
+import { makeGit } from "./git.server"
 import { WorkingTree } from "./tree.server"
 import { Turns } from "./turns.server"
 import { openWorktrees } from "./worktree.server"
-import { Plans, Thread, Workspace, type DiffLine, type FileChange } from "./threads"
+import { Actions, layoutIn, Plans, tabsIn, Thread, Workspace, type DiffLine, type FileChange } from "./threads"
 
 // A git failure here is the server's fault, not the reader's, so it fails as a defect (a 500).
-const gitIn = (cwd: string) => (...args: ReadonlyArray<string>) =>
-  Effect.promise(
-    () =>
-      new Promise<string>((resolve, reject) =>
-        execFile("git", args, { cwd, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) =>
-          error ? reject(error) : resolve(stdout),
-        ),
-      ),
-  )
-const git = gitIn(process.cwd())
+const gitIn = (cwd: string) => Effect.map(makeGit, (git) => (...args: ReadonlyArray<string>) =>
+  Effect.flatMap(git(cwd, args), ({ ok, out, err }) => ok ? Effect.succeed(out) : Effect.die(new Error(`git ${args[0]} failed: ${err}`))))
 
 /** How many lines of one file's diff the panel shows. */
 const lineLimit = 400
 
-const diffLines = (patch: string): ReadonlyArray<DiffLine> =>
-  patch
-    .split("\n")
-    // Skip the header: "diff --git", "index", "---" and "+++" lines come before the first hunk.
-    .slice(Math.max(0, patch.split("\n").findIndex((line) => line.startsWith("@@"))))
-    // A hunk that starts at the first line, as a new file's does, has nothing before it to name.
-    .filter((line) => line !== "" && !line.startsWith("\\") && !/^@@ -[01][, ]/.test(line))
-    .map((line): DiffLine => {
-      const sign = line[0]
-      if (sign === "@") return { sign: "@", code: line.replace(/^@@[^@]*@@ ?/, "") }
-      return { sign: sign === "+" || sign === "-" ? sign : " ", code: line.slice(1) }
-    })
+const diffLines = (patch: string): ReadonlyArray<DiffLine> => {
+  const all = patch.split("\n")
+  let before = 0
+  let now = 0
+  // Skip the header: "diff --git", "index", "---" and "+++" lines come before the first hunk.
+  return all.slice(Math.max(0, all.findIndex((line) => line.startsWith("@@")))).flatMap((line): ReadonlyArray<DiffLine> => {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line)
+    if (hunk) {
+      before = Number(hunk[1])
+      now = Number(hunk[2])
+      // A hunk that starts at the first line, as a new file's does, has nothing before it to name.
+      return before <= 1 ? [] : [{ sign: "@", code: line.replace(/^@@[^@]*@@ ?/, "") }]
+    }
+    if (line === "" || line.startsWith("\\")) return []
+    const code = line.slice(1)
+    if (line[0] === "-") return [{ sign: "-", code, line: before++ }]
+    if (line[0] === "+") return [{ sign: "+", code, line: now++ }]
+    before++
+    return [{ sign: " ", code, line: now++ }]
+  })
+}
 
 /** What differs from the commit `base` in the checkout at `cwd`, in files git tracks. */
 const tracked = Effect.fnUntraced(function* (cwd: string, base: string) {
-  const git = gitIn(cwd)
+  const git = yield* gitIn(cwd)
   // A rename is a removal and an addition here; with -z git would report one in another format.
   const stats = (yield* git("diff", base, "--no-renames", "--numstat", "-z")).split("\0").filter(Boolean)
   return yield* Effect.forEach(stats, (stat) =>
@@ -46,23 +47,28 @@ const tracked = Effect.fnUntraced(function* (cwd: string, base: string) {
       const [added, removed, path = ""] = stat.split("\t")
       // Binary files report "-" and have no lines to show.
       const binary = added === "-"
-      const lines = binary ? [] : diffLines(yield* git("diff", base, "--no-renames", "--no-color", "-U2", "--", path))
+      const patch = yield* git("diff", base, "--no-renames", "--no-color", "-U2", "--", path)
+      const lines = binary ? [] : diffLines(patch)
       return {
         path,
         added: binary ? 0 : Number(added),
         removed: binary ? 0 : Number(removed),
         lines: lines.slice(0, lineLimit),
         cut: lines.length > lineLimit,
+        created: /^new file mode/m.test(patch.slice(0, 400)),
+        deleted: /^deleted file mode/m.test(patch.slice(0, 400)),
       } satisfies FileChange
     }),
   )
 })
 
 const untracked = Effect.fnUntraced(function* (cwd: string) {
-  const paths = (yield* gitIn(cwd)("ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean)
+  const git = yield* gitIn(cwd)
+  const files = yield* FileSystem.FileSystem
+  const paths = (yield* git("ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean)
   return yield* Effect.forEach(paths, (path) =>
     Effect.map(
-      Effect.promise(() => readFile(join(cwd, path), "utf8").catch(() => "")),
+      Effect.orElseSucceed(files.readFileString(join(cwd, path)), () => ""),
       (text): FileChange => {
         const lines = text.split("\n")
         if (lines.at(-1) === "") lines.pop()
@@ -70,8 +76,9 @@ const untracked = Effect.fnUntraced(function* (cwd: string) {
           path,
           added: lines.length,
           removed: 0,
-          lines: lines.slice(0, lineLimit).map((code) => ({ sign: "+" as const, code })),
+          lines: lines.slice(0, lineLimit).map((code, i) => ({ sign: "+" as const, code, line: i + 1 })),
           cut: lines.length > lineLimit,
+          created: true,
         }
       },
     ),
@@ -79,6 +86,9 @@ const untracked = Effect.fnUntraced(function* (cwd: string) {
 })
 
 const repository = { project: basename(process.cwd()), providers: { claude: installed("claude"), codex: installed("codex") } }
+const cookies = Effect.map(CurrentRequest, Option.match({ onNone: () => null, onSome: ({ headers }) => headers.get("cookie") }))
+/** The layout that the browser asking has picked. */
+const layout = Effect.map(cookies, layoutIn)
 
 const byPath = (files: ReadonlyArray<FileChange>) => [...files].sort((a, b) => a.path.localeCompare(b.path))
 
@@ -109,6 +119,7 @@ const followBuilders = Effect.gen(function* () {
 })
 
 const snapshot = Effect.gen(function* () {
+  const git = yield* gitIn(process.cwd())
   const [head, changed, added, trackedPaths] = yield* Effect.all([
     git("rev-parse", "--abbrev-ref", "HEAD"), tracked(process.cwd(), "HEAD"), untracked(process.cwd()), git("ls-files", "-z"),
   ], { concurrency: 4 })
@@ -131,20 +142,31 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
     // Read the counts first so changes during the read are replayed on connection.
     const versions = { threads: yield* turns.version, tree: yield* tree.version, accounts: yield* accounts.version }
     const gitState = yield* Cache.get(snapshots, tree.edited(""))
-    return { ...repository, versions, ...gitState, builders: yield* builders, threads: yield* turns.list }
+    const picked = yield* layout
+    const recent = yield* turns.list
+    const tabs = picked === "sides" ? tabsIn(yield* cookies) : []
+    // The list has only recent threads. An older one with a tab is still there, and so is its crew.
+    const older = yield* Effect.forEach(tabs.filter((id) => !recent.some((thread) => thread.id === id)), (id) => Effect.gen(function* () {
+      const crew = yield* turns.crew(id)
+      if (Option.isSome(crew)) return [crew.value.lead, ...crew.value.helpers]
+      return yield* Option.match(turns.get(id), { onNone: () => Effect.succeed([]), onSome: (read) => Effect.orElseSucceed(Effect.map(read, (thread) => [thread]), () => []) })
+    }))
+    const threads = [...new Map([...recent, ...older.flat()].map((thread) => [thread.id, thread])).values()]
+    return { ...repository, layout: picked, ...(picked === "sides" && { tabs }), versions, ...gitState, builders: yield* builders, threads }
   }))
 }))
 
 export const threadServices = Layer.mergeAll(
   workspace,
   Plans.toLayer(() => Effect.flatMap(Accounts, ({ read }) => Effect.all({ claude: read("claude"), codex: read("codex") }, { concurrency: 2 }))),
+  Actions.toLayer(({ id }) => Effect.flatMap(Turns, ({ acts }) => acts(id))),
   Thread.toLayer(({ id, with: other }) =>
     Effect.gen(function* () {
       const turns = yield* Turns
-      const read = (key: string) => Option.getOrElse(turns.get(key), () => Effect.succeed(null))
+      const read = (key: string) => Option.match(turns.open(key), { onNone: () => Effect.succeed(null), onSome: Effect.orDie })
       const thread = yield* read(id)
       const beside = other === undefined || other === id ? null : yield* read(other)
-      return { ...repository, ...(thread ?? { id: null }), beside }
+      return { ...repository, layout: yield* layout, ...(thread ?? { id: null }), beside, crew: Option.getOrNull(yield* turns.crew(id)) }
     }),
   ),
 )

@@ -22,13 +22,17 @@ The project prepare script links the installed skills into `.agents/skills/` and
 
 When you hit a bug or missing capability in the Adeptus framework, do not stop to ask the owner. Add a minimal workaround so you can keep going, with a comment that starts with `ADEPTUS-WORKAROUND:` and a short description of the problem, such as `// ADEPTUS-WORKAROUND: Link drops search params on redirect`.
 
+This app exists to try out Adeptus in a real product, so every workaround is a possible improvement to the framework. In the same commit, add it to `docs/adeptus-feedback/README.md` as an open item: what you expected, what happened, a minimal reproduction, the Adeptus version, where the workaround is, and the change to Adeptus you suggest. Add an item too when the framework made you write the same code again and again, or when its guides led you wrong, even without a workaround. First check that the fault isn't in this app.
+
 Then report it with send_thread_message to the Adeptus intake thread, https://ampcode.com/threads/T-01a28e6a-7769-73b4-9a5f-c02ba11c33d6. Include what you expected, what happened, a minimal reproduction, the Adeptus version (`node -p "require('@adeptus/core/package.json').version"`), and your own thread URL.
 
-When the intake thread reports that a fix has landed, update Adeptus, remove the matching `ADEPTUS-WORKAROUND` (find them with `rg ADEPTUS-WORKAROUND`), and run `npm run typecheck` and `npm test`.
+It is an Amp thread: from a thread in Adeptus Code you can't reach it, so the feedback file is the report. Name the new items in your reply.
+
+When the intake thread reports that a fix has landed, update Adeptus, remove the matching `ADEPTUS-WORKAROUND` (find them with `rg ADEPTUS-WORKAROUND`), mark its item in the feedback file as fixed, and run `npm run typecheck` and `npm test`.
 
 ## Visual QA
 
-After a change that users can see, such as a page, layout, style, or copy change, message the QA thread, https://ampcode.com/threads/T-01a28ee4-e080-7640-9a89-42ba8c28ed2b, with send_thread_message. Say what changed, which URLs show it, and your own thread URL. That thread checks it in a browser, fixes visual problems, and keeps `design/harness.pen` in sync.
+After a change that users can see, such as a page, layout, style, or copy change, message the QA thread, https://ampcode.com/threads/T-01a28ee4-e080-7640-9a89-42ba8c28ed2b, with send_thread_message. Say what changed, which URLs show it, and your own thread URL. That thread checks it in a browser, fixes visual problems, and keeps `design/harness.pen` in sync. It is an Amp thread: from a thread in Adeptus Code you can't reach it, so skip this and say in your reply what is visible.
 
 ## Leading work in Adeptus Code
 
@@ -36,8 +40,10 @@ These rules are for a thread of this app that a person started and that gives wo
 
 - Decide yourself what to build next from `ROADMAP.md`, how to split it, and what goes back to a builder.
 - Push `main` to `origin` with a plain `git push origin main` once `npm run typecheck` and `npm test` pass on it and a QA thread has passed the change. Tell Felipe what you pushed.
-- Ask Felipe first about: deploying or publishing, deleting data or branches you didn't make, a force-push or other rewrite of pushed history, anything that costs money, passwords and accounts, and changes to the Adeptus framework itself.
+- Ask Felipe first about: deleting data or branches you didn't make, anything that costs money, passwords and accounts, and changes to the Adeptus framework itself.
+- Deploying, publishing, a force-push and deleting a remote branch need his approval too. For a plain `git push --force`, `git push --delete`, `npm run deploy`, `cf deploy`, `wrangler deploy` or `npm publish`, run the command by itself: the server holds it back and puts it in his inbox, so don't ask separately. The server knows commands only by name. For any other way to deploy or publish, such as a script whose name doesn't say so, ask him with `ask_user` first. Either way, don't try another route: finish what doesn't depend on it and end your turn.
 - Stop and ask him when QA fails the same change three times.
+- Ask him with the `ask_user` tool, with the answer you recommend. It reaches his inbox. Keep going with work that doesn't depend on it.
 - A thread that another thread created never pushes. It commits, and the server merges its work.
 
 ## Commands
@@ -57,18 +63,43 @@ Run `npm run typecheck` and `npm test` after every change. Run `npm test`, `git 
 ## Files
 
 - `src/app.ts`: the pages. `App.define` and `Page.define` from `@adeptus/core/web` declare URLs, data and views.
-- `src/style.css`: global styles, included automatically.
+- `src/design/`: the design system, the parts that every screen is built from. See below.
+- `src/style.css`: the styles of the screens, included automatically. It imports `src/design/index.css`, then `src/sides.css` for the layout without a sidebar.
 - `src/app.test.ts`: a navigation test with `Testing.router` from `@adeptus/core/testing`. Add tests next to it.
 - `src/server.test.ts`: the document the server answers, in process, with `Testing.server`.
 - `src/app.server.ts`: server-only `appLayer`, built once for the server, and `services`, a Layer or a function from `Request` to a Layer built for each request.
 - `src/**/*.actions.server.ts`: form action handlers, discovered by the Vite plugin.
+
+### The design system
+
+A new screen uses what `src/design` has before it writes its own. Import it only from `./design`, its one entry. Each file has the CSS of the same name beside it.
+
+| File | What it has |
+| --- | --- |
+| `tokens.css`, `base.css` | Every color, radius, shadow and font. The page's defaults and the focus ring |
+| `icons.ts` | `icon`, by name. Add a new icon here |
+| `button.ts` | `Button`, `buttonLink`, `IconButton`, `iconLink`, `split`, the key hints, and `Press` for a button that a screen draws itself |
+| `field.ts` | `TextField` with a label and an error, and `TextInput` for one line without an error |
+| `menu.ts` | `choices` with `choice` for radio buttons, and `actions` for links and buttons. Both work without JavaScript |
+| `dialog.ts`, `drawer.ts`, `float.ts` | `Dialog`, `ConfirmDialog` and `dialogForm`. `Drawer`, also as a phone's sheet. `Tooltip` and `HoverCard` |
+| `panel.ts` | `toolbar`, `panelHead`, `tabs` for views that each have a URL, and `spacer` |
+| `disclosure.ts` | `disclosure`: content that folds away below a line |
+| `tile.ts` | `tile`, the colored square of a state, and `notMerged` |
+| `text.ts` | `notice` for what became of an action, `codeBlock`, and `unseen` for a screen reader |
+
+- The library knows nothing about threads, turns, crews or agents. It gets its data and labels as arguments and imports only packages. A part made for one feature stays beside its screen and is built from the library.
+- What a second place needs moves into the library. Don't add a variant that nothing uses.
+- The place of a part, and the room around it, are the screen's: give it a `class`, or select it by where it stands.
+- `src/design/design.test.ts` fails when a color is written outside `tokens.css`, when the library imports from the app, and when a screen imports a control of `@adeptus/ui` that the library already wraps.
 
 ## Inspect the running app
 
 Check every change that users can see, and every change to loaders, queries, navigation or streams, against the running app with the Adeptus DevTools. Use them before screenshots or ad hoc scripts. Read `node_modules/@adeptus/devtools/AGENTS.md` and `node_modules/@adeptus/core/skills/adeptus-verify/references/mcp.md` for the full tool list.
 
 - **Dev server:** run it on port 5176: `npm run dev -- --port 5176 --strictPort`. `vite.config.ts` keeps `adeptus({ devtools: true })`. Vite prints `➜ MCP: http://localhost:5176/__adeptus/mcp`, which is registered as `adeptus` in `.mcp.json`. If Vite prints another port, update `.mcp.json`.
+- **In a builder's worktree** (a folder under `.adeptus-code/worktrees/`): port 5176 and the `adeptus` tools belong to the main checkout and don't show your edits. Run your own server on a free port, such as `npm run dev -- --port 5300 --strictPort`, and call the DevTools at that port's `/__adeptus/mcp`. Don't change `.mcp.json`. Run it with your shell tool's own background option or session, never with `nohup` or `&`, which leave it running after your turn. Start it as a command by itself, with nothing before it, after it or piped: in any other form Codex keeps it in its sandbox, where it crashes with `EMFILE` when a page loads. Stop your server before your turn ends, or the turn stays open for four more minutes.
 - **Panel:** the inspector panel loads in any browser tab of the dev server on `localhost`. On a LAN address over plain http (a phone through `HARNESS_HOSTS`), the app still works, but the inspector stays off, because it needs a secure context.
+- **Browser:** building turns in Adeptus Code have `browser_*` tools, for a headless Chrome of their own. Take a screenshot at phone and desktop width and read the image before you call visible work done.
 - **MCP client:** the endpoint answers only loopback requests whose `Origin` is the dev server, such as `http://localhost:5176`. If the `adeptus` tools aren't in your session, call it over JSON-RPC: `initialize` first, then send its `mcp-session-id` header with every `tools/call`.
 - **Loop:**
   1. Open the page in a browser tab on `localhost`, then call `list_tabs`.

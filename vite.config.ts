@@ -1,4 +1,5 @@
 import { lstatSync } from "node:fs"
+import { basename, join } from "node:path"
 import { defineConfig } from "vite-plus"
 import { adeptus } from "@adeptus/core/vite"
 
@@ -9,15 +10,21 @@ import { adeptus } from "@adeptus/core/vite"
 // a rebuild in ../adeptus shows up after a restart.
 const linked = lstatSync("node_modules/@adeptus/core").isSymbolicLink()
 
+// A builder's worktree links to this checkout's node_modules, where Vite keeps its bundled
+// dependencies. Each needs a folder of its own, or its dev server replaces files another one serves.
+const borrowed = lstatSync("node_modules").isSymbolicLink()
+
 export default defineConfig({
+  ...(borrowed && { cacheDir: "node_modules/.vite-" + basename(import.meta.dirname) }),
   ...(linked && {
     resolve: { preserveSymlinks: true },
     ssr: { noExternal: [/^@adeptus\//] },
     optimizeDeps: { force: true },
   }),
   // The stable copy builds in here. Vite would reload the app, and end its turns, for each build's
-  // tsconfig.json.
-  server: { watch: { ignored: ["**/.adeptus-code/**"] } },
+  // tsconfig.json. Only this checkout's folder: a builder's worktree is inside one, and its own dev
+  // server must see its edits.
+  server: { watch: { ignored: [join(import.meta.dirname, ".adeptus-code") + "/**"] } },
   // The tests start real processes, which take seconds on a busy machine: one test runs git 59
   // times in a row, at about 4 s each when it was measured under load. Builders' worktrees in
   // .adeptus-code have their own copies of the tests, which are not this checkout's to run.
