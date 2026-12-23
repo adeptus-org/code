@@ -3602,19 +3602,22 @@ const MissingNotice = Page.component(
         ui.el("p", {}, "This thread was deleted or the link is incorrect.")),
 )
 
-const missingPane = (ui: Page.TemplateUI, id: string, close?: string) =>
+const missingPane = (ui: Page.TemplateUI, id: string, close?: string, sides = false) =>
   ui.el(
     "section",
     close === undefined ? { class: "thread", "data-pane": "main", "aria-label": "Thread" } : sideAttrs,
     close === undefined
-      ? ui.el("header", { class: "thread-head" }, ui.el("h1", focusHere, "Thread not found"))
+      ? ui.el("header", { class: "thread-head" }, sides
+        ? ui.el("div", { class: "thread-title" }, ui.el("h1", focusHere, JobsButton(ui, { title: "Thread not found" })))
+        : ui.el("h1", focusHere, "Thread not found"))
       : sideHead(ui, { title: "Thread not found", close }),
     MissingNotice(ui, { key: id, pane: close === undefined ? "main" : "side", id }),
   )
 
 /** The panel open beside the page. The shell draws the changes, and a thread's page its crew. The crew
- * view, `now` or `history`, takes the conversation's place, or is a sheet on a phone. `map` was its address before. */
-const Panel = Schema.optional(Schema.Literals(["crew", "changes", "now", "history", "map"]))
+ * view, `now` or `history`, takes the conversation's place, or is a sheet on a phone. `map` was its address before. `thread` is
+ * the left part of the layout without a sidebar, where a narrow window has room for one. */
+const Panel = Schema.optional(Schema.Literals(["crew", "changes", "now", "history", "map", "thread"]))
 
 /** Whether the server answers a posted form. The browser never says so. */
 export const Posted = Context.Reference<boolean>("harness/Posted", { defaultValue: () => false })
@@ -3705,7 +3708,7 @@ export const threadPage = Page.define({
     const links = (pane: Pane): StepLinks => ({ pane, href: (step) => page.hrefSelf({ search: { ...keep, step } }), open: page.search.step })
     const dock = { answer: page.intent("answer"), retry: page.intent("retry"), about, address }
     const part = !sides || crew === null || side !== undefined || panel === "changes" ? undefined : view ?? "now"
-    const main = page.data.id === null ? missingPane(ui, page.params.id) : ui.el(
+    const main = page.data.id === null ? missingPane(ui, page.params.id, undefined, sides) : ui.el(
       "section",
       { class: "thread", key: "main", "data-pane": "main", "aria-label": sides && leads ? "Commander" : "Thread", ref: watch({ pane: "main", id: page.params.id, turns: page.data.turns }) },
       ui.el(
@@ -3847,8 +3850,16 @@ const fitScreen = Page.ref<HTMLElement>()((element, _, signal) => Effect.sync(()
 /** The shell from design/harness.pen: threads on the left, the thread, and its changes. */
 /** Says in the address that the changes show, where a thread without a crew has nothing else beside it. So
  * they stay, with the message written there, when it starts a helper. */
-const stayOnChanges = Page.ref<HTMLElement, { readonly href: string }>()((_, { href }) => Effect.flatMap(Navigator, (nav) =>
-  matchMedia("(min-width: 1200px)").matches ? nav.go(href + location.hash, { history: "replace" }) : Effect.void))
+const stayOnChanges = Page.ref<HTMLElement, { readonly href: string }>()((_, { href }) => Effect.flatMap(Navigator, (nav) => {
+  // A narrow window shows them once it is wider.
+  const wide = matchMedia("(min-width: 1200px)")
+  return Stream.fromEventListener(wide, "change").pipe(
+    Stream.map(() => wide.matches),
+    Stream.prepend([wide.matches]),
+    Stream.filter((matches) => matches),
+    Stream.runForEach(() => nav.go(href + location.hash, { history: "replace" })),
+  )
+}))
 
 export const shell = App.layout({
   path: "/",
@@ -3902,17 +3913,19 @@ export const shell = App.layout({
     const shown = asked || (sides && works && !crewed && side === undefined)
     const partTabs = (["now", "history", "changes"] as const).map((panel) => [panel, page.hrefSelf({ search: { panel } })] as const)
     const sideTitle = page.data.threads.find(({ id }) => id === side)?.title
-    const right = page.search.panel !== undefined || side !== undefined
-    // The helper on the right keeps its name in the message box.
+    const right = page.search.panel !== "thread" && (page.search.panel !== undefined || side !== undefined)
+    // One that was just deleted isn't, while the page goes on to a new thread.
+    const listed = page.data.threads.some(({ id }) => id === open)
+    // What is open on the right stays in the address, so the way back leads to it.
     const left = open === undefined ? page.href(newThread, { search: { new: "1" } })
-      : threadHref(open, { about: page.data.threads.some(({ id, parent }) => id === side && parent === open) ? side : page.url.searchParams.get("about") ?? undefined })
+      : side === undefined ? closed : page.hrefSelf({ search: { panel: "thread" } })
     return ui.el(
       "div",
       // The page's toolbar leaves room for the button, whose counts are in a font of one width.
       { class: "app", "data-layout": page.data.layout, ...(sides && works && { "data-part": right ? "right" : "left" }), style: `--counts: ${counts.length}; --digits: ${changeDigits(files)}`, ref: followServer(page.data.versions) },
       Palette(ui, { ...threads, paths: page.data.paths }),
       ...(sides ? [
-        TopBar(ui, { ...threads, open, shown: right ? "right" : "left", parts: works ? { left, right: crewed ? partTabs[0]![1] : partTabs[2]![1], crew: crewed } : undefined }),
+        TopBar(ui, { ...threads, open, shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : crewed ? partTabs[0]![1] : partTabs[2]![1], crew: crewed } : undefined }),
         JobsOpen(ui, {}),
       ] : []),
       ui.el("nav", { class: "sidebar", id: "jobs", "aria-label": "Threads", ref: rememberCrews() }, Brand(ui, threads),
@@ -3936,7 +3949,7 @@ export const shell = App.layout({
       DetailsSheet(ui, { row: detailed, commander: page.data.threads.find(({ id }) => id === detailed?.thread.parent)?.title, current: detailed !== undefined && detailed.thread.id === open, closed }),
       ...(shown ? [ui.el(
         "aside",
-        { class: "changes", "aria-label": "Changes", ...(!asked && open !== undefined && { ref: stayOnChanges({ href: partTabs[2]![1] }) }) },
+        { class: "changes", "aria-label": "Changes", ...(!asked && listed && { ref: stayOnChanges({ href: partTabs[2]![1] }) }) },
         sides ? ui.el("header", { class: "thread-head" },
           ...(side !== undefined ? [ui.el("a", { class: "picker side-back", href: closed }, ico(ui, "chevronLeft"), tx(ui, titleOf(sideTitle ?? "Thread"))), ui.el("h2", {}, "Changes")]
             : crewed ? [crewTabs(ui, "changes", Object.fromEntries(partTabs) as Record<(typeof partTabs)[number][0], string>)] : [ui.el("h2", {}, "Changes")]))

@@ -126,7 +126,7 @@
 @media (min-width: 761px) and (max-width: 1199px) and (scripting: enabled) {
   .app[data-layout="sides"] {
     .bar-top > .part-switch { display: flex; }
-    &[data-part="left"] > .changes, &[data-part="left"] .crew-part, &[data-part="left"] > .changes-toggle { display: none; }
+    &[data-part="left"] > .changes, &[data-part="left"] .panes > :is(.crew-part, [data-pane="side"]), &[data-part="left"] > .changes-toggle { display: none; }
     &:has(> .changes) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "bar" "main"; }
     &[data-part="left"] .panes > [data-pane="main"] { flex: 1 1 0; border: 0; }
     &[data-part="left"] > [data-router-outlet] { margin-right: 8px; border-radius: var(--outer); }
