@@ -214,6 +214,26 @@ export type Layout = typeof Layout.Type
 export const layoutCookie = "adeptus-code-layout"
 export const layoutIn = (cookies: string | null): Layout =>
   (cookies ?? "").split(/;\s*/).includes(layoutCookie + "=sides") ? "sides" : "sidebar"
+
+/** The threads that have a tab in the layout without a sidebar, in order. Each browser keeps its own, in
+ * a cookie for the same reason. */
+export const tabsCookie = "adeptus-code-tabs"
+export const tabsIn = (cookies: string | null): ReadonlyArray<string> => {
+  const line = (cookies ?? "").split(/;\s*/).find((line) => line.startsWith(tabsCookie + "=")) ?? ""
+  return [...new Set(line.slice(tabsCookie.length + 1).split(".").filter((id) => /^[\w-]{1,64}$/.test(id)))]
+}
+/** A browser keeps 4 KB of a cookie, and one ID takes 37 bytes. */
+const mostTabs = 80
+/** `kept` with a tab at the end for each of `more`. An ID that isn't in `known` stays: it can be of a
+ * thread that this page hasn't read yet, or of another copy of the app, since ports share cookies. When
+ * there are too many, those go first, and then the oldest. */
+export const keepTabs = (kept: ReadonlyArray<string>, more: ReadonlyArray<string>, known: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const all = [...new Set([...kept, ...more])]
+  const spare = [...all.filter((id) => !known.includes(id) && !more.includes(id)), ...all.filter((id) => known.includes(id) && !more.includes(id))]
+  const gone = new Set(spare.slice(0, Math.max(0, all.length - mostTabs)))
+  return all.filter((id) => !gone.has(id))
+}
+
 const repository = { project: Schema.String, providers: Providers, layout: Layout }
 /** A thread page's read: its thread, and the one open beside it at `?with=`, if any. Both come in
  * one read so the server draws both panes, which a page without JavaScript needs. */
@@ -334,6 +354,8 @@ export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
   staleTime: "1 minute",
   success: Schema.Struct({
     ...repository,
+    /** What `tabsIn` read, only in the layout without a sidebar. */
+    tabs: Schema.optional(Schema.Array(Schema.String)),
     versions: Versions,
     branch: Schema.String,
     threads: Schema.Array(ThreadSummary),

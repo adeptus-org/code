@@ -75,17 +75,38 @@ export const byHealth = <R>(helpers: ReadonlyArray<R>, healthOf: (helper: R) => 
   return [...helpers].sort((a, b) => rankOf(healthOf(a)) - rankOf(healthOf(b)))
 }
 
-/** What the project's tab says, in short: what needs the person, or else the worst health in a crew that
- * works, or else how many helpers work. `at` is the crew it leads to: the one that has waited longest. */
-export const tabOf = <R extends Row>(groups: ReturnType<typeof groupsOf<R>>, healthOf: (thread: ThreadSummary) => Health | undefined): { readonly need?: Need; readonly at?: Crew<R>; readonly words: string } => {
-  const inside = (name: Group) => groups.find((group) => group.name === name)?.crews ?? []
+/** The threads that have to have a tab: those that need the person, the one that has waited longest first,
+ * and the `open` one, or its commander. */
+export const neededTabs = <R extends Row>(groups: ReturnType<typeof groupsOf<R>>, open: string | undefined): ReadonlyArray<string> => {
+  const crews = groups.flatMap(({ crews }) => crews)
   const since = ({ from }: Crew<R>) => from.askedAt ?? from.began ?? from.created ?? 0
-  const [asks] = [...inside("needs")].sort((a, b) => since(a) - since(b))
-  if (asks?.need) return { need: asks.need, at: asks, words: "" }
-  const helpers = inside("working").flatMap((crew) => crew.helpers.map(({ thread }) => thread))
-  const [word] = byHealth(helpers, healthOf).map(healthOf)
-  if (word !== undefined && rankOf(word) < rankOf("Steady")) return { words: `${helpers.filter((helper) => healthOf(helper) === word).length} ${word.toLowerCase()}` }
-  const working = helpers.filter(({ state }) => state === "running").length
+  const asks = crews.filter(({ need }) => need).sort((a, b) => since(a) - since(b))
+  return [...new Set([...asks, ...crews.filter((crew) => isIn(crew, open))].map(({ lead }) => lead.thread.id))]
+}
+/** Whether `id` is the commander or a helper of the crew. */
+export const isIn = <R extends Row>({ lead, helpers }: Crew<R>, id: string | undefined) => [lead, ...helpers].some(({ thread }) => thread.id === id)
+
+/** The tabs of the layout without a sidebar: the ones `kept`, in their order, then those that have to be
+ * there. A helper has none, since its commander's stands for the crew, and neither has a deleted thread. */
+export const tabsOf = <R extends Row>(groups: ReturnType<typeof groupsOf<R>>, kept: ReadonlyArray<string>, open: string | undefined): ReadonlyArray<Crew<R>> => {
+  const crews = groups.flatMap(({ crews }) => crews)
+  return [...new Set([...kept, ...neededTabs(groups, open)].flatMap((id) => crews.find((crew) => isIn(crew, id)) ?? []))]
+}
+/** The tab that shows once `closed` is gone: the next one, or else the one before. */
+export const tabAfter = (tabs: ReadonlyArray<string>, closed: string): string | undefined => {
+  const at = tabs.indexOf(closed)
+  return tabs[at + 1] ?? tabs[at - 1]
+}
+
+/** What a tab says, in short: what its crew needs from the person, or else the worst health in it while it
+ * works, or else how many helpers work. */
+export const tabState = <R extends Row>({ need, group, helpers }: Crew<R>, healthOf: (thread: ThreadSummary) => Health | undefined): { readonly need?: Need; readonly words: string } => {
+  if (need) return { need, words: "" }
+  if (group !== "working") return { words: "" }
+  const threads = helpers.map(({ thread }) => thread)
+  const [word] = byHealth(threads, healthOf).map(healthOf)
+  if (word !== undefined && rankOf(word) < rankOf("Steady")) return { words: `${threads.filter((helper) => healthOf(helper) === word).length} ${word.toLowerCase()}` }
+  const working = threads.filter(({ state }) => state === "running").length
   return { words: working ? `${working} helper${working === 1 ? "" : "s"}` : "" }
 }
 

@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { foldedOf, groupsOf, heldReason, spentBy, tabOf, tokenWords, took, untilNext, workedBy, workTime } from "./groups"
+import { foldedOf, groupsOf, heldReason, spentBy, tabAfter, tabsOf, tabState, tokenWords, took, untilNext, workedBy, workTime } from "./groups"
 import type { ThreadSummary } from "./threads"
 import { thread } from "./threads.fake"
 
@@ -74,17 +74,40 @@ it("folds what is done in a crew of more than five, the least healthy first, but
   expect(fold("abcdef", "b")).toEqual(["caeb", "df"])
 })
 
-it("says in the project's tab what needs the person first, then the worst health, then how many work", () => {
-  const tab = (health: Record<string, "Steady" | "In circles">, ...rows: ReadonlyArray<ReturnType<typeof row>>) => {
-    const { need, at, words } = tabOf(groupsOf(rows), ({ id }) => health[id])
-    return [need, at?.lead.thread.id, words]
-  }
+it("says in a thread's tab what its crew needs from the person first, then the worst health, then how many work", () => {
+  const tab = (health: Record<string, "Steady" | "In circles">, ...rows: ReadonlyArray<ReturnType<typeof row>>) =>
+    groupsOf(rows).flatMap(({ crews }) => crews).map((crew) => {
+      const { need, words } = tabState(crew, ({ id }) => health[id])
+      return [crew.lead.thread.id, need ?? words]
+    })
   const crew = [row("lead", { state: "running" }), row("a", { parent: "lead", state: "running" }), row("b", { parent: "lead", state: "running" })]
-  // The one that has waited longest.
-  expect(tab({ a: "In circles" }, ...crew, row("new", { ask, askedAt: 2 }), row("old", { ask, askedAt: 1 }))).toEqual(["question", "old", ""])
-  expect(tab({ a: "Steady", b: "In circles" }, ...crew)).toEqual([undefined, undefined, "1 in circles"])
-  expect(tab({ a: "Steady", b: "Steady" }, ...crew)).toEqual([undefined, undefined, "2 helpers"])
-  expect(tab({}, row("quiet"))).toEqual([undefined, undefined, ""])
+  // Each has its own state.
+  expect(tab({ a: "In circles" }, ...crew, row("asks", { ask }))).toEqual([["asks", "question"], ["lead", "1 in circles"]])
+  expect(tab({ a: "In circles" }, ...crew, row("c", { parent: "lead", ask }))).toEqual([["lead", "question"]])
+  expect(tab({ a: "Steady", b: "Steady" }, ...crew)).toEqual([["lead", "2 helpers"]])
+  expect(tab({}, row("quiet"))).toEqual([["quiet", ""]])
+})
+
+it("gives each opened thread a tab, in the order they were opened", () => {
+  const rows = [row("new"), row("lead"), row("help", { parent: "lead" }), row("old"), row("late", { ask, askedAt: 2 }), row("early", { parent: "boss", ask, askedAt: 1 }), row("boss")]
+  const tabs = (kept: ReadonlyArray<string>, open?: string) => tabsOf(groupsOf(rows), kept, open).map(({ lead }) => lead.thread.id).join(" ")
+  // One that needs the person has a tab without being opened, or after its tab was closed. The one that
+  // has waited longest is first.
+  expect(tabs([])).toBe("boss late")
+  expect(tabs(["old", "late", "new"])).toBe("old late new boss")
+  // Opening one adds it at the end, and only selects it if it has a tab.
+  expect(tabs(["old", "boss", "late"], "new")).toBe("old boss late new")
+  expect(tabs(["old", "boss", "late"], "old")).toBe("old boss late")
+  // A helper has none: its commander's is there instead.
+  expect(tabs(["boss", "late"], "help")).toBe("boss late lead")
+  expect(tabs(["help", "lead", "boss", "late"])).toBe("lead boss late")
+  // Neither has a deleted thread. A helper of one stands on its own.
+  expect(tabs(["gone", "boss", "late"], "gone")).toBe("boss late")
+  expect(tabsOf(groupsOf([row("left", { parent: "gone" })]), [], "left")).toHaveLength(1)
+})
+
+it("shows the next tab when the open one is closed, or else the one before", () => {
+  expect([tabAfter(["a", "b", "c"], "b"), tabAfter(["a", "b", "c"], "c"), tabAfter(["a"], "a")]).toEqual(["c", "b", undefined])
 })
 
 it("tells work time from a second to many hours", () => {

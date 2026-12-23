@@ -6,7 +6,7 @@ import { options } from "./app.server"
 import { App, Page } from "@adeptus/core/web"
 import { app, missingContent, Posted, stop, stopBeside, threadPage } from "./app"
 import { fakeThreads, thread } from "./threads.fake"
-import { Thread, type Pulse, type ThreadSummary } from "./threads"
+import { Thread, Workspace, type Pulse, type ThreadSummary } from "./threads"
 
 it.effect("says why a Stop was refused, above the message box of the pane it was pressed in", () =>
   Effect.gen(function* () {
@@ -184,5 +184,26 @@ it.effect("draws what each helper and all of them worked and used, by the server
       expect(said.sort()).toEqual(["30 seconds of work, 2 thousand tokens", "42 minutes of work, 1.2 million tokens", "9 seconds of work, 940 tokens", "Helpers: 42 minutes of work, 1.2 million tokens"])
       expect(html).not.toContain("from the cache")
     }
+  }),
+)
+
+it.effect("draws the tabs in the first page: the ones the browser kept, then who needs the person and what is open", () =>
+  Effect.gen(function* () {
+    const ask = { question: "Which one?", recommended: "A", others: [] }
+    const threads: ReadonlyArray<ThreadSummary> = [thread, { ...thread, id: "b2", parent: "a1" }, { ...thread, id: "c3", title: "Third" }, { ...thread, id: "d4", title: "Fourth", ask }]
+    const tabsAt = (path: string, tabs: ReadonlyArray<string>, layout: "sides" | "sidebar" = "sides") => Effect.gen(function* () {
+      const read = Workspace.toLayer(() => Effect.succeed({
+        project: "demo", providers: { claude: true, codex: false }, layout, tabs, versions: { threads: 0, tree: 0, accounts: 0 }, branch: "main", threads, paths: [], builders: [], files: [] }))
+      const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(new Set(), thread, () => false, { layout, threads }), read) })
+      const html = yield* Effect.flatMap(server.fetch(path), (response) => Effect.promise(() => response.text()))
+      const strip = /<ul class="tab-strip".*?<\/ul>/s.exec(html)?.[0] ?? ""
+      return [...strip.matchAll(/<li.*?<\/li>/gs)].map(([tab]) => [/data-thread="(\w+)"/.exec(tab)?.[1] ?? "new", tab.includes('aria-current="page"') ? "open" : "", tab.includes("tab-close") ? "closes" : ""].filter(Boolean).join(" "))
+    })
+    // One that needs the person can't be closed.
+    expect(yield* tabsAt("/t/a1", ["c3", "gone"])).toEqual(["c3 closes", "d4", "a1 open closes"])
+    // A helper opens beside its commander, whose tab is the open one.
+    expect(yield* tabsAt("/t/a1?with=b2", ["a1", "d4", "b2"])).toEqual(["a1 open closes", "d4"])
+    expect(yield* tabsAt("/?new=1", ["d4", "c3"])).toEqual(["d4", "c3 closes", "new open closes"])
+    expect(yield* tabsAt("/t/a1", ["c3"], "sidebar")).toEqual([])
   }),
 )

@@ -242,6 +242,21 @@ The second version settled some of these. Their numbers stay, because commits an
 106. **A command that failed says "failed" on its card, but not in rose**, since its bar isn't rose either. Only a check's failure says something about the work. One that was cut short says "didn't finish".
 107. **A helper that a server restart stopped says "By a server restart"** and the time under Stopped.
 
+## Tabs in the layout without a sidebar
+
+`design/no-sidebar/BRIEF.md` has one tab per project. On December 23, 2026 Felipe asked for one per thread, and that wins. The look of the tabs is the boards'.
+
+108. **A tab is a commander or a thread without a crew.** A helper has none: its commander's tab is the open one. A helper whose commander was deleted stands on its own, so it gets one.
+109. **Opening a thread adds its tab at the end.** A thread opened beside another one gets none until it is opened itself.
+110. **A thread that needs the person always has a tab, without a button to close it.** The tab stays once the thread is answered, so tabs never change places. Then it can be closed.
+111. **Closing a tab only takes the tab away.** The next one opens, or else the one before, or else New thread. The button lies over the tab's state, so tabs keep their width under the pointer. A touch screen shows it on the open tab.
+112. **New thread is a tab only while it is open.** Its draft stays for the next time. The tab becomes the thread's when it starts.
+113. **The tabs are in the cookie `adeptus-code-tabs`**, so the server's first page has them. It keeps up to 80. It also keeps IDs that the page doesn't know, since copies of the app on other ports share it. A window reads it again when it gets the focus.
+114. **The server also reads the threads with a tab that are older than the 50 it lists.** One that needs the person, is older than those and never had a tab is still missing, as it is from the sidebar.
+115. **Tabs shrink to 124px, or more with a state, and then the strip scrolls.** A tab is at most 280px wide.
+116. **A tab's card starts with the thread's name when the thread asks something**, since its tab may cut it. The board has only the question. A thread that asks nothing shows its name and its commander's report, or else its last message.
+117. **New thread has no board.** It has the left part of NoSideNow: the title row with the list of threads, what the modes do and the link to connect plans under it, and the message box at the bottom.
+
 ## Approving a command
 
 - Every control in a question or an approval posts `answer` with the thread, the question and the command, never `reply`.

@@ -27,6 +27,8 @@ interface TooltipProps<N, C> extends FloatProps<N, C> {
 interface HoverCardProps<N, C, H> extends FloatProps<N, C> {
   readonly disabled: boolean
   readonly host: Page.TemplateAttributes<HTMLDivElement, H>
+  /** Where it opens. Beside the link by default. */
+  readonly side?: "right" | "bottom" | undefined
 }
 
 const TooltipBase = Page.component(
@@ -45,13 +47,13 @@ export const Tooltip = <N, C>(ui: Page.TemplateUI, props: TooltipProps<N, C>): P
 
 const HoverCardBase = Page.component(
   { state: ({ id }: HoverCardProps<never, never, never>) => ({ control: Card.local({ id, delay: 400, closeDelay: 150 }) }) },
-  ({ open, onOpenChange, link, words, class: own, content, disabled, host }: HoverCardProps<never, never, never>, _services, ui) => {
+  ({ open, onOpenChange, link, words, class: own, content, disabled, host, side = "right" }: HoverCardProps<never, never, never>, _services, ui) => {
     const { control } = ui.state.value
     return control.render({ open, disabled, onOpenChange }, () => ui.el("div", host,
       partEl(ui, control, "trigger", { tag: "a", attrs: link }, ...words),
-      Card.Content(ui, control, { slotProps: { side: "right", align: "start", sideOffset: 14, alignOffset: -34 }, attrs: { class: own === undefined ? "hover-card" : "hover-card " + own } }, ...content)))
+      Card.Content(ui, control, { slotProps: side === "right" ? { side, align: "start", sideOffset: 14, alignOffset: -34 } : { side, align: "start", sideOffset: 8, alignOffset: -4, collisionPadding: 8 }, attrs: { class: own === undefined ? "hover-card" : "hover-card " + own } }, ...content)))
   },
 )
-/** More about what a link leads to, beside it, once the pointer rests there. It can hold links and buttons. */
+/** More about what a link leads to, beside or below it, once the pointer rests there. It can hold links and buttons. */
 // ADEPTUS-WORKAROUND: Page.component can't be generic. See dialog.ts.
-export const HoverCard = <N, C, H>(ui: Page.TemplateUI, props: HoverCardProps<N, C, H>): Page.TemplateRoot<N, C | H> => HoverCardBase(ui, keyed(props as HoverCardProps<never, never, never>))
+export const HoverCard = <N, C, H = never>(ui: Page.TemplateUI, props: HoverCardProps<N, C, H>): Page.TemplateRoot<N, C | H> => HoverCardBase(ui, keyed(props as HoverCardProps<never, never, never>))

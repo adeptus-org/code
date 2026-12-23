@@ -30,11 +30,34 @@
     /* ---- The top bar */
     .bar-top { display: flex; grid-area: bar; align-items: center; gap: 4px; min-width: 0; padding: 0 50px 0 16px; }
     .bar-top > .mark { flex: none; width: 16px; height: 16px; margin-right: 8px; border-radius: 5px; background: var(--accent); }
-    .bar-top nav { display: flex; gap: 4px; min-width: 0; }
-    .project-tab { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 420px; height: 34px; padding: 0 12px 0 10px; border-radius: var(--inner); color: var(--text); background: var(--raised); font-weight: 500; text-decoration: none; }
-    .project-tab .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .project-tab small { flex: none; color: var(--text3); font-size: 11px; font-weight: 400; line-height: 16px; }
-    .project-tab:has(.tile) { padding-right: 6px; }
+    .bar-top > nav { display: flex; min-width: 0; }
+    /* Room for the focus rings, which a strip that scrolls would cut. */
+    .tab-strip { display: flex; gap: 4px; min-width: 0; margin: -4px; padding: 4px; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline: 4px; scrollbar-width: none; list-style: none; }
+    /* Tabs share what room there is, down to where a name still says something. */
+    .tab { position: relative; flex: 0 1 auto; min-width: 124px; max-width: 280px; }
+    .tab[data-state="words"] { min-width: 188px; }
+    .tab[data-state="need"] { min-width: 146px; }
+    .tab[data-short] { flex-shrink: 0; min-width: 0; }
+    .tab-link { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px 0 10px; border-radius: var(--inner); color: var(--text2); font-weight: 500; text-decoration: none; }
+    .tab-link > .octicon { flex: none; color: var(--text3); }
+    .tab-link .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tab-link small { flex: none; color: var(--text3); font-size: 11px; font-weight: 400; line-height: 16px; }
+    .tab-link:has(.tile) { padding-right: 8px; color: var(--text); }
+    .tab-link[aria-current] { color: var(--text); background: var(--raised); }
+    .tab:hover > .tab-host > .tab-link { background: var(--raised); }
+    /* The button lies over the tab's end, so the tabs keep their width under the pointer. */
+    .tab-close { position: absolute; top: 5px; right: 5px; min-width: 24px; height: 24px; border-radius: 6px; background: var(--raised); opacity: 0; pointer-events: none; }
+    .tab-close:hover { color: var(--text); background: var(--sunken); }
+    .tab:is(:hover, :has(:focus-visible)) > .tab-close { opacity: 1; pointer-events: auto; }
+    .tab:is(:hover, :has(:focus-visible)):has(> .tab-close) small { opacity: 0; }
+    .tab:is(:hover, :has(:focus-visible)):has(> .tab-close) .tab-link:not(:has(small)) .title { margin-right: 14px; }
+    .tab-new { flex: none; }
+    .tab-card { display: grid; gap: 10px; width: 340px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 66px); padding: 14px 16px; overflow-y: auto; color: var(--text2); overflow-wrap: anywhere; }
+    .tab-card strong { display: block; color: var(--text); font-weight: 600; }
+    .tab-card p { margin-top: 2px; }
+    .tab-card .preview { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+    .tab-card small { font-size: 11px; line-height: 16px; }
+    .tab-card > .tab-name { margin-bottom: -6px; color: var(--text3); }
     .bar-top > .part-switch { display: none; flex: none; }
     .part-switch .picker .tile { margin-block: -2px; }
     > .search-host { grid-area: bar; align-self: center; margin: 0 14px 0 0; }
@@ -96,6 +119,14 @@
     .sidebar .group { margin-top: 8px; }
     .sidebar .home-links { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 8px 4px; }
 
+    /* ---- New thread: the title above says what it is, and the message box is where a thread has it */
+    .start { justify-content: flex-start; }
+    .start > .jobs-head { position: static; flex: none; }
+    .start > .welcome { gap: 14px; width: 100%; margin: 0; padding: 8px max(20px, (100% - 680px) / 2) 0; overflow-y: auto; }
+    .start > .welcome > h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .start > .welcome > :is(.connect-button, .reopen) { justify-self: start; margin: 0; }
+    .start > .composer-area { width: min(760px, 100%); margin: auto auto 0; padding: 14px; }
+
     /* ---- The crew beside its commander */
     .crew-now[data-part] { padding: 10px 24px 24px; }
     .crew-now[data-part] > header { padding-bottom: 16px; }
@@ -117,6 +148,15 @@
     .app[data-layout="sides"] .crew-now[data-part][data-goals] .steps-now :is(.step-pulse, .progress):empty { display: block; }
     .app[data-layout="sides"] .crew-now[data-part][data-goals] .steps-now > li:has(.step-pulse > small) > :is(.step-of, .progress, .health, .step-stop) { margin-bottom: 20px; }
     .app[data-layout="sides"] .crew-now[data-part] .steps-now > li > :is(.step-told, .goals-box) { margin-top: 12px; }
+  }
+}
+
+/* Nothing hovers over a touch screen, so the open tab always has its button. */
+@media (min-width: 761px) and (hover: none) and (scripting: enabled) {
+  .app[data-layout="sides"] {
+    .tab:has(> .tab-host > [aria-current], > [aria-current]) > .tab-close { opacity: 1; pointer-events: auto; }
+    .tab:has(> .tab-host > [aria-current], > [aria-current]) > .tab-host > .tab-link { padding-right: 32px; }
+    .tab > .tab-link[aria-current] { padding-right: 32px; }
   }
 }
 

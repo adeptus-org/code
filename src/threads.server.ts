@@ -6,7 +6,7 @@ import { makeGit } from "./git.server"
 import { WorkingTree } from "./tree.server"
 import { Turns } from "./turns.server"
 import { openWorktrees } from "./worktree.server"
-import { Actions, layoutIn, Plans, Thread, Workspace, type DiffLine, type FileChange } from "./threads"
+import { Actions, layoutIn, Plans, tabsIn, Thread, Workspace, type DiffLine, type FileChange } from "./threads"
 
 // A git failure here is the server's fault, not the reader's, so it fails as a defect (a 500).
 const gitIn = (cwd: string) => Effect.map(makeGit, (git) => (...args: ReadonlyArray<string>) =>
@@ -86,8 +86,9 @@ const untracked = Effect.fnUntraced(function* (cwd: string) {
 })
 
 const repository = { project: basename(process.cwd()), providers: { claude: installed("claude"), codex: installed("codex") } }
+const cookies = Effect.map(CurrentRequest, Option.match({ onNone: () => null, onSome: ({ headers }) => headers.get("cookie") }))
 /** The layout that the browser asking has picked. */
-const layout = Effect.map(CurrentRequest, Option.match({ onNone: () => layoutIn(null), onSome: ({ headers }) => layoutIn(headers.get("cookie")) }))
+const layout = Effect.map(cookies, layoutIn)
 
 const byPath = (files: ReadonlyArray<FileChange>) => [...files].sort((a, b) => a.path.localeCompare(b.path))
 
@@ -141,7 +142,17 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
     // Read the counts first so changes during the read are replayed on connection.
     const versions = { threads: yield* turns.version, tree: yield* tree.version, accounts: yield* accounts.version }
     const gitState = yield* Cache.get(snapshots, tree.edited(""))
-    return { ...repository, layout: yield* layout, versions, ...gitState, builders: yield* builders, threads: yield* turns.list }
+    const picked = yield* layout
+    const recent = yield* turns.list
+    const tabs = picked === "sides" ? tabsIn(yield* cookies) : []
+    // The list has only recent threads. An older one with a tab is still there, and so is its crew.
+    const older = yield* Effect.forEach(tabs.filter((id) => !recent.some((thread) => thread.id === id)), (id) => Effect.gen(function* () {
+      const crew = yield* turns.crew(id)
+      if (Option.isSome(crew)) return [crew.value.lead, ...crew.value.helpers]
+      return yield* Option.match(turns.get(id), { onNone: () => Effect.succeed([]), onSome: (read) => Effect.orElseSucceed(Effect.map(read, (thread) => [thread]), () => []) })
+    }))
+    const threads = [...new Map([...recent, ...older.flat()].map((thread) => [thread.id, thread])).values()]
+    return { ...repository, layout: picked, ...(picked === "sides" && { tabs }), versions, ...gitState, builders: yield* builders, threads }
   }))
 }))
 
