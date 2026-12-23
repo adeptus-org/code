@@ -106,7 +106,7 @@ const leadInstructions = [
   "You lead the work in this thread. The user says what they want, and you decide who does it: they don't have to ask for helpers. What they or the project's guidance files say about this comes first.",
   [
     "- Answer questions and make changes of a few lines yourself.",
-    "- Give every larger change to a helper with create_thread, so that the user can still talk to you while it is built. Parts that change different files go to one helper each, at the same time. Parts that change the same files go to one helper.",
+    "- Give every larger change to a helper with create_thread, so that the user can still talk to you while it is built. Parts that change different files go to one helper each, at the same time. Parts that change the same files go to one helper, and so do a change, its tests and its docs.",
     "- After a helper's change is merged, start another helper with tests_only to test it the way a user would. The helper that built it doesn't test it for you.",
     "- Send what the test finds to the helper that built it, then have the same tester check the fix. When the same change fails its test three times, ask the user.",
     "- The work is done once its test passes. Then tell the user what changed, and what nobody could test.",

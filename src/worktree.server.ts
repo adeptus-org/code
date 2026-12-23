@@ -134,7 +134,8 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         // Unfinished work, such as a conflict it was asked to resolve, stays as it is.
         if (!(yield* midMerge(cwd)) && (yield* clean(cwd))) {
           // It can have checked out another commit, to look at it or test it.
-          if ((yield* git(cwd, "symbolic-ref", "--short", "HEAD")).out !== branch) yield* git(cwd, "switch", branch)
+          // Its own branch is gone when it renamed that, and starts again from the same commit.
+          if ((yield* git(cwd, "symbolic-ref", "--short", "HEAD")).out !== branch && !(yield* git(cwd, "switch", branch)).ok) yield* git(cwd, "switch", "-c", branch)
           const target = yield* aimed(id)
           const merged = yield* git(cwd, "merge", "--no-edit", target)
           const kept = !merged.ok && keepConflict && (yield* conflictsIn(tools, cwd, target)).length > 0
@@ -223,7 +224,11 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         const target = found.success
         // Another commit that it checked out isn't its work.
         const branch = yield* git(cwd, "symbolic-ref", "--short", "HEAD")
-        if (branch.out !== branchOf(id)) return held(`Its worktree isn't on its own branch, ${branchOf(id)}, so nothing was merged. Switch back to it, with the work to merge.`)
+        if (branch.out !== branchOf(id)) {
+          // Named, since a commit on no branch can't be found again once the worktree leaves it.
+          const { out: commit } = yield* git(cwd, "rev-parse", "--short", "HEAD")
+          return held(`Its worktree isn't on its own branch, ${branchOf(id)}, but at commit ${commit}, so nothing was merged. If that commit has the work, switch to ${branchOf(id)} and run git merge ${commit} there.`)
+        }
         const unresolved = yield* conflictsIn(tools, cwd, target)
         if (unresolved.length > 0) return conflicted(target, unresolved)
         if (!(yield* clean(cwd))) return held("It left uncommitted changes. They need to be committed, or undone.")

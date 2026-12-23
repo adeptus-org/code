@@ -151,11 +151,12 @@ const mergedOf = (entries: ReadonlyArray<Entry>) => {
   return event?._tag === "landed" ? event : undefined
 }
 /** Whether the newest turn built something in its worktree that hasn't been merged or held back
- * yet. The log alone says so, so a restart in the middle of a merge starts it again. */
-const unlanded = (entries: ReadonlyArray<Entry>) => {
+ * yet. The log alone says so, so a restart in the middle of a merge starts it again. A turn given
+ * alone needs its thread's `brief`, which says whether that only tests. */
+const unlanded = (entries: ReadonlyArray<Entry>, brief = briefOf(entries)) => {
   const asked = promptsOf(entries).at(-1)
   const last = lastTurnEntry(entries)?.event
-  return asked?.worktree === true && asked.mode !== "plan" && !briefOf(entries)?.testsOnly && last?._tag === "done" && last.ok && landedOf(entries) === undefined
+  return asked?.worktree === true && asked.mode !== "plan" && !brief?.testsOnly && last?._tag === "done" && last.ok && landedOf(entries) === undefined
 }
 const landedNote = (entries: ReadonlyArray<Entry>) => {
   const landed = landedOf(entries)
@@ -239,15 +240,16 @@ const approvedPrompt = "The user approved this in the Adeptus Code inbox."
 /** Without it, a lead asks the user about the same command, and that answer approves nothing. */
 const heldNote = "\n\nIt waits for the user to approve a command, and that request is already in their inbox. Don't ask them about it or run it yourself: once they decide, the thread goes on and its next result comes to you."
 
-/** How the newest turn itself went, or a turn given alone, whoever stopped the thread since. */
-const turnState = ({ entries, over }: Log): ThreadState => {
+/** How the newest turn itself went, or a turn given alone with its thread's `brief`, whoever stopped
+ * the thread since. */
+const turnState = ({ entries, over, brief }: Log & { readonly brief?: Message | undefined }): ThreadState => {
   const last = lastTurnEntry(entries)?.event
-  if (last?._tag === "prompt" || unlanded(entries)) return "running"
+  if (last?._tag === "prompt" || unlanded(entries, brief)) return "running"
   if (last?._tag === "done") return last.ok ? "done" : "failed"
   if (last?._tag === "failed") return last.reason.startsWith("Stopped") ? "stopped" : "failed"
   return over ? "failed" : "running"
 }
-const stateOf = (log: Log): ThreadState => {
+const stateOf = (log: Parameters<typeof turnState>[0]): ThreadState => {
   const state = turnState(log)
   // A thread of its own whose merge the person stopped has work that waits for them.
   return state !== "running" && haltOf(log.entries) !== undefined && landedOf(log.entries)?.reason !== stoppedMerge ? "stopped" : state
@@ -517,7 +519,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       }
       return (yield* childrenOf(entries)).flatMap(({ id: thread, log }) =>
         turnsOf(log.entries).flatMap((turn, index) => {
-          const state = turnState({ entries: turn, over: false })
+          const state = turnState({ entries: turn, over: false, brief: briefOf(log.entries) })
           const asked = promptsOf(turn)[0]
           const landed = landedOf(turn)
           const quiet = asked !== undefined && isAside(asked, id) && state === "done" && landed?.commit === undefined && landed?.ok !== false
@@ -627,7 +629,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       if (turn === undefined && at < started) return [{ ...none, thread, at, missed: true, text: "The server restarted before it read the question." }]
       // A busy thread can be about to read it.
       if (turn === undefined) return other.claimed || other.halting ? [] : [{ ...none, thread, at, missed: true, text: "It was stopped before it read the question." }]
-      if (other.halting || turnState({ entries: turn, over: false }) === "running") return []
+      if (other.halting || turnState({ entries: turn, over: false, brief: briefOf(entries) }) === "running") return []
       // It can wait for an answer itself, and then still give this one. Only what it asked after it read
       // this counts: two threads that waited for each other's older questions would wait for ever.
       const open = turn.some(({ event }) => event._tag === "asked" || event._tag === "ask")
@@ -638,7 +640,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const ended = turnsOf(entries)[last]!
       // Stopped while it waited itself, it had no last word.
       const halt = open && haltOf(ended) !== undefined && !isCut(ended)
-      const finished = !halt && turnState({ entries: ended, over: true }) === "done"
+      const finished = !halt && turnState({ entries: ended, over: true, brief: briefOf(entries) }) === "done"
       const reply = finished ? clip(lastReply({ entries: ended, over: true })) : ""
       const why = halt ? "It was stopped before it could answer." : finished ? "It ended its turn without an answer." : "It didn't finish: " + (reasonOf(ended) ?? "its agent reported an error.")
       return [{ question, thread, at, hops: other.hops ?? 0, turn: last + 1, missed: reply === "" ? true : undefined, text: reply || why }]
@@ -798,6 +800,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           yield* home.open(id)
           // It can't edit, so it hears what happened, not what to do about it.
           return reason === undefined ? [] : [`${note}${reason.replace(resolveMarkers, "")} This turn only plans, so leave that for a build turn.`]
+        }
+        // It tests the code as it is, so a conflict with what it committed itself isn't its to resolve.
+        if (briefOf(before)?.testsOnly) {
+          yield* home.open(id)
+          return []
         }
         const left = yield* home.unfinishedMerge(id)
         yield* home.open(id, true)
@@ -1228,7 +1235,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const { thread, turn, at, text } = event
         const same = (message: Message) => message.thread === id && message.at === at && message.text === text
         const reading = turnsOf(helper.log.entries).find((turn) => promptsOf(turn)[0]?.from?.some(same))
-        const state = reading && stateOf({ entries: reading, over: false })
+        const state = reading && stateOf({ entries: reading, over: false, brief: briefOf(helper.log.entries) })
         return [{ thread, turn, at, text, state: reading === undefined || state === undefined ? (helper.run.inbox?.some(({ message }) => same(message)) ? "waiting" : "lost")
           : state !== "running" ? (state === "done" && landedOf(reading)?.ok === false ? "held" : state)
           : reading.some(({ event }) => event._tag === "start") ? "working" : "waiting" }]
