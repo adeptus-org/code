@@ -260,6 +260,12 @@ async function standIn(provider, args, ids) {
   }
   out({ type: "system", subtype: "init", model: args[args.indexOf("--model") + 1], session_id: crypto.randomUUID() })
   await pause(300)
+  const about = /wrote this about your helper .* \(thread ([\w-]+)\)/.exec(prompt)
+  if (about) {
+    say("That only changes this part, so the others keep going.")
+    await send(about[1], prompt.slice(prompt.lastIndexOf("\n\n") + 2))
+    return finish()
+  }
   if (prompt.includes("Results from the threads you gave work to")) {
     use("Read", { file_path: "src/threads.ts" }, "1\tcontents")
     await send(ids.theme, "Apply the theme before the first paint.")

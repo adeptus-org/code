@@ -7,7 +7,11 @@ import { Schema } from "effect"
 export const agentHeader = "Message from another agent. Sender ID:\n"
 
 /** What one thread wrote to another, and from which turn of the sender, counted from 1. */
-export const Message = Schema.Struct({ thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String })
+export const Message = Schema.Struct({
+  thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String,
+  /** A commander passed on what the person wrote about the helper that got it. */
+  yours: Schema.optional(Schema.Boolean),
+})
 export type Message = typeof Message.Type
 
 /** A turn that another thread was asked for, counted from 1, and how it went. Logs written before
@@ -36,11 +40,13 @@ const Note = Schema.Struct({
   turn: Schema.optional(Schema.Number),
   at: Schema.optional(Schema.Number),
   text: Schema.String,
+  yours: Schema.optional(Schema.Boolean),
 })
 export type Note = typeof Note.Type
 
 export const Asked = Schema.Union([
-  Schema.TaggedStruct("Words", { text: Schema.String }),
+  // `about` is the helper that the person's words are about.
+  Schema.TaggedStruct("Words", { text: Schema.String, about: Schema.optional(Schema.String) }),
   Schema.TaggedStruct("Notes", { notes: Schema.Array(Note) }),
   Schema.TaggedStruct("Results", { results: Schema.Array(Result) }),
   Schema.TaggedStruct("Decision", Decision.fields),
@@ -65,18 +71,19 @@ const legacyNotes = (text: string): ReadonlyArray<Note> => {
 }
 
 /** Reads a prompt from a thread's log. */
-export const readPrompt = ({ text, forwarded, from, results, decision }: {
+export const readPrompt = ({ text, forwarded, from, results, decision, about }: {
   readonly text: string
   readonly forwarded?: boolean | undefined
   readonly from?: ReadonlyArray<Message> | undefined
   readonly results?: ReadonlyArray<Result> | undefined
   readonly decision?: typeof Decision.Type | undefined
+  readonly about?: string | undefined
 }): Asked => {
   if (decision) return { _tag: "Decision", ...decision }
   if (results?.length) return { _tag: "Results", results }
   // A person can paste one of these headers. Only the server's own prompts are messages.
   const notes = from ?? (forwarded === false ? [] : legacyNotes(text))
-  return notes.length ? { _tag: "Notes", notes: notes.map(({ thread, turn, at, text, name }: Note) => ({ thread, turn, at, text, name })) } : { _tag: "Words", text }
+  return notes.length ? { _tag: "Notes", notes: notes.map(({ thread, turn, at, text, name, yours }: Note) => ({ thread, turn, at, text, name, yours })) } : { _tag: "Words", text, about }
 }
 
 /** The threads a prompt names. */

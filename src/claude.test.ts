@@ -392,14 +392,14 @@ live("runs four turns at a time, one per thread, and Stop ends one and its proce
       { _tag: "failed", reason: "Stopped." },
     ])
     expect(yield* gone(Number(events[1]!.data.model))).toBe(true)
-    // With a slot free, a thread still running takes no second turn.
-    expect((yield* post(entry, "/t/" + beside, "reply", { prompt: "more" })).status).toBe(422)
+    // With a slot free, a thread still running takes no second turn. The message waits for this one.
+    expect((yield* post(entry, "/t/" + beside, "reply", { prompt: "more" })).status).toBe(303)
     // The slot frees once the turn ends.
     yield* startTurn(entry)
   }),
 )
 
-live("takes one of two follow-ups sent to a thread at the same moment", () =>
+live("answers two follow-ups sent to a thread at the same moment one after the other", () =>
   Effect.gen(function* () {
     // On disk, as in the app: saving the prompt is the moment a second follow-up could slip in.
     const dir = yield* Effect.acquireRelease(
@@ -417,14 +417,15 @@ live("takes one of two follow-ups sent to a thread at the same moment", () =>
     const id = yield* startTurn(entry)
     yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
     // Two tabs, say, both answering the finished thread. Two slots are free, so only the
-    // thread itself can turn the second away.
+    // thread itself can make the second wait.
     const sent = yield* Effect.all(
       ["one", "two"].map((prompt) => post(entry, "/t/" + id, "reply", { prompt })),
       { concurrency: "unbounded" },
     )
-    expect(sent.map(({ status }) => status).sort()).toEqual([303, 422])
+    expect(sent.map(({ status }) => status)).toEqual([303, 303])
     const events = yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "3" }))
-    expect(events.map(({ data }) => data._tag)).toEqual(["prompt", "start", "done"])
+    expect(events.map(({ data }) => data._tag).filter((tag) => tag !== "queued")).toEqual(["prompt", "start", "done", "prompt", "start", "done"])
+    expect(events.flatMap(({ data }) => (data._tag === "prompt" ? [data.text] : [])).sort()).toEqual(["one", "two"])
   }),
 )
 

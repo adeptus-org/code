@@ -67,7 +67,7 @@ Opus 5.6, Haiku, GPT-6.3 Astra and GPT-6.2 Sol were tried with stand-ins for the
 ### New commits
 
 1. **Actions and health** from the log, as pure functions. Built.
-2. **Only the commander takes instructions.** The server refuses a person's message, forwarded reply or retry to a helper that has a commander. The bar, the chip and @, "Passed on to" and "From your message". Helpers' approvals in the commander's dock, and Needs you only for commanders and single threads.
+2. **Only the commander takes instructions.** The server refuses a person's message, forwarded reply or retry to a helper that has a commander. The bar, the chip and @, "Passed on to" and "From your message". Helpers' approvals in the commander's dock, and Needs you only for commanders and single threads. Built.
 3. **Pulse** in the sidebar and the hover card, with health, and folding past 5 helpers. Context used is recorded here.
 4. **Crew panel and Now.** Until there is a plan, Now lists the helpers by their job, without step numbers, goals or a report. Older crews always look like this.
 5. **History**, then the crew map goes.
@@ -132,7 +132,7 @@ The second version settled some of these. Their numbers stay, because commits an
 
 1. *Settled by the second version.* Only commanders and threads without a crew can be in Needs you. A helper's failure or blocked merge never is, also not after its commander stopped: the commander got the result and asks if it needs to.
 2. **"Merge into Ship the settings page."** Work is merged into the main branch, not into the commander. The dock says "Merge into main", with the real branch.
-3. **"Add something while it works."** The server refuses a message during a turn, so the text stays as a draft. The second version needs a queue, which is proposal H.
+3. *Settled by proposal H.* A message written while a thread works waits in its log and becomes a turn of its own when this one ends: before helpers' results, in the order written, also after a restart, and also after Stop. A thread without a crew says "Waiting for this turn to end" under it. A helper that is stopped before it reads what its commander passed on shows as "Never read", a state the board doesn't have.
 4. **Some docks on the board lack a control the app has.** None is removed. Merged is a strip above the message box, so a merged helper can still get a follow-up. Checking keeps Stop. Turn failed keeps the model picker, since changing models is the way on after a usage limit. A commander waiting for its helpers keeps both its message box and a Stop, in the strip above it.
 5. **The home screen on phones is the thread list, but `/` is New thread.** `/` keeps both: a phone shows the list, and `/?new=1` shows the form. Wider screens show the form at either address.
 6. **Enter sends.** Today it is ⌘↵, which keeps working. Shift+Enter makes a new line. On touch keyboards Return makes a new line, since those have no Shift+Enter.
@@ -150,7 +150,7 @@ The second version settled some of these. Their numbers stay, because commits an
 17. **The card needs a mouse or a keyboard, and JavaScript.** Without those, each row keeps its "Open beside" link, and every crew shows open where nothing could open it.
 18. **A crew also opens while one of its helpers is on screen**, or no row in the sidebar would be marked as the open thread.
 19. **"Inactive" is 11px**, like the other group headings and as SPEC.md sets labels. The board draws it at 13px, because its style for buttons overrides the heading's.
-20. **While a thread works, Enter does nothing and the text stays as a draft**, since nothing sends it later yet (question 3). So the box says "Write your next message" where the board says "Add something while it works".
+20. **While a thread works, Send appears beside Stop once something is typed.** The board has only Stop there. A touch keyboard needs a button, since its Return starts a new line. Enter sends too.
 21. **A merge goes into a branch**, so the dock says "Merge into main", where the board names the commander. Merges from before this step don't say which branch.
 22. **The dock can't tell which check runs now.** The checks run show a hollow dot and no "Running". Each shows "Passed" or "Failed" once the merge is decided.
 23. **An approval keeps the line that says why it was held back**, such as "This deploys."

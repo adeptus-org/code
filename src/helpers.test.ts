@@ -273,6 +273,88 @@ live("limits who can create threads and how much work they give out before a per
     yield* finish(next, "Fine")
   }))
 
+live("keeps what a person writes to a busy thread, and has its commander pass on what is about a helper", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, finish } = yield* setup()
+    const start = Effect.gen(function* () {
+      const scope = yield* Scope.make()
+      const turns = yield* Scope.provide(server, scope)
+      yield* turns.resume
+      return { turns, shutdown: Scope.close(scope, Exit.void) }
+    })
+    const one = yield* start
+    const id = yield* one.turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const helper = yield* one.turns.create(lead.token, { title: "Theme switch", brief: "Add the switch" })
+    const view = (turns: Turns) => Option.getOrThrow(turns.open(id))
+    yield* one.turns.reply(id, "Mind the tests", build)
+    yield* one.turns.reply(id, "System goes first", { ...build, mode: "full" }, helper.id)
+    expect(yield* Effect.flip(one.turns.reply(id, "To nobody", build, "gone"))).toContain("That helper was deleted")
+    expect((yield* view(one.turns)).queued.map(({ text, about }) => [text, about])).toEqual([["Mind the tests", undefined], ["System goes first", helper.id]])
+
+    // In the order they were written, and before the results that wait as well.
+    yield* finish(yield* turn("Add the switch"), "Switch added")
+    yield* settled(one.turns, helper.id, "done")
+    yield* finish(lead, "Started one")
+    expect((yield* turn("Mind the tests")).prompt).not.toContain(results)
+    yield* one.shutdown
+
+    // A restart keeps the one that nobody read yet.
+    const two = yield* start
+    const about = yield* turn("System goes first")
+    expect(about.prompt).toContain(`your helper "Theme switch" (thread ${helper.id})`)
+    expect(yield* view(two.turns)).toMatchObject({ queued: [], passed: [], mode: "full", asked: { _tag: "Words", text: "System goes first", about: helper.id } })
+    yield* two.turns.message(about.token, helper.id, "Put the system option first")
+    const passing = yield* turn("Put the system option first")
+    const passed = Effect.map(view(two.turns), ({ passed }) => passed.map(({ turn, thread, text, state }) => [turn, thread, text, state]))
+    expect(yield* passed).toEqual([[3, helper.id, "Put the system option first", "working"]])
+    // One more while it works waits for its turn to end.
+    yield* two.turns.message(about.token, helper.id, "And test it")
+    expect((yield* passed).map((note) => note[3])).toEqual(["working", "waiting"])
+    expect((yield* Option.getOrThrow(two.turns.open(helper.id))).asked).toMatchObject({ _tag: "Notes", notes: [{ text: "Put the system option first", yours: true }] })
+    yield* finish(passing, "It is first")
+    yield* finish(yield* turn("And test it"), "It fails", false)
+    yield* settled(two.turns, helper.id, "failed")
+    expect((yield* passed).map((note) => note[3])).toEqual(["done", "failed"])
+
+    // What the commander sends for reasons of its own isn't from the person.
+    yield* finish(about, "Passed on")
+    const own = yield* turn(results)
+    yield* two.turns.message(own.token, helper.id, "Try once more")
+    yield* turn("Try once more")
+    expect(yield* passed).toHaveLength(2)
+
+    // A helper that is stopped before it reads one never will, and the person can see that.
+    yield* two.turns.reply(id, "Rename it", build, helper.id)
+    yield* finish(own, "Trying")
+    const rename = yield* turn("Rename it")
+    yield* two.turns.message(rename.token, helper.id, "Rename the switch")
+    yield* two.turns.stop(helper.id)
+    expect((yield* passed).map((note) => note[3])).toEqual(["done", "failed", "lost"])
+
+    // A message from before a question doesn't answer it. One from after it does.
+    const question = { question: "Which first?", recommended: "System", others: [] }
+    yield* two.turns.reply(id, "Before it", build)
+    yield* two.turns.ask(rename.token, question)
+    yield* two.turns.reply(id, "After it", build)
+    yield* finish(rename, "Asked")
+    const before = yield* turn("Before it")
+    expect((yield* view(two.turns)).ask).toEqual(question)
+    yield* finish(before, "Noted")
+    yield* turn("After it")
+    expect((yield* view(two.turns)).ask).toBeUndefined()
+
+    // Stop ends the turn, and the thread goes on to what was written since. A deleted one doesn't.
+    yield* two.turns.reply(id, "Do this instead", build)
+    yield* two.turns.stop(id)
+    yield* turn("Do this instead")
+    yield* two.turns.reply(id, "Never read", build)
+    yield* two.turns.remove(id)
+    yield* Effect.sleep("300 millis")
+    expect((yield* received).filter(({ prompt }) => prompt.includes("Never read"))).toEqual([])
+    yield* two.shutdown
+  }), 60_000)
+
 live("keeps an agent's question for the user until they answer it, and only once", () =>
   Effect.gen(function* () {
     const { server, turn, finish } = yield* setup()

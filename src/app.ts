@@ -39,8 +39,10 @@ import {
   type Ask,
   type CrewView,
   type FileChange,
+  type HelperName,
   type Mode,
   type OpenThread,
+  type Passed,
   type Providers,
   type ThreadState,
   type ThreadSummary,
@@ -68,13 +70,16 @@ const TurnInput = Schema.Struct({ prompt: Schema.Trim.check(Schema.isNonEmpty({ 
  * framework refuses submissions from other sites. It answers with the new turn's ID. */
 export const start = FormAction.define({ input: TurnInput, success: Schema.String, error: Schema.String })
 
+/** A follow-up, and the helper that it is about: the thread is that one's commander. */
+const FollowUp = Schema.Struct({ ...TurnInput.fields, about: Schema.optional(Schema.String) })
+
 /** Asks a follow-up in the thread of the page it is posted from. */
-export const reply = FormAction.define({ input: TurnInput, success: Schema.String, error: Schema.String })
+export const reply = FormAction.define({ input: FollowUp, success: Schema.String, error: Schema.String })
 
 /** Asks a follow-up in the thread open beside the page's own, named by its `thread` field. Its
  * own contract, so each pane's composer shows only its own pending state and refusal. */
 export const replyBeside = FormAction.define({
-  input: Schema.Struct({ ...TurnInput.fields, thread: Schema.String }),
+  input: Schema.Struct({ ...FollowUp.fields, thread: Schema.String }),
   success: Schema.String,
   error: Schema.String,
 })
@@ -289,6 +294,28 @@ const sendOnEnter = (event: KeyboardEvent) => Effect.sync(() => {
   if (!event.repeat) (event.currentTarget as HTMLTextAreaElement).form?.querySelector<HTMLButtonElement>(".send")?.click()
 })
 
+/** Whom a commander's message box writes about. The page's address holds it, so a link can name a
+ * helper, and it works without JavaScript. */
+interface Addressing {
+  readonly helpers: ReadonlyArray<HelperName>
+  readonly helper: HelperName | undefined
+  /** This page with another helper named, or none. */
+  readonly href: (helper?: string) => string
+}
+
+/** What is typed after an @, up to the caret. */
+const mentionIn = (field: HTMLTextAreaElement) => /(?:^|\s)@([^\s@]*)$/.exec(field.value.slice(0, field.selectionStart))?.[1]
+
+/** Naming a helper, also by a link on the same page, goes on to what to say about it. */
+const writeNext = Page.ref<HTMLElement>()((chip) => Effect.sync(() => chip.closest(".write")?.querySelector("textarea")?.focus()))
+const keepInView = Page.ref<HTMLElement, { readonly active: boolean }>()((option, { active }) => Effect.sync(() => {
+  if (active) option.scrollIntoView({ block: "nearest" })
+}))
+
+/** A helper's name in a message or in the message box. */
+const helperChip = (ui: Page.TemplateUI, helper: HelperName, ...end: ReadonlyArray<Page.TemplateNode>) =>
+  [glyph(ui, helper, true), ui.el("span", {}, titleOf(helper.title)), ...end]
+
 // Each control here belongs to one component, so it lives in that component's state with
 // `local`. The field's error and the button's pending state come from the form's status.
 // The mode and model start from `choice`, the thread's last, until the user picks another;
@@ -296,12 +323,14 @@ const sendOnEnter = (event: KeyboardEvent) => Effect.sync(() => {
 // `at` prefixes the ids, so two composers can share a page (two threads side by side).
 const Composer = Page.component(
   {
-    uses: { status: RouterStatus, room: Room },
+    uses: { status: RouterStatus, room: Room, nav: Navigator },
     follows: ({ status, room }) => ({ start: status.form(start), reply: status.form(reply), replyBeside: status.form(replyBeside), room }),
     state: ({ at }: { readonly at: string }) => ({
       mode: null as Mode | null,
       model: null as Model | null,
       effort: null as Effort | null,
+      // The helpers offered after an @, by what is typed of a name, and the one Enter picks.
+      mention: null as { readonly typed: string; readonly active: number } | null,
       field: Field.local({ id: at + "prompt-field", name: "prompt" }),
       prompt: Textarea.local({ id: at + "prompt", autoResize: true }),
       send: Button.local({ id: at + "send", type: "submit" }),
@@ -313,12 +342,13 @@ const Composer = Page.component(
       readonly intent: Intent<"start" | "reply" | "replyBeside">
       readonly placeholder: string
       readonly choice: Asked
-      readonly thread?: ThreadSummary
+      readonly thread?: OpenThread
+      readonly about?: Addressing
       readonly providers: Providers
       /** The Stop button's form and what it posts, while a turn runs. */
       readonly stop?: Intent<"stop" | "stopBeside"> & { readonly form: string }
     },
-    _services,
+    { nav },
     ui,
     { room, ...forms },
   ) => {
@@ -342,6 +372,38 @@ const Composer = Page.component(
       model: (model: Model) => ui.state.update((s) => ({ ...s, model })),
       effort: (effort: Effort) => ui.state.update((s) => ({ ...s, effort })),
     }
+    const textarea = () => document.getElementById(props.at + "write")?.querySelector("textarea")
+    const helper = props.about?.helper
+    /** Names a helper, or none, and goes on writing. */
+    const address = (id?: string) => (props.about ? Effect.andThen(nav.go(props.about.href(id), { history: "replace" }), Effect.sync(() => textarea()?.focus())) : Effect.void)
+    const { mention } = ui.state.value
+    const offer = (mention: { readonly typed: string; readonly active: number } | null) => ui.state.update((s) => ({ ...s, mention }))
+    const found = mention === null ? [] : (props.about?.helpers ?? []).filter(({ title }) => titleOf(title).toLowerCase().includes(mention.typed.toLowerCase()))
+    const active = mention === null || found.length === 0 ? 0 : mention.active % found.length
+    const pick = ({ id }: HelperName) => Effect.suspend(() => {
+      const field = textarea()
+      const typed = field && mentionIn(field)
+      if (field && typed !== null && typed !== undefined) {
+        field.setRangeText("", field.selectionStart - typed.length - 1, field.selectionStart, "end")
+        field.dispatchEvent(new Event("input", { bubbles: true }))
+      }
+      return Effect.andThen(offer(null), address(id))
+    })
+    const step = (by: number) => offer({ typed: mention?.typed ?? "", active: (active + by + found.length) % found.length })
+    const keys = (event: KeyboardEvent): Effect.Effect<void> => {
+      if (found.length === 0 || event.isComposing) return sendOnEnter(event)
+      const act = Match.value(event.key).pipe(
+        Match.when("ArrowDown", () => step(1)),
+        Match.when("ArrowUp", () => step(-1)),
+        Match.whenOr("Enter", "Tab", () => pick(found[active]!)),
+        // Handled here, so it doesn't also stop the turn.
+        Match.when("Escape", () => offer(null)),
+        Match.option,
+      )
+      if (Option.isNone(act)) return Effect.void
+      event.preventDefault()
+      return act.value
+    }
     const said = ui.el("p", { class: "refused", role: "status" }, ...linked(ui, refused || (props.providers[provider] ? "" : setup(provider))))
     // focusableWhenDisabled keeps focus on the button while the turn starts.
     const sending = { disabled: pending || !props.providers[provider], focusableWhenDisabled: true }
@@ -350,10 +412,23 @@ const Composer = Page.component(
       {
         class: "composer",
         ...(props.thread && { ref: keepDraft({
-          id: props.thread.id, turns: props.thread.turns, latest: props.thread.latest, mode, model, effort,
+          id: props.thread.id, turns: props.thread.turns, latest: props.thread.latest, queued: props.thread.queued, mode, model, effort,
+          sent: helper ? address() : Effect.void,
           restore: (choice) => ui.state.update((s) => ({ ...s, ...choice })),
         }) }),
       },
+      ui.el("div", { class: "write", id: props.at + "write" },
+      ui.el("div", { class: "about" }, ...(helper ? [
+        ui.el("input", { type: "hidden", name: "about", value: helper.id }),
+        ui.el("span", { class: "helper-chip", key: helper.id, ref: writeNext() }, ...helperChip(ui, helper,
+          ui.el("a", {
+            href: props.about!.href(), "data-router-history": "replace", "aria-label": `Remove ${titleOf(helper.title)}`,
+            on: { click: (event: MouseEvent) => Effect.suspend(() => {
+              event.preventDefault()
+              return address()
+            }) },
+          }, icon(ui, "x", { size: 12 })))),
+      ] : [])),
       // invalid: undefined, not false, so the browser's own "required" message still shows.
       field.render({ invalid: issues.invalid || undefined }, () =>
         Field.Root(
@@ -362,11 +437,30 @@ const Composer = Page.component(
           { attrs: { class: "field" } },
           Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Message"),
           prompt.render({}, () =>
-            Textarea.Root(ui, prompt, { attrs: { name: "prompt", rows: 1, required: true, placeholder: props.placeholder, on: { keydown: sendOnEnter } } }),
+            Textarea.Root(ui, prompt, { attrs: { name: "prompt", rows: 1, required: true, placeholder: props.placeholder,
+              // A link that names a helper goes on to what to say about it.
+              ...(helper && { "data-router-focus": "" }),
+              ...(found.length > 0 && { "aria-autocomplete": "list", "aria-controls": props.at + "mentions", "aria-activedescendant": `${props.at}mention-${active}` }),
+              on: {
+                keydown: keys,
+                ...(props.about?.helpers.length && {
+                  input: (event: Event) => {
+                    const typed = mentionIn(event.currentTarget as HTMLTextAreaElement)
+                    return typed === undefined && mention === null ? Effect.void : offer(typed === undefined ? null : { typed, active: 0 })
+                  },
+                  blur: () => (mention === null ? Effect.void : offer(null)),
+                }),
+              } } }),
           ),
           Field.Error(ui, field, { slotProps: { value: "issues" } }, issues.issues.map((issue) => issue.message).join(" ")),
         ),
-      ),
+      )),
+      ...(found.length > 0 ? [ui.el("div", { class: "menu mentions", key: "mentions", id: props.at + "mentions", role: "listbox", "aria-label": "Helpers" }, ...found.map((helper, index) =>
+        ui.el("div", {
+          key: helper.id, id: `${props.at}mention-${index}`, class: "choice", role: "option", "aria-selected": String(index === active), ref: keepInView({ active: index === active }),
+          // The message box keeps the focus.
+          on: { mousedown: (event: MouseEvent) => Effect.sync(() => event.preventDefault()), click: () => pick(helper) },
+        }, ...helperChip(ui, helper))))] : []),
       // A new thread on a phone has the whole screen, so every choice is on it.
       ...(props.thread === undefined && room === "phone" ? [ui.el("div", { class: "setup", key: "setup" },
         ui.el("div", { class: "setup-choices" },
@@ -391,9 +485,12 @@ const Composer = Page.component(
         { class: "controls", key: "controls" },
         modelPicker(ui, { at: props.at, model, effort, providers: props.providers, onModel: choose.model, onEffort: choose.effort }),
         ui.el("span", { class: "spacer" }),
-        props.stop !== undefined
-          ? ui.el("button", { key: "stop", type: "submit", ...props.stop, class: "button stop" }, ico(ui, "squareFill"), tx(ui, "Stop", ui.el("small", { class: "hint", "aria-hidden": "true" }, "esc")))
-          : ui.el("span", { key: "send", class: "split" },
+        ...(props.stop !== undefined ? [
+          ui.el("input", { key: "mode", type: "hidden", name: "mode", value: mode }),
+          // Only once there is something to send.
+          send.render(sending, () => Button.Root(ui, send, { attrs: { class: "text-button send", ...props.intent } }, tx(ui, pending ? "Sending…" : "Send", ui.el("small", { class: "hint", "aria-hidden": "true" }, "↵")))),
+          ui.el("button", { key: "stop", type: "submit", ...props.stop, class: "button stop" }, ico(ui, "squareFill"), tx(ui, "Stop", ui.el("small", { class: "hint", "aria-hidden": "true" }, "esc")))]
+          : [ui.el("span", { key: "send", class: "split" },
             send.render(sending, () =>
               Button.Root(ui, send, { attrs: { class: "send", "aria-label": pending ? "Starting" : `Send in ${label} mode`, ...props.intent } },
                 ico(ui, mark), tx(ui, label), ui.el("span", { class: "ico hint", "aria-hidden": "true" }, "↵"))),
@@ -401,7 +498,7 @@ const Composer = Page.component(
               ui.el("summary", { "aria-label": "Change mode" }, ui.el("span", { class: "ico" }, icon(ui, "chevronDown", { size: 12, alone: true }))),
               ui.el("div", { class: "menu", role: "group", "aria-label": "Mode" },
                 ...modeOptions.map(({ value, label, icon, about }) =>
-                  choiceItem(ui, { id: props.at + "mode", name: "mode", value, label, about, icon, chosen: value === mode, onChoose: choose.mode }))))),
+                  choiceItem(ui, { id: props.at + "mode", name: "mode", value, label, about, icon, chosen: value === mode, onChoose: choose.mode })))))]),
       ), said]),
     )
   },
@@ -931,7 +1028,49 @@ const Reply = Page.component(
 
 type Others = ReadonlyArray<ThreadSummary>
 /** What an open thread knows about the threads that write to it. */
-type Known = Pick<OpenThread, "others" | "exchanges">
+type Known = Pick<OpenThread, "others" | "exchanges" | "crewed" | "passed">
+const knownOf = ({ others, exchanges, crewed, passed }: OpenThread): Known => ({ others, exchanges, crewed, passed })
+
+/** What the person wrote, with the helper it is about. */
+const drawWords = (ui: Page.TemplateUI, { text, about }: { readonly text: string; readonly about?: string | undefined }, crewed: Known["crewed"]) => {
+  const helper = crewed.find(({ id }) => id === about)
+  return ui.el("div", { class: "user-message" }, ...(helper ? [ui.el("a", { class: "helper-chip", href: threadHref(helper.id) }, ...helperChip(ui, helper)), " "] : []), text)
+}
+
+const passedStates: Record<Passed["state"], readonly [string, IconName]> = {
+  waiting: ["Waiting", "hourglass"],
+  working: ["Working on it", "check"],
+  done: ["Done", "check"],
+  held: ["Not merged", "alert"],
+  failed: ["Didn't finish", "alert"],
+  stopped: ["Stopped", "squareFill"],
+  lost: ["Never read", "alert"],
+}
+/** What the commander passed on to helpers in turn `turn`, and what came of it. */
+const drawPassed = (ui: Page.TemplateUI, { crewed, passed }: Known, turn: number) =>
+  passed.filter((note) => note.turn === turn).flatMap(({ thread, at, text, state }) => {
+    const helper = crewed.find(({ id }) => id === thread)
+    if (helper === undefined) return []
+    const [said, mark] = passedStates[state]
+    return [ui.el("section", { class: "note plain", key: `passed-${thread}-${at}`, "aria-label": "Passed on to " + titleOf(helper.title) },
+      ui.el("a", { class: "note-head", href: threadHref(thread) },
+        ui.el("small", {}, "Passed on to"), glyph(ui, helper, true), ui.el("strong", {}, titleOf(helper.title)), ui.el("small", {}, sentAt(at)), ui.el("span", { class: "spacer" }),
+        ui.el("small", { class: "passed", "data-state": state }, icon(ui, mark, { size: 14 }), said)),
+      ui.el("div", { class: "reply" }, ...markdown(ui, text)))]
+  })
+
+/** What the newest turn passed on. */
+const NewestPassed = Page.component(
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, history: turns[pane].history }) },
+  ({ thread }: { readonly pane: Pane; readonly thread: OpenThread }, _services, ui, { prompt, history }) =>
+    ui.el("div", { class: "notes-in" }, ...drawPassed(ui, knownOf(thread), prompt === "" ? thread.turns : history.length + 1)),
+)
+
+/** What the person wrote while the thread worked. It reads that once its turn ends. */
+const drawQueued = (ui: Page.TemplateUI, { queued, crewed }: OpenThread) =>
+  queued.length === 0 ? [] : [ui.el("div", { class: "queued", key: "queued" }, ...queued.map((message) =>
+    ui.el("div", { key: message.id }, drawWords(ui, message, crewed),
+      ui.el("small", {}, icon(ui, "hourglass", { size: 12 }), crewed.length ? "Waiting for the commander" : "Waiting for this turn to end"))))]
 
 /** The name of a thread that a message came from, as a link while it exists. */
 const nameIn = (ui: Page.TemplateUI, thread: ThreadSummary | undefined, name = "A deleted thread") =>
@@ -939,18 +1078,19 @@ const nameIn = (ui: Page.TemplateUI, thread: ThreadSummary | undefined, name = "
 
 /** A message from another thread: who wrote it, when, and only what they wrote. It shows with what
  * came back for it, in both threads. The link goes to the turn that wrote it. */
-const drawNote = (ui: Page.TemplateUI, { thread: id, name, turn, at, text }: Note, { others, exchanges }: Known, began?: number) => {
+const drawNote = (ui: Page.TemplateUI, { thread: id, name, turn, at, text, yours }: Note, { others, exchanges }: Known, began?: number) => {
   const thread = others.find((other) => other.id === id)
   const exchange = exchanges.find((exchange) => exchange.thread === id && exchange.at === at)
   const said = (text: string) => ui.el("div", { class: "reply" }, ...markdown(ui, text))
+  const title = yours ? "Commander" : titleOf(thread?.title ?? name ?? "A deleted thread")
   const head = [
     ...(thread ? [glyph(ui, thread, true)] : [ui.el("span", { class: "glyph" })]),
-    ui.el("strong", {}, titleOf(thread?.title ?? name ?? "A deleted thread")),
+    ui.el("strong", {}, title),
     ui.el("small", {}, sentAt(at ?? began)),
     ui.el("span", { class: "spacer" }),
   ]
-  return ui.el("section", { class: "note", "aria-label": (exchange ? "Exchange with " : "Message from ") + titleOf(thread?.title ?? name ?? "a deleted thread"), ...(thread && thread.state !== "running" && { "data-resting": "" }) },
-    thread ? ui.el("a", { class: "note-head", href: threadHref(thread.id, { turn }) }, ...head, ui.el("small", { class: "go" }, "Open", icon(ui, "chevronRight", { size: 12 }))) : ui.el("div", { class: "note-head" }, ...head),
+  return ui.el("section", { class: yours && !exchange ? "note plain" : "note", "aria-label": (exchange ? "Exchange with " : "Message from ") + titleOf(thread?.title ?? name ?? "a deleted thread"), ...(thread && thread.state !== "running" && { "data-resting": "" }) },
+    thread ? ui.el("a", { class: "note-head", href: threadHref(thread.id, { turn }) }, ...head, ui.el("small", { class: "go" }, ...(yours ? ["From your message"] : ["Open", icon(ui, "chevronRight", { size: 12 })]))) : ui.el("div", { class: "note-head" }, ...head),
     ...(exchange === undefined ? [said(text)]
       : [ui.el("dl", {}, ui.el("dt", {}, "Sent"), ui.el("dd", {}, said(exchange.sent)), ui.el("dt", {}, "Replied"), ui.el("dd", {}, said(exchange.replied)))]))
 }
@@ -987,20 +1127,20 @@ const drawResults = (ui: Page.TemplateUI, all: ReadonlyArray<Result>, others: Ot
 
 /** What a turn was asked, without the text that is only for the agent. `starts` on the first turn,
  * which another thread's agent may have asked for. */
-const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { others, exchanges, starts, began }: Known & { readonly starts: boolean; readonly began: number | undefined }) =>
+const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { starts, began, ...known }: Known & { readonly starts: boolean; readonly began: number | undefined }) =>
   Match.valueTags(asked, {
-    Words: ({ text }) => ui.el("div", { class: "user-message" }, text),
+    Words: (words) => drawWords(ui, words, known.crewed),
     Decision: ({ command, approved, text }) => ui.el("div", { class: "user-message" }, approved ? "Approved" : text, ui.el("code", {}, command)),
-    Results: ({ results }) => drawResults(ui, results, others),
+    Results: ({ results }) => drawResults(ui, results, known.others),
     Notes: ({ notes }) => {
       const [first] = notes
-      const lead = others.find(({ id }) => id === first?.thread)
+      const lead = known.others.find(({ id }) => id === first?.thread)
       const time = sentAt(first?.at ?? began)
       return starts && notes.length === 1
         ? ui.el("div", { class: "brief" },
           ui.el("p", { class: "started" }, "Started by ", nameIn(ui, lead, first?.name), ...(time ? [" at " + time] : [])),
           ui.el("div", { class: "reply" }, ...markdown(ui, first!.text)))
-        : ui.el("div", { class: "notes-in" }, ...notes.map((note) => drawNote(ui, note, { others, exchanges }, began)))
+        : ui.el("div", { class: "notes-in" }, ...notes.map((note) => drawNote(ui, note, known, began)))
     },
   })
 
@@ -1008,8 +1148,8 @@ const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { others, exchanges, s
 const Asked = Page.component(
   { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, asked: turns[pane].asked, history: turns[pane].history, began: turns[pane].began }) },
   ({ thread }: { readonly thread: OpenThread; readonly pane: Pane }, _services, ui, { prompt, asked, history, began }) =>
-    prompt ? drawPrompt(ui, asked, { others: thread.others, exchanges: thread.exchanges, starts: history.length === 0, began })
-      : drawPrompt(ui, thread.asked, { others: thread.others, exchanges: thread.exchanges, starts: thread.turns === 1, began: thread.began }),
+    prompt ? drawPrompt(ui, asked, { ...knownOf(thread), starts: history.length === 0, began })
+      : drawPrompt(ui, thread.asked, { ...knownOf(thread), starts: thread.turns === 1, began: thread.began }),
 )
 
 const clockTime = (began?: number) => began === undefined ? "—" : new Date(began).toTimeString().slice(0, 5)
@@ -1044,7 +1184,7 @@ const NewestEnd = Page.component(
 /** The turns before the newest, drawn once each as they end. */
 const History = Page.component(
   { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ history: turns[pane].history }) },
-  ({ others, exchanges, target, ...links }: StepLinks & Known & { readonly target: string | undefined }, _services, ui, { history }) =>
+  ({ known, target, ...links }: StepLinks & { readonly known: Known } & { readonly target: string | undefined }, _services, ui, { history }) =>
     ui.el(
       "div",
       { class: "history" },
@@ -1052,9 +1192,10 @@ const History = Page.component(
         ui.el(
           "div",
           { key: index, class: "exchange" },
-          drawPrompt(ui, exchange.asked, { others, exchanges, starts: index === 0, began: exchange.began }),
+          drawPrompt(ui, exchange.asked, { ...known, starts: index === 0, began: exchange.began }),
           ui.el("div", { class: "agent-message" },
             drawTrace(ui, exchange, links), drawReply(ui, exchange.reply, false)),
+          ...drawPassed(ui, known, index + 1),
           ...(exchange.landed ? landedCard(ui, exchange.landed, { target, worked: exchange.elapsed }) : []),
         ),
       ),
@@ -1642,8 +1783,12 @@ interface DockProps {
   readonly changes: string
   /** What the empty message box says, when it isn't clear whom it writes to. */
   readonly placeholder?: string
-  /** In a helper, its commander, which alone gives it instructions, and where to write to it. */
-  readonly lead?: { readonly thread: ThreadSummary; readonly href: string } | undefined
+  /** In a helper, its commander, which alone gives it instructions, and the page to write to it on,
+   * about a helper or not. */
+  readonly lead?: { readonly thread: ThreadSummary; readonly href: Addressing["href"] } | undefined
+  /** The helper that the page's address names, and the page with another one. */
+  readonly about: string | undefined
+  readonly address: Addressing["href"]
 }
 
 /** What a form of the dock was refused, when it was this thread's. */
@@ -1807,7 +1952,7 @@ const helperBar = (ui: Page.TemplateUI, { thread, lead }: DockProps & { readonly
     ui.el("p", {}, glyph(ui, lead.thread), asks ? ui.el("span", {}, "The commander is asking you about this")
       : ui.el("span", {}, "Only the commander gives ", ui.el("span", { class: "who" }, titleOf(thread.title), " "), "instructions")),
     ui.el("div", { class: "bar-acts" }, ...(stop ? [stop] : []),
-      ui.el("a", { class: "button main", href: lead.href }, tx(ui, asks ? "See the request" : "Message the commander"))))
+      ui.el("a", { class: "button main", href: lead.href(asks ? undefined : thread.id) }, tx(ui, asks ? "See the request" : "Message the commander"))))
 
 /** The bottom of a thread: the message box, or what the thread needs instead. Until the turn's log
  * arrives, it goes by what the server last knew. */
@@ -1900,7 +2045,8 @@ const Dock = Page.component(
             key: thread.id,
             thread,
             intent: props.reply,
-            placeholder: running ? "Write your next message" : props.placeholder ?? "Ask for a follow-up",
+            about: { helpers: thread.crewed, helper: thread.crewed.find(({ id }) => id === props.about), href: props.address },
+            placeholder: running ? "Add something while it works" : props.placeholder ?? "Ask for a follow-up",
             choice: thread,
             ...(running && { stop: stopping }),
           }))),
@@ -2025,32 +2171,41 @@ const decodeDraft = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Stru
   text: Schema.String,
   turns: Schema.optional(Schema.Number),
   submitted: Schema.optional(Schema.String),
+  // The messages that waited when `submitted` was sent, so it is told from one with the same words.
+  known: Schema.optional(Schema.Array(Schema.String)),
 })))
 
 // If session storage is unavailable, still let the reader copy a draft on deletion.
 const unsavedDrafts = new Map<string, string>()
-const keepDraft = Page.ref<HTMLElement, Pick<ThreadSummary, "id" | "turns" | "latest"> & Choice & {
+const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "latest" | "queued"> & Choice & {
   restore: (choice: Choice) => Effect.Effect<void>
+  /** Runs once the server has the message. */
+  sent: Effect.Effect<void>
 }>()(
-  (composer, { id, turns, latest, mode, model, effort, restore }, _, signal) => Effect.gen(function* () {
+  (composer, { id, turns, latest, queued, mode, model, effort, restore, sent }, _, signal) => Effect.gen(function* () {
     const key = "adeptus-code:draft:" + id
     const field = composer.querySelector<HTMLTextAreaElement>('textarea[name="prompt"]')!
     const saved = Option.getOrUndefined(Option.flatMap(readStored(key), decodeDraft))
     let submitted = saved?.submitted
+    let known = saved?.known
     const write = () => {
       if (submitted && !field.value.startsWith(submitted)) submitted = undefined
-      const result = saveStored(key, field.value && JSON.stringify({ text: field.value, mode, model, effort, turns, submitted }))
+      const result = saveStored(key, field.value && JSON.stringify({ text: field.value, mode, model, effort, turns, submitted, known }))
       if (Option.isNone(result)) unsavedDrafts.set(id, field.value)
       else unsavedDrafts.delete(id)
     }
     const differs = (choice: Choice) => mode !== choice.mode || model !== choice.model || effort !== choice.effort
     // The user can keep typing while the server accepts the prefix sent with Cmd+Enter.
-    if (submitted && saved?.turns !== undefined && turns > saved.turns && latest === submitted.trim()) {
+    const waits = queued.some(({ id, text }) => text === submitted?.trim() && !known?.includes(id))
+    if (submitted && saved?.turns !== undefined && (waits || (turns > saved.turns && latest === submitted.trim()))) {
       if (!field.value) field.value = saved.text
       if (field.value.startsWith(submitted)) field.setRangeText("", 0, submitted.length, "preserve")
       submitted = undefined
       write()
       field.dispatchEvent(new Event("input", { bubbles: true }))
+      // Send goes away with the text.
+      if (composer.contains(document.activeElement)) field.focus()
+      yield* Effect.forkDetach(sent)
     } else if (saved && (!field.value || saved.turns !== turns)) {
       if (saved.turns !== turns) submitted = undefined
       saveStored(key, JSON.stringify({ ...saved, turns, submitted }))
@@ -2065,6 +2220,7 @@ const keepDraft = Page.ref<HTMLElement, Pick<ThreadSummary, "id" | "turns" | "la
     field.addEventListener("input", write, { signal })
     field.form!.addEventListener("submit", () => {
       submitted = field.value
+      known = queued.map(({ id }) => id)
       write()
     }, { capture: true, signal })
   }),
@@ -2332,8 +2488,8 @@ export const newThread = Page.define({
 
 // ADEPTUS-WORKAROUND: `hrefSelf` changes only the search, and `page.href(threadPage, …)` inside
 // threadPage's own view makes its type refer to itself, so a link to another thread is built here.
-const threadHref = (id: string, { panel, turn }: { readonly panel?: "crew" | undefined; readonly turn?: number | undefined } = {}) =>
-  "/t/" + encodeURIComponent(id) + (panel ? "?panel=" + panel : "") + (turn ? "#turn-" + turn : "")
+const threadHref = (id: string, { panel, turn, about }: { readonly panel?: "crew" | undefined; readonly turn?: number | undefined; readonly about?: string | undefined } = {}) =>
+  "/t/" + encodeURIComponent(id) + (panel ? "?panel=" + panel : about ? "?about=" + about : "") + (turn ? "#turn-" + turn : "")
 
 /** Each of the side pane's forms names its thread, since the page's own is the other one. */
 const threadField = (ui: Page.TemplateUI, id: string) => ui.el("input", { type: "hidden", name: "thread", value: id })
@@ -2615,6 +2771,7 @@ const SidePane = (
     /** The page's own thread, which this pane's reply can be sent to, unless it is a helper. */
     readonly main: string | null
     readonly mainHelps: boolean
+    readonly leadHref: (lead: string) => Addressing["href"]
     readonly sendBack: Intent<"sendBack">
   },
 ) => {
@@ -2629,13 +2786,15 @@ const SidePane = (
     ui.el(
       "div",
       { class: "conversation", "data-turns": String(thread.turns), ref: followNewest({ id: thread.id }) },
-      History(ui, { ...props.links, others: thread.others, exchanges: thread.exchanges, target: thread.worktree?.target }),
+      History(ui, { ...props.links, known: knownOf(thread), target: thread.worktree?.target }),
       Asked(ui, { pane: "side", thread }),
       ui.el("div", { class: "agent-message" }, Trace(ui, { ...props.links, crewed: lead !== undefined }), Reply(ui, { pane: "side" }), NewestEnd(ui, { pane: "side" })),
+      NewestPassed(ui, { pane: "side", thread }),
       ...(lead ? [HelperEnd(ui, { pane: "side", thread })] : []),
+      ...drawQueued(ui, thread),
       ...(props.main === null || props.mainHelps ? [] : [SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, finished: thread.state === "done" })]),
     ),
-    Dock(ui, { ...props.dock, key: thread.id, pane: "side", thread, providers: props.providers, lead: lead && { thread: lead, href: threadHref(lead.id) } }),
+    Dock(ui, { ...props.dock, key: thread.id, pane: "side", thread, providers: props.providers, lead: lead && { thread: lead, href: props.leadHref(lead.id) } }),
   )
 }
 
@@ -2720,6 +2879,8 @@ export const threadPage = Page.define({
     manage: Schema.optional(Schema.Literals(["rename", "delete"])),
     with: Schema.optional(Schema.String),
     panel: Panel,
+    // The helper that the message box writes about, in its commander's thread.
+    about: Schema.optional(Schema.String),
   },
   query: ({ params, search }: QueryContext<{ readonly id: string }, { readonly with?: string }>) =>
     Route.query(Thread, { id: params.id, with: search.with }),
@@ -2753,16 +2914,22 @@ export const threadPage = Page.define({
     const lead = page.data.id === null ? undefined : leadOf(page.data)
     const crewShown = crew !== null && page.search.panel === "crew"
     const mapShown = crew !== null && page.search.panel === "map"
-    const { panel } = page.search
-    const keep = { with: side, panel }
+    const { panel, about } = page.search
+    const keep = { with: side, panel, about }
+    const address = (about?: string) => page.hrefSelf({ search: { with: side, panel, about } })
+    /** Where to write to a helper's commander: here, if it is one of the two on screen. */
+    const leadHref = (lead: string) => (lead === page.params.id || lead === side ? address : (about?: string) => threadHref(lead, { about }))
+    // The message box takes the focus when the address names a helper, and otherwise the title does.
+    const writes = [page.data, page.data.beside].some((thread) => thread && thread.id !== null && thread.asking.length === 0
+      && !troubleOf({ ...thread, inactive: false }) && thread.crewed.some(({ id }) => id === about))
     const closed = page.hrefSelf({ search: keep })
-    const unpanelled = page.hrefSelf({ search: { with: side } })
-    const crewHref = page.hrefSelf({ search: { with: side, panel: "crew" } })
-    const map = page.hrefSelf({ search: { with: side, panel: "map" } })
+    const unpanelled = page.hrefSelf({ search: { with: side, about } })
+    const crewHref = page.hrefSelf({ search: { with: side, panel: "crew", about } })
+    const map = page.hrefSelf({ search: { with: side, panel: "map", about } })
     // Closing the thread beside also closes its step, if one is open.
-    const alone = page.hrefSelf({ search: { panel } })
+    const alone = page.hrefSelf({ search: { panel, about } })
     const links = (pane: Pane): StepLinks => ({ pane, href: (step) => page.hrefSelf({ search: { ...keep, step } }), open: page.search.step })
-    const dock = { answer: page.intent("answer"), retry: page.intent("retry") }
+    const dock = { answer: page.intent("answer"), retry: page.intent("retry"), about, address }
     const main = page.data.id === null ? missingPane(ui, page.params.id) : ui.el(
       "section",
       { class: "thread", "data-pane": "main", "aria-label": "Thread", ref: watch({ pane: "main", id: page.params.id, turns: page.data.turns }) },
@@ -2771,7 +2938,7 @@ export const threadPage = Page.define({
         { class: "thread-head" },
         ui.el("div", { class: "thread-title" },
         ...(crew && !leads ? leadLink(ui, crew.lead, threadHref(crew.lead.id)) : []),
-        ui.el("h1", focusHere, titleOf(page.data.title)),
+        ui.el("h1", writes ? { tabindex: "-1" } : focusHere, titleOf(page.data.title)),
         ...(crew && !leads && crew.helpers.length > 1 ? [HelperSwitch(ui, crew, page.data.id)] : []),
         paneActions(ui, "main", ...(page.data.beside ? [
           ui.el("a", { href: pairHref(page.data.beside.id, page.data.id) }, "Swap sides"),
@@ -2802,7 +2969,7 @@ export const threadPage = Page.define({
       crew && mapShown ? CrewMap(ui, { crew, shown: page.data.id, close: crewHref }) : ui.el(
         "div",
         { class: "conversation", key: "conversation", "data-turns": String(page.data.turns), ref: followNewest({ id: page.params.id }) },
-        History(ui, { ...links("main"), others: page.data.others, exchanges: page.data.exchanges, target: page.data.worktree?.target }),
+        History(ui, { ...links("main"), known: knownOf(page.data), target: page.data.worktree?.target }),
         Asked(ui, { pane: "main", thread: page.data }),
         ui.el(
           "div",
@@ -2811,10 +2978,12 @@ export const threadPage = Page.define({
           Reply(ui, { pane: "main" }),
           NewestEnd(ui, { pane: "main" }),
         ),
+        NewestPassed(ui, { pane: "main", thread: page.data }),
         ...(lead ? [HelperEnd(ui, { pane: "main", thread: page.data })] : []),
+        ...drawQueued(ui, page.data),
         ...(page.data.beside === null || leadOf(page.data.beside) ? [] : [SendBeside(ui, { from: page.params.id, to: page.data.beside.id, intent: page.intent("sendBeside"), finished: page.data.state === "done" })]),
       ),
-      Dock(ui, { ...dock, changes: panelHref(unpanelled, "changes"), key: page.params.id, pane: "main", ...(mapShown && leads && { placeholder: "Message the commander" }), thread: page.data, lead: lead && { thread: lead, href: threadHref(lead.id) }, providers: page.data.providers, reply: page.intent("reply"), stop: page.intent("stop") }),
+      Dock(ui, { ...dock, changes: panelHref(unpanelled, "changes"), key: page.params.id, pane: "main", ...(mapShown && leads && { placeholder: "Message the commander" }), thread: page.data, lead: lead && { thread: lead, href: leadHref(lead.id) }, providers: page.data.providers, reply: page.intent("reply"), stop: page.intent("stop") }),
     )
     return ui.el(
       "div",
@@ -2837,6 +3006,7 @@ export const threadPage = Page.define({
                   dock: { ...dock, changes: threadHref(page.data.beside.id) + "?panel=changes", reply: page.intent("replyBeside"), stop: page.intent("stopBeside") },
                   main: page.data.id,
                   mainHelps: lead !== undefined,
+                  leadHref,
                   sendBack: page.intent("sendBack"),
                 }),
           ]),

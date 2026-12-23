@@ -392,12 +392,11 @@ live("runs a created builder in its worktree, and tells the lead how the merge w
     expect(yield* text(dir, "new.txt")).toBe("built")
     expect((yield* call("Results from")).prompt).toContain("merged as " + merged.worktree!.detail)
 
-    // A person can stop the checks. Its commander is gone, so it takes their messages. Until then the thread takes no message, and says why.
+    // A person can stop the checks. Its commander is gone, so it takes their messages.
     yield* Effect.promise(() => rm(gate))
     yield* after.turns.remove(lead)
     yield* after.turns.reply(builder.id, "BUILD again.txt", build)
     yield* reaches(after.turns, "merging")
-    expect(yield* Effect.flip(after.turns.reply(builder.id, "And this", build))).toContain("running the checks")
     yield* after.turns.stop(builder.id)
     expect((yield* reaches(after.turns, "held")).worktree?.detail).toBe("It was stopped before the merge.")
     expect(existsSync(join(dir, "again.txt"))).toBe(false)

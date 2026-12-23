@@ -119,15 +119,32 @@ const repository = { project: Schema.String, providers: Providers }
  * one read so the server draws both panes, which a page without JavaScript needs. */
 // A failed background refresh keeps the last screen. Missing panes are successful reads
 // so the router can replace their composers even when the other pane is still live.
+/** A helper's name and mark, for a commander's message box and its messages. */
+export const HelperName = Schema.Struct({ id: Schema.String, title: Schema.String, model: Model, state: ThreadState, parent: Schema.String })
+export type HelperName = typeof HelperName.Type
+
+/** What a commander passed on to a helper from the person, in its own words, and what came of it.
+ * It is `lost` when the helper was stopped, or the server restarted, before it read that.
+ * `turn` is the commander's. */
+export const Passed = Schema.Struct({
+  turn: Schema.Number, thread: Schema.String, at: Schema.Number, text: Schema.String,
+  state: Schema.Literals(["waiting", "working", "done", "held", "failed", "stopped", "lost"]),
+})
+export type Passed = typeof Passed.Type
+
 /** A thread on screen: also what its newest turn was asked, the threads its prompts name, which of
  * the messages it got are a question and its answer, and its helpers that wait for the person, for
- * which it asks. */
+ * which it asks. `crewed` are all of its helpers. */
 export const OpenThread = Schema.Struct({
   ...ThreadSummary.fields,
   asked: Asked,
   others: Schema.Array(ThreadSummary),
   exchanges: Schema.Array(Exchange),
   asking: Schema.Array(ThreadSummary),
+  crewed: Schema.Array(HelperName),
+  passed: Schema.Array(Passed),
+  /** What the person wrote while it worked, which it hasn't read yet. */
+  queued: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String) })),
 })
 export type OpenThread = typeof OpenThread.Type
 

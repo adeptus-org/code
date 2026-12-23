@@ -34,6 +34,10 @@ export const TurnEvent = Schema.Union([
     from: Schema.optional(Schema.Array(Message)),
     // What the person decided about a command that was held back, which this prompt passes on.
     decision: Schema.optional(Decision),
+    // The message in the thread's queue that this turn answers.
+    queued: Schema.optional(Schema.String),
+    // The helper that the person's message is about.
+    about: Schema.optional(Schema.String),
     // True when the turn runs in the thread's own worktree. A build turn there that ends well
     // isn't over until `landed` says what became of its work.
     worktree: Schema.optional(Schema.Boolean),
@@ -74,11 +78,16 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("child", { thread: Schema.String }),
   // A question for the user, which the inbox shows.
   Schema.TaggedStruct("ask", Ask.fields),
+  // What a commander sent to a helper from the person's message about it. The helper's log has it only
+  // once it is read, which a Stop or a restart can prevent.
+  Schema.TaggedStruct("passed", { thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String }),
+  // What the person wrote while the thread worked. It becomes a turn of its own once this one ends.
+  Schema.TaggedStruct("queued", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), ...Choice }),
 ])
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -310,6 +319,8 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       case "title":
       case "child":
       case "ask":
+      case "passed":
+      case "queued":
         return Effect.void
     }
   }
