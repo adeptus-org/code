@@ -27,8 +27,9 @@ for (const file of files.filter((file) => file && !file.startsWith("design/") &&
   mkdirSync(dirname(join(root, file)), { recursive: true })
   copyFileSync(join(source, file), join(root, file))
 }
-// A copy that shares its blocks with the original, which APFS makes at once.
-execFileSync("cp", ["-Rc", join(source, "node_modules"), join(root, "node_modules")])
+// A copy that shares its blocks with the original, which APFS makes at once. In a builder's
+// worktree node_modules is a link, and -H copies what it points to.
+execFileSync("cp", ["-RHc", join(source, "node_modules"), join(root, "node_modules")])
 git(root, "init", "-q", "-b", "main")
 git(root, "config", "user.name", "Fixture")
 git(root, "config", "user.email", "fixture@localhost")
