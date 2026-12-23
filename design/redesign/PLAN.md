@@ -253,21 +253,23 @@ The second version settled some of these. Their numbers stay, because commits an
 
 ## Tabs in the layout without a sidebar
 
-`design/no-sidebar/BRIEF.md` has one tab per project. On December 23, 2026 Felipe asked for one per thread, and that wins. The look of the tabs is the boards'.
+`design/no-sidebar/BRIEF.md` has one tab per project. On December 23, 2026 Felipe asked for one per thread, and that wins. Later that day they decided that the tabs are all the conversations, as in a browser, and that nothing else lists them. The look of the tabs is the boards'.
 
 117. **A tab is a commander or a thread without a crew.** A helper has none: its commander's tab is the open one. A helper whose commander was deleted stands on its own, so it gets one.
-118. **Opening a thread adds its tab at the end.** A thread opened beside another one gets none until it is opened itself.
-119. **A thread that needs the person always has a tab, without a button to close it.** The tab stays once the thread is answered, so tabs never change places. Then it can be closed.
-120. **Closing a tab only takes the tab away.** The next one opens, or else the one before, or else New thread. The button lies over the tab's state, and the end of a name fades under it, so no tab changes its width under the pointer or with the focus. A tab is at least 72px wide, so that a short name stays in sight beside the button. A touch screen shows it on the open tab.
+118. **Every conversation has a tab, in the order they were started, the newest at the end.** What happens in a thread never moves its tab. A thread opened beside another one has its own tab too. *Replaces: opening a thread adds its tab at the end.*
+119. *Replaced by 118: a thread that needs the person always has a tab, like every other.*
+120. **Only New thread's tab can be closed.** To close another one would be to archive it, and there is no such thing yet. Delete is in the thread's own menu. The button lies over the end of the tab, where the name fades, so the tab keeps its width. A touch screen always shows it. Closing it opens the newest conversation. *Replaces: closing a tab only takes the tab away.*
 121. **New thread is a tab only while it is open.** Its draft stays for the next time, with its mode, model and effort, also after a reload and in the other layouts. It is kept in this browser tab under `adeptus-code:draft:new`. It goes once its thread has started, not when the start is refused. The tab becomes the thread's when it starts.
-122. **The tabs are in the cookie `adeptus-code-tabs`**, so the server's first page has them. It keeps up to 80. It also keeps IDs that the page doesn't know, since copies of the app on other ports share it. A window reads it again when it gets the focus.
-123. **The server also reads the threads with a tab that are older than the 50 it lists.** It also lists every older one that needs the person, with its commander if it is a helper, so those have a tab and stand under Needs you in the sidebar too. A question or a command waits however old it is. A failure or held work counts for 72 hours, as everywhere.
+122. *Replaced by 118: the cookie `adeptus-code-tabs` is gone. The tabs come from the server's threads, so every browser has the same ones.*
+123. **The server lists the 50 newest threads and every older one that needs the person**, with its commander if it is a helper, so those stand under Needs you in the sidebar too. A question or a command waits however old it is. A failure or held work counts for 72 hours, as everywhere. *Still open: the other older threads have no tab yet. The page is ready for them, as `older` of the Workspace query, but the server doesn't send them.*
 124. **Tabs shrink to 124px, or more with a state, and then the strip scrolls.** A tab is at most 280px wide.
 125. **A tab's card starts with the thread's name when the thread asks something**, since its tab may cut it. The board has only the question. A thread that asks nothing shows its name and its commander's report, or else its last message.
-126. **New thread has no board.** It has the left part of NoSideNow: the title row with the list of threads, what the modes do and the link to connect plans under it, and the message box at the bottom.
-130. **The open tab is in sight from the first paint.** `scroll-initial-target` starts the strip there, before any script. A browser without it holds the tab at the right edge with `position: sticky` until the script has scrolled to it: there the tab stays put, but the tabs around it still change once. The page loads the font of the tabs first, or their names would move them once it comes.
+126. **New thread has no board.** It has the left part of NoSideNow: the title row, what the modes do and the link to connect plans under it, and the message box at the bottom. The title is plain text on every screen, since the tabs are the list of threads.
+130. **The open tab is in sight from the first paint.** Where none is open, the newest is. `scroll-initial-target` starts the strip there, before any script. A browser without it holds the tab at the right edge with `position: sticky` until the script has scrolled to it: there the tab stays put, but the tabs around it still change once. The page loads the font of the tabs first, or their names would move them once it comes.
 131. **The strip fades where more tabs follow.** If a tab past that edge needs the person and its sign can't be seen, the edge has a button with how many do. It scrolls to the nearest one, and keeps the focus while there is another. A tab that gets the focus scrolls clear of both edges. The button is moss, also when a hidden thread failed.
 132. **The open tab is filled, and the one under the pointer only has an edge.** The fill is `--plain`, since `--raised` is hard to see on the bar in dark.
+133. **The strip is one stop for the Tab key**, at the open tab, or without one at the newest. The arrow keys, Home and End go from tab to tab, so 80 tabs don't stand between the keyboard and the page.
+134. **"Plans" at the end of the bar leads to Connect your plans**, which only the list under the title did before. New thread is the plus after the tabs, and "Reopen last pair" is on New thread. ⌘K finds a thread by its name.
 
 ## History's lines, after the first test
 

@@ -2,7 +2,7 @@ import { Context, Effect, Layer, Match, Option, Queue, Schema, Stream, Subscript
 import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
-import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, neededTabs, requestsOf, spentBy, tabAfter, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
+import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
 import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
@@ -16,7 +16,6 @@ import {
   defaultEffort,
   defaultOpus,
   Effort,
-  keepTabs,
   Model,
   needsYou,
   NothingToCommit,
@@ -25,8 +24,6 @@ import {
   plansEndpoint,
   Provider,
   providerOf,
-  tabsCookie,
-  tabsIn,
   Thread,
   threadEndpoint,
   Workspace,
@@ -1096,8 +1093,7 @@ const Brand = (ui: Page.TemplateUI, props: ThreadsProps) =>
     { class: "brand" },
     ui.el("span", { class: "mark" }),
     ui.el("strong", { title: props.branch }, props.project),
-    iconLink(ui, { class: "new-thread", href: props.newHref, icon: "plus", label: "New thread", attrs: { title: "New thread" },
-      end: props.layout === "sides" ? [ui.el("span", { class: "new-words" }, "New thread")] : [] }),
+    iconLink(ui, { class: "new-thread", href: props.newHref, icon: "plus", label: "New thread", attrs: { title: "New thread" } }),
   )
 
 const groupNames: Record<Group, string> = { needs: "Needs you", working: "Working", recent: "Recent", inactive: "Inactive" }
@@ -2627,8 +2623,6 @@ export const connectPage = Page.define({
   view: (page, ui) => {
     const intents = { connect: page.intent("connect"), finish: page.intent("finish"), cancel: page.intent("cancel") }
     return ui.el("div", { class: "thread fresh" },
-      // Only the layout without a sidebar shows it.
-      toolbar(ui, { class: "jobs-head" }, ui.el("p", {}, JobsButton(ui, { title: "Connect your plans" }))),
       ui.el("div", { class: "welcome plans" },
         ui.el("h1", focusHere, "Connect your plans"),
         ui.el("p", {}, "Agents run on your own Claude and ChatGPT plans, never on API billing. You sign in on their pages, and this app never sees your password."),
@@ -2718,7 +2712,8 @@ export const newThread = Page.define({
       ui.el("header", { class: "start-head" },
         iconLink(ui, { href: page.hrefSelf({ search: {} }), icon: "x", size: 20, label: "Close" }),
         ui.el("span", {}, page.data.project)),
-      ...(page.data.layout === "sides" ? [toolbar(ui, { class: "jobs-head" }, ui.el("p", {}, JobsButton(ui, { title: "New thread" })))] : []),
+      // Where a thread has its title. The heading below says the same to a screen reader.
+      ...(page.data.layout === "sides" ? [toolbar(ui, { class: "new-head", "aria-hidden": "true" }, ui.el("p", {}, "New thread"))] : []),
       ui.el(
         "div",
         { class: "welcome" },
@@ -2778,42 +2773,6 @@ const OpenBeside = Page.component(
   },
 )
 
-/** Whether the list of threads is open, in the layout without a sidebar. It is the sidebar itself, as a
- * menu under the title. */
-class Jobs extends Context.Service<Jobs, SubscriptionRef.SubscriptionRef<boolean>>()("harness/Jobs") {
-  static readonly layer = Layer.effect(Jobs, SubscriptionRef.make(false))
-}
-/** The title of the thread on the left. It opens the list of the others. */
-const JobsButton = Page.component(
-  { uses: { jobs: Jobs }, follows: ({ jobs }) => ({ open: jobs }) },
-  ({ title }: { readonly title: string }, { jobs }, ui, { open }) => Press(ui, {
-    id: "jobs-button", content: [ui.el("span", {}, title), icon(ui, "chevronDown", { size: 12 })],
-    attrs: { id: "jobs-button", class: "jobs-button", "aria-expanded": String(open), "aria-controls": "jobs", on: { click: () => SubscriptionRef.update(jobs, (open) => !open) } },
-  }),
-)
-/** While the list is open: the focus goes into it, and Escape, a click elsewhere or a link closes it. */
-const jobsKeys = Page.ref<HTMLElement>()((mark, _, signal) => Effect.flatMap(Jobs, (jobs) => {
-  const doc = mark.ownerDocument
-  const list = doc.getElementById("jobs")
-  const button = () => doc.getElementById("jobs-button")
-  ;(list?.querySelector<HTMLElement>('[aria-current="page"]') ?? list?.querySelector<HTMLElement>(".thread-link, a"))?.focus()
-  // Before the dock hears it, which would stop the turn.
-  doc.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || event.defaultPrevented || doc.querySelector(".hover-card")?.checkVisibility()) return
-    event.preventDefault()
-    button()?.focus()
-    button()?.click()
-  }, { signal, capture: true })
-  return Stream.fromEventListener<MouseEvent>(doc, "click").pipe(
-    Stream.filter(({ target }) => target instanceof Element && !button()?.contains(target)
-      && (target.closest("a[href]") !== null || (!list?.contains(target) && target.closest(".hover-card") === null))),
-    Stream.runForEach(() => SubscriptionRef.set(jobs, false)),
-  )
-}))
-/** Marks the list as open for the styles. It stands right before it. */
-const JobsOpen = Page.component({ uses: { jobs: Jobs }, follows: ({ jobs }) => ({ open: jobs }) }, (_: {}, _services, ui, { open }) =>
-  open ? ui.el("span", { key: "open", class: "jobs-open", hidden: true, ref: jobsKeys() }) : ui.el("span", { key: "closed", hidden: true }))
-
 /** What a strip of tabs hides past one of its edges: whether anything, how many of those tabs need the
  * person, and the nearest of them. */
 interface Edge { readonly more: boolean; readonly needs: number; readonly nearest?: string | undefined }
@@ -2831,39 +2790,24 @@ export const edgesOf = ({ left, right, before, after }: { readonly left: number;
   return { left: { more: back, needs: past.length, nearest: past.at(-1)?.id }, right: { more: on, needs: ahead.length, nearest: ahead[0]?.id } }
 }
 
-/** The tabs of the layout without a sidebar. This browser remembers them. */
+/** What the tabs of the layout without a sidebar show beside the threads themselves. */
 class Tabs extends Context.Service<Tabs, {
-  /** The threads with a tab, in order, once the browser has read its cookie. The first page has them too. */
-  readonly kept: SubscriptionRef.SubscriptionRef<ReadonlyArray<string> | undefined>
-  readonly keep: (more: ReadonlyArray<string>, known: ReadonlyArray<string>) => Effect.Effect<void>
-  readonly close: (id: string) => Effect.Effect<void>
-  /** Reads the threads again, for one that is open and not among them. */
-  readonly readThreads: Effect.Effect<void>
   /** What commanders last reported, by thread, for the cards of their tabs. */
   readonly reports: SubscriptionRef.SubscriptionRef<Readonly<Record<string, string>>>
   readonly readReport: (id: string) => Effect.Effect<void>
   /** What of the strip is out of sight, once it was measured. */
   readonly edges: SubscriptionRef.SubscriptionRef<Edges | undefined>
   readonly measure: (strip: HTMLElement) => Effect.Effect<void>
+  /** The tab that has the focus, which is the strip's one stop for the Tab key meanwhile. */
+  readonly held: SubscriptionRef.SubscriptionRef<string | undefined>
 }>()("harness/Tabs") {
   static readonly layer = Layer.effect(Tabs, Effect.gen(function* () {
-    const kept = yield* SubscriptionRef.make<ReadonlyArray<string> | undefined>(undefined)
     const reports = yield* SubscriptionRef.make<Readonly<Record<string, string>>>({})
     const edges = yield* SubscriptionRef.make<Edges | undefined>(undefined)
-    const threads = Effect.ignore(Workspace.invalidate({}))
     const read = (id: string) => Thread.get({ id })
-    const reads = yield* Effect.context<Effect.Services<typeof threads> | Effect.Services<ReturnType<typeof read>>>()
-    // Another window may have changed the cookie since.
-    const change = (next: (tabs: ReadonlyArray<string>) => ReadonlyArray<string>) => Effect.suspend(() => {
-      const tabs = next(tabsIn(document.cookie))
-      document.cookie = `${tabsCookie}=${tabs.join(".")}; path=/; max-age=31536000; samesite=lax`
-      return SubscriptionRef.set(kept, tabs)
-    })
+    const reads = yield* Effect.context<Effect.Services<ReturnType<typeof read>>>()
     return {
-      kept,
-      keep: (more, known) => change((tabs) => keepTabs(tabs, more, known)),
-      close: (id) => change((tabs) => tabs.filter((tab) => tab !== id)),
-      readThreads: Effect.provideContext(threads, reads),
+      held: yield* SubscriptionRef.make<string | undefined>(undefined),
       reports,
       edges,
       measure: (strip) => Effect.flatMap(SubscriptionRef.get(edges), (was) => {
@@ -2876,15 +2820,6 @@ class Tabs extends Context.Service<Tabs, {
     }
   }))
 }
-/** Remembers a tab for each thread that has to have one, also when another window closed it. */
-const rememberTabs = Page.ref<HTMLElement, { readonly needed: string; readonly known: string; readonly unlisted: string | undefined }>()((_, { needed, known, unlisted }) => Effect.flatMap(Tabs, ({ keep, readThreads }) => {
-  const listed = (ids: string) => ids.split(".").filter(Boolean)
-  const sync = keep([...listed(needed), ...(unlisted ? [unlisted] : [])], listed(known))
-  return sync.pipe(
-    Effect.andThen(unlisted ? readThreads : Effect.void),
-    Effect.andThen(Stream.fromEventListener(window, "focus").pipe(Stream.runForEach(() => sync))),
-  )
-}))
 /** What `strip` hides now. */
 const edgesIn = (strip: HTMLElement): Edges => {
   const { left, right } = strip.getBoundingClientRect()
@@ -2976,11 +2911,11 @@ const tabCard = (ui: Page.TemplateUI, { lead: { thread }, from, need }: TabCrew,
   ]
 }
 
-/** One thread's tab: its name and state, a card about it unless it is open, and a button that takes only
- * the tab away. A thread that needs the person keeps its tab, so it has no such button. */
+/** One conversation's tab: its name and state, and a card about it unless it is open. `stop` is whether the
+ * Tab key stops at it. It can't be closed: that would put the conversation away, and there is no such thing yet. */
 const ThreadTab = Page.component(
   { uses: { tabs: Tabs, room: Room }, follows: ({ tabs, room }) => ({ reports: tabs.reports, room }), state: () => false },
-  ({ crew, words, current, close }: { readonly crew: TabCrew; readonly words: string; readonly current: boolean; readonly close: Effect.Effect<void> }, { tabs }, ui, { reports, room }) => {
+  ({ crew, words, current, stop }: { readonly crew: TabCrew; readonly words: string; readonly current: boolean; readonly stop: boolean }, { tabs }, ui, { reports, room }) => {
     const { lead: { thread, href }, need, group, helpers } = crew
     const title = titleOf(thread.title)
     const works = group === "working" || [thread, ...helpers.map(({ thread }) => thread)].some(({ state }) => state === "running")
@@ -2990,80 +2925,86 @@ const ThreadTab = Page.component(
       HoverCard(ui, {
         id: "tab-card-" + thread.id, class: "tab-card", side: "bottom", open: ui.state.value && !current, disabled: current || room === "phone", onOpenChange: (next) => Effect.andThen(ui.state.set(next), next ? read() : Effect.void),
         host: { class: "tab-host" },
-        link: { class: "tab-link", href, ...(current && { "aria-current": "page" as const }), on: { pointerenter: read, focus: read } },
+        link: { class: "tab-link", href, ...(!stop && { tabindex: "-1" }), ...(current && { "aria-current": "page" as const }), on: { pointerenter: read, focus: read } },
         words: [
           glyph(ui, { model: thread.model, state: works ? "running" : "done" }),
           ui.el("span", { class: "title" }, title),
           ...(need ? [stateTile(ui, need, true)] : words ? [ui.el("small", {}, words)] : [])],
         content: tabCard(ui, crew, reports[thread.id] ?? ""),
-      }),
-      ...(need ? [] : [closeTab(ui, "tab-close-" + thread.id, title, close)]))
+      }))
   },
 )
-const closeTab = (ui: Page.TemplateUI, id: string, title: string, close: Effect.Effect<void>) =>
-  IconButton(ui, { id, class: "tab-close", icon: "x", size: 12, label: "Close the tab of " + title, attrs: { title: "Close tab", on: { click: () => close } } })
 
-/** The top of the window in the layout without a sidebar: a tab for each open thread, and on a narrow
- * window which of the two parts shows. `fresh` while New thread is open, which then has the last tab. */
+/** The arrow keys, Home and End go from tab to tab, so that the Tab key needs one press to pass them all. */
+const stepTabs = (event: KeyboardEvent) => Effect.sync(() => {
+  const links = Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(".tab-link"))
+  const at = links.indexOf(event.target as HTMLElement)
+  if (at < 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+  const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: links.length - 1 }[event.key]
+  if (to === undefined) return
+  event.preventDefault()
+  // `focusin` scrolls it clear of the edges.
+  links[to]?.focus({ preventScroll: true })
+})
+
+/** The top of the window in the layout without a sidebar: a tab for each conversation, and on a narrow window
+ * which of the two parts shows. `fresh` while New thread is open, which then has the last tab. */
 const TopBar = Page.component(
-  { uses: { feed: LiveFeed, tabs: Tabs, nav: Navigator }, follows: ({ feed, tabs }) => ({ live: feed.pulses, kept: tabs.kept, edges: tabs.edges }) },
-  ({ threads, newHref, open, fresh, parts, shown, ...props }: Pick<ThreadsProps, "threads" | "newHref"> & {
-    /** The tabs that the server read. */
-    readonly tabs: ReadonlyArray<string>
+  { uses: { feed: LiveFeed, tabs: Tabs, nav: Navigator }, follows: ({ feed, tabs }) => ({ live: feed.pulses, edges: tabs.edges, held: tabs.held }) },
+  ({ threads, newHref, plans, open, fresh, parts, shown }: Pick<ThreadsProps, "threads" | "newHref"> & {
+    /** The page that connects the plans, and whether it is open. */
+    readonly plans: { readonly href: string; readonly current: boolean }
     readonly open: string | undefined
     readonly fresh: boolean
     readonly parts: { readonly left: string; readonly right: string; readonly crew: boolean } | undefined
     readonly shown: "left" | "right"
-  }, { tabs: { close, measure }, nav }, ui, { live, kept, edges }) => {
-    const groups = groupsOf(threads)
-    const crews = tabsOf(groups, kept ?? props.tabs, open)
+  }, { tabs: { measure, held: hold }, nav }, ui, { live, edges, held }) => {
+    const crews = tabsOf(threads)
     const ids = crews.map(({ lead }) => lead.thread.id)
     const own = crews.find((crew) => isIn(crew, open))
     const asks = own?.need !== undefined && own.need !== "held"
-    const hrefOf = (id: string | undefined) => crews.find(({ lead }) => lead.thread.id === id)?.lead.href ?? newHref
-    /** Closes a tab. Another one shows if it was open, and takes the focus of a button that was pressed with a key. */
-    const leave = (id: string) => Effect.suspend(() => {
-      const next = id === "new" ? ids.at(-1) : tabAfter(ids, id)
+    const last = crews.at(-1)?.lead
+    // The Tab key stops at one tab: the one with the focus, or else the open one, or else the newest.
+    const stop = [held, fresh ? "new" : own?.lead.thread.id].find((id) => id !== undefined && (ids.includes(id) || (fresh && id === "new"))) ?? last?.thread.id
+    /** Closes New thread. The newest conversation shows, and takes the focus of a button that was pressed with a key. */
+    const leave = Effect.suspend(() => {
       const keyed = document.activeElement?.matches(".tab-close:focus-visible")
-      const here = location.pathname
-      return (id === own?.lead.thread.id || id === "new" ? nav.go(hrefOf(next)) : Effect.void).pipe(
-        // A page that couldn't be left keeps its tab.
-        Effect.andThen(Effect.suspend(() => id === "new" || (id === own?.lead.thread.id && location.pathname === here) ? Effect.void : close(id))),
-        Effect.andThen(keyed ? Effect.sleep(0) : Effect.void),
-        Effect.andThen(Effect.sync(() => {
-          if (keyed) (document.querySelector<HTMLElement>(next === undefined ? ".tab-new" : `.tab[data-thread="${CSS.escape(next)}"] .tab-link`))?.focus()
-        })),
-      )
+      return Effect.andThen(nav.go(last!.href), !keyed ? Effect.void : Effect.andThen(Effect.sleep(0),
+        Effect.sync(() => document.querySelector<HTMLElement>(`.tab[data-thread="${CSS.escape(last!.thread.id)}"] .tab-link`)?.focus())))
     })
-    return ui.el("header", { class: "bar-top", ref: rememberTabs({
-      needed: neededTabs(groups, open).join("."), known: threads.map(({ thread }) => thread.id).join("."), unlisted: threads.some(({ thread }) => thread.id === open) ? undefined : open }) },
+    return ui.el("header", { class: "bar-top" },
       ui.el("span", { class: "mark", "aria-hidden": "true" }),
-      ui.el("nav", { "aria-label": "Open threads", ...(edges && { "data-measured": "" }), ...(edges?.left.more && { "data-before": edges.left.needs ? "needs" : "more" }), ...(edges?.right.more && { "data-after": edges.right.needs ? "needs" : "more" }),
+      ui.el("nav", { "aria-label": "Threads", ...(edges && { "data-measured": "" }), ...(edges?.left.more && { "data-before": edges.left.needs ? "needs" : "more" }), ...(edges?.right.more && { "data-after": edges.right.needs ? "needs" : "more" }),
         ref: watchEdges({ tabs: ids.join(".") + (fresh ? ".new" : ""), needs: crews.map(({ need = "" }) => need).join(".") }) },
         ...(edges?.left.needs ? [edgeButton(ui, "left", edges.left)] : []),
         ui.el("ul", { class: "tab-strip", key: "strip", ref: showTab({ tabs: ids.join("."), open: fresh ? "new" : own?.lead.thread.id ?? "" }), on: {
           scroll: ({ currentTarget }: Event) => measure(currentTarget as HTMLElement),
+          keydown: stepTabs,
+          focusout: () => SubscriptionRef.set(hold, undefined),
           // Once the browser has scrolled to what has the focus, which can leave it under an edge.
-          focusin: ({ currentTarget }: Event) => Effect.callback<void>((resume) => {
-            const strip = currentTarget as HTMLElement
-            requestAnimationFrame(() => {
-              const active = strip.ownerDocument.activeElement
-              if (strip.contains(active) && active?.matches(":focus-visible")) bring(strip, active.closest(".tab"))
-              resume(Effect.void)
-            })
-          }),
+          focusin: ({ currentTarget, target }: Event) => Effect.andThen(
+            SubscriptionRef.set(hold, (target as Element).closest<HTMLElement>(".tab")?.dataset.thread ?? "new"),
+            Effect.callback<void>((resume) => {
+              const strip = currentTarget as HTMLElement
+              requestAnimationFrame(() => {
+                const active = strip.ownerDocument.activeElement
+                if (strip.contains(active) && active?.matches(":focus-visible")) bring(strip, active.closest(".tab"))
+                resume(Effect.void)
+              })
+            })),
         } },
-          ...crews.map((crew) => ThreadTab(ui, { key: crew.lead.thread.id, crew, words: tabState(crew, (thread) => newest(thread, live)?.health.word).words, current: crew === own, close: leave(crew.lead.thread.id) })),
+          ...crews.map((crew) => ThreadTab(ui, { key: crew.lead.thread.id, crew, words: tabState(crew, (thread) => newest(thread, live)?.health.word).words, current: crew === own, stop: crew.lead.thread.id === stop })),
           ...(fresh ? [ui.el("li", { key: "new", class: "tab", "data-state": "none" },
-            ui.el("a", { class: "tab-link", href: newHref, "aria-current": "page" }, icon(ui, "pencil"), ui.el("span", { class: "title" }, "New thread")),
-            ...(ids.length ? [closeTab(ui, "tab-close-new", "New thread", leave("new"))] : []))] : [])),
+            ui.el("a", { class: "tab-link", href: newHref, "aria-current": "page", ...(stop !== "new" && { tabindex: "-1" }) }, icon(ui, "pencil"), ui.el("span", { class: "title" }, "New thread")),
+            ...(last ? [IconButton(ui, { id: "tab-close-new", class: "tab-close", icon: "x", size: 12, label: "Close the tab of New thread", attrs: { title: "Close tab", on: { click: () => leave } } })] : []))] : [])),
         ...(edges?.right.needs ? [edgeButton(ui, "right", edges.right)] : [])),
       iconLink(ui, { class: "tab-new", href: newHref, icon: "plus", label: "New thread", attrs: { title: "New thread" } }),
       spacer(ui),
       ...(parts ? [tabs(ui, { label: "Shown part", class: "part-switch", items: [
         { href: parts.left, text: parts.crew ? "Commander" : "Thread", current: shown === "left", end: asks && shown === "right" ? [stateTile(ui, own!.need!, true)] : [] },
         { href: parts.right, text: parts.crew ? "Crew" : "Changes", current: shown === "right" },
-      ] })] : []))
+      ] })] : []),
+      buttonLink(ui, { look: "flat", class: "plans-link", href: plans.href, text: "Plans", attrs: { "aria-label": "Connect your plans", title: "Connect your plans", ...(plans.current && { "aria-current": "page" as const }) } }))
   },
 )
 
@@ -3652,14 +3593,12 @@ const MissingNotice = Page.component(
         ui.el("p", {}, "This thread was deleted or the link is incorrect.")),
 )
 
-const missingPane = (ui: Page.TemplateUI, id: string, close?: string, sides = false) =>
+const missingPane = (ui: Page.TemplateUI, id: string, close?: string) =>
   ui.el(
     "section",
     close === undefined ? { class: "thread", "data-pane": "main", "aria-label": "Thread" } : sideAttrs,
     close === undefined
-      ? toolbar(ui, {}, sides
-        ? ui.el("div", { class: "thread-title" }, ui.el("h1", focusHere, JobsButton(ui, { title: "Thread not found" })))
-        : ui.el("h1", focusHere, "Thread not found"))
+      ? toolbar(ui, {}, ui.el("h1", focusHere, "Thread not found"))
       : sideHead(ui, { title: "Thread not found", close }),
     MissingNotice(ui, { key: id, pane: close === undefined ? "main" : "side", id }),
   )
@@ -3672,6 +3611,9 @@ const Panel = Schema.optional(Schema.Literals(["crew", "changes", "now", "histor
 /** Whether the server answers a posted form. The browser never says so. */
 export const Posted = Context.Reference<boolean>("harness/Posted", { defaultValue: () => false })
 
+/** The threads of the list, and those that only have a tab. */
+const everyThread = ({ threads, older = [] }: { readonly threads: ReadonlyArray<ThreadSummary>; readonly older?: ReadonlyArray<ThreadSummary> | undefined }) => [...threads, ...older]
+
 /** Without a sidebar a helper opens beside its commander, whichever link led to it. Its dialogs belong to
  * its own page, and a phone shows one thread at a time. A redirect would lose a posted form: the guard
  * also runs before an action. */
@@ -3679,7 +3621,7 @@ const besideLead = ({ params, search, url }: { readonly params: { readonly id: s
   if (search.manage !== undefined || globalThis.matchMedia?.("(max-width: 760px)").matches || (yield* Posted)) return
   const known = yield* Effect.option(Workspace.get({}))
   if (Option.isNone(known) || known.value.layout !== "sides") return
-  const { threads } = known.value
+  const threads = everyThread(known.value)
   const lead = threads.find(({ id }) => id === params.id)?.parent
   if (lead === undefined || !threads.some(({ id }) => id === lead)) return
   const next = new URLSearchParams(url.search)
@@ -3758,13 +3700,13 @@ export const threadPage = Page.define({
     const links = (pane: Pane): StepLinks => ({ pane, href: (step) => page.hrefSelf({ search: { ...keep, step } }), open: page.search.step })
     const dock = { answer: page.intent("answer"), retry: page.intent("retry"), about, address }
     const part = !sides || crew === null || side !== undefined || panel === "changes" ? undefined : view ?? "now"
-    const main = page.data.id === null ? missingPane(ui, page.params.id, undefined, sides) : ui.el(
+    const main = page.data.id === null ? missingPane(ui, page.params.id) : ui.el(
       "section",
       { class: "thread", key: "main", "data-pane": "main", "aria-label": sides && leads ? "Commander" : "Thread", ref: watch({ pane: "main", id: page.params.id, turns: page.data.turns }) },
       toolbar(ui, {},
         ui.el("div", { class: "thread-title" },
         ...(crew && !leads ? leadLink(ui, crew.lead, threadHref(crew.lead.id)) : []),
-        ui.el("h1", writes || (sides && side !== undefined) ? { tabindex: "-1" } : focusHere, sides ? JobsButton(ui, { title: titleOf(page.data.title) }) : titleOf(page.data.title)),
+        ui.el("h1", writes || (sides && side !== undefined) ? { tabindex: "-1" } : focusHere, titleOf(page.data.title)),
         ...(crew && !leads && crew.helpers.length > 1 ? [HelperSwitch(ui, crew, page.data.id)] : []),
         paneActions(ui, "main", ...(page.data.beside ? [
           ui.el("a", { href: pairHref(page.data.beside.id, page.data.id) }, "Swap sides"),
@@ -3917,17 +3859,18 @@ export const shell = App.layout({
   // The tabs' width follows their names, so another font would move them after the first paint.
   head: (page) => page._tag === "Ready" && page.data.layout === "sides"
     ? { links: ["Regular", "Medium"].map((weight) => ({ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: `/fonts/allo/Allo-${weight}.woff2` })) } : {},
-  provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Jobs.layer, Tabs.layer),
+  provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Tabs.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
   actions: { commit },
   pages: [newThread, connectPage, inboxPage, threadPage],
   view: (page, ui) => {
+    const every = everyThread(page.data)
     const threads: ThreadsProps = {
       project: page.data.project,
       branch: page.data.branch,
       layout: page.data.layout,
       newHref: page.href(newThread, { search: { new: "1" } }),
-      threads: page.data.threads.map((thread) => ({
+      threads: every.map((thread) => ({
         thread,
         href: page.href(threadPage, { id: thread.id }),
         details: page.hrefSelf({ search: { details: thread.id } }),
@@ -3948,7 +3891,7 @@ export const shell = App.layout({
     // Without a sidebar, the thread on the right is the one whose changes the right part shows.
     const side = sides ? page.url.searchParams.get("with") ?? undefined : undefined
     const of = side ?? open
-    const worktree = page.data.threads.find(({ id }) => id === of)?.worktree
+    const worktree = every.find(({ id }) => id === of)?.worktree
     const read = worktree ? page.data.builders.find(({ thread }) => thread === of)?.files : page.data.files
     const files = read ?? []
     const unread = read === undefined
@@ -3956,18 +3899,18 @@ export const shell = App.layout({
     const asked = page.search.panel === "changes"
     const closed = page.hrefSelf({ search: {} })
     // A helper whose commander was deleted has no crew.
-    const commander = page.data.threads.find(({ id }) => id === open)?.parent
+    const commander = every.find(({ id }) => id === open)?.parent
     const detailed = threads.threads.find(({ thread }) => thread.id === page.search.details)
     const waiting = groupsOf(threads.threads).find(({ name }) => name === "needs")?.crews.length ?? 0
-    const crewed = page.data.threads.some(({ id, parent }) => (parent !== undefined && parent === open) || (id === commander))
+    const crewed = every.some(({ id, parent }) => (parent !== undefined && parent === open) || (id === commander))
     // The right part of a thread without a crew has nothing else, and neither has a new thread's.
     const works = open !== undefined || page.url.pathname === "/"
     const shown = asked || (sides && works && !crewed && side === undefined)
     const partTabs = (["now", "history", "changes"] as const).map((panel) => [panel, page.hrefSelf({ search: { panel } })] as const)
-    const sideTitle = page.data.threads.find(({ id }) => id === side)?.title
+    const sideTitle = every.find(({ id }) => id === side)?.title
     const right = page.search.panel !== "thread" && (page.search.panel !== undefined || side !== undefined)
     // One that was just deleted isn't, while the page goes on to a new thread.
-    const listed = page.data.threads.some(({ id }) => id === open)
+    const listed = every.some(({ id }) => id === open)
     // What is open on the right stays in the address, so the way back leads to it.
     const left = open === undefined ? page.href(newThread, { search: { new: "1" } })
       : side === undefined ? closed : page.hrefSelf({ search: { panel: "thread" } })
@@ -3977,11 +3920,10 @@ export const shell = App.layout({
       { class: "app", "data-layout": page.data.layout, ...(sides && works && { "data-part": right ? "right" : "left" }), style: `--counts: ${counts.length}; --digits: ${changeDigits(files)}`, ref: followServer(page.data.versions) },
       Palette(ui, { ...threads, paths: page.data.paths }),
       ...(sides ? [
-        TopBar(ui, { threads: threads.threads, newHref: threads.newHref, tabs: page.data.tabs ?? [], open, fresh: page.url.pathname === "/", shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : crewed ? partTabs[0]![1] : partTabs[2]![1], crew: crewed } : undefined }),
-        JobsOpen(ui, {}),
+        TopBar(ui, { threads: threads.threads, newHref: threads.newHref, plans: { href: page.href(connectPage), current: page.url.pathname === "/connect" }, open, fresh: page.url.pathname === "/", shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : crewed ? partTabs[0]![1] : partTabs[2]![1], crew: crewed } : undefined }),
       ] : []),
-      ui.el("nav", { class: "sidebar", id: "jobs", "aria-label": "Threads", ref: rememberCrews() }, Brand(ui, threads),
-        ThreadList(ui, threads, ui.el("div", { class: "home-links" },
+      ui.el("nav", { class: "sidebar", "aria-label": "Threads", ref: rememberCrews() }, Brand(ui, threads),
+        ThreadList(ui, { ...threads, threads: threads.threads.slice(0, page.data.threads.length) }, ui.el("div", { class: "home-links" },
           buttonLink(ui, { href: page.href(connectPage), text: "Connect your plans" }),
           // It reads the last pair when it is drawn, so each visit draws it anew.
           ...(open === undefined ? [ReopenPair(ui, {})] : []))),

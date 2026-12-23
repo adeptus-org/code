@@ -1,10 +1,11 @@
-// The app with the threads of the redesign's boards: `node scripts/fixture.mjs [port] [boards|cases|empty]`.
-// `cases` adds long titles, a crew of one and of ten, a long command and work that was held back. `empty` has no threads. It copies this
+// The app with the threads of the redesign's boards: `node scripts/fixture.mjs [port] [boards|cases|many|empty]`.
+// `cases` adds long titles, a crew of one and of ten, a long command and work that was held back. `many` adds 72 older ones, for 80 conversations. `empty` has no threads. It copies this
 // checkout to a temporary folder and runs a dev server there, so your threads, files and Git history
 // are never touched. Edits in `src` here are copied over as you make them. Stand-ins take the place
 // of Claude Code and Codex, so threads really run, merge and answer, without using a plan.
 import { execFileSync, spawn } from "node:child_process"
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs"
+import { connect } from "node:net"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 
@@ -15,6 +16,12 @@ const home = join(tmpdir(), "adeptus-code-fixture-" + port)
 const root = join(home, "adeptus-code")
 const bin = join(home, "bin")
 const threads = join(home, "threads")
+// Another fixture on this port still serves from that folder.
+await new Promise((resolve, reject) => {
+  const probe = connect(Number(port), "localhost")
+  probe.once("connect", () => { probe.destroy(); reject(new Error(`Port ${port} is in use. Give another one.`)) })
+  probe.once("error", resolve)
+})
 rmSync(home, { recursive: true, force: true })
 for (const folder of [root, bin, threads]) mkdirSync(folder, { recursive: true })
 
@@ -80,6 +87,16 @@ const given = (text, ago, step, goals, files = [], from = lead) => ({ ...helper,
 const reach = (at, last, first = 1) => Array.from({ length: last - first + 1 }, (_, i) => [at + i, { _tag: "goal", goal: first + i, done: true }])
 
 // Oldest first: the server lists threads by when their files last changed.
+if (set === "many") {
+  const subjects = ["Fix the login redirect", "Speed up search", "Docs", "Move the avatar upload to a queue of its own", "Rename the build script", "Write release notes", "Retry failed webhooks", "Check contrast"]
+  const day = (days) => days * 24 * 60
+  // The third one is a commander, and the fifth still has a question, so it needs the person whatever its age.
+  const [old, part] = [id(202), id(290)]
+  write(part, "Part of an old crew", turn(day(79), job("Do the first part.", old), astra, [...say(20, "The part is done."), ...done(21), [22, { _tag: "landed", ok: true, commit: "4c1e9ab" }]], { ...helper, parent: old }))
+  for (let i = 0; i < 72; i++) write(id(200 + i), `${subjects[i % subjects.length]}${i < subjects.length ? "" : " " + (Math.floor(i / subjects.length) + 1)}`,
+    turn(day(80 - i), "Do it.", i % 3 ? opus : astra, [...(id(200 + i) === old ? [[1, { _tag: "child", thread: part }]] : []),
+      ...(i === 4 ? [[8, { _tag: "ask", question: "Keep the old name as an alias?", recommended: "Yes", others: ["No"] }]] : []), ...say(9, "It is done."), ...done(10)]))
+}
 write(id(20), "Rename the build script",
   turn(6 * 24 * 60, "Rename the build script.", opus, [...edit(4, "package.json", '"bundle"', '"build"'), ...say(9, "The script is now called build."), ...done(10)]))
 write(id(10), "Speed up the diff panel",

@@ -1,12 +1,8 @@
 /* The layout without a sidebar, from design/no-sidebar: the commander on the left, its crew on the
- * right. A phone keeps its own layout, and a page without JavaScript the one with the sidebar, since
- * the list of threads is a menu here. */
+ * right. A phone keeps its own layout, and a page without JavaScript the one with the sidebar. */
 
 /* What only this layout draws, until it shows. */
-.bar-top, .toolbar.jobs-head, .new-words { display: none; }
-.jobs-button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 0; border: 0; color: inherit; background: none; font: inherit; pointer-events: none; }
-.jobs-button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.jobs-button > .octicon { display: none; }
+.bar-top, .toolbar.new-head { display: none; }
 .side-state { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin: 6px 24px 0; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 .side-state .health { text-align: end; }
 .side-top { flex: none; }
@@ -33,10 +29,10 @@
     .bar-top > nav { position: relative; display: flex; min-width: 0; }
     /* Room for the focus rings, which a strip that scrolls would cut. */
     .tab-strip { display: flex; gap: 4px; min-width: 0; margin: -4px; padding: 4px; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline: 64px; scrollbar-width: none; list-style: none; }
-    /* The first page starts with the open tab in sight, before any script. A browser that can't do that holds
+    /* The first page starts with the open tab in sight, or without one the newest, before any script. A browser that can't do that holds
      * the tab at the right edge until the script has scrolled to it, in the same place: these count from
      * inside the strip's padding. */
-    .tab:has([aria-current="page"]) { scroll-initial-target: nearest; }
+    .tab:has([aria-current="page"]), .tab-strip:not(:has([aria-current="page"])) > :last-child { scroll-initial-target: nearest; }
     @supports not (scroll-initial-target: nearest) {
       nav:not([data-measured]) .tab:has([aria-current="page"]) { position: sticky; z-index: 1; right: 60px; }
       nav:not([data-measured]) .tab:has([aria-current="page"]):last-child { right: 0; }
@@ -63,16 +59,14 @@
     .tab-link[aria-current] { color: var(--text); background: var(--plain); }
     /* The open tab is filled, and the one under the pointer only has an edge. */
     .tab:hover > .tab-host > .tab-link:not([aria-current]) { color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
-    /* The button lies over the tab's end, where the name fades, so the tabs keep their width under the pointer. */
+    /* New thread's button lies over the tab's end, where the name fades, so the tab keeps its width under the pointer. */
     .tab-link:not(:has(small, .tile)) .title { flex: 1 1 auto; }
-    .tab-close { position: absolute; top: 5px; right: 5px; min-width: 24px; height: 24px; border-radius: 6px; background: var(--sunken); opacity: 0; pointer-events: none; }
-    .tab > .tab-close:hover { color: var(--text); background: var(--line); }
-    .tab:has([aria-current="page"]) > .tab-close { background: var(--plain); }
-    .tab:has([aria-current="page"]) > .tab-close:hover { background: var(--sunken); }
+    .tab-close { position: absolute; top: 5px; right: 5px; min-width: 24px; height: 24px; border-radius: 6px; background: var(--plain); opacity: 0; pointer-events: none; }
+    .tab > .tab-close:hover { color: var(--text); background: var(--sunken); }
     .tab:is(:hover, :has(:focus-visible)) > .tab-close { opacity: 1; pointer-events: auto; }
-    .tab:is(:hover, :has(:focus-visible)):has(> .tab-close) small { opacity: 0; }
-    .tab:is(:hover, :has(:focus-visible)):has(> .tab-close) .tab-link:not(:has(small)) .title { mask: linear-gradient(to left, transparent 18px, black 30px); }
-    .tab-new { flex: none; }
+    .tab:is(:hover, :has(:focus-visible)):has(> .tab-close) .title { mask: linear-gradient(to left, transparent 18px, black 30px); }
+    .bar-top > :is(.tab-new, .plans-link) { flex: none; }
+    .plans-link[aria-current] { color: var(--text); background: var(--plain); }
     .tab-card { display: grid; gap: 10px; width: 340px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 66px); padding: 14px 16px; overflow-y: auto; color: var(--text2); overflow-wrap: anywhere; }
     .tab-card strong { display: block; color: var(--text); font-weight: 600; }
     .tab-card p { margin-top: 2px; }
@@ -115,34 +109,14 @@
     [data-pane="side"] .thread-title { padding-right: calc(var(--toggle) - 42px + 16px); }
     [data-pane="side"] .side-stop { margin-right: -8px; }
 
-    /* ---- The title, and the list of threads under it */
-    :is(.toolbar.jobs-head, .new-words) { display: flex; }
-    .fresh:has(> .jobs-head) { position: relative; }
-    .jobs-head { position: absolute; inset: 0 0 auto; }
-    .jobs-head > p { min-width: 0; margin-left: -6px; font-weight: 600; }
+    /* ---- The title. The tabs are the list of threads. */
     .crew-button { display: none; }
-    .jobs-button { margin: -4px 0; padding: 4px 6px; border-radius: var(--inner); cursor: pointer; pointer-events: auto; }
-    .jobs-button:is(:hover, [aria-expanded="true"]) { background: var(--raised); }
-    .jobs-button > .octicon { display: block; color: var(--text3); }
-    /* The heading cuts what overflows it, also the button's edges and its focus ring. */
-    .thread-title > h1 { padding: 6px 2px; margin: -6px -2px -6px -8px; }
-    > .sidebar { display: none; grid-row: 2; grid-column: 1 / -1; z-index: 39; align-self: start; width: 340px; max-height: min(620px, calc(100% - 64px)); margin: 46px 0 0 20px; padding: 8px 10px 0; border: 1px solid var(--line); border-radius: var(--outer); background: var(--raised); box-shadow: var(--shadow); }
-    > .jobs-open + .sidebar { display: flex; }
-    .sidebar .brand { height: 34px; padding: 0; }
-    .sidebar .brand :is(.mark, strong) { display: none; }
-    .sidebar .new-thread { flex: 1; justify-content: flex-start; gap: 9px; height: 34px; padding: 0 8px; }
-    .sidebar :is(.new-thread, .row):hover, .sidebar .row:has([aria-current="page"]) { background: var(--sunken); }
-    /* Their commander's crew shows them. */
-    .sidebar :is(.helpers, .fold) { display: none; }
-    .sidebar .row:has(> .fold) .thread-link { padding-right: 8px; }
-    .sidebar .row:has(> .fold) .thread-link[data-need] .words { padding-right: 0; }
-    .sidebar .threads { padding-bottom: 10px; }
-    .sidebar .group { margin-top: 8px; }
-    .sidebar .home-links { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 8px 4px; }
+    > .sidebar { display: none; }
 
     /* ---- New thread: the title above says what it is, and the message box is where a thread has it */
     .start { justify-content: flex-start; }
-    .start > .jobs-head { position: static; flex: none; }
+    .start > .new-head { display: flex; flex: none; }
+    .new-head > p { font-weight: 600; }
     .start > .welcome { gap: 14px; width: 100%; margin: 0; padding: 8px max(20px, (100% - 680px) / 2) 0; overflow-y: auto; }
     .start > .welcome > h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .start > .welcome > :is(.connect-button, .reopen) { justify-self: start; margin: 0; }
@@ -172,13 +146,12 @@
   }
 }
 
-/* Nothing hovers over a touch screen, so the open tab always has its button. */
+/* Nothing hovers over a touch screen, so New thread's tab always has its button. */
 @media (min-width: 761px) and (hover: none) and (scripting: enabled) {
   .app[data-layout="sides"] {
-    .tab:has(> .tab-host > [aria-current], > [aria-current]) > .tab-close { opacity: 1; pointer-events: auto; }
-    .tab:has(> .tab-host > [aria-current], > [aria-current]) > .tab-host > .tab-link { padding-right: 32px; }
-    .tab > .tab-link[aria-current] { padding-right: 32px; }
-    .tab:has([aria-current="page"]) .tab-link .title { mask: none !important; }
+    .tab-close { opacity: 1; pointer-events: auto; }
+    .tab:has(> .tab-close) > .tab-link { padding-right: 32px; }
+    .tab:has(> .tab-close) .title { mask: none !important; }
   }
 }
 

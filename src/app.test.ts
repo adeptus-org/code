@@ -5,7 +5,7 @@ import { Testing } from "@adeptus/core/testing"
 import { Store } from "@adeptus/core/advanced"
 import * as Cache from "@adeptus/core/cache"
 import { TestClock } from "effect/testing"
-import { keepTabs, layoutIn, Thread, tabsIn } from "./threads"
+import { layoutIn, Thread } from "./threads"
 import { vi } from "vitest"
 import { LiveFeed, Turn } from "./turn"
 import { app, edgesOf, leftOf, noticeFor, trackPaneFocus } from "./app"
@@ -227,15 +227,6 @@ it.effect("opens a helper beside its commander without a sidebar, and on its own
 
 it("keeps the sidebar until the browser picks the other layout", () => {
   expect([null, "", "x=1; adeptus-code-layout=other", "x=1; adeptus-code-layout=sides"].map(layoutIn)).toEqual(["sidebar", "sidebar", "sidebar", "sides"])
-})
-
-it("remembers the tabs of threads that it doesn't know, unless there are too many", () => {
-  expect([null, "adeptus-code-tabs=", "x=1; adeptus-code-tabs=b2.a1.b2.<b>; y=2"].map(tabsIn)).toEqual([[], [], ["b2", "a1"]])
-  expect(keepTabs(["a", "elsewhere"], ["b", "a"], ["a", "b"])).toEqual(["a", "elsewhere", "b"])
-  const many = Array.from({ length: 80 }, (_, index) => "t" + index)
-  // First the ones that may be gone, then the oldest, and never one that has to be there.
-  expect(keepTabs(many, ["new"], many.filter((id) => id !== "t7"))).toEqual([...many.filter((id) => id !== "t7"), "new"])
-  expect(keepTabs(many, ["t0", "new"], [...many, "new"])).toEqual([...many.filter((id) => id !== "t1"), "new"])
 })
 
 it("counts the tabs past each edge of the strip whose sign can't be seen, and finds the nearest", () => {

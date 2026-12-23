@@ -42,7 +42,7 @@ To compare: `design/redesign/screens/NextPulse.png` is the same crew with the si
 
 ## Not drawn yet: propose, then ask
 
-1. **Other threads in the project.** There can be several commanders and threads without a crew. Suggestion: the job's title opens a menu with the groups of today's sidebar, Needs you first, without helpers. Nothing may become unreachable, and a thread that needs the person must show in the tab.
+1. **Other threads in the project.** Decided on December 23, 2026: each commander and each thread without a crew has a tab, whatever its age, and the title opens no menu. `design/redesign/PLAN.md` 117 to 126 and 130 to 134 has the rules.
 2. **A thread without a crew.** Suggestion: Changes on the right, and no Now or History.
 3. **A narrow window.** Both parts need about 1200px. Suggestion: below that, one part at a time, with a switch between Commander and Crew.
 4. **Open beside.** The right part is now taken.

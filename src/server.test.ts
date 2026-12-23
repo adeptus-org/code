@@ -187,24 +187,36 @@ it.effect("draws what each helper and all of them worked and used, by the server
   }),
 )
 
-it.effect("draws the tabs in the first page: the ones the browser kept, then who needs the person and what is open", () =>
+it.effect("draws a tab for every conversation in the first page, and only New thread's can be closed", () =>
   Effect.gen(function* () {
     const ask = { question: "Which one?", recommended: "A", others: [] }
-    const threads: ReadonlyArray<ThreadSummary> = [thread, { ...thread, id: "b2", parent: "a1" }, { ...thread, id: "c3", title: "Third" }, { ...thread, id: "d4", title: "Fourth", ask }]
-    const tabsAt = (path: string, tabs: ReadonlyArray<string>, layout: "sides" | "sidebar" = "sides") => Effect.gen(function* () {
+    const threads: ReadonlyArray<ThreadSummary> = [{ ...thread, id: "d4", title: "Fourth", created: 4, ask }, { ...thread, created: 2 }, { ...thread, id: "b2", parent: "a1", created: 3 }]
+    // What the list leaves out has a tab too, and a crew.
+    const older: ReadonlyArray<ThreadSummary> = [{ ...thread, id: "c3", title: "Third", created: 1, prompt: "", latest: "" }, { ...thread, id: "e5", title: "Helper of Third", parent: "c3", created: 2 }]
+    const read = (path: string, layout: "sides" | "sidebar" = "sides") => Effect.gen(function* () {
       const read = Workspace.toLayer(() => Effect.succeed({
-        project: "demo", providers: { claude: true, codex: false }, layout, tabs, versions: { threads: 0, tree: 0, accounts: 0 }, branch: "main", threads, paths: [], builders: [], files: [] }))
+        project: "demo", providers: { claude: true, codex: false }, layout, ...(layout === "sides" && { older }), versions: { threads: 0, tree: 0, accounts: 0 }, branch: "main", threads, paths: [], builders: [], files: [] }))
       const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(new Set(), thread, () => false, { layout, threads }), read) })
-      const html = yield* Effect.flatMap(server.fetch(path), (response) => Effect.promise(() => response.text()))
-      const strip = /<ul class="tab-strip".*?<\/ul>/s.exec(html)?.[0] ?? ""
-      return [...strip.matchAll(/<li.*?<\/li>/gs)].map(([tab]) => [/data-thread="(\w+)"/.exec(tab)?.[1] ?? "new", tab.includes('aria-current="page"') ? "open" : "", tab.includes("tab-close") ? "closes" : ""].filter(Boolean).join(" "))
+      return yield* Effect.flatMap(server.fetch(path), (response) => Effect.map(Effect.promise(() => response.text()), (html) => ({ html, to: response.headers.get("location") })))
     })
-    // One that needs the person can't be closed.
-    expect(yield* tabsAt("/t/a1", ["c3", "gone"])).toEqual(["c3 closes", "d4", "a1 open closes"])
+    const tabsAt = (path: string, layout?: "sidebar") => Effect.map(read(path, layout), ({ html }) => {
+      const strip = /<ul class="tab-strip".*?<\/ul>/s.exec(html)?.[0] ?? ""
+      return [...strip.matchAll(/<li.*?<\/li>/gs)].map(([tab]) => [/data-thread="(\w+)"/.exec(tab)?.[1] ?? "new", tab.includes('aria-current="page"') ? "open" : "", tab.includes("tab-close") ? "closes" : "", /class="tab-link"[^>]*tabindex="-1"/.test(tab) ? "" : "stops"].filter(Boolean).join(" "))
+    })
+    expect(yield* tabsAt("/t/a1")).toEqual(["c3", "a1 open stops", "d4"])
     // A helper opens beside its commander, whose tab is the open one.
-    expect(yield* tabsAt("/t/a1?with=b2", ["a1", "d4", "b2"])).toEqual(["a1 open closes", "d4"])
-    expect(yield* tabsAt("/?new=1", ["d4", "c3"])).toEqual(["d4", "c3 closes", "new open closes"])
-    expect(yield* tabsAt("/t/a1", ["c3"], "sidebar")).toEqual([])
+    expect(yield* tabsAt("/t/a1?with=b2")).toEqual(["c3", "a1 open stops", "d4"])
+    expect((yield* read("/t/e5")).to).toContain("/t/c3?with=e5")
+    expect(yield* tabsAt("/?new=1")).toEqual(["c3", "a1", "d4", "new open closes stops"])
+    // Without an open one the Tab key stops at the newest.
+    expect(yield* tabsAt("/connect")).toEqual(["c3", "a1", "d4 stops"])
+    expect(yield* tabsAt("/t/a1", "sidebar")).toEqual([])
+    // The title is plain, on every screen, and the bar leads to the plans.
+    for (const path of ["/t/a1", "/t/gone", "/?new=1", "/connect", "/inbox"]) {
+      const { html } = yield* read(path)
+      expect(html).not.toMatch(/jobs|<h1[^>]*>(?:(?!<\/h1>).)*<button/s)
+      expect(html).toMatch(/<a [^>]*href="\/connect"[^>]*class="picker plans-link"/)
+    }
   }),
 )
 

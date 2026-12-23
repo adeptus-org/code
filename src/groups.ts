@@ -75,27 +75,15 @@ export const byHealth = <R>(helpers: ReadonlyArray<R>, healthOf: (helper: R) => 
   return [...helpers].sort((a, b) => rankOf(healthOf(a)) - rankOf(healthOf(b)))
 }
 
-/** The threads that have to have a tab: those that need the person, the one that has waited longest first,
- * and the `open` one, or its commander. */
-export const neededTabs = <R extends Row>(groups: ReturnType<typeof groupsOf<R>>, open: string | undefined): ReadonlyArray<string> => {
-  const crews = groups.flatMap(({ crews }) => crews)
-  const since = ({ from }: Crew<R>) => from.askedAt ?? from.began ?? from.created ?? 0
-  const asks = crews.filter(({ need }) => need).sort((a, b) => since(a) - since(b))
-  return [...new Set([...asks, ...crews.filter((crew) => isIn(crew, open))].map(({ lead }) => lead.thread.id))]
-}
 /** Whether `id` is the commander or a helper of the crew. */
 export const isIn = <R extends Row>({ lead, helpers }: Crew<R>, id: string | undefined) => [lead, ...helpers].some(({ thread }) => thread.id === id)
 
-/** The tabs of the layout without a sidebar: the ones `kept`, in their order, then those that have to be
- * there. A helper has none, since its commander's stands for the crew, and neither has a deleted thread. */
-export const tabsOf = <R extends Row>(groups: ReturnType<typeof groupsOf<R>>, kept: ReadonlyArray<string>, open: string | undefined): ReadonlyArray<Crew<R>> => {
-  const crews = groups.flatMap(({ crews }) => crews)
-  return [...new Set([...kept, ...neededTabs(groups, open)].flatMap((id) => crews.find((crew) => isIn(crew, id)) ?? []))]
-}
-/** The tab that shows once `closed` is gone: the next one, or else the one before. */
-export const tabAfter = (tabs: ReadonlyArray<string>, closed: string): string | undefined => {
-  const at = tabs.indexOf(closed)
-  return tabs[at + 1] ?? tabs[at - 1]
+/** The tabs of the layout without a sidebar: every crew, the one that was started first at the start. What
+ * happens in a thread never moves its tab. A helper has none, since its commander's stands for the crew. */
+export const tabsOf = <R extends Row>(rows: ReadonlyArray<R>): ReadonlyArray<Crew<R>> => {
+  const started = ({ lead: { thread } }: Crew<R>) => thread.created ?? 0
+  return groupsOf(rows).flatMap(({ crews }) => crews)
+    .sort((a, b) => started(a) - started(b) || (a.lead.thread.id < b.lead.thread.id ? -1 : 1))
 }
 
 /** What a tab says, in short: what its crew needs from the person, or else the worst health in it while it

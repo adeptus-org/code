@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { foldedOf, groupsOf, heldReason, spentBy, tabAfter, tabsOf, tabState, tokenWords, took, untilNext, workedBy, workTime } from "./groups"
+import { foldedOf, groupsOf, heldReason, spentBy, tabsOf, tabState, tokenWords, took, untilNext, workedBy, workTime } from "./groups"
 import type { ThreadSummary } from "./threads"
 import { thread } from "./threads.fake"
 
@@ -88,26 +88,15 @@ it("says in a thread's tab what its crew needs from the person first, then the w
   expect(tab({}, row("quiet"))).toEqual([["quiet", ""]])
 })
 
-it("gives each opened thread a tab, in the order they were opened", () => {
-  const rows = [row("new"), row("lead"), row("help", { parent: "lead" }), row("old"), row("late", { ask, askedAt: 2 }), row("early", { parent: "boss", ask, askedAt: 1 }), row("boss")]
-  const tabs = (kept: ReadonlyArray<string>, open?: string) => tabsOf(groupsOf(rows), kept, open).map(({ lead }) => lead.thread.id).join(" ")
-  // One that needs the person has a tab without being opened, or after its tab was closed. The one that
-  // has waited longest is first.
-  expect(tabs([])).toBe("boss late")
-  expect(tabs(["old", "late", "new"])).toBe("old late new boss")
-  // Opening one adds it at the end, and only selects it if it has a tab.
-  expect(tabs(["old", "boss", "late"], "new")).toBe("old boss late new")
-  expect(tabs(["old", "boss", "late"], "old")).toBe("old boss late")
-  // A helper has none: its commander's is there instead.
-  expect(tabs(["boss", "late"], "help")).toBe("boss late lead")
-  expect(tabs(["help", "lead", "boss", "late"])).toBe("lead boss late")
-  // Neither has a deleted thread. A helper of one stands on its own.
-  expect(tabs(["gone", "boss", "late"], "gone")).toBe("boss late")
-  expect(tabsOf(groupsOf([row("left", { parent: "gone" })]), [], "left")).toHaveLength(1)
-})
-
-it("shows the next tab when the open one is closed, or else the one before", () => {
-  expect([tabAfter(["a", "b", "c"], "b"), tabAfter(["a", "b", "c"], "c"), tabAfter(["a"], "a")]).toEqual(["c", "b", undefined])
+it("gives every conversation a tab, in the order they were started", () => {
+  const rows = [row("new", { created: 9 }), row("lead", { created: 3 }), row("help", { parent: "lead", created: 4 }), row("old", { created: 1, inactive: true }), row("left", { parent: "gone", created: 5 })]
+  const tabs = (rows: Parameters<typeof tabsOf>[0]) => tabsOf(rows).map(({ lead }) => lead.thread.id).join(" ")
+  // A helper has none, unless its commander was deleted.
+  expect(tabs(rows)).toBe("old lead left new")
+  // The list is by activity and by what needs the person. Neither moves a tab.
+  expect(tabs([row("old", { created: 1, ask, askedAt: 10 }), ...rows.slice(0, 3).reverse(), row("left", { parent: "gone", created: 5, state: "running" })])).toBe("old lead left new")
+  // Two that started at once, or whose start isn't known, still have one order.
+  expect([tabs([row("b"), row("a")]), tabs([row("a"), row("b")])]).toEqual(["a b", "a b"])
 })
 
 it("tells work time from a second to many hours", () => {
