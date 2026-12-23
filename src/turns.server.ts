@@ -1,5 +1,5 @@
 import { join } from "node:path"
-import { Cache, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Layer, Match, Option, Schema, Scope, Semaphore, Stream, SubscriptionRef, type PlatformError } from "effect"
+import { Cache, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Layer, Match, Option, Schedule, Schema, Scope, Semaphore, Stream, SubscriptionRef, type PlatformError } from "effect"
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { Accounts } from "./accounts.server"
@@ -10,13 +10,14 @@ import { claudeGuard, guardEnv, riskOf } from "./guard.server"
 import { choiceArgs, claudeCommand, claudeTurn, readArgs } from "./claude.server"
 import { codexTurn } from "./codex.server"
 import { continuation } from "./history.server"
+import { pulseOf } from "./health"
 import { laneOf } from "./lanes"
 import { lastSentence, previewLine } from "./markdown"
 import { agentHeader, exchangesOf, namedIn, readPrompt, type Message, type Result } from "./prompt"
 import { WorkingTree } from "./tree.server"
 import { doingNow } from "./step"
-import { backgroundCommands, feeds, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
-import { defaultEffort, lesserMode, providerOf, type Ask, type CrewView, type HelperName, type OpenThread, type Passed, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
+import { backgroundCommands, feeds, pulsesWire, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
+import { defaultEffort, lesserMode, providerOf, type Ask, type CrewView, type HelperName, type OpenThread, type Passed, type Pulses, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
 import { branchOf, makeWorktrees, resolveMarkers, type Worktrees } from "./worktree.server"
 
 interface Log {
@@ -236,6 +237,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const runs = new Map<string, Run>()
     // Each running turn's token, which its CLI sends to the messaging tools, and its thread.
     const tokens = new Map<string, string>()
+    // How many tokens each model's context can hold, as far as its turns have told.
+    const limits = new Map<string, number>()
     // A few turns at once, one per thread, without letting more tabs spend the subscription
     // many times over.
     const slot = yield* Semaphore.make(parallel)
@@ -830,6 +833,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         // A turn that committed nothing, such as an answer to a question, leaves earlier work merged.
         const landed = newest?.ok && !newest.commit ? mergedOf(log.entries) ?? newest : newest
         const merging = unlanded(log.entries)
+        const limit = log.entries.findLast(({ event }) => event._tag === "done" && event.limit !== undefined)?.event
+        const model = log.entries.findLast(({ event }) => event._tag === "start")?.event
+        if (limit?._tag === "done" && model?._tag === "start") limits.set(model.model, limit.limit!)
+        const parent = prompts[0]?.parent
         const worktree: Worktree | undefined = prompts[0]?.worktree ? {
           branch: branchOf(id),
           target: (yield* worktrees?.target(id) ?? Effect.succeed("")) || undefined,
@@ -837,6 +844,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           state: merging ? "merging" : landed === undefined ? "working" : landed.commit ? "merged" : landed.ok ? "unchanged" : "held",
           detail: landed?.commit ?? landed?.reason,
         } : undefined
+        const ask = askOf(log.entries)
+        const waiting = last?.event._tag === "waiting"
+        const failure = state === "failed" ? reasonOf(log.entries) : undefined
+        // Its first message is its job.
+        const told = prompts.slice(1).flatMap((prompt) => prompt.from ?? []).findLast(({ thread }) => thread === parent)?.text
         return {
           id,
           prompt: prompts[0]?.text ?? "",
@@ -852,12 +864,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           tokens: total(({ event }) => (event._tag === "done" && event.tokens) || 0),
           turns: prompts.length,
           state,
-          waiting: last?.event._tag === "waiting",
-          failure: state === "failed" ? reasonOf(log.entries) : undefined,
-          parent: prompts[0]?.parent,
+          waiting,
+          failure,
+          parent,
+          pulse: parent === undefined ? undefined : pulseOf({ state, waiting, failure, worktree, ask }, log.entries, now, limits, told?.slice(0, 400)),
           helpers: (yield* working(id, log.entries)).length,
-          ask: askOf(log.entries),
-          askedAt: askOf(log.entries) && askedAtOf(log.entries),
+          ask,
+          askedAt: ask && askedAtOf(log.entries),
           worktree,
           mode: latest?.mode ?? "plan",
           model: latest?.model ?? "default",
@@ -880,6 +893,16 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return (yield* Effect.forEach([...ids].flatMap((id) => Option.toArray(get(id))), readable)).flat()
     })
     const get = (id: string) => Option.map(find(id), (run) => summary(id, run))
+
+    /** The pulses of the helpers that work or wait for an answer, every two seconds. What an agent does
+     * doesn't change the thread list, so the feed that reads that again doesn't tell. */
+    const pulses = Stream.fromEffectSchedule(Effect.gen(function* () {
+      const read = yield* Effect.forEach([...runs], ([id, run]) => readable(Effect.gen(function* () {
+        const { entries } = yield* current(run)
+        return parentOf(entries) !== undefined && (run.claimed || askOf(entries)) ? [yield* summary(id, run)] : []
+      })))
+      return Object.fromEntries(read.flat(2).flatMap(({ id, pulse }) => (pulse ? [[id, pulse] as const] : []))) as Pulses
+    }), Schedule.spaced("2 seconds")).pipe(Stream.filter((read) => Object.keys(read).length > 0))
 
     /** Thread `id` for its own page. */
     const open = (id: string) => Option.map(find(id), (run) => Effect.gen(function* (): Effect.fn.Return<OpenThread, string> {
@@ -1188,7 +1211,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return Effect.forEach([...runs.keys()].slice(-recent), (id) => Effect.andThen(reland(id), wake(id)), { discard: true }).pipe(Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, ask, guard, answer, retry, others, list, get, open, crew, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, ask, guard, answer, retry, others, list, get, pulses, open, crew, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not
@@ -1215,13 +1238,18 @@ const events = HttpApiEndpoint.get("events", "/api/turns/:id/events", {
   error: HttpApiError.NotFound,
 })
 // Says only that the thread list or the working tree changed, with a count of each; the browser
-// reads them again itself. One feed for both keeps to one connection per tab.
+// reads them again itself. The pulses of working helpers change all the time, so those come with it.
+// One feed for all keeps to one connection per tab.
 const changes = HttpApiEndpoint.get("changes", "/api/events", {
   success: HttpApiSchema.StreamSse({
-    events: Schema.Struct({ id: Schema.String, event: Schema.Literals(feeds), data: Schema.NumberFromString }),
+    events: Schema.Union([
+      Schema.Struct({ id: Schema.String, event: Schema.Literals(feeds), data: Schema.NumberFromString }),
+      Schema.Struct({ id: Schema.String, event: Schema.Literal("pulses"), data: pulsesWire }),
+    ]),
     keepAlive: "15 seconds",
   }),
 })
+type Announced = { readonly id: string; readonly event: (typeof feeds)[number]; readonly data: number } | { readonly id: string; readonly event: "pulses"; readonly data: Pulses }
 const api = HttpApi.make("harness").add(HttpApiGroup.make("turns").add(events).add(changes))
 
 // Turns comes from appLayer, read on each request, so every reader sees the same turns.
@@ -1245,7 +1273,8 @@ const handlers = HttpApiBuilder.group(api, "turns", (group) =>
       const tree = yield* WorkingTree
       const counted = (event: (typeof feeds)[number]) => (version: number) => ({ id: event + "-" + version, event, data: version })
       const accounts = yield* Accounts
-      return Stream.mergeAll([
+      return Stream.mergeAll<Announced, never, never>([
+        Stream.map(turns.pulses, (data) => ({ id: "pulses", event: "pulses", data })),
         Stream.map(turns.changes, counted("threads")), Stream.map(tree.changes, counted("tree")), Stream.map(accounts.changes, counted("accounts")),
       ], { concurrency: "unbounded" }).pipe(
         // New services took over, as after a server edit in development. Ending the feed makes the

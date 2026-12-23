@@ -54,7 +54,7 @@ it("pins Opus 5.6 for the default and the retired opus alias, and always sends t
 })
 
 it("turns Claude Code's stream into the page's events", () => {
-  expect([...lines, "not json", "null"].flatMap(toEvents)).toEqual([
+  expect([...lines, "not json", "null"].flatMap((line) => toEvents(line))).toEqual([
     { _tag: "start", provider: "claude", model: "claude-opus-5-5", session: "s1" },
     { _tag: "text-start" },
     { _tag: "text", text: "Line one\nline two" },
@@ -64,6 +64,17 @@ it("turns Claude Code's stream into the page's events", () => {
     { _tag: "tool-done", id: "t2", ok: true, output: "a\nImage · 16 B\nb" },
     { _tag: "done", ok: true, ms: 5111, turns: 2, cost: 0.22 },
   ])
+})
+
+it("reads how full the thread's own context is, and what its model can hold", () => {
+  const usage = { input_tokens: 2, cache_creation_input_tokens: 946, cache_read_input_tokens: 37_403, output_tokens: 4 }
+  const used = (parent: string | null) => toEvents(JSON.stringify({ type: "assistant", parent_tool_use_id: parent, message: { usage, content: [{ type: "tool_use", id: "t", name: "Read", input: {} }] } }))
+  expect(used(null)).toEqual([expect.objectContaining({ used: 38_355 })])
+  expect(used("agent")[0]).not.toHaveProperty("used")
+  const limit = (model: string) => toEvents(JSON.stringify({ type: "result", modelUsage: { small: { contextWindow: 200, cacheReadInputTokens: 5 }, main: { contextWindow: 1000, cacheReadInputTokens: 90 } } }), model)[0]
+  expect(limit("small")).toMatchObject({ limit: 200 })
+  // Claude Code plans on Sonnet when it is asked for Haiku.
+  expect(limit("claude-haiku-5-5")).toMatchObject({ limit: 1000 })
 })
 
 // A stand-in for the CLI: a Node script that reads the prompt and acts as told.

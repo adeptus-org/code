@@ -51,6 +51,7 @@ const run = (scenario: string) => codexTurn(
         return notify('turn/completed',{turn:{status:'completed', durationMs:450}})
       }
       if (scenario === 'limit') return notify('turn/completed',{turn:{status:'failed',error:{message:'Usage limit reached'}}})
+      notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens:1030},last:{totalTokens:30},modelContextWindow:400}})
       const item = {type:'commandExecution',id:'a',command:'pwd'}
       notify('item/started',{item})
       notify('item/completed',{item:{...item,status:'completed',aggregatedOutput:'home'}})
@@ -66,7 +67,7 @@ it.live("resumes a ChatGPT session with read-only tools and emits streamed text 
   Effect.gen(function* () {
     expect(yield* run("ok")).toEqual([
       { _tag: "start", session: "saved", provider: "codex", model: "gpt-6.2-sol" },
-      expect.objectContaining({ _tag: "tool", name: "Bash", detail: "pwd" }),
+      expect.objectContaining({ _tag: "tool", name: "Bash", detail: "pwd", used: 30, limit: 400 }),
       { _tag: "tool-done", id: "a", ok: true, output: "home" },
       { _tag: "text-start" }, { _tag: "text", text: "yes" }, { _tag: "done", ok: true, ms: 450, tokens: 130 },
     ])

@@ -7,7 +7,7 @@ import type { Choice, TurnEvent } from "./turn"
 
 // The lines of `claude -p --output-format stream-json` the page uses, trimmed to the fields it
 // reads. Any other line, or one whose fields don't match, decodes to nothing.
-const Blocks = Schema.Struct({ content: Schema.Array(Schema.Unknown) })
+const Blocks = Schema.Struct({ content: Schema.Array(Schema.Unknown), usage: Schema.optional(Schema.Unknown) })
 const Line = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({
@@ -29,7 +29,11 @@ const Line = Schema.fromJsonString(
         }),
       ]),
     }),
-    Schema.Struct({ type: Schema.Literals(["assistant", "user"]), message: Blocks }),
+    Schema.Struct({
+      type: Schema.Literals(["assistant", "user"]), message: Blocks,
+      // Set on what a subagent does, whose context isn't the thread's.
+      parent_tool_use_id: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
     Schema.Struct({
       type: Schema.Literal("result"),
       is_error: Schema.optional(Schema.Boolean),
@@ -37,6 +41,7 @@ const Line = Schema.fromJsonString(
       num_turns: Schema.optional(Schema.Number),
       usage: Schema.optional(Schema.Unknown),
       total_cost_usd: Schema.optional(Schema.Number),
+      modelUsage: Schema.optional(Schema.Unknown),
     }),
   ]),
 )
@@ -52,6 +57,17 @@ const usage = Schema.decodeUnknownOption(Schema.Struct({
   input_tokens: Schema.Number, output_tokens: Schema.Number,
   cache_creation_input_tokens: Schema.optional(Schema.Number), cache_read_input_tokens: Schema.optional(Schema.Number),
 }))
+
+const tokensOf = (of: unknown) => Option.getOrUndefined(Option.map(usage(of), (u) =>
+  u.input_tokens + u.output_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)))
+const windows = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Struct({ contextWindow: Schema.Number, cacheReadInputTokens: Schema.Number })))
+/** How many tokens the context of a turn's model holds. A turn can use other models too, such as a
+ * subagent's, and Claude Code plans on Sonnet when it is asked for Haiku. So without `model`, it is the
+ * one that read the most. */
+const limitOf = (modelUsage: unknown, model: string) => {
+  const used = Option.getOrUndefined(windows(modelUsage)) ?? {}
+  return (used[model] ?? Object.values(used).sort((a, b) => b.cacheReadInputTokens - a.cacheReadInputTokens)[0])?.contextWindow
+}
 
 /** A tool result's text: its string, or its text blocks, with other blocks such as images named. */
 const resultText = (content: string | ReadonlyArray<unknown> | undefined) =>
@@ -80,8 +96,9 @@ const toolDetail = (input: unknown): string => {
 }
 
 /** Turns one line of `claude -p --output-format stream-json` into the events the page draws.
- * Lines the page has no use for, such as hooks, thinking and rate limits, give none. */
-export const toEvents = (line: string): ReadonlyArray<TurnEvent> => {
+ * Lines the page has no use for, such as hooks, thinking and rate limits, give none. `model` is the
+ * one that the turn started with. */
+export const toEvents = (line: string, model = ""): ReadonlyArray<TurnEvent> => {
   const decoded = decodeLine(line)
   if (Option.isNone(decoded)) return []
   const message = decoded.value
@@ -92,26 +109,30 @@ export const toEvents = (line: string): ReadonlyArray<TurnEvent> => {
       return message.event.type === "content_block_start"
         ? [{ _tag: "text-start" }]
         : [{ _tag: "text", text: message.event.delta.text }]
-    case "assistant":
+    case "assistant": {
+      const used = message.parent_tool_use_id ? undefined : tokensOf(message.message.usage)
       return blocksOf(toolUse, message.message.content).map(
-        (block): TurnEvent => ({ _tag: "tool", id: block.id, name: block.name, detail: toolDetail(block.input), input: clip(JSON.stringify(block.input ?? null, null, 2)) }),
+        (block): TurnEvent => ({ _tag: "tool", id: block.id, name: block.name, detail: toolDetail(block.input), input: clip(JSON.stringify(block.input ?? null, null, 2)), ...(used !== undefined && { used }) }),
       )
+    }
     case "user":
       return blocksOf(toolResult, message.message.content).map(
         (block): TurnEvent => ({ _tag: "tool-done", id: block.tool_use_id, ok: !block.is_error, output: resultText(block.content) }),
       )
-    case "result":
+    case "result": {
+      const limit = limitOf(message.modelUsage, model)
       return [
         {
           _tag: "done",
           ok: !message.is_error,
           ms: message.duration_ms ?? 0,
           turns: message.num_turns,
-          tokens: Option.getOrUndefined(Option.map(usage(message.usage), (u) =>
-            u.input_tokens + u.output_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0))),
+          tokens: tokensOf(message.usage),
           ...(message.total_cost_usd === undefined ? {} : { cost: message.total_cost_usd }),
+          ...(limit !== undefined && { limit }),
         },
       ]
+    }
   }
 }
 
@@ -204,6 +225,7 @@ export const claudeTurn = (
       // The results so far as one, and whether the CLI is past the last of them.
       let result: Done | undefined
       let waiting = false
+      let model: string | undefined
       const finish = (left?: number) => {
         if (finished || result === undefined) return
         finished = true
@@ -215,7 +237,8 @@ export const claudeTurn = (
       createInterface({ input: child.stdout }).on("line", (line) => {
         if (finished) return
         tasks = Option.match(backgroundTasks(line), { onNone: () => tasks, onSome: (changed) => changed.tasks.length })
-        for (const e of toEvents(line)) {
+        for (const e of toEvents(line, model)) {
+          if (e._tag === "start") model = e.model
           waiting = e._tag === "done"
           if (e._tag === "done") {
             // The cost already counts the results before it.

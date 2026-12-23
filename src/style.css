@@ -259,6 +259,20 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .helpers li::before, .helpers li::after { content: ""; position: absolute; z-index: 1; top: 0; left: var(--line-x); border: 0 solid color-mix(in srgb, var(--text3) 55%, transparent); pointer-events: none; }
 .helpers li::before { width: 12px; height: var(--turn); border-width: 0 0 1px 1px; border-bottom-left-radius: 8px; }
 .helpers li:not(:last-child)::after { bottom: 0; border-left-width: 1px; }
+.fold-done { display: flex; align-items: center; gap: 11px; width: 100%; height: 30px; padding: 0 8px 0 36px; border: 0; border-radius: var(--inner); color: var(--text3); background: transparent; font: inherit; cursor: pointer; }
+.fold-done:hover { color: var(--text2); background: var(--raised); }
+@media (scripting: enabled) {
+  .helpers li[data-folded] { display: none; }
+  /* The line ends at the last row that shows. */
+  .helpers li:has(+ li[data-folded])::after { display: none; }
+}
+
+/* A helper's newest actions, a bar for each. Newer ones push the others to the left. */
+.pulse { display: block; flex: none; overflow: visible; fill: var(--text3); }
+.pulse [data-bar="c"] { fill: var(--text2); }
+.pulse [data-bar="p"] { fill: var(--accent); }
+.pulse :is([data-bar="f"], [data-bar="flat"]) { fill: var(--fault); }
+@media (prefers-reduced-motion: no-preference) { .pulse rect { transition: transform 0.2s ease-out; } }
 
 .glyph { flex: none; width: 16px; height: 16px; color: var(--accent); }
 .glyph[data-provider="codex"] { color: var(--codex); }
@@ -281,6 +295,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .card-body > strong { color: var(--text); font-size: 14px; font-weight: 600; line-height: 20px; }
 .card-body > :is(strong, p) { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .card-body > p { margin-top: 3px; }
+.card-body > .pulse { margin: 12px 0 2px; }
 .card-body > :not(.fact) + .fact { margin-top: 10px; }
 .fact { display: flex; align-items: center; gap: 10px; min-height: 24px; }
 .fact > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -290,7 +305,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .add { color: var(--accent-text); }
 .del { color: var(--fault); }
 .card-end { display: flex; gap: 10px; padding: 10px 16px; border-top: 1px solid var(--line); }
-.card-end > :first-child { flex: none; width: 16px; margin-top: 1px; --behind: var(--raised); }
+.card-end > :first-child:not(:only-child) { flex: none; width: 16px; margin-top: 1px; --behind: var(--raised); }
 .card-end > div { min-width: 0; }
 .card-end strong { display: block; color: var(--text); font-weight: 500; }
 .card-end[data-tone="accent"] > .octicon { color: var(--accent-text); }
@@ -788,6 +803,8 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .composer textarea::placeholder, .own input::placeholder { color: var(--text3); }
 .composer [data-slot="field-error"], .refused { padding: 0 16px 8px; color: var(--fault); overflow-wrap: anywhere; }
 .refused:empty { display: none; }
+/* Nothing failed: it only asks for one more Enter. */
+.refused[data-tone="note"] { color: var(--text2); }
 .composer-area > .refused { padding: 0 2px 8px; }
 /* In a narrow thread the send button goes below the model, so both keep all of their words. */
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 8px 8px; }
@@ -803,8 +820,6 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 /* What the thread does, above the message box. */
 .strip { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 16px; border-bottom: 1px solid var(--line); }
 .strip strong { flex: none; font-weight: 500; }
-/* Nothing failed: it only asks for one more Enter. */
-.refused[data-tone="note"] { color: var(--text2); }
 .strip .cut-name { flex: 0 1 auto; min-width: 0; }
 /* A sentence with a name in it. Only the name gives way, so the rest always reads. */
 .cut-name { display: flex; }
@@ -1148,6 +1163,7 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .thread-link { gap: 12px; min-height: 48px; padding: 0 16px; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   .thread-link[data-need], .helpers .thread-link[data-need] { min-height: 58px; padding-block: 10px; }
   .helpers .thread-link { min-height: 44px; padding-left: 46px; }
+  .fold-done { gap: 14px; height: 44px; padding-left: 48px; }
   .helpers li { --line-x: 24px; --turn: 22px; }
   .helpers li:has([data-need]) { --turn: 20px; }
   .helpers li::before { width: 16px; }

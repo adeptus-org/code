@@ -1,7 +1,7 @@
 import { Cause, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
 import type { RefreshStatus } from "@adeptus/core/web"
 import { Decision, Message, readPrompt, Result, type Asked } from "./prompt"
-import { Ask, Check, defaultEffort, Effort, Mode, Model, Plans, Thread, Workspace, type Versions } from "./threads"
+import { Ask, Check, defaultEffort, Effort, Mode, Model, Plans, Pulses, Thread, Workspace, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -54,7 +54,8 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("text", { text: Schema.String }),
   // A tool call's full input and result, which the step inspector shows. Logs written before
   // they were kept read as empty.
-  Schema.TaggedStruct("tool", { id: Schema.String, name: Schema.String, detail: Schema.String, input: kept }),
+  // `used` is how many tokens of its context the agent had used by then, and `limit` how many it can.
+  Schema.TaggedStruct("tool", { id: Schema.String, name: Schema.String, detail: Schema.String, input: kept, used: Schema.optional(Schema.Number), limit: Schema.optional(Schema.Number) }),
   Schema.TaggedStruct("tool-done", { id: Schema.String, ok: Schema.Boolean, output: kept }),
   // The agent has answered, but stays for the commands it left running in the background. It
   // continues with another `start` when one ends.
@@ -67,6 +68,8 @@ export const TurnEvent = Schema.Union([
     turns: Schema.optional(Schema.Number),
     tokens: Schema.optional(Schema.Number),
     cost: Schema.optional(Schema.Number),
+    // How many tokens the model's context can hold.
+    limit: Schema.optional(Schema.Number),
   }),
   Schema.TaggedStruct("failed", { reason: Schema.String }),
   // Whether the work of the turn that just ended was merged, as which commit, or why not. Without
@@ -387,6 +390,8 @@ export type Pane = "main" | "side"
 /** The server's change feed, `/api/events`: what each event says changed. */
 export const feeds = ["threads", "tree", "accounts"] as const
 type Feed = (typeof feeds)[number]
+export const pulsesWire = Schema.fromJsonString(Pulses)
+const decodePulses = Schema.decodeUnknownOption(pulsesWire)
 
 // Each time a turn starts or ends, or the working tree changes, whichever page is open. The
 // browser reconnects on its own after a dropped connection; the server sends each count first,
@@ -394,13 +399,15 @@ type Feed = (typeof feeds)[number]
 const serverChanges = (initial: Versions) => {
   // Only skip the first matching counts. A restart can reset both counters to zero.
   const pending = new Set(feeds)
-  return Stream.callback<Feed, "closed">(
+  return Stream.callback<Feed | Pulses, "closed">(
     Effect.fnUntraced(function* (queue) {
       const source = yield* connect("/api/events", () => Queue.failCauseUnsafe(queue, Cause.fail("closed" as const)))
       for (const feed of feeds) source.addEventListener(feed, (message) => {
         if (pending.delete(feed) && message instanceof MessageEvent && message.data === String(initial[feed])) return
         Queue.offerUnsafe(queue, feed)
       })
+      source.addEventListener("pulses", (message) => Option.map(message instanceof MessageEvent ? decodePulses(message.data) : Option.none(),
+        (pulses) => Queue.offerUnsafe(queue, pulses)))
     }),
   ).pipe(Stream.retry(backoff))
 }
@@ -425,6 +432,8 @@ export class LiveFeed extends Context.Service<LiveFeed, {
   readonly watch: (versions: Versions, refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>) => Effect.Effect<void>
   /** Reads the thread page again, for what the feed doesn't tell. */
   readonly readThreads: Effect.Effect<void>
+  /** The newest pulses of the helpers that work, by thread. Those of the others come with the threads. */
+  readonly pulses: SubscriptionRef.SubscriptionRef<Pulses>
 }>()("harness/LiveFeed") {
   // Given with the layout's `provides`, so it lives as long as the shell. Built during server
   // rendering too, where it only waits: the layout's ref starts it in the browser. The
@@ -433,6 +442,7 @@ export class LiveFeed extends Context.Service<LiveFeed, {
     LiveFeed,
     Effect.gen(function* () {
       const started = yield* Deferred.make<readonly [Versions, SubscriptionRef.SubscriptionRef<RefreshStatus>]>()
+      const pulses = yield* SubscriptionRef.make<Pulses>({})
       const refreshThreads = Effect.andThen(Effect.ignore(Workspace.invalidate({})), Thread.invalidateAll)
       yield* Deferred.await(started).pipe(
         Effect.flatMap(([versions, refresh]) => Effect.all([
@@ -445,13 +455,14 @@ export class LiveFeed extends Context.Service<LiveFeed, {
               Match.when("threads", () => refreshThreads),
               Match.when("tree", () => Effect.ignore(Workspace.invalidate({}))),
               Match.when("accounts", () => Effect.ignore(Plans.invalidate({}))),
-              Match.exhaustive,
+              Match.orElse((read) => SubscriptionRef.set(pulses, read)),
             ),
           ),
         ], { concurrency: "unbounded", discard: true })),
         Effect.forkScoped,
       )
       return {
+        pulses,
         watch: (versions, refresh) => Effect.asVoid(Deferred.succeed(started, [versions, refresh])),
         readThreads: Effect.provideContext(Thread.invalidateAll, yield* Effect.context<Effect.Services<typeof Thread.invalidateAll>>()),
       }

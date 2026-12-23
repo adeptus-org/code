@@ -1,7 +1,7 @@
 import { Match, Option, Schema } from "effect"
-import { checkCommands, quietAfter, sameErrors } from "./health.settings"
+import { checkCommands, lowContext, quietAfter, sameErrors } from "./health.settings"
 import { shellCommand } from "./step"
-import type { ThreadSummary } from "./threads"
+import type { Pulse, ThreadSummary } from "./threads"
 import type { Entry } from "./turn"
 
 // What a helper did, as one action per tool call, and how it is doing. Both come from its log alone:
@@ -96,20 +96,21 @@ export const circlesIn = (actions: ReadonlyArray<Action>) => {
   return [...runs.values()].find(({ count }) => count >= sameErrors)
 }
 
-/** How a helper is doing, and why. The last four are how its turn ended, for one that isn't at work.
- * `at` is the time the reason speaks of. */
-export interface Health {
-  readonly word: "Done" | "In circles" | "Quiet" | "Waiting" | "Steady" | "Failed" | "Stopped" | "Not merged" | "Finished"
-  readonly reason: string
-  readonly at?: number | undefined
+/** How much of its context a thread has used, if its agent says. `limits` has what each model can hold,
+ * since Claude Code tells that only when a turn ends. */
+export const contextOf = (entries: ReadonlyArray<Entry>, limits: ReadonlyMap<string, number>) => {
+  const event = entries.findLast(({ event }) => event._tag === "tool" && event.used !== undefined)?.event
+  const start = entries.findLast(({ event }) => event._tag === "start")?.event
+  if (event?._tag !== "tool" || event.used === undefined || start?._tag !== "start") return undefined
+  const limit = event.limit ?? limits.get(start.model)
+  return limit === undefined ? undefined : event.used / limit
 }
 
 /** The health of a thread at `now`. The first that applies wins. */
 export const healthOf = (
-  { state, waiting, worktree, failure }: Pick<ThreadSummary, "state" | "waiting" | "worktree" | "failure">,
-  entries: ReadonlyArray<Entry>, now: number,
-): Health => {
-  const actions = actionsOf(entries)
+  { state, waiting, worktree, failure, ask }: Pick<ThreadSummary, "state" | "waiting" | "worktree" | "failure" | "ask">,
+  entries: ReadonlyArray<Entry>, now: number, limits: ReadonlyMap<string, number> = new Map(), actions = actionsOf(entries),
+): Pulse["health"] => {
   const circles = circlesIn(actions)
   const last = entries.findLast(({ event }) => event._tag !== "title")
   const began = entries.findLast(({ event }) => event._tag === "prompt")?.began
@@ -117,18 +118,31 @@ export const healthOf = (
   const running = state === "running" && worktree?.state !== "merging"
   // A command that takes long is still an action.
   const idle = running && !waiting && last?.event._tag !== "prompt" && actions.at(-1)?.ok !== undefined && at !== undefined && now - at >= quietAfter
+  const used = running ? contextOf(entries, limits) ?? 0 : 0
   return Match.value({ state, merge: worktree?.state }).pipe(
-    Match.withReturnType<Health>(),
+    Match.withReturnType<Pulse["health"]>(),
     Match.when({ merge: "merged" }, () => ({ word: "Done", reason: "Merged", at })),
     Match.when(() => circles !== undefined, () => ({ word: "In circles", reason: `Same error ${circles!.count} times` })),
     Match.when(() => idle, () => ({ word: "Quiet", reason: "No action", at })),
     Match.when({ merge: "merging" }, () => ({ word: "Waiting", reason: "For the checks", at })),
     Match.when(() => running && waiting === true, () => ({ word: "Waiting", reason: "For background commands", at })),
     Match.when(() => running && last?.event._tag === "prompt", () => ({ word: "Waiting", reason: "To start", at })),
+    Match.when(() => state === "done" && ask !== undefined, () => ({ word: "Waiting", reason: ask!.command === undefined ? "For an answer" : "For an approval", at })),
+    Match.when(() => used >= lowContext, () => ({ word: "Running low", reason: `${Math.round(used * 100)}% of memory used` })),
     Match.when({ state: "running" }, () => ({ word: "Steady", reason: "Last action", at: actions.at(-1)?.at ?? at })),
     Match.when({ state: "failed" }, () => ({ word: "Failed", reason: failure ?? "", at })),
     Match.when({ state: "stopped" }, () => ({ word: "Stopped", reason: "", at })),
     Match.when({ merge: "held" }, () => ({ word: "Not merged", reason: worktree?.detail ?? "", at })),
     Match.orElse(() => ({ word: "Finished", reason: "", at })),
   )
+}
+
+/** How many of its newest actions a pulse has at most. */
+const longest = 40
+const barOf = ({ kind, ok }: Action) => kind === "change" ? "c" : kind === "check" && ok !== undefined ? (ok ? "p" : "f") : "r"
+
+/** The pulse of a helper at `now`. */
+export const pulseOf = (thread: Parameters<typeof healthOf>[0], entries: ReadonlyArray<Entry>, now: number, limits: ReadonlyMap<string, number>, told: string | undefined): Pulse => {
+  const actions = actionsOf(entries)
+  return { now, bars: actions.slice(-longest).map(barOf).join(""), count: actions.length, health: healthOf(thread, entries, now, limits, actions), ...(told !== undefined && { told }) }
 }

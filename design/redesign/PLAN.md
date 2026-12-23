@@ -12,7 +12,7 @@ The first version of the design is built and on `main`. `SPEC.md` is now the sec
 | --- | --- |
 | Tokens, type, icons, buttons, sidebar groups, hover card, toolbar, transcript, Changes, phone home and sheets | Built, and they stay |
 | Message box, question, approval and failure in the dock | Built. They stay for a commander and for a thread without a crew |
-| A helper's actions and health, from its log | Built as pure functions in `src/health.ts`, not on screen yet |
+| A helper's actions and health, from its log | Built in `src/health.ts`. The sidebar, the hover card and a phone's details show them |
 | Crew panel | Half built: it opens, but shows a tree and messages instead of the report, pulse and goals |
 | Asked and Answered between threads | Half built: pairs say Sent and Replied |
 | Crew view, History, pulse, goals, the bar in a helper, the chip, "Passed on to", folding | Not built |
@@ -68,7 +68,7 @@ Opus 5.6, Haiku, GPT-6.3 Astra and GPT-6.2 Sol were tried with stand-ins for the
 
 1. **Actions and health** from the log, as pure functions. Built.
 2. **Only the commander takes instructions.** The server refuses a person's message, forwarded reply or retry to a helper that has a commander. The bar, the chip and @, "Passed on to" and "From your message". Helpers' approvals in the commander's dock, and Needs you only for commanders and single threads. Built.
-3. **Pulse** in the sidebar and the hover card, with health, and folding past 5 helpers. Context used is recorded here.
+3. **Pulse** in the sidebar and the hover card, with health, and folding past 5 helpers. Context used is recorded here. Built.
 4. **Crew panel and Now.** Until there is a plan, Now lists the helpers by their job, without step numbers, goals or a report. Older crews always look like this.
 5. **History**, then the crew map goes.
 6. **Phone**: the bar, and Crew with Now and History.
@@ -186,6 +186,11 @@ The second version settled some of these. Their numbers stay, because commits an
 52. **The merge card names "main"**, not the commander, as the dock did. "Failed 3 times" comes with the pulse, which counts them.
 53. **A message about a helper keeps the message box, also while the commander asks for an approval or its last turn failed.** That stands in a line above it, with a way there. The name then stays after sending, so the next message is about the same helper too, until × or "See the request". A message about a helper never counts as the answer to the commander's own question. Otherwise the message would answer the other request.
 54. **A commander in Needs you keeps its count and chevron**, before its tile. The board shows neither, but then its helpers couldn't be folded.
+55. **An action that isn't a read, a change or a check is drawn as a read**, and so is a check until its result is in. The spec gives those no height.
+56. **A helper that waits for the person's answer is Waiting, with its dots.** The spec's Waiting is only for another thread, but its rows ask for a pulse on every waiting helper.
+57. **A helper in circles keeps its pulse after its turn ends**, as on NextHover, where its work was held back. The spec shows a pulse only while it works or waits.
+58. **The card quotes the commander's last message to the helper** where the board says what the commander did, since the app doesn't know that until there is a report.
+59. **Failed, Not merged and Stopped helpers count as not done**, so a big crew never folds them. Neither does it fold the helper on screen.
 
 ## Approving a command
 

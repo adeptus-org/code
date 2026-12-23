@@ -1,5 +1,5 @@
 import { Match } from "effect"
-import type { ThreadSummary } from "./threads"
+import type { Pulse, ThreadSummary } from "./threads"
 
 // How the sidebar sorts threads. A commander and its helpers move as one block.
 
@@ -60,6 +60,20 @@ export const groupsOf = <R extends Row>(rows: ReadonlyArray<R>) => {
     const inside = crews.filter(({ group }) => group === name)
     return inside.length === 0 ? [] : [{ name, crews: inside }]
   })
+}
+
+/** How much a helper's health asks for attention, the most first. */
+const worst: ReadonlyArray<Pulse["health"]["word"]> = ["In circles", "Quiet", "Failed", "Not merged", "Waiting", "Running low", "Steady", "Stopped", "Finished", "Done"]
+/** How many helpers a crew lists before it folds the ones that are done. */
+const unfolded = 5
+
+/** The helpers of a crew to list, and those that are done, to fold. In a big crew, the least healthy
+ * come first. The one on screen, `shown`, is never folded. */
+export const foldedOf = <R>(helpers: ReadonlyArray<R>, healthOf: (helper: R) => Pulse["health"]["word"] | undefined, shown: (helper: R) => boolean) => {
+  if (helpers.length <= unfolded) return { listed: helpers, done: [] }
+  const rank = (helper: R) => worst.indexOf(healthOf(helper) ?? "Finished")
+  const isDone = (helper: R) => rank(helper) >= worst.indexOf("Finished") && !shown(helper)
+  return { listed: helpers.filter((helper) => !isDone(helper)).sort((a, b) => rank(a) - rank(b)), done: helpers.filter(isDone) }
 }
 
 const checks: Record<string, string> = { "npm run typecheck": "Type check", "npm test": "Tests" }

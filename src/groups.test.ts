@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { groupsOf, heldReason } from "./groups"
+import { foldedOf, groupsOf, heldReason } from "./groups"
 import type { ThreadSummary } from "./threads"
 import { thread } from "./threads.fake"
 
@@ -60,4 +60,15 @@ it("says in a few words why work was held back", () => {
     .toEqual({ why: "Type check failed", command: "npm run typecheck", line: "src/a.ts(4,7): error TS2322: No." })
   expect(heldReason("`npm test` did not finish in 10 minutes.")).toEqual({ why: "Tests did not finish", command: "npm test", line: undefined })
   expect(heldReason("It conflicts with main in src/app.ts. The conflict markers are in its worktree.")).toEqual({ why: "It conflicts with main in src/app.ts" })
+})
+
+it("folds what is done in a crew of more than five, the least healthy first, but not the one on screen", () => {
+  const health = { a: "Steady", b: "Done", c: "In circles", d: "Finished", e: "Waiting", f: "Done" } as const
+  const fold = (names: string, shown = "") => {
+    const { listed, done } = foldedOf([...names] as Array<keyof typeof health>, (name) => health[name], (name) => name === shown)
+    return [listed.join(""), done.join("")]
+  }
+  expect(fold("abcde")).toEqual(["abcde", ""])
+  expect(fold("abcdef")).toEqual(["cea", "bdf"])
+  expect(fold("abcdef", "b")).toEqual(["ceab", "df"])
 })

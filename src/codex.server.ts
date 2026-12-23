@@ -29,6 +29,7 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
     threadId: optionalText, itemId: optionalText, delta: optionalText, item: Schema.optional(Item),
     tokenUsage: Schema.optional(Schema.Struct({
       total: Schema.Struct({ totalTokens: Schema.Number }), last: Schema.Struct({ totalTokens: Schema.Number }),
+      modelContextWindow: Schema.optional(Schema.NullOr(Schema.Number)),
     })),
     turn: Schema.optional(Schema.Struct({
       status: Schema.String, durationMs: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -126,6 +127,8 @@ export const codexTurn = (
   let messageId: string | undefined
   let priorTokens: number | undefined
   let tokens: number | undefined
+  // The newest answer's tokens are all that the model had in its context.
+  let context: { readonly used: number; readonly limit?: number } | undefined
   const emit = (event: TurnEvent) => {
     if (finished) return
     Queue.offerUnsafe(queue, event)
@@ -197,13 +200,15 @@ export const codexTurn = (
         const { total, last } = params.tokenUsage
         priorTokens ??= total.totalTokens - last.totalTokens
         tokens = total.totalTokens - priorTokens
+        const limit = params.tokenUsage.modelContextWindow
+        context = { used: last.totalTokens, ...(limit && { limit }) }
       } else if (method === "item/agentMessage/delta" && params.delta) {
         if (messageId !== params.itemId) emit({ _tag: "text-start" })
         messageId = params.itemId ?? undefined
         emit({ _tag: "text", text: params.delta })
       } else if (item && (method === "item/started" || method === "item/completed")) {
         const event = toolEvent(item, method === "item/completed")
-        if (event) emit(event)
+        if (event) emit(event._tag === "tool" ? { ...event, ...context } : event)
         if (method === "item/completed" && item.type === "agentMessage" && item.text && messageId !== item.id) {
           emit({ _tag: "text-start" })
           emit({ _tag: "text", text: item.text })

@@ -10,12 +10,12 @@ import { HoverCard } from "@adeptus/ui/hover-card"
 import { Input, Textarea } from "@adeptus/ui/input"
 import { partEl } from "@adeptus/ui/primitive"
 import { laneY, layoutOf } from "./lanes"
-import { fixable, groupsOf, heldReason, requestsOf, troubleOf, type Crew, type Group, type Need } from "./groups"
+import { fixable, foldedOf, groupsOf, heldReason, requestsOf, troubleOf, type Crew, type Group, type Need } from "./groups"
 import { icon, type IconName } from "./icons"
 import { markdown } from "./markdown"
 import { Palette, PickBeside } from "./palette"
 import { ico, notMerged, tile, tx, type TileKind } from "./parts"
-import type { Asked as Prompted, Note, Result } from "./prompt"
+import { readPrompt, type Asked as Prompted, type Note, type Result } from "./prompt"
 import { describeStep, doing, doingNow, editPreviews, stepsSentence } from "./step"
 import { backgroundCommands, Choice, LiveFeed, SideTurn, Turn, type Landed, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
@@ -44,6 +44,8 @@ import {
   type OpenThread,
   type Passed,
   type Providers,
+  type Pulse,
+  type Pulses,
   type ThreadState,
   type ThreadSummary,
   type Versions,
@@ -584,9 +586,57 @@ const whyOf = (thread: ThreadSummary, need: Need) =>
     Match.exhaustive,
   )
 
+/** How long `ms` is, in one unit. */
+const ageOf = (ms: number) => {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  return seconds < 60 ? `${seconds} s` : seconds < 7200 ? `${Math.floor(seconds / 60)} min` : `${Math.floor(seconds / 3600)} h`
+}
+
+/** Why a helper's health is what it is, with the time that belongs to it. */
+const healthReason = ({ now, health: { word, reason, at } }: Pulse) => {
+  const age = at === undefined ? "" : ageOf(now - at)
+  return Match.value(word).pipe(
+    Match.when("Quiet", () => `${reason} for ${age}`),
+    Match.when("Steady", () => age && `${reason} ${age} ago`),
+    Match.when("Waiting", () => age ? `${age}, ${reason[0]!.toLowerCase()}${reason.slice(1)}` : reason),
+    Match.orElse(() => reason),
+  )
+}
+const healthLine = (pulse: Pulse) => {
+  const reason = healthReason(pulse)
+  return pulse.health.word + (reason ? ", " + reason[0]!.toLowerCase() + reason.slice(1) : "")
+}
+
+const strips = { row: { most: 12, wide: 2.5, step: 5, high: 16 }, card: { most: 33, wide: 4, step: 9, high: 30 } }
+const barHeights: Record<string, number> = { r: 0.28, c: 0.58, p: 1, f: 1 }
+
+/** A helper's newest actions, a bar for each. While it waits, a dot follows for every 20 seconds. When
+ * it is quiet, a flat line does. Nothing is drawn for a helper that did nothing yet. */
+const pulseStrip = (ui: Page.TemplateUI, pulse: Pulse, size: keyof typeof strips) => {
+  const { most, wide, step, high } = strips[size]
+  const { now, bars, count, health: { word, at } } = pulse
+  const tail = word === "Quiet" ? 10 : word === "Waiting" && at !== undefined ? Math.min(10, Math.floor((now - at) / 20_000)) : 0
+  const drawn = bars.slice(-(most - tail))
+  const slots = drawn.length + tail
+  if (slots === 0) return []
+  const width = slots * step - (step - wide)
+  const middle = String(high / 2)
+  return [ui.svg("svg", { class: "pulse", role: "img", "aria-label": healthLine(pulse), width: String(width), height: String(high), viewBox: `0 0 ${width} ${high}` },
+    ...[...drawn].map((bar, index) => {
+      const tall = barHeights[bar]! * high
+      // Its number in all that the helper did, so that a bar keeps its element while newer ones push it left.
+      return ui.svg("rect", { key: String(count - drawn.length + index), "data-bar": bar, y: String((high - tall) / 2), width: String(wide), height: String(tall), rx: String(wide / 2), style: `transform: translateX(${index * step}px)` })
+    }),
+    ...(word === "Quiet" ? [ui.svg("rect", { key: "flat", "data-bar": "flat", x: String(drawn.length * step - 1), y: String(high / 2 - 0.75), width: String(width - drawn.length * step + 1), height: "1.5" })]
+      : Array.from({ length: tail }, (_, index) => ui.svg("circle", { key: "dot" + index, cx: String((drawn.length + index) * step + wide / 2), cy: middle, r: "1.3" }))))]
+}
+
 /** The end of a row: what the thread is doing, or when it last did something. */
-const rowState = (ui: Page.TemplateUI, thread: ThreadSummary, need: Need | undefined) => {
+const rowState = (ui: Page.TemplateUI, thread: ThreadSummary, need: Need | undefined, pulse?: Pulse) => {
   if (need) return tile(ui, need, true)
+  // A helper that goes in circles isn't done with, also between its turns.
+  const strip = pulse && (thread.state === "running" || pulse.health.word === "Waiting" || (thread.state === "done" && pulse.health.word === "In circles")) ? pulseStrip(ui, pulse, "row") : []
+  if (strip.length) return strip[0]!
   // Its commander sees to it: the mark says what happened, without the tile that calls the person.
   const trouble = troubleOf(thread)
   if (trouble === "held" || trouble === "failed") return ui.el("span", { class: "trouble" }, trouble === "held" ? notMerged(ui, "Not merged") : icon(ui, "alert", { size: 14, label: "Turn failed" }))
@@ -626,8 +676,27 @@ const cardEnd = (ui: Page.TemplateUI, thread: ThreadSummary) => {
   )
 }
 
+/** The words that call for someone to look at a helper. */
+const unwell: ReadonlyArray<Pulse["health"]["word"]> = ["In circles", "Quiet"]
+
+/** How a helper is doing, and what its commander told it, at the end of its card. What became of a turn
+ * that ended says more than its health, unless the helper goes in circles. */
+const healthEnd = (ui: Page.TemplateUI, thread: ThreadSummary, pulse: Pulse) => {
+  const bad = unwell.includes(pulse.health.word)
+  if (!bad && (thread.state !== "running" || thread.worktree?.state === "merging")) return cardEnd(ui, thread)
+  return [ui.el("div", { class: "card-end", "data-tone": bad ? "fault" : "plain" }, ui.el("div", {}, ui.el("strong", {}, healthLine(pulse)),
+    ...(pulse.told ? [ui.el("span", {}, "The commander wrote: " + pulse.told)] : [])))]
+}
+
+/** What a helper was started for, without what the server adds for its agent. */
+const jobOf = (thread: ThreadSummary) => {
+  const asked = readPrompt({ text: thread.prompt })
+  return asked._tag === "Notes" ? asked.notes[0]?.text ?? "" : thread.prompt
+}
+
 /** What the thread runs on, changed and took, and what became of it. */
-const threadCard = (ui: Page.TemplateUI, { thread, files }: Pick<ThreadsProps["threads"][number], "thread" | "files">, commander: string | undefined) => {
+const threadCard = (ui: Page.TemplateUI, { thread, files }: Pick<ThreadsProps["threads"][number], "thread" | "files">, commander: string | undefined, pulse: Pulse | undefined) => {
+  const about = pulse ? jobOf(thread) : thread.preview
   const spent = [
     ...(thread.worked ? [Math.round(thread.worked / 60_000) ? `${Math.round(thread.worked / 60_000)} min of work` : "Under a minute of work"] : []),
     ...(thread.tokens ? [`${thread.tokens < 1000 ? thread.tokens : Math.round(thread.tokens / 1000) + "k"} tokens`] : []),
@@ -636,12 +705,13 @@ const threadCard = (ui: Page.TemplateUI, { thread, files }: Pick<ThreadsProps["t
   return [
     ui.el("div", { class: "card-body" },
       ui.el("strong", {}, titleOf(thread.title)),
-      ...(thread.preview ? [ui.el("p", {}, thread.preview)] : []),
+      ...(about ? [ui.el("p", {}, about)] : []),
+      ...(pulse ? pulseStrip(ui, pulse, "card") : []),
       fact(glyph(ui, thread, true), modelLabel(thread.model) + (commander === undefined ? "" : ", helping " + titleOf(commander))),
       ...(files?.length ? [fact(icon(ui, "fileDiff"), plural(files.length, "file"), ...changeCount(ui, files))] : []),
       ...(spent ? [fact(icon(ui, "stopwatch"), spent)] : []),
     ),
-    ...cardEnd(ui, thread),
+    ...(pulse ? healthEnd(ui, thread, pulse) : cardEnd(ui, thread)),
   ]
 }
 
@@ -685,7 +755,11 @@ interface RowProps {
   /** Whether it started other threads. They show below it, and say what they do themselves. */
   readonly leads: "no" | "open" | "closed"
   readonly commander: string | undefined
+  readonly pulse?: Pulse | undefined
 }
+
+/** The newer of what the thread list says of a helper and what the feed told since. */
+const newest = ({ id, pulse }: ThreadSummary, live: Pulses) => (live[id] && pulse && live[id].now > pulse.now ? live[id] : pulse)
 
 /** A thread's link. Resting on it opens a card with more about the thread. On a phone, holding it does. */
 const ThreadLink = Page.component(
@@ -694,7 +768,7 @@ const ThreadLink = Page.component(
     follows: ({ status, room }) => ({ page: status.page, room }),
     state: ({ row }: RowProps) => ({ open: false, card: HoverCard.local({ id: "card-" + row.thread.id, delay: 400, closeDelay: 150 }) }),
   },
-  ({ row, asks, leads, commander }: RowProps, _services, ui, { page, room }) => {
+  ({ row, asks, leads, commander, pulse }: RowProps, _services, ui, { page, room }) => {
     const { thread, href, beside } = row
     const { open, card } = ui.state.value
     const need = asks?.need
@@ -717,10 +791,10 @@ const ThreadLink = Page.component(
           ui.el("span", { class: "words" },
             ui.el("span", { class: "title" }, titleOf(thread.title)),
             ...(need ? [ui.el("span", { class: "why" }, whyOf(asks!.from, need))] : [])),
-          ...(leads === "open" && !need ? [] : [rowState(ui, thread, need)]),
+          ...(leads === "open" && !need ? [] : [rowState(ui, thread, need, pulse)]),
         ),
         HoverCard.Content(ui, card, { slotProps: { side: "right", align: "start", sideOffset: 14, alignOffset: -34 }, attrs: { class: "hover-card thread-card" } },
-          ...threadCard(ui, row, commander),
+          ...threadCard(ui, row, commander, pulse),
           ui.el("div", { class: "card-actions" },
             ...(beside === undefined ? [] : [ui.el("a", { class: "picker", href: beside, on: { click: () => ui.state.update((s) => ({ ...s, open: false })) } }, ico(ui, "columns"), tx(ui, "Open beside"))]),
             CopyLink(ui, { id: "copy-" + thread.id, href })),
@@ -779,19 +853,24 @@ class Crews extends Context.Service<Crews, {
 /** A thread with the helpers it started, on a tree line below it. */
 const CrewRows = Page.component(
   {
-    uses: { crews: Crews, status: RouterStatus },
-    follows: ({ crews, status }) => ({ chosen: crews.chosen, page: status.page }),
-    state: ({ crew }: { readonly crew: Crew<ThreadsProps["threads"][number]> }) => ({ fold: Button.local({ id: "fold-" + crew.lead.thread.id }) }),
+    uses: { crews: Crews, status: RouterStatus, feed: LiveFeed },
+    follows: ({ crews, status, feed }) => ({ chosen: crews.chosen, page: status.page, live: feed.pulses }),
+    state: ({ crew }: { readonly crew: Crew<ThreadsProps["threads"][number]> }) => ({
+      fold: Button.local({ id: "fold-" + crew.lead.thread.id }), done: Button.local({ id: "done-" + crew.lead.thread.id }),
+    }),
   },
-  ({ crew: { lead, helpers, need, from, group } }: { readonly crew: Crew<ThreadsProps["threads"][number]> }, { crews }, ui, { chosen, page }) => {
+  ({ crew: { lead, helpers, need, from, group } }: { readonly crew: Crew<ThreadsProps["threads"][number]> }, { crews }, ui, { chosen, page, live }) => {
     const { id, title } = lead.thread
     const busy = group === "needs" || group === "working"
     // A helper on screen is never hidden from the list by itself.
-    const open = chosen[id] ?? (busy || helpers.some(({ href }) => href === page.href.split("?")[0]))
+    const shown = ({ href }: typeof lead) => href === page.href.split("?")[0]
+    const open = chosen[id] ?? (busy || helpers.some(shown))
+    const { listed, done } = foldedOf(helpers, ({ thread }) => newest(thread, live)?.health.word, shown)
+    const doneOpen = chosen[id + ":done"] ?? false
     const list = "crew-" + id
     const row = (member: typeof lead, leads: RowProps["leads"], commander?: string) =>
       ui.el("div", { class: "row" },
-        ThreadLink(ui, { row: member, ...(member === lead && { asks: { need, from } }), leads, commander }),
+        ThreadLink(ui, { row: member, ...(member === lead && { asks: { need, from } }), leads, commander, pulse: newest(member.thread, live) }),
         ...(member.beside === undefined ? []
           : [ui.el("a", { class: "icon-button beside", href: member.beside, "aria-label": "Open beside: " + titleOf(member.thread.title) }, icon(ui, "columns"))]),
         ...(leads === "no" ? [] : [ui.state.value.fold.render({}, () =>
@@ -803,7 +882,12 @@ const CrewRows = Page.component(
     return ui.el("div", { class: "crew" },
       row(lead, open ? "open" : "closed"),
       ui.el("ul", { id: list, class: "helpers", "aria-label": "Helpers of " + titleOf(title), ...(!open && { "data-closed": "" }) },
-        ...helpers.map((helper) => ui.el("li", { key: helper.thread.id }, row(helper, "no", title)))))
+        ...listed.map((helper) => ui.el("li", { key: helper.thread.id }, row(helper, "no", title))),
+        ...(done.length === 0 ? [] : [ui.el("li", { key: "done", class: "js-only" }, ui.state.value.done.render({}, () =>
+          Button.Root(ui, ui.state.value.done, {
+            attrs: { class: "fold-done", "aria-expanded": String(doneOpen), on: { click: () => crews.choose(id + ":done", !doneOpen) } },
+          }, icon(ui, doneOpen ? "chevronDown" : "chevronRight", { size: 12 }), `${done.length} done`)))]),
+        ...done.map((helper) => ui.el("li", { key: helper.thread.id, ...(!doneOpen && { "data-folded": "" }) }, row(helper, "no", title)))))
   },
 )
 
@@ -938,12 +1022,12 @@ const ChangesDrawer = Page.component(
  * card and the menu beside the title hold the same. */
 const DetailsSheet = Page.component(
   {
-    uses: { nav: Navigator, room: Room, pick: PickBeside },
-    follows: ({ room }) => ({ room }),
+    uses: { nav: Navigator, room: Room, pick: PickBeside, feed: LiveFeed },
+    follows: ({ room, feed }) => ({ room, live: feed.pulses }),
     // `leaving` is what the sheet shows while it slides away, and `after` what to do once it has.
     state: () => ({ drawer: Drawer.local({ id: "details", driver: "pointer" }), leaving: undefined as DetailsProps["row"], after: Effect.void }),
   },
-  ({ row, commander, current, closed }: DetailsProps, { nav, pick }, ui, { room }) => {
+  ({ row, commander, current, closed }: DetailsProps, { nav, pick }, ui, { room, live }) => {
     const { drawer, leaving, after } = ui.state.value
     const shown = row ?? leaving
     const close = (after = Effect.void) => Effect.andThen(ui.state.update((s) => ({ ...s, leaving: row, after })), closeTo(nav, closed))
@@ -958,7 +1042,7 @@ const DetailsSheet = Page.component(
       },
         Drawer.Close(ui, drawer, { attrs: { class: "icon-button sheet-close", "aria-label": "Close details" } }, icon(ui, "x")),
         ui.el("div", { class: "sheet-body thread-card" },
-          ...threadCard(ui, shown, commander),
+          ...threadCard(ui, shown, commander, newest(shown.thread, live)),
           ui.el("div", { class: "sheet-actions" },
             ...(current ? [ui.el("button", { type: "button", on: { click: () => close(SubscriptionRef.set(pick, true)) } }, icon(ui, "columns"), "Open a thread beside")] : []),
             CopyLink(ui, { id: "copy-details", href: shown.href }),
@@ -1835,6 +1919,9 @@ const refusalOf = (run: { readonly _tag: string }): string =>
   )
 
 /** What the dock says of a request, beside it. */
+/** What the dock says when it holds back an Enter that may belong to the message typed before it. */
+const heldEnter = "This request is new. Press Enter again to answer it."
+
 interface Asking {
   /** The helper that the commander asks for, if it isn't its own request. */
   readonly helper: string | undefined
@@ -1919,9 +2006,6 @@ const mergeSteps = (ui: Page.TemplateUI, { detail = "", target, checks = [], wor
   return ui.el("ol", { class: "merge-steps" },
     step("work", icon(ui, "check"), ui.el("span", {}, "Finished the work"), worked ? took(worked) : ""),
     ...ran.map(({ command, ok, error }) => step(command,
-/** What the dock says when it holds back an Enter that may belong to the message typed before it. */
-const heldEnter = "This request is new. Press Enter again to answer it."
-
       ok === undefined ? ui.el("span", { class: "dot" }) : ui.el("span", { ...(ok === false && { "data-bad": "" }) }, icon(ui, ok ? "check" : "x")),
       ui.el("code", {}, command), ok === undefined ? "" : ok ? "Passed" : "Failed",
       ...(error ? [ui.el("pre", { class: "command" }, error)] : []))),

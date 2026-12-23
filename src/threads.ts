@@ -55,6 +55,29 @@ export const Ask = Schema.Struct({
 })
 export type Ask = typeof Ask.Type
 
+/** What a helper did, and how it is doing. */
+export const Pulse = Schema.Struct({
+  /** When the server read it. */
+  now: Schema.Number,
+  /** Its newest actions, oldest first, a letter for each: `r` for one that only reads or does something
+   * else, `c` for a change, `p` and `f` for a check that passed or failed. */
+  bars: Schema.String,
+  /** How many actions it took in all. */
+  count: Schema.Number,
+  health: Schema.Struct({
+    /** The last four are how its turn ended, for one that isn't at work. */
+    word: Schema.Literals(["Done", "In circles", "Quiet", "Waiting", "Running low", "Steady", "Failed", "Stopped", "Not merged", "Finished"]),
+    reason: Schema.String,
+    /** The time the reason speaks of. */
+    at: Schema.optional(Schema.Number),
+  }),
+  /** What its commander last wrote to it, after its job. */
+  told: Schema.optional(Schema.String),
+})
+export type Pulse = typeof Pulse.Type
+export const Pulses = Schema.Record(Schema.String, Pulse)
+export type Pulses = typeof Pulses.Type
+
 export const ThreadSummary = Schema.Struct({
   id: Schema.String,
   /** The first prompt. */
@@ -78,6 +101,8 @@ export const ThreadSummary = Schema.Struct({
   parent: Schema.optional(Schema.String),
   /** How many threads are working for this one now. It continues when they finish. */
   helpers: Schema.optional(Schema.Number),
+  /** Only a thread that another one started has it. */
+  pulse: Schema.optional(Pulse),
   /** Whether its turn only waits for commands it left running in the background. */
   waiting: Schema.optional(Schema.Boolean),
   /** Why its newest turn failed, in the agent's words. */

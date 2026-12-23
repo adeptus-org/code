@@ -152,6 +152,21 @@ if (set === "cases") {
   }
   crew(100, "A crew of ten", 10)
   crew(120, "A crew of one", 1)
+  // Thirteen helpers: eight are done, and each of the others has another health.
+  const [big, ...many] = Array.from({ length: 14 }, (_, i) => id(160 + i))
+  const typecheck = (at, ok) => bash(at, "npm run typecheck", ok ? "ok" : `src/threads.ts(${at},7): error TS2322: Type 'string' is not assignable to type 'Theme'.`, ok)
+  const [circles, quiet, low, links, two] = many
+  const under = { ...helper, parent: big }
+  const work = [...read(2, "src/app.ts"), ...read(4, "src/style.css"), ...edit(9, "src/theme.ts", "a", "b"), ...read(14, "src/turn.ts"), ...edit(20, "src/theme.ts", "b", "c"), ...typecheck(26, true)]
+  many.slice(5).forEach((thread, i) => write(thread, `Screen ${i + 1}`, turn(50 - i, job(`Move screen ${i + 1}.`, big), i % 2 ? astra : opus, [...work, ...say(30, "Moved."), ...done(31), [40, { _tag: "landed", ok: true, commit: "4c1e9ab" }]], under)))
+  write(circles, "Theme types", turn(9, job("Give the theme its own type.", big), astra, [...work, ...[40, 70, 100].flatMap((at) => [...read(at, "src/threads.ts"), ...edit(at + 5, "src/threads.ts", "a", "b"), ...typecheck(at + 10, false)]), ...say(120, "The type check still fails."), ...done(121)], under),
+    turn(6, message(big, "The type is in src/theme.ts. Import it from there."), astra, [...read(3, "src/theme.ts"), ...say(6, "I'll use that."), ...done(7), [20, { _tag: "landed", ok: false, reason: "`npm run typecheck` failed:\nsrc/threads.ts(9,7): error TS2322: Type 'string' is not assignable to type 'Theme'.", checks: [{ command: "npm run typecheck", ok: false, error: "src/threads.ts(9,7): error TS2322: Type 'string' is not assignable to type 'Theme'." }] }]], { ...under, from: [{ thread: big, turn: 1, at: minutes(6), text: "The type is in src/theme.ts. Import it from there." }] }))
+  write(links, "Old links", turn(12, job("Keep old links working.", big), opus, [...work, ...say(30, "Redirects are in."), ...done(31), [40, { _tag: "landed", ok: false, reason: "It conflicts with main in src/app.ts." }]], under))
+  write(two, "Two actions", turn(11, job("Rename one label.", big), opus, [...read(3, "src/app.ts"), ...edit(6, "src/app.ts", "a", "b"), [9, { _tag: "failed", reason: "Stopped." }]], under))
+  write(quiet, "Two thousand actions", turn(10, job("Translate every label.", big), opus, [...Array.from({ length: 2000 }, (_, i) => i % 9 === 8 ? typecheck(i / 5, true) : i % 3 ? read(i / 5, "src/app.ts") : edit(i / 5, "src/app.ts", "a", "b")).flat(), ...say(401, "Every label has a translation."), ...done(402)], under))
+  write(low, "Asks first", turn(8, job("Clean up the branches.", big), opus, [...work, [30, { _tag: "ask", question: "Delete the old branches?", recommended: "Keep them", others: ["Delete them"] }], ...say(31, "I need an answer first."), ...done(32)], under))
+  write(big, "Move settings to the new design", turn(55, "Move every settings screen to the new design.", opus, [...many.map((thread, i) => [i + 1, { _tag: "child", thread }]), ...say(20, "Thirteen helpers work on it."), ...done(21)]),
+    turn(5, "Results from the threads you gave work to.", opus, [...say(4, "Theme types goes in circles, so I told it where the type is."), ...done(5)], { forwarded: true, results: many.flatMap((thread) => [{ thread, turn: 1 }, { thread, turn: 2 }]) }))
   // Two of its helpers need an approval, one failed and one conflicts with main.
   const [asks, browser, push, broke, conflict] = [140, 141, 142, 143, 144].map(id)
   const wants = (at, question, command) => [at, { _tag: "ask", question, command, recommended: "Yes, run it once", others: ["No, don't run it"] }]

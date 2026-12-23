@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { actionsOf, circlesIn, healthOf } from "./health"
+import { actionsOf, circlesIn, healthOf, pulseOf } from "./health"
 import type { ThreadSummary } from "./threads"
 import type { Entry, TurnEvent } from "./turn"
 
@@ -66,4 +66,26 @@ it("names a helper's health by the first thing that applies", () => {
   expect(health({ state: "stopped" }, read)).toBe("Stopped")
   expect(health({ state: "done", ...tree("held") }, read)).toBe("Not merged")
   expect(health({ state: "done" }, read)).toBe("Finished")
+})
+
+it("runs low once most of what its model can hold is used, as far as anyone told", () => {
+  const using = (used: number, limit?: number) => at(3, { _tag: "tool", id: "u", name: "Read", detail: "", input: "", used, ...(limit && { limit }) })
+  const health = (entries: ReadonlyArray<Entry>, limits = new Map<string, number>(), more: Partial<ThreadSummary> = {}) =>
+    healthOf({ state: "running", ...more }, [prompt, start, ...entries], began + 4000, limits)
+  expect(health([using(81, 100)])).toEqual({ word: "Running low", reason: "81% of memory used" })
+  expect(health([using(79, 100)]).word).toBe("Steady")
+  expect(health([using(81)]).word).toBe("Steady")
+  expect(health([using(81)], new Map([["opus", 100]])).word).toBe("Running low")
+  // Its context was summed up since.
+  expect(health([using(90, 100), using(20, 100)]).word).toBe("Steady")
+  expect(health([using(90, 100)], new Map(), { state: "done" }).word).toBe("Finished")
+})
+
+it("draws a letter per action, and waits for the person while a question is open", () => {
+  const entries = [prompt, start, ...call(2, "Read", {}, true), ...call(3, "Edit", {}, true), ...bash(4, "npm test", true), ...failing(5, 1), ...bash(6, "npm test")]
+  const ask = { question: "Which?", recommended: "A", others: [] }
+  expect(pulseOf({ state: "running" }, entries, began, new Map(), undefined)).toMatchObject({ bars: "rcpfr", count: 5 })
+  expect(pulseOf({ state: "done", ask }, entries, began, new Map(), undefined).health).toMatchObject({ word: "Waiting", reason: "For an answer" })
+  const many = pulseOf({ state: "running" }, [prompt, start, ...Array.from({ length: 50 }, (_, i) => call(i + 2, i < 49 ? "Read" : "Edit", {}, true)).flat()], began, new Map(), undefined)
+  expect([many.count, many.bars.length, many.bars.at(-1)]).toEqual([50, 40, "c"])
 })
