@@ -1,7 +1,7 @@
 import { Match } from "effect"
 import type { Pulse, ThreadSummary } from "./threads"
 
-// How the sidebar sorts threads. A commander and its helpers move as one block.
+// How the sidebar sorts threads, and what a crew's work comes to. A commander and its helpers move as one block.
 
 /** Why a thread needs the person. */
 export type Need = "approval" | "question" | "failed" | "held"
@@ -111,3 +111,55 @@ export const heldReason = (detail = ""): { readonly why: string; readonly comman
     ? { why: detail.split(/\.(?:\s|$)|\n/)[0] || "Not merged" }
     : { why: `${checks[command] ?? command} ${outcome}`, command, line: output.split("\n").find((line) => !line.startsWith(">") && /\berror\b|\bfail/i.test(line))?.trim() }
 }
+
+// ---------------------------------------------------------------- Work
+
+/** How long an agent worked, `ms`, short or `inWords` for a screen reader. Any work is at least a second. */
+export const workTime = (ms: number, inWords = false) => {
+  const seconds = Math.floor(ms / 1000)
+  const [hours, minutes] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60]
+  const unit = (count: number, short: string, long: string) => `${count} ${inWords ? long + (count === 1 ? "" : "s") : short}`
+  return seconds < 60 ? unit(Math.max(1, seconds), "s", "second")
+    : [...(hours ? [unit(hours, "h", "hour")] : []), ...(minutes ? [unit(minutes, "min", "minute")] : [])].join(" ")
+}
+/** How many more milliseconds of work change what `workTime` says of `ms`. */
+export const untilNext = (ms: number) => {
+  const unit = ms < 60_000 ? 1000 : 60_000
+  return unit - ms % unit
+}
+
+/** A number of tokens, short or `inWords`. */
+export const tokenCount = (tokens: number, inWords = false) => {
+  if (tokens < 1000) return String(tokens)
+  // What would round to a thousand thousands is a million.
+  if (tokens < 999_500) return Math.round(tokens / 1000) + (inWords ? " thousand" : "k")
+  const millions = tokens / 1_000_000
+  return Number(millions.toFixed(millions < 99.95 ? 1 : 0)) + (inWords ? " million" : "M")
+}
+export const tokenWords = (tokens: number, inWords = false) => tokenCount(tokens, inWords) + (tokens === 1 ? " token" : " tokens")
+
+type Work = Pick<ThreadSummary, "worked" | "workingSince" | "tokens" | "cached">
+/** What some threads worked and used together. */
+export interface Spent {
+  readonly worked: number
+  /** Since when each one that works now does. */
+  readonly since: ReadonlyArray<number>
+  readonly tokens: number
+  /** Only when it is known of every thread that used tokens. */
+  readonly cached: number | undefined
+}
+/** The sum over `threads`, or nothing when none of them has started. */
+export const spentBy = (threads: ReadonlyArray<Work>): Spent | undefined => {
+  const total = (numbers: ReadonlyArray<number | undefined>) => numbers.reduce<number>((sum, number = 0) => sum + number, 0)
+  const used = threads.filter(({ tokens }) => tokens)
+  const spent = {
+    worked: total(threads.map(({ worked }) => worked)),
+    since: threads.flatMap(({ workingSince }) => workingSince ?? []),
+    tokens: total(used.map(({ tokens }) => tokens)),
+    cached: used.length === 0 || used.some(({ cached }) => cached === undefined) ? undefined : total(used.map(({ cached }) => cached)),
+  }
+  return spent.worked || spent.since.length || spent.tokens ? spent : undefined
+}
+/** How long they worked by `now`. Without a `now`, up to when they last began. */
+export const workedBy = ({ worked, since }: Spent, now: number | undefined) =>
+  worked + since.reduce((sum, from) => sum + (now === undefined ? 0 : Math.max(0, now - from)), 0)

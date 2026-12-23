@@ -805,6 +805,16 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .goal-marks i[data-done] { background: var(--accent); }
 .goal-bar { flex: none; width: 65px; height: 6px; overflow: hidden; border-radius: 3px; background: var(--line); }
 .goal-bar i { display: block; height: 100%; background: var(--accent); }
+/* What a helper worked and used. Its digits keep their width as they change. */
+.spent { min-width: 0; color: var(--text3); font-size: 11px; font-variant-numeric: tabular-nums; line-height: 16px; }
+.spent > span > span { white-space: nowrap; }
+/* Its goals, then what it spent: on one line, or below each other in a column of their own. */
+.progress { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-width: 0; }
+.crew-report > .spent, .crew-now > header > div > .spent { display: block; margin-top: 8px; }
+.crew-report > .spent:first-child { margin-top: 0; }
+.fact:has(> .spent) { align-items: flex-start; padding-top: 2px; }
+.fact > .octicon:has(+ .spent) { margin-top: 2px; }
+.fact > .spent:last-child { color: inherit; font-size: inherit; line-height: 20px; white-space: normal; }
 /* The whole row opens the helper, so this lies above that. */
 button.goals { position: relative; z-index: 2; justify-self: start; min-height: 28px; margin-left: -8px; padding: 0 8px; border: 0; border-radius: var(--inner); background: none; font-family: inherit; cursor: pointer; }
 button.goals:hover { color: var(--text); background: var(--raised); }
@@ -880,7 +890,8 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .step-told time { flex: none; color: var(--text3); font-size: 11px; line-height: 20px; }
 /* The words under a strip leave the row's other parts level with it. */
 @container thread (min-width: 1053px) {
-  .crew-now[data-goals] .steps-now > li:has(.step-pulse > small) > :is(.step-of, .goals, .health, .step-stop) { margin-bottom: 20px; }
+  .crew-now[data-goals] .progress { flex-direction: column; align-items: flex-start; gap: 0; }
+  .crew-now[data-goals] .steps-now > li:has(.step-pulse > small) > :is(.step-of, .progress, .health, .step-stop) { margin-bottom: 20px; }
 }
 /* Beside each other the columns need 1048px, and the thread has a border. */
 @container thread (max-width: 1052px) {
@@ -889,9 +900,9 @@ button.goals:hover { color: var(--text); background: var(--raised); }
   .crew-now[data-goals] .steps-now .health { max-width: 180px; text-align: end; }
   .crew-now[data-goals] .step-pulse { grid-row: 2; grid-column: 1 / -1; }
   .crew-now[data-goals] .step-pulse:empty { display: none; }
-  .crew-now[data-goals] .steps-now .goals { grid-row: 3; grid-column: 1 / -1; }
-  .crew-now[data-goals] .steps-now .goals:empty { display: none; }
-  .crew-now[data-plan] .steps-now :is(.step-pulse, .goals) { grid-column: 2 / -1; }
+  .crew-now[data-goals] .steps-now .progress { grid-row: 3; grid-column: 1 / -1; }
+  .crew-now[data-goals] .steps-now .progress:empty { display: none; }
+  .crew-now[data-plan] .steps-now :is(.step-pulse, .progress) { grid-column: 2 / -1; }
   .crew-now[data-plan] .steps-now .health { grid-row: 1; grid-column: 3; }
   .crew-now[data-goals] :is(.step-told, .goals-box) { margin-top: 0; }
 }

@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Ten findings are open: items 1, 2, 3, 4, 6, 7, 8, 9, 10 and 11. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Eleven findings are open: items 1, 2, 3, 4, 6, 7, 8, 9, 10, 11 and 12. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -34,6 +34,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | Every use of a control repeats three steps | Open, item 9 |
 | The guides hide how a page links to another page of its own kind | Open, item 10. The app's workaround was a mistake and is gone |
 | A wrapped control goes on as the next one drawn at its place, and keeps the focus | Open, item 11 |
+| The guides don't say when a ref runs again, nor how to draw a running time | Open, item 12 |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -262,6 +263,27 @@ After the press the button says "Finish", is the same DOM element, and still has
 **Where:** `src/design/keyed.ts` gives every control of the library its `id` as its key, unless the screen gives another. It isn't marked as a workaround, since `key` is the documented way.
 
 **Suggested change:** in development, warn when a component draws a control whose `local` was made from another `id` than its props now have, or let `Page.component` take `key: ({ id }) => id` in its definition, so that a wrapper says once what makes it another instance. Add to section 4 of the core skill: "Two controls that take turns at one place need a `key` each, as in a list."
+
+## 12. The guides don't say when a ref runs again, nor how to draw a running time
+
+**Expected:** to find in the skills how to draw a time that goes on by itself, such as "42 min": the server draws it first, and the browser must first draw the same.
+
+**What happened (0.7.1):** the interactions skill lists timers in its description. Its only example starts a slide's timer, which navigates and draws nothing. A ref that ticks has to know when it is run again, since each tick draws the component again. The skills and the README don't say. The type documentation of `Page.ref` does: it runs again only when a field of its capture changes, compared with `Equal.equals`. An older comment in this app had it as "on every draw", which is only so for a capture with a new function in it.
+
+**What the app does:** the capture holds the time that is drawn and how long its words stay true. The ref sleeps that long and sets the time, which changes the capture and starts the next sleep. The first draw counts up to the server's own `now`, which comes with the data, so nothing differs at hydration.
+
+```ts
+const tick = Page.ref<HTMLElement, { readonly now: number; readonly wait: number; readonly set: (now: number) => Effect.Effect<void> }>()(
+  (_, { now, wait, set }) => Effect.andThen(Effect.sleep(wait), Effect.suspend(() => set(now + wait))))
+const Elapsed = Page.component({ state: () => undefined as number | undefined }, ({ since, read }: { readonly since: number; readonly read: number }, _, ui) => {
+  const now = Math.max(read, ui.state.value ?? 0)
+  return ui.el("span", { ref: tick({ now, wait: 60_000 - (now - since) % 60_000, set: ui.state.set }) }, `${Math.floor((now - since) / 60_000)} min`)
+})
+```
+
+**Where:** `keepTime` and `SpentLine` in `src/app.ts`. It isn't a workaround.
+
+**Suggested change:** say in section 4 of the core skill when a ref runs again, and add this example to the interactions skill, with the server's `now` and what to do while the page is hidden.
 
 ## What worked
 

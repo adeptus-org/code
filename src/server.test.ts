@@ -6,6 +6,7 @@ import { options } from "./app.server"
 import { App, Page } from "@adeptus/core/web"
 import { app, missingContent, Posted, stop, stopBeside, threadPage } from "./app"
 import { fakeThreads, thread } from "./threads.fake"
+import { Thread, type Pulse, type ThreadSummary } from "./threads"
 
 it.effect("says why a Stop was refused, above the message box of the pane it was pressed in", () =>
   Effect.gen(function* () {
@@ -157,5 +158,30 @@ it.effect("leads a helper to its commander without a sidebar, but never a form p
     const posting = yield* Testing.server(app, { ...options, services: Layer.merge(services, Layer.succeed(Posted, true)), actions })
     yield* posting.submit("/t/b2", "stop", {})
     expect(stopped).toEqual(["b2"])
+  }),
+)
+
+it.effect("draws what each helper and all of them worked and used, by the server's clock", () =>
+  Effect.gen(function* () {
+    const now = 10_000_000
+    const pulse = (more: Partial<Pulse> = {}): Pulse => ({ now, bars: "r", count: 1, health: { word: "Steady", reason: "Last action" }, ...more })
+    const helper = (id: string, more: Partial<ThreadSummary>): ThreadSummary => ({ ...thread, id, title: id, parent: "a1", pulse: pulse(), ...more })
+    const helpers = [
+      // Its pulse has read more of its log than the list has.
+      helper("works", { state: "running", worked: 60_000, workingSince: now - 41 * 60_000, tokens: 5, cached: 5, pulse: pulse({ tokens: 1_200_000, cached: 1_100_000 }) }),
+      helper("old", { worked: 9000, tokens: 940 }),
+      helper("queued", { state: "running", worked: 0, tokens: 0 }),
+    ]
+    const crew = { now, lead: { ...thread, worked: 9e9, tokens: 9e9 }, helpers, doing: {}, events: [], plan: [] }
+    const { layout, project, providers } = { layout: "sidebar" as const, project: "demo", providers: { claude: true, codex: false } }
+    const read = Thread.toLayer(() => Effect.succeed({ layout, project, providers, beside: null, crew, ...thread, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
+    const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(), read) })
+    for (const panel of ["now", "crew"]) {
+      const html = yield* Effect.flatMap(server.fetch("/t/a1?panel=" + panel), (response) => Effect.promise(() => response.text()))
+      const said = [...html.matchAll(/class="spent".*?class="visually-hidden">([^<]*)</gs)].map(([, words]) => words)
+      // The commander's own work isn't in it, and the helper that waits to start has no line.
+      expect(said.sort()).toEqual(["42 minutes of work, 1.2 million tokens", "9 seconds of work, 940 tokens", "Helpers: 42 minutes of work, 1.2 million tokens"])
+      expect(html).not.toContain("from the cache")
+    }
   }),
 )

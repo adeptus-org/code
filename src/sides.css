@@ -111,10 +111,11 @@
     .app[data-layout="sides"] .crew-now[data-part] .steps-now > li { column-gap: 16px; grid-template-columns: minmax(0, 1fr) 248px 152px 54px; }
     .app[data-layout="sides"] .crew-now[data-part][data-goals] .steps-now > li { grid-template-columns: minmax(230px, 1fr) 248px minmax(140px, 158px) 152px 54px; }
     .app[data-layout="sides"] .crew-now[data-part][data-plan] .steps-now > li { grid-template-columns: 16px 230px 248px minmax(140px, 1fr) 152px 54px; }
+    .app[data-layout="sides"] .crew-now[data-part] .progress { flex-direction: column; align-items: flex-start; gap: 0; }
     .app[data-layout="sides"] .crew-now[data-part][data-goals] .steps-now .health { max-width: none; text-align: start; }
-    .app[data-layout="sides"] .crew-now[data-part][data-goals] .steps-now :is(.step-number, .step-of, .step-pulse, .goals, .health) { grid-row: 1; grid-column: auto; }
-    .app[data-layout="sides"] .crew-now[data-part][data-goals] .steps-now :is(.step-pulse, .goals):empty { display: block; }
-    .app[data-layout="sides"] .crew-now[data-part][data-goals] .steps-now > li:has(.step-pulse > small) > :is(.step-of, .goals, .health, .step-stop) { margin-bottom: 20px; }
+    .app[data-layout="sides"] .crew-now[data-part][data-goals] .steps-now :is(.step-number, .step-of, .step-pulse, .progress, .health) { grid-row: 1; grid-column: auto; }
+    .app[data-layout="sides"] .crew-now[data-part][data-goals] .steps-now :is(.step-pulse, .progress):empty { display: block; }
+    .app[data-layout="sides"] .crew-now[data-part][data-goals] .steps-now > li:has(.step-pulse > small) > :is(.step-of, .progress, .health, .step-stop) { margin-bottom: 20px; }
     .app[data-layout="sides"] .crew-now[data-part] .steps-now > li > :is(.step-told, .goals-box) { margin-top: 12px; }
   }
 }

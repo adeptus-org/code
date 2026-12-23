@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { foldedOf, groupsOf, heldReason, tabOf } from "./groups"
+import { foldedOf, groupsOf, heldReason, spentBy, tabOf, tokenWords, untilNext, workedBy, workTime } from "./groups"
 import type { ThreadSummary } from "./threads"
 import { thread } from "./threads.fake"
 
@@ -85,4 +85,37 @@ it("says in the project's tab what needs the person first, then the worst health
   expect(tab({ a: "Steady", b: "In circles" }, ...crew)).toEqual([undefined, undefined, "1 in circles"])
   expect(tab({ a: "Steady", b: "Steady" }, ...crew)).toEqual([undefined, undefined, "2 helpers"])
   expect(tab({}, row("quiet"))).toEqual([undefined, undefined, ""])
+})
+
+it("tells work time from a second to many hours", () => {
+  const [second, minute, hour] = [1000, 60_000, 3_600_000]
+  expect([1, 59.9 * second, minute, 59.9 * minute, hour, hour + minute, 3 * hour + 10 * minute, 130 * hour].map((ms) => workTime(ms)))
+    .toEqual(["1 s", "59 s", "1 min", "59 min", "1 h", "1 h 1 min", "3 h 10 min", "130 h"])
+  expect([second, 61 * minute, 2 * hour + 5 * minute].map((ms) => workTime(ms, true))).toEqual(["1 second", "1 hour 1 minute", "2 hours 5 minutes"])
+  // What is left until the words change.
+  for (const ms of [1500, 59_999, 60_000, 90_001, hour - 1]) {
+    expect(workTime(ms + untilNext(ms) - 1)).toBe(workTime(ms))
+    expect(workTime(ms + untilNext(ms))).not.toBe(workTime(ms))
+  }
+})
+
+it("tells tokens from none to hundreds of millions", () => {
+  expect([0, 1, 999, 1000, 12_400, 999_499, 999_500, 1_000_000, 1_240_000, 99_940_000, 99_960_000, 148_300_000].map((tokens) => tokenWords(tokens)))
+    .toEqual(["0 tokens", "1 token", "999 tokens", "1k tokens", "12k tokens", "999k tokens", "1M tokens", "1M tokens", "1.2M tokens", "99.9M tokens", "100M tokens", "148M tokens"])
+  expect([940, 12_400, 1_240_000].map((tokens) => tokenWords(tokens, true))).toEqual(["940 tokens", "12 thousand tokens", "1.2 million tokens"])
+})
+
+it("adds up what helpers worked and used, those at work until now, and the cache only when all of them tell it", () => {
+  const ended = { worked: 60_000, tokens: 1000, cached: 900 }
+  const works = { worked: 5000, workingSince: 100_000, tokens: 500, cached: 400 }
+  const idle = { worked: 0, tokens: 0 }
+  const all = spentBy([ended, works, idle, {}])!
+  expect(all).toEqual({ worked: 65_000, since: [100_000], tokens: 1500, cached: 1300 })
+  expect(workedBy(all, 130_000)).toBe(95_000)
+  // A clock that is behind takes nothing away.
+  expect([workedBy(all, 90_000), workedBy(all, undefined)]).toEqual([65_000, 65_000])
+  expect(spentBy([ended, { worked: 1, tokens: 10 }])).toMatchObject({ tokens: 1010, cached: undefined })
+  // One that hasn't started has nothing to show.
+  expect(spentBy([idle, {}])).toBeUndefined()
+  expect(spentBy([{ worked: 0, workingSince: 1, tokens: 0 }])).toBeDefined()
 })

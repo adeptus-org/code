@@ -57,7 +57,8 @@ const read = (at, path) => tool(at, "Read", path, { file_path: path }, "1\tconte
 const edit = (at, path, before, after) => tool(at, "Edit", path, { file_path: path, old_string: before, new_string: after }, "Edited.")
 const bash = (at, command, output = "ok", ok = true) => tool(at, "Bash", command, { command }, output, ok)
 const say = (at, text) => [[at, { _tag: "text-start" }], [at, { _tag: "text", text }]]
-const done = (at, tokens = 12_000) => [[at, { _tag: "done", ok: true, ms: at * 1000, turns: 3, tokens, cost: 0.12 }]]
+/** `cached` of its tokens came from the cache, which older logs don't tell. `hours` is work that took longer than the turn seems to. */
+const done = (at, tokens = 12_000, cached = undefined, hours = undefined) => [[at, { _tag: "done", ok: true, ms: hours ? hours * 3_600_000 : at * 1000, turns: 3, tokens, ...(cached !== undefined && { cached }), cost: 0.12 }]]
 /** One turn that began `ago` minutes ago. Each entry is `[seconds into the turn, event]`. */
 const turn = (ago, text, choice, entries, more = {}) => [
   { at: 0, began: minutes(ago), event: { _tag: "prompt", text, ...more, ...choice } },
@@ -111,12 +112,12 @@ write(id(14), "Publish the docs site",
     ...say(24, "The build is ready. The next step changes the live site, so it needs your approval."), ...done(25)]))
 write(form, "Settings form",
   turn(21, job("Build the settings form, with labels and error messages."), opus, [
-    ...edit(60, "src/settings.ts", "", "export const settings = {}"), ...say(640, "The form is built, with labels and error messages."), ...done(660, 41_000),
+    ...edit(60, "src/settings.ts", "", "export const settings = {}"), ...say(640, "The form is built, with labels and error messages."), ...done(660, 412_000, 371_000),
     ...reach(600, 3), [668, { _tag: "landed", ok: true, commit: "4c1e9ab" }]].sort((a, b) => a[0] - b[0]),
   given("Build the settings form, with labels and error messages.", 21, "Build the form", ["Every field has a label", "Errors show next to their field", "It works with only a keyboard"], ["src/settings.ts"])),
   turn(9.8, message(theme, "What is the theme field called?"), opus, [
     ...tool(5, "mcp__adeptus-code__send_message", theme, { thread: theme, text: "It's \"theme\". It takes light, dark or system." }, "Sent."),
-    ...say(8, "I told Theme switch what the field is called."), ...done(9, 3_000), [9, { _tag: "landed", ok: true }]], { forwarded: true, from: [{ thread: theme, turn: 1, at: minutes(18) + 490_000, text: "What is the theme field called?", asks: true }] }))
+    ...say(8, "I told Theme switch what the field is called."), ...done(9, 38_000, 36_500), [9, { _tag: "landed", ok: true }]], { forwarded: true, from: [{ thread: theme, turn: 1, at: minutes(18) + 490_000, text: "What is the theme field called?", asks: true }] }))
 write(saved, "Saved preferences",
   turn(20.9, job("Save the preferences between visits."), astra, [
     ...edit(300, "src/preferences.ts", "", "const key = \"adeptus-preferences\"\n\nexport const load = () => JSON.parse(localStorage.getItem(key) ?? \"{}\")\nexport const save = (preferences) => localStorage.setItem(key, JSON.stringify(preferences))"),
@@ -127,11 +128,11 @@ write(theme, "Theme switch",
   turn(18, job("Add the switch between light, dark and system. Apply the choice before the page paints, so it never flashes."), opus, [
     ...read(4, "src/app.ts"), ...read(6, "src/style.css"), ...read(8, "vite.config.ts"),
     ...tool(490, "mcp__adeptus-code__send_message", form, { thread: form, text: "What is the theme field called?" }, "Sent."), [490, { _tag: "asked", thread: form, at: minutes(18) + 490_000 }],
-    ...say(500, "I asked Settings form for the field's name."), ...done(505, 15_000), [505, { _tag: "landed", ok: true }]],
+    ...say(500, "I asked Settings form for the field's name."), ...done(505, 1_150_000, 1_080_000), [505, { _tag: "landed", ok: true }]],
   given("Add the switch between light, dark and system. Apply the choice before the page paints, so it never flashes.", 18, "Switch between light, dark and system", ["The switch has three choices", "System follows the computer", "The page never flashes", "The theme stays after a reload"], ["src/theme.ts", "src/app.ts", "src/style.css"])),
   turn(9.6, message(form, "It's \"theme\". It takes light, dark or system."), opus, [
     ...edit(20, "src/theme.ts", "", "export const theme = \"system\""), ...edit(30, "src/app.ts", "a", "b"), ...reach(34, 2),
-    ...say(40, "The switch now writes to that field. The form and the switch share it, so there is one place to change."), ...done(42, 9_000),
+    ...say(40, "The switch now writes to that field. The form and the switch share it, so there is one place to change."), ...done(42, 94_000, 88_000),
     [60, { _tag: "landed", ok: true }]], { forwarded: true, from: [{ thread: form, turn: 2, at: minutes(9.8) + 5_000, text: "It's \"theme\". It takes light, dark or system.", answers: minutes(18) + 490_000 }] }))
 write(tests, "Settings tests",
   turn(9, job("Test the settings page."), opus, [
@@ -178,7 +179,7 @@ if (set === "cases") {
     turn(6, message(big, "The type is in src/theme.ts. Import it from there."), astra, [...read(3, "src/theme.ts"), ...say(6, "I'll use that."), ...done(7), [20, { _tag: "landed", ok: false, reason: "`npm run typecheck` failed:\nsrc/threads.ts(9,7): error TS2322: Type 'string' is not assignable to type 'Theme'.", checks: [{ command: "npm run typecheck", ok: false, error: "src/threads.ts(9,7): error TS2322: Type 'string' is not assignable to type 'Theme'." }] }]], { ...under, from: [{ thread: big, turn: 1, at: minutes(6), text: "The type is in src/theme.ts. Import it from there." }] }))
   write(links, "Old links", turn(8, job("Keep old links working.", big), opus, [...work, ...reach(27, 3), [30, { _tag: "asked", thread: low, at: minutes(7.5) }], ...say(30, "Redirects are in. I asked Asks first which branches still use the old links."), ...done(31), [40, { _tag: "landed", ok: true }]], does(12, 8, 4)))
   write(two, "Two actions", turn(11, job("Rename one label.", big), opus, [...read(3, "src/app.ts"), ...edit(6, "src/app.ts", "a", "b"), [9, { _tag: "halted", by: "person" }], [9, { _tag: "failed", reason: "Stopped." }]], does(13, 11, 1, ["src/labels.ts"])))
-  write(quiet, "Two thousand actions", turn(10, job("Translate every label.", big), opus, [...Array.from({ length: 2000 }, (_, i) => i % 9 === 8 ? typecheck(i / 5, true) : i % 3 ? read(i / 5, "src/app.ts") : edit(i / 5, "src/app.ts", "a", "b")).flat(), ...reach(380, 12), ...say(401, "Every label has a translation."), ...done(402)].sort((a, b) => a[0] - b[0]), does(10, 10, 20)))
+  write(quiet, "Two thousand actions", turn(10, job("Translate every label.", big), opus, [...Array.from({ length: 2000 }, (_, i) => i % 9 === 8 ? typecheck(i / 5, true) : i % 3 ? read(i / 5, "src/app.ts") : edit(i / 5, "src/app.ts", "a", "b")).flat(), ...reach(380, 12), ...say(401, "Every label has a translation."), ...done(402, 148_300_000, 145_900_000, 12.7)].sort((a, b) => a[0] - b[0]), does(10, 10, 20)))
   write(low, "Asks first", turn(8, job("Clean up the branches.", big), opus, [...work, ...say(27, "Every branch is on a list."), ...done(28)], does(11, 8, 7)),
     turn(7.4, message(links, "Which branches still use the old links?"), opus, [[4, { _tag: "ask", question: "Delete the old branches?", recommended: "Keep them", others: ["Delete them"] }], ...say(5, "I need an answer first."), ...done(6)], { ...under, from: [{ thread: links, turn: 1, at: minutes(7.5), text: "Which branches still use the old links?", asks: true }] }))
   write(big, "Move settings to the new design", turn(55, "Move every settings screen to the new design.", opus, [[0.8, { _tag: "plan", steps: steps.map((title, i) => ({ title, based_on: i < 8 ? [] : i === 19 ? Array.from({ length: 19 }, (_, n) => n + 1) : i === 14 ? [9, 11, 14] : [Math.max(1, i - 6)] })) }], ...many.map((thread, i) => [i + 1, { _tag: "child", thread }]), ...say(20, "Thirteen helpers work on it."), ...done(21)]),
@@ -321,7 +322,11 @@ async function standIn(provider, args, ids) {
   if (prompt.includes("Apply the theme before the first paint.")) {
     use("Read", { file_path: "src/app.ts" }, "1\tcontents")
     use("Edit", { file_path: "src/theme.ts", old_string: "a", new_string: "b" })
-    return forever()
+    // A call to the model every few seconds, each of which reads all that came before from the cache.
+    for (let call = 1; ; call++) {
+      out({ type: "assistant", message: { id: "call_" + call, content: [], usage: { input_tokens: 900, cache_read_input_tokens: 40_000 + call * 1000, output_tokens: 100 } } })
+      await pause(3000)
+    }
   }
   if (prompt.includes("Test a reload")) {
     out({ type: "system", subtype: "background_tasks_changed", tasks: [{ id: "1" }] })

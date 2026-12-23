@@ -2,7 +2,7 @@ import { Context, Effect, Layer, Match, Option, Schema, Stream, SubscriptionRef 
 import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { railOf, type Row } from "./events"
-import { byHealth, fixable, foldedOf, groupsOf, heldReason, requestsOf, tabOf, troubleOf, type Crew, type Group, type Need } from "./groups"
+import { byHealth, fixable, foldedOf, groupsOf, heldReason, requestsOf, spentBy, tabOf, tokenCount, tokenWords, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
 import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
@@ -820,6 +820,47 @@ const goalsLine = (ui: Page.TemplateUI, { goals = [] }: ThreadSummary) => goals.
 const goalItem = (ui: Page.TemplateUI, text: string, state: "done" | "now" | "next") =>
   ui.el("li", { "data-state": state }, state === "done" ? icon(ui, "check", { size: 14, label: "Done" }) : ui.el("i", { "aria-hidden": "true" }), ui.el("span", {}, text))
 
+/** Draws the time again when its words change, and rests while the page is hidden. */
+const keepTime = Page.ref<HTMLElement, { readonly now: number | undefined; readonly wait: number | undefined; readonly set: (now: number) => Effect.Effect<void> }>()((element, { now, wait, set }) => Effect.suspend(() => {
+  if (wait === undefined) return Effect.void
+  const from = Date.now()
+  const page = element.ownerDocument
+  return Effect.sleep(wait).pipe(
+    Effect.andThen(Effect.suspend(() => page.hidden ? Stream.runDrain(Stream.fromEventListener(page, "visibilitychange").pipe(Stream.filter(() => !page.hidden), Stream.take(1))) : Effect.void)),
+    Effect.andThen(Effect.suspend(() => set((now ?? from) + Date.now() - from))),
+  )
+}))
+
+/** How long helpers worked and how many tokens they used. It goes on by itself while one works, from
+ * `read`, the server's time, so that the browser first draws what the server did. `card` also says what
+ * came from the cache, and `crew` whose sum it is. */
+const SpentLine = Page.component(
+  { state: () => undefined as number | undefined },
+  ({ spent, read, look = "row" }: { readonly spent: Spent; readonly read: number | undefined; readonly look?: "row" | "card" | "crew" }, _services, ui) => {
+    const ticked = ui.state.value
+    const now = read === undefined ? ticked : Math.max(read, ticked ?? 0)
+    const worked = workedBy(spent, now)
+    // The time is told in whole units, so a moment past the change is enough.
+    const wait = spent.since.length === 0 ? undefined : now === undefined ? 0 : untilNext(worked) / spent.since.length + 20
+    const said = (inWords: boolean) => [
+      ...(worked || spent.since.length ? [workTime(worked, inWords) + (inWords || look !== "row" ? " of work" : "")] : []),
+      ...(spent.tokens ? [tokenWords(spent.tokens, inWords)] : []),
+      ...(look === "card" && spent.tokens && spent.cached !== undefined ? [tokenCount(spent.cached, inWords) + " from the cache"] : []),
+    ]
+    const whose = look === "crew" ? "Helpers: " : ""
+    return ui.el("span", { class: "spent", ref: keepTime({ now, wait, set: ui.state.set }) },
+      ui.el("span", { "aria-hidden": "true" }, whose, ...said(false).flatMap((part, index) => [...(index ? [look === "card" ? ", " : " · "] : []), ui.el("span", {}, part)])),
+      unseen(ui, whose + said(true).join(", ")))
+  },
+)
+/** What `threads` spent by now, each with its newest pulse, whose tokens are newer than the thread's.
+ * One that hasn't started shows nothing. */
+const spentLine = (ui: Page.TemplateUI, threads: ReadonlyArray<readonly [ThreadSummary, Pulse | undefined]>, { read, ...more }: { readonly read?: number; readonly look?: "row" | "card" | "crew" } = {}) => {
+  const spent = spentBy(threads.map(([{ worked, workingSince, tokens, cached }, pulse]) => ({ worked, workingSince, ...(pulse?.tokens === undefined ? { tokens, cached } : { tokens: pulse.tokens, cached: pulse.cached }) })))
+  const times = [read, ...threads.map(([, pulse]) => pulse?.now)].filter((time) => time !== undefined)
+  return spent ? [SpentLine(ui, { key: "spent " + (threads.length === 1 ? threads[0]![0].id : ""), spent, read: times.length ? Math.max(...times) : undefined, ...more })] : []
+}
+
 /** What a helper was started for, without what the server adds for its agent. */
 const jobOf = (thread: ThreadSummary) => {
   const asked = readPrompt({ text: thread.prompt })
@@ -829,10 +870,7 @@ const jobOf = (thread: ThreadSummary) => {
 /** What the thread runs on, changed and took, and what became of it. */
 const threadCard = (ui: Page.TemplateUI, { thread, files }: Pick<ThreadsProps["threads"][number], "thread" | "files">, commander: string | undefined, pulse: Pulse | undefined) => {
   const about = pulse ? jobOf(thread) : thread.preview
-  const spent = [
-    ...(thread.worked ? [Math.round(thread.worked / 60_000) ? `${Math.round(thread.worked / 60_000)} min of work` : "Under a minute of work"] : []),
-    ...(thread.tokens ? [`${thread.tokens < 1000 ? thread.tokens : Math.round(thread.tokens / 1000) + "k"} tokens`] : []),
-  ].join(", ")
+  const spent = spentLine(ui, [[thread, pulse]], { look: "card" })
   const fact = (mark: Page.TemplateNode, ...content: ReadonlyArray<Page.TemplateNode | string>) => ui.el("div", { class: "fact" }, mark, ui.el("span", {}, ...content))
   return [
     ui.el("div", { class: "card-body" },
@@ -842,7 +880,7 @@ const threadCard = (ui: Page.TemplateUI, { thread, files }: Pick<ThreadsProps["t
       ...goalsLine(ui, thread),
       fact(glyph(ui, thread, true), modelLabel(thread.model) + (commander === undefined ? "" : ", helping " + titleOf(commander))),
       ...(files?.length ? [fact(icon(ui, "fileDiff"), plural(files.length, "file"), ...changeCount(ui, files))] : []),
-      ...(spent ? [fact(icon(ui, "stopwatch"), spent)] : []),
+      ...(spent.length ? [ui.el("div", { class: "fact" }, icon(ui, "stopwatch"), ...spent)] : []),
     ),
     ...(pulse ? healthEnd(ui, thread, pulse) : cardEnd(ui, thread)),
   ]
@@ -1203,12 +1241,10 @@ interface DetailsProps {
  * the one its `pane` prop names. */
 const panes = { main: Turn, side: SideTurn }
 
-/** Seconds say little after ten minutes, so they are left out. */
+/** How long one turn or action lasted. Seconds say little after ten minutes, so they are left out. */
 const took = (seconds: number) => {
   const total = Math.round(seconds)
-  const minutes = Math.floor(total / 60)
-  const rest = minutes < 10 && total % 60 ? ` ${total % 60} s` : ""
-  return minutes ? `${minutes} min${rest}` : `${total} s`
+  return total < 60 ? `${total} s` : workTime(total * 1000) + (total < 600 && total % 60 ? ` ${total % 60} s` : "")
 }
 
 /** Why a turn didn't end well, which its trace shows. */
@@ -1236,7 +1272,7 @@ const turnFacts = ({ model, mode, effort, status }: { readonly model: string; re
     model ? modelName(model) : "Claude Code",
     modeLabel(mode),
     ...(ran ? [effortLabel(ran).toLowerCase() + " effort"] : []),
-    ...(done?.tokens === undefined ? [] : [`${done.tokens < 1000 ? done.tokens : Math.round(done.tokens / 1000) + "k"} tokens`]),
+    ...(done?.tokens === undefined ? [] : [tokenWords(done.tokens)]),
     ...(done?.cost === undefined ? [] : [`${done.cost > 0 && done.cost < 0.01 ? "<$0.01" : "$" + done.cost.toFixed(2)} at API rates`]),
   ].join(" · ")
 }
@@ -2063,7 +2099,7 @@ const mergeSteps = (ui: Page.TemplateUI, { detail = "", target, checks = [], wor
   const step = (key: string, mark: Page.TemplateNode, words: Page.TemplateNode, end: string, ...more: ReadonlyArray<Page.TemplateNode>) =>
     ui.el("li", { key }, ui.el("div", {}, ui.el("span", { class: "step-mark" }, mark), words, ui.el("small", {}, end)), ...more)
   return ui.el("ol", { class: "merge-steps" },
-    step("work", icon(ui, "check"), ui.el("span", {}, "Finished the work"), worked ? took(worked) : ""),
+    step("work", icon(ui, "check"), ui.el("span", {}, "Finished the work"), worked ? workTime(worked * 1000) : ""),
     ...ran.map(({ command, ok, error }) => step(command,
       ok === undefined ? ui.el("span", { class: "dot" }) : ui.el("span", { ...(ok === false && { "data-bad": "" }) }, icon(ui, ok ? "check" : "x")),
       ui.el("code", {}, command), ok === undefined ? "" : ok ? "Passed" : "Failed",
@@ -2895,12 +2931,14 @@ const CrewPanel = Page.component(
     const { listed, done } = foldedOf(crew.helpers, (helper) => newest(helper, live)?.health.word, ({ id }) => id === ui.state.value.held)
     const row = (helper: ThreadSummary) => {
       const pulse = newest(helper, live)
+      const facts = [...goalsLine(ui, helper), ...spentLine(ui, [[helper, pulse]], { read: crew.now })]
       return ui.el("li", { key: helper.id, "data-helper": helper.id }, ui.el("div", { class: "crew-row" }, ui.el("a", { class: "crew-top", href: threadHref(helper.id, { panel }), ...(isResting(helper) && { "data-resting": "" }), ...(helper.id === shown && { "aria-current": "page" as const }) },
         glyph(ui, helper), ui.el("span", { class: "title" }, titleOf(helper.title)), ...(pulse ? [healthWords(ui, pulse)] : [])),
-        ...(pulse && stripOf(pulse, "panel").slots ? [PulseBars(ui, { key: "pulse", id: helper.id, title: titleOf(helper.title), pulse, size: "panel" })] : []), ...goalsLine(ui, helper)))
+        ...(pulse && stripOf(pulse, "panel").slots ? [PulseBars(ui, { key: "pulse", id: helper.id, title: titleOf(helper.title), pulse, size: "panel" })] : []), ...(facts.length ? [ui.el("div", { class: "progress" }, ...facts)] : [])))
     }
+    const total = spentLine(ui, crew.helpers.map((helper) => [helper, newest(helper, live)] as const), { read: crew.now, look: "crew" })
     return ui.el("div", { class: "panel-body", ref: keepPlace({ at: "crew " + crew.lead.id, busy: false }), on: holding((held) => ui.state.update((s) => ({ ...s, held }))) },
-      ...(crew.report ? [ui.el("div", { class: "crew-report" }, ...reportOf(ui, crew, "p"))] : []),
+      ...(crew.report || total.length ? [ui.el("div", { class: "crew-report" }, ...reportOf(ui, crew, "p"), ...total)] : []),
       ui.el("ul", { class: "crew-list", "aria-label": "Helpers" }, ...byHealth(listed, (helper) => newest(helper, live)?.health.word).map(row)),
       ...(done.length ? [disclosure(ui, { key: "done", look: "row", words: [`${done.length} done`], open: done.some(({ id }) => id === shown) },
         ui.el("ul", { class: "crew-list", "aria-label": "Helpers that are done" }, ...done.map(row)))] : []))
@@ -2982,7 +3020,8 @@ const CrewNow = Page.component(
     const steps = stepsOf(crew.plan, crew.helpers, isDone)
     const notStopped = "input" in stopped && crew.helpers.some(({ id }) => id === stopped.input.thread) ? refusalOf(stopped) : ""
     const planned = crew.plan.length > 0
-    const columns = planned || crew.helpers.some(({ goals }) => goals?.length)
+    const total = spentLine(ui, crew.helpers.map((helper) => [helper, pulses.get(helper.id)] as const), { read: crew.now, look: "crew" })
+    const columns = planned || total.length > 0 || crew.helpers.some(({ goals }) => goals?.length)
     const long = steps.length > unfoldedSteps
     const { held, goals: opened } = ui.state.value
     const inState = (state: PlannedStep["state"]) => long ? steps.filter((step) => step.state === state && !step.helpers.some(({ id }) => id === held)) : []
@@ -3018,10 +3057,10 @@ const CrewNow = Page.component(
         ...(planned ? [ui.el("span", { class: "step-number" }, first && number !== undefined ? String(number) : "")] : []),
         thread ? ui.el("a", { class: "step-of", href: threadHref(thread.id) }, ...who) : ui.el("div", { class: "step-of" }, ...who),
         ui.el("div", { class: "step-pulse" }, ...strip, ...(circled ? [ui.el("small", { "aria-hidden": "true", style: `width: ${circled}%`, ...(bars <= 12 && { "data-short": "" }) }, pulse!.health.reason)] : [])),
-        ...(goals.length ? [Press(ui, { id: "show-" + box, content: goalCount(ui, goals), attrs: {
+        ...(columns ? [ui.el("div", { class: "progress" }, ...(goals.length ? [Press(ui, { id: "show-" + box, content: goalCount(ui, goals), attrs: {
           class: "goals", "aria-expanded": String(open), ...(open && { "aria-controls": box }), "aria-label": `${goals.filter(({ done }) => done !== undefined).length} of ${plural(goals.length, "goal")}, ${name}`,
           on: { click: () => ui.state.update((s) => ({ ...s, goals: open ? undefined : thread!.id })) } } })]
-          : columns ? [ui.el("span", { class: "goals" })] : []),
+          : []), ...(thread ? spentLine(ui, [[thread, pulse]], { read: crew.now }) : []))] : []),
         standing,
         // What the commander did about it. Once the work is in, it no longer matters.
         ...(pulse?.told && !isDone(thread!) ? [ui.el("p", { class: "step-told" }, glyph(ui, crew.lead, true), ui.el("span", {}, pulse.told.text), ui.el("time", {}, sentAt(pulse.told.at)))] : []),
@@ -3044,7 +3083,7 @@ const CrewNow = Page.component(
     return ui.el("section", { class: "crew-now", "aria-label": "Crew", ...(columns && { "data-goals": "" }), ...(planned && { "data-plan": "" }), ...(long && { "data-long": "" }), ...(!tabs && { "data-part": "" }), ref: keepPlace({ at: "now " + shown, busy: false }), on: holding((held) => ui.state.update((s) => ({ ...s, held }))) },
       ui.el("header", {},
         ui.el("div", {}, ...(crew.report ? reportOf(ui, crew, "h2") : [ui.el("p", { class: "report-head" }, glyph(ui, crew.lead), `Crew, ${plural(crew.helpers.length, "helper")}`),
-          ui.el("h2", {}, [...words].map(([word, { length }]) => `${length} ${word.toLowerCase()}`).join(", "))])),
+          ui.el("h2", {}, [...words].map(([word, { length }]) => `${length} ${word.toLowerCase()}`).join(", "))]), ...total),
         ...(tabs ? [crewTabs(ui, "now", tabs)] : [])),
       notice(ui, notStopped && "Not stopped: " + notStopped),
       ...foldSteps("done", done, planned ? `${plural(done.length, "step")} done` : `${plural(done.length, "helper")} done`),
@@ -3262,7 +3301,7 @@ const SideTop = Page.component(
       notice(ui, notStopped && "Not stopped: " + notStopped),
       ...(helps && pulse ? [ui.el("div", { class: "side-state" },
         ...(stripOf(pulse, "now").slots ? [PulseBars(ui, { key: "pulse " + thread.id, id: thread.id, title, pulse, size: "now" })] : []),
-        ...goalsLine(ui, thread), spacer(ui), healthWords(ui, pulse))] : []))
+        ...goalsLine(ui, thread), ...spentLine(ui, [[thread, pulse]], { look: "card" }), spacer(ui), healthWords(ui, pulse))] : []))
   },
 )
 
