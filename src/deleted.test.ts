@@ -1,32 +1,10 @@
-import { Effect, Layer, Option, Result } from "effect"
+import { Effect, Layer } from "effect"
 import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
-import { ViewRenderer } from "@adeptus/core/renderer"
-import { describe, renderer, type Description, type TemplateRoot } from "@adeptus/core/renderer/template"
-import { Testing } from "@adeptus/core/testing"
-import { app } from "./app"
-import { options } from "./app.server"
+import { drawing, find, paneOf, run, textOf, type Drawn } from "./page.fake"
 import type { Layout } from "./threads"
 import { fakeThreads, thread } from "./threads.fake"
 import { SideTurn, Turn } from "./turn"
-
-// The page's own elements, with the refs that it gives them, described as the browser describes them
-// before it touches the document. So this runs what the page connects, without a DOM.
-type Drawn = Extract<Description, { readonly _tag: "Element" }>
-type Before = NonNullable<Parameters<typeof describe>[2]>
-
-const childrenOf = (node: Drawn) => node.children.filter((child) => child._tag === "Element")
-/** What was drawn before, which keeps the state of its components. */
-const before = (node: Drawn): Before => ({
-  node,
-  child: (position) => childrenOf(node).filter((child) => child.identity?.position === position).map(before)[0],
-})
-const find = (node: Drawn, wanted: (node: Drawn) => boolean): Drawn | undefined =>
-  wanted(node) ? node : childrenOf(node).map((child) => find(child, wanted)).find((found) => found !== undefined)
-const textOf = (node: Description): string => node._tag === "Text" ? node.text : node.children.map(textOf).join("")
-
-const run = (node: Drawn, element: object, signal: AbortSignal) =>
-  Option.getOrThrow(node.ref).run(element as HTMLElement, {} as never, signal) as Effect.Effect<unknown, never, Turn | SideTurn>
 
 for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
   it.effect(`keeps saying that a thread was deleted, and catches the focus it had, in the layout "${layout}"`, () =>
@@ -36,30 +14,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         () => Effect.sync(() => vi.unstubAllGlobals()),
       )
       const removed = new Set<string>()
-      let views: Array<() => TemplateRoot<unknown, unknown>> = []
-      const server = yield* Testing.server(app, {
-        ...options,
-        services: Layer.merge(
-          fakeThreads(removed, thread, () => false, { layout, threads: [thread] }),
-          Layer.succeed(ViewRenderer, {
-            ...renderer,
-            render: (view, input, target) => {
-              if (view._tag === "DescribedView") views.push(() => view.describe(input) as TemplateRoot<unknown, unknown>)
-              return renderer.render(view, input, target)
-            },
-          }),
-        ),
-      })
-      /** Reads the page again, as after any thread started or stopped, and draws it over what was there. */
-      const draw = (path: string, last?: Drawn) =>
-        Effect.gen(function* () {
-          views = []
-          yield* Effect.flatMap(server.fetch(path), (response) => Effect.promise(() => response.text()))
-          const writing = { render: Option.none(), prefix: "", cache: Option.none() }
-          return views.map((view) => Result.getOrThrow(describe(view(), writing, last && before(last))).node)
-            .find((node) => node.attributes.class === "panes")!
-        })
-      const paneOf = (page: Drawn, name: string) => find(page, (node) => node.attributes["data-pane"] === name)!
+      const draw = yield* drawing(fakeThreads(removed, thread, () => false, { layout, threads: [thread] }))
       const said = (page: Drawn, name: string) => textOf(find(paneOf(page, name), (node) => node.attributes.role === "status")!)
       const noticeOf = (page: Drawn, name: string) => find(paneOf(page, name), (node) => node.attributes.class === "conversation")!
 

@@ -1915,9 +1915,20 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
     const section = dock.closest("section.thread")!
     // A helper's bar has no field, only the way to its commander.
     const field = dock.querySelector<HTMLElement>("textarea, input[name='prompt']:not([type='hidden']), .bar .main")
-    const last = focused.get(turn)
-    const moved = last?.isConnected === false && docked.has(last) && doc.activeElement === doc.body
+    /** Whether the dock's control that had focus is gone, and left it to the page's body. */
+    const dropped = () => {
+      const last = focused.get(turn)
+      return last?.isConnected === false && docked.has(last) && doc.activeElement === doc.body
+    }
+    const moved = dropped()
     if (moved) field?.focus({ preventScroll: true })
+    // A control can also go while the dock asks the same, as Stop does when its turn ends. When the
+    // field went too, the dock asks something else, and the line above moves focus to the new one.
+    const changed = new MutationObserver(() => {
+      if (field?.isConnected && dropped()) field.focus({ preventScroll: true })
+    })
+    changed.observe(dock, { childList: true, subtree: true })
+    signal.addEventListener("abort", () => changed.disconnect())
     let since = performance.now()
     // Someone may still be typing a message when a request takes its place. Until they pause, the first
     // Enter doesn't send the rest of it as the answer. The dock then says so, and the next one does.
