@@ -2685,10 +2685,10 @@ export const newThread = Page.define({
     ),
 })
 
-// ADEPTUS-WORKAROUND: `hrefSelf` changes only the search, and `page.href(threadPage, …)` inside
-// threadPage's own view makes its type refer to itself, so a link to another thread is built here.
-const threadHref = (id: string, { panel, turn, about, step }: { readonly panel?: "crew" | undefined; readonly turn?: number | undefined; readonly about?: string | undefined; readonly step?: string | undefined } = {}) =>
-  "/t/" + encodeURIComponent(id) + (panel ? "?panel=" + panel : about ? "?about=" + about : step ? "?step=" + encodeURIComponent(step) : "") + (turn ? "#turn-" + turn : "")
+// Its written return type keeps threadPage's own view, which links to other threads, from making the
+// page's type refer to itself.
+const threadHref = (id: string, { turn, ...search }: { readonly panel?: "crew" | undefined; readonly turn?: number | undefined; readonly about?: string | undefined; readonly step?: string | undefined } = {}): string =>
+  app.href(threadPage, { id }, { search }) + (turn ? "#turn-" + turn : "")
 
 /** Each of the side pane's forms names its thread, since the page's own is the other one. */
 const threadField = (ui: Page.TemplateUI, id: string) => ui.el("input", { type: "hidden", name: "thread", value: id })

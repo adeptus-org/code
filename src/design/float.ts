@@ -38,6 +38,7 @@ const TooltipBase = Page.component(
   },
 )
 /** What a part of a link is, above it, at once. */
+// ADEPTUS-WORKAROUND: Page.component can't be generic. See dialog.ts.
 export const Tooltip = <N, C>(ui: Page.TemplateUI, props: TooltipProps<N, C>): Page.TemplateRoot<N, C> => TooltipBase(ui, props as TooltipProps<never, never>)
 
 const HoverCardBase = Page.component(
@@ -50,4 +51,5 @@ const HoverCardBase = Page.component(
   },
 )
 /** More about what a link leads to, beside it, once the pointer rests there. It can hold links and buttons. */
+// ADEPTUS-WORKAROUND: Page.component can't be generic. See dialog.ts.
 export const HoverCard = <N, C, H>(ui: Page.TemplateUI, props: HoverCardProps<N, C, H>): Page.TemplateRoot<N, C | H> => HoverCardBase(ui, props as HoverCardProps<never, never, never>)

@@ -39,7 +39,8 @@ const Base = Page.component(
 )
 
 /** A box in the middle of the page, over a dimmed page. */
-// A component can't be generic. What `content` needs is still what the page has to provide.
+// ADEPTUS-WORKAROUND: Page.component can't be generic, so what `content` needs is cast away here and put
+// back in the return type. The page still has to provide it.
 export const Dialog = <N, C>(ui: Page.TemplateUI, props: DialogProps<N, C>): Page.TemplateRoot<N, C> => Base(ui, props as DialogProps<never, never>)
 
 /** A dialog that asks before something is destroyed. A click beside it doesn't close it. */

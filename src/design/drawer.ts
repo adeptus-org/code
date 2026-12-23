@@ -39,8 +39,8 @@ const sideOf = (look: DrawerProps<never, never>["look"]) => (isSheet(look) ? "bo
 
 const Base = Page.component(
   {
-    // The side given here is the one its attributes keep. A drawer that turns out to be a sheet once the
-    // window's width is known can't name one yet: `render` gives it.
+    // ADEPTUS-WORKAROUND: `data-side` keeps the side given here, whatever side `render` gives. A drawer that
+    // turns out to be a sheet once the window's width is known can't name one yet, so it is left out.
     state: ({ id, look }: DrawerProps<never, never>) => ({ control: Control.local({ id, driver: "pointer", ...(look === "wide" && { side: "end" as const }) }) }),
   },
   ({ title, titled = false, open, onOpenChange, onOpenChangeComplete, look, initialFocus, finalFocus, host = {}, content }: DrawerProps<never, never>, _services, ui) => {
@@ -68,5 +68,6 @@ const Base = Page.component(
 )
 
 /** What a link opened over the page: at the window's side, or on a phone as a sheet from its bottom. */
-// A component can't be generic. What `content` needs is still what the page has to provide.
+// ADEPTUS-WORKAROUND: Page.component can't be generic, so what `content` needs is cast away here and put
+// back in the return type. The page still has to provide it.
 export const Drawer = <N, C>(ui: Page.TemplateUI, props: DrawerProps<N, C>): Page.TemplateRoot<N, C> => Base(ui, props as DrawerProps<never, never>)
