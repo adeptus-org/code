@@ -1,8 +1,7 @@
 import { Context, Effect, Layer, SubscriptionRef } from "effect"
 import { Navigator, Page } from "@adeptus/core/web"
 import { Command } from "@adeptus/ui/command"
-import { Dialog } from "@adeptus/ui/dialog"
-import { icon } from "./design"
+import { Dialog } from "./design"
 import { layoutCookie, providerOf, type Layout, type ThreadSummary } from "./threads"
 
 interface SearchProps {
@@ -26,12 +25,11 @@ export const Palette = Page.component({
   // `after` is what to do once the palette has closed, and `target` the prompt it was opened from.
   state: () => ({
     open: false, query: "", after: Effect.void, target: null as HTMLTextAreaElement | null,
-    dialog: Dialog.local({ id: "search" }),
     command: Command.local({ id: "commands", filter: false }),
   }),
 }, (props: SearchProps, { nav, pick }, ui, { picking }) => {
   const open = ui.state.value.open || picking
-  const { query, after, target, dialog, command } = ui.state.value
+  const { query, after, target, command } = ui.state.value
   // Every open and close replaces `after`, so a dismissed or reopened palette forgets the last choice.
   const show = (next: boolean, after = Effect.void) => Effect.andThen(SubscriptionRef.set(pick, false), ui.state.update(s => ({
     ...s, open: next, query: "", after,
@@ -79,17 +77,14 @@ export const Palette = Page.component({
       ? Effect.andThen(nav.go(row.beside), Effect.sync(() => Array.from(document.querySelectorAll<HTMLElement>('.pane-tabs button, [data-pane="side"] h2')).find((element) => element.checkVisibility())?.focus()))
       : nav.go(value))
   }
-  return dialog.render({ open, onOpenChange: (next, details) =>
-    open && details.reason === "shortcut" ? Effect.void : show(next),
+  return Dialog(ui, {
+    id: "search", title: picking ? "Open a thread beside" : "Command palette", hideTitle: true, class: "palette", host: "search-host",
+    trigger: { icon: "search", label: "Search", title: "Search (⌘K)", shortcut: "mod+k" },
+    open, onOpenChange: (next, details) => open && details.reason === "shortcut" ? Effect.void : show(next),
     // Leaving the page while the palette closes also completes the close. The yield lets that
     // stop `after` before it starts.
     onOpenChangeComplete: (shown) => shown ? Effect.void : Effect.andThen(Effect.yieldNow, after),
-  }, () => ui.el("div", { class: "search-host" },
-    Dialog.Trigger(ui, dialog, { slotProps: { shortcut: "mod+k" }, attrs: { class: "icon-button", title: "Search (⌘K)", "aria-label": "Search" } },
-      icon(ui, "search")),
-    Dialog.Backdrop(ui, dialog, { attrs: { class: "drawer-backdrop" } }),
-    Dialog.Content(ui, dialog, { attrs: { class: "dialog palette" } },
-      Dialog.Title(ui, dialog, { attrs: { class: "visually-hidden" } }, picking ? "Open a thread beside" : "Command palette"),
+    content: [
       command.render({ query, onAction: choose,
         onQueryChange: (next, details) => details.reason === "escape-key" ? show(false) : ui.state.update(s => ({ ...s, query: next })),
       }, () => Command.Root(ui, command, {},
@@ -109,7 +104,6 @@ export const Palette = Page.component({
         ),
         ui.el("footer", {}, ...(picking ? ["↑↓ Move", "↵ Open beside", "Esc Close"] : ["↑↓ Move", "↵ Open", "⌘↵ Open beside", "> Commands", "@ Files", "Esc Close"])
           .map(hint => ui.el("span", {}, hint))),
-      )),
-    ),
-  ))
+      ))],
+  })
 })

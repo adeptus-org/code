@@ -1,0 +1,22 @@
+/* What a dialog or a drawer dims. */
+.backdrop { position: fixed; inset: 0; z-index: 50; background: var(--scrim); }
+
+.dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  gap: 12px;
+  width: min(420px, calc(100vw - 32px));
+  height: fit-content;
+  margin: auto;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--outer);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+.dialog :is(h2, h3) { margin: 0; font-size: 14px; font-weight: 600; line-height: 20px; }
+.dialog-about { color: var(--text2); }
+.dialog-form { display: grid; gap: 12px; }
+.dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; }

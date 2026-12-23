@@ -1,0 +1,2 @@
+.hover-card { z-index: 40; width: 320px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--outer); background: var(--raised); box-shadow: var(--shadow); }
+.tooltip { z-index: 50; width: max-content; max-width: 320px; margin: 0; padding: 8px 11px; border: 1px solid var(--line); border-radius: var(--inner); color: var(--text); background: var(--raised); box-shadow: var(--shadow-small); font-size: 13px; line-height: 19.5px; pointer-events: none; }

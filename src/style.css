@@ -44,46 +44,7 @@ main {
 /* Only a phone has them: its way back to the threads, and what its home screen and its new thread add. */
 :is(.topbar, .start-head, .home-links, .start-thread, .details-button, .head-line, .list-title) { display: none; }
 
-/* A panel that slides in from the right, or on a phone from the bottom. */
-.drawer-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  background: var(--scrim);
-}
-
-.drawer-viewport {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: flex;
-  pointer-events: none;
-}
-
-.drawer-viewport[data-side="right"] { justify-content: flex-end; }
-.drawer-viewport > * { pointer-events: auto; }
-
-.drawer {
-  width: min(340px, 88vw);
-  height: 100%;
-  overflow-y: auto;
-  box-shadow: var(--shadow);
-  outline: none;
-}
-
-.drawer.changes { width: min(440px, 94vw); }
-
 /* The step inspector: one tool call's input and result. */
-.drawer.inspector {
-  display: flex;
-  flex-direction: column;
-  width: min(560px, 94vw);
-  background: var(--raised);
-}
-
-
-.inspector-head { display: flex; flex: none; align-items: center; gap: 8px; min-height: 48px; padding: 0 10px 0 20px; }
-.inspector-title { min-width: 0; margin: 0; overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .inspector-body { display: grid; gap: 8px; padding: 4px 20px 24px; }
 .inspector-body h3 { margin: 12px 0 0; color: var(--text3); font: 500 11px/16px var(--sans); }
 .inspector-meta { margin: 0; color: var(--text2); overflow-wrap: anywhere; }
@@ -203,7 +164,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .bars > a::before { position: absolute; inset: -4px -2.5px; content: ""; }
 .bars > a > .pulse { position: relative; z-index: 1; pointer-events: none; }
 .bar-at { position: absolute; top: -4px; bottom: -4px; border-radius: 4.5px; background: var(--line); pointer-events: none; }
-.bar-card { z-index: 50; display: flex; flex-direction: column; gap: 3px; width: max-content; max-width: 320px; margin: 0; padding: 8px 11px; border: 1px solid var(--line); border-radius: var(--inner); color: var(--text); background: var(--raised); box-shadow: var(--shadow-small); font-size: 13px; line-height: 19.5px; pointer-events: none; }
+.bar-card { display: flex; flex-direction: column; gap: 3px; }
 .bar-card[hidden] { display: none; }
 .bar-card code { font: 12px/19.5px var(--mono); }
 .bar-card b { font-weight: 500; }
@@ -358,27 +319,6 @@ details[open] > summary.group .octicon { rotate: 90deg; }
   .inspector-host { display: none; }
 }
 
-/* The rename and delete dialogs, centred over a dimmed page. */
-.dialog {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: grid;
-  gap: 12px;
-  width: min(420px, calc(100vw - 32px));
-  height: fit-content;
-  margin: auto;
-  padding: 20px;
-  border: 1px solid var(--line);
-  border-radius: var(--outer);
-  background: var(--raised);
-  box-shadow: var(--shadow);
-}
-
-.dialog :is(h2, h3) { margin: 0; font-size: 14px; font-weight: 600; line-height: 20px; }
-.dialog-note { margin: 0; color: var(--text2); }
-.dialog-form { display: grid; gap: 12px; }
-
 /* Search shares the header with New thread. */
 .search-host {
   grid-area: side;
@@ -399,12 +339,6 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .palette [role="option"]:is([data-highlighted], [aria-selected="true"], :hover) { background: var(--sunken); }
 .palette footer { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 12px 16px; border-top: 1px solid var(--line); color: var(--text3); font-size: 11px; }
 .palette footer span { white-space: nowrap; }
-
-.dialog-buttons {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
 
 .conversation {
   display: flex;
@@ -1275,10 +1209,6 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .setup-end summary small { margin-left: 6px; color: var(--text3); font-size: inherit; font-weight: 400; }
 
   /* Sheets. */
-  .sheet-backdrop { background: color-mix(in srgb, var(--sunken) 80%, transparent); }
-  .sheet { --bg: var(--raised); padding-bottom: env(safe-area-inset-bottom); }
-  .sheet[data-size="tall"] { height: calc(100% - 96px); }
-  .grabber { flex: none; align-self: center; width: 36px; height: 4px; margin: 8px 0 4px; border-radius: 2px; background: var(--line); }
   .sheet .panel-head { height: 52px; padding: 4px 8px 4px 16px; }
   .sheet .panel-head h2 { font-size: 16px; }
   .sheet .panel-body { padding-inline: 6px; }
@@ -1315,6 +1245,7 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 
 /* A phone on its side is wider than 760px, so this goes by touch as well as by width. */
 @media (max-width: 760px), (pointer: coarse) {
+  .palette input { height: 53px; }
   .palette [role="option"] { min-height: 44px; }
   /* Its keys need a keyboard. */
   .palette footer { display: none; }

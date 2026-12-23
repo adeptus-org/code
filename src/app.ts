@@ -1,15 +1,9 @@
 import { Context, Effect, Layer, Match, Option, Schema, Stream, SubscriptionRef } from "effect"
 import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
-import { AlertDialog } from "@adeptus/ui/alert-dialog"
-import { Dialog } from "@adeptus/ui/dialog"
-import { Drawer } from "@adeptus/ui/drawer"
-import { HoverCard } from "@adeptus/ui/hover-card"
-import { partEl } from "@adeptus/ui/primitive"
-import { Tooltip } from "@adeptus/ui/tooltip"
 import { railOf, type Row } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, requestsOf, tabOf, troubleOf, type Crew, type Group, type Need } from "./groups"
-import { actions, Button, buttonLink, choice, choices, hint, icon, IconButton, iconLink, keycap, menuGroup, notMerged, Press, radio, split, TextField, TextInput, tile, unseen, type IconName, type TileKind } from "./design"
+import { actions, Button, buttonLink, choice, choices, ConfirmDialog, Dialog, dialogForm, Drawer, hint, HoverCard, icon, IconButton, iconLink, keycap, menuGroup, notMerged, Press, radio, split, TextField, TextInput, tile, Tooltip, unseen, type IconName, type TileKind } from "./design"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
 import { Palette, PickBeside } from "./palette"
@@ -667,14 +661,13 @@ const PulseBars = Page.component(
   {
     uses: { feed: LiveFeed, room: Room },
     follows: ({ feed, room }) => ({ read: feed.acts, room }),
-    state: ({ id, size }: { readonly id: string; readonly title: string; readonly pulse: Pulse; readonly size: "card" | "panel" | "now" | "part" }) => ({
+    state: () => ({
       // The number of the action, or the wait after them all.
       at: undefined as number | "tail" | undefined, open: false, moved: false,
-      tip: Tooltip.local({ id: `bar-${size}-${id}`, delay: 100, closeDelay: 0, type: "description" }),
     }),
   },
-  ({ id, title, pulse, size }, _services, ui, { read, room }) => {
-    const { at, open, moved, tip } = ui.state.value
+  ({ id, title, pulse, size }: { readonly id: string; readonly title: string; readonly pulse: Pulse; readonly size: "card" | "panel" | "now" | "part" }, _services, ui, { read, room }) => {
+    const { at, open, moved } = ui.state.value
     const { step, wide } = strips[size]
     const { drawn, tail, slots, first, width } = stripOf(pulse, size)
     if (room === "phone") return ui.el("span", { class: "bars" }, ...pulseStrip(ui, pulse, size))
@@ -704,24 +697,24 @@ const PulseBars = Page.component(
       event.preventDefault()
       return set(pieceAt(Math.max(0, Math.min(last, to))), { open: true, moved: true })
     })
-    return tip.render({ open: open && words !== undefined, onOpenChange: (open) => ui.state.update((s) => ({ ...s, open })) }, () => ui.el("span", { class: "bars" },
-      partEl(ui, tip, "trigger", {
-        tag: "a",
-        attrs: {
-          href: threadHref(id, { turn: act?.turn, step: act?.step }), "aria-label": `Actions of ${title}. ${healthLine(pulse)}`,
-          on: {
-            pointermove: point, pointerenter: point, keydown: keys,
-            pointerleave: ({ currentTarget }: Event) => currentTarget === document.activeElement ? Effect.void : set(undefined),
-            focus: () => ui.state.value.at === undefined ? set(drawn.length ? first + drawn.length - 1 : "tail", { moved: false }) : Effect.void,
-            blur: () => set(undefined, { open: false }),
-          },
+    return Tooltip(ui, {
+      id: `bar-${size}-${id}`, host: "bars", class: "bar-card", open: open && words !== undefined, onOpenChange: (open) => ui.state.update((s) => ({ ...s, open })), anchor: `[id="${place}"]`,
+      link: {
+        href: threadHref(id, { turn: act?.turn, step: act?.step }), "aria-label": `Actions of ${title}. ${healthLine(pulse)}`,
+        on: {
+          pointermove: point, pointerenter: point, keydown: keys,
+          pointerleave: ({ currentTarget }: Event) => currentTarget === document.activeElement ? Effect.void : set(undefined),
+          focus: () => ui.state.value.at === undefined ? set(drawn.length ? first + drawn.length - 1 : "tail", { moved: false }) : Effect.void,
+          blur: () => set(undefined, { open: false }),
         },
       },
+      words: [
         ...(shown ? [ui.el("span", { class: "bar-at", id: place, key: "at", ref: readBars({ id }), style: `left: ${(index * step - (step - wide) / 2) / width * 100}%; width: ${(at === "tail" ? tail : 1) * step / width * 100}%` })] : []),
-        ...pulseStrip(ui, pulse, size, true)),
-      Tooltip.Content(ui, tip, { slotProps: { side: "top", sideOffset: 6, collisionPadding: 8, anchor: `[id="${place}"]` }, attrs: { class: "bar-card" } }, ...(words ? barCard(ui, words) : [])),
+        ...pulseStrip(ui, pulse, size, true)],
+      content: words ? barCard(ui, words) : [],
       // The tooltip describes the link once. This says what the arrows move to.
-      unseen(ui, moved && words ? barSaid(words) : "", true)))
+      end: [unseen(ui, moved && words ? barSaid(words) : "", true)],
+    })
   },
 )
 
@@ -890,40 +883,36 @@ const ThreadLink = Page.component(
   {
     uses: { status: RouterStatus, room: Room },
     follows: ({ status, room }) => ({ page: status.page, room }),
-    state: ({ row }: RowProps) => ({ open: false, card: HoverCard.local({ id: "card-" + row.thread.id, delay: 400, closeDelay: 150 }) }),
+    state: () => false,
   },
   ({ row, asks, leads, commander, pulse }: RowProps, _services, ui, { page, room }) => {
     const { thread, href, beside } = row
-    const { open, card } = ui.state.value
     const need = asks?.need
     const resting = !need && (thread.waiting || (thread.state !== "running" && !thread.helpers))
-    return card.render({ open, disabled: room === "phone", onOpenChange: (next) => ui.state.update((s) => ({ ...s, open: next })) }, () =>
-      ui.el("div", { class: "row-link", ref: holdForDetails({ href: row.details }) },
-        partEl(ui, card, "trigger", {
-          tag: "a",
-          attrs: {
-            class: "thread-link",
-            href,
-            ...(need && { "data-need": need }),
-            ...(resting && { "data-resting": "" }),
-            ...((need || leads !== "no") && { "data-strong": "" }),
-            ...(thread.worktree?.state === "merged" && !need && { "data-merged": "" }),
-            ...(page.href.split("?")[0] === href ? { "aria-current": "page" as const } : {}),
-          },
-        },
-          glyph(ui, thread),
-          ui.el("span", { class: "words" },
-            ui.el("span", { class: "title" }, titleOf(thread.title)),
-            ...(need ? [ui.el("span", { class: "why" }, whyOf(asks!.from, need))] : [])),
-          ...(leads === "open" && !need ? [] : [rowState(ui, thread, need, pulse)]),
-        ),
-        HoverCard.Content(ui, card, { slotProps: { side: "right", align: "start", sideOffset: 14, alignOffset: -34 }, attrs: { class: "hover-card thread-card" } },
-          ...threadCard(ui, row, commander, pulse),
-          ui.el("div", { class: "card-actions" },
-            ...(beside === undefined ? [] : [buttonLink(ui, { look: "flat", href: beside, icon: "columns", text: "Open beside", attrs: { on: { click: () => ui.state.update((s) => ({ ...s, open: false })) } } })]),
-            CopyLink(ui, { id: "copy-" + thread.id, href, place: "card" })),
-        ),
-      ))
+    return HoverCard(ui, {
+      id: "card-" + thread.id, class: "thread-card", open: ui.state.value, disabled: room === "phone", onOpenChange: ui.state.set,
+      host: { class: "row-link", ref: holdForDetails({ href: row.details }) },
+      link: {
+        class: "thread-link",
+        href,
+        ...(need && { "data-need": need }),
+        ...(resting && { "data-resting": "" }),
+        ...((need || leads !== "no") && { "data-strong": "" }),
+        ...(thread.worktree?.state === "merged" && !need && { "data-merged": "" }),
+        ...(page.href.split("?")[0] === href ? { "aria-current": "page" as const } : {}),
+      },
+      words: [
+        glyph(ui, thread),
+        ui.el("span", { class: "words" },
+          ui.el("span", { class: "title" }, titleOf(thread.title)),
+          ...(need ? [ui.el("span", { class: "why" }, whyOf(asks!.from, need))] : [])),
+        ...(leads === "open" && !need ? [] : [rowState(ui, thread, need, pulse)])],
+      content: [
+        ...threadCard(ui, row, commander, pulse),
+        ui.el("div", { class: "card-actions" },
+          ...(beside === undefined ? [] : [buttonLink(ui, { look: "flat", href: beside, icon: "columns", text: "Open beside", attrs: { on: { click: () => ui.state.set(false) } } })]),
+          CopyLink(ui, { id: "copy-" + thread.id, href, place: "card" }))],
+    })
   },
 )
 
@@ -1069,19 +1058,6 @@ const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps, ...end: ReadonlyAr
   )
 }
 
-/** What a link opened over the page: at the window's side, or on a phone as a sheet
- * from its bottom, which a finger drags down to close. */
-const overlay = <R, C>(ui: Page.TemplateUI, drawer: ReturnType<typeof Drawer.local>, { phone, title, initialFocus, finalFocus, size }: { readonly phone: boolean; readonly title: string; readonly initialFocus?: string; readonly finalFocus: string; readonly size?: "tall" }, ...content: ReadonlyArray<Page.TemplateNode<R, C>>) => [
-  // The mouse press that a tap ends with would move the focus to the page, after it went back to what
-  // opened the panel.
-  Drawer.Backdrop(ui, drawer, { attrs: { class: phone ? "drawer-backdrop sheet-backdrop" : "drawer-backdrop", on: { mousedown: (event: Event) => Effect.sync(() => event.preventDefault()) } } }),
-  Drawer.Viewport(ui, drawer, { attrs: { class: "drawer-viewport" } },
-    Drawer.Content(ui, drawer, { slotProps: { finalFocus, ...(initialFocus !== undefined && { initialFocus }) }, attrs: { class: phone ? "sheet" : "drawer changes", ...(phone && size && { "data-size": size }) } },
-      ...(phone ? [ui.el("span", { class: "grabber", "aria-hidden": "true" })] : []),
-      Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "visually-hidden" } }, title),
-      ...content)),
-]
-
 interface ChangesProps {
   readonly files: ReadonlyArray<FileChange>
   /** True while the server still has to read a builder's files, as after it starts. */
@@ -1145,26 +1121,22 @@ const ChangesDrawer = Page.component(
   {
     uses: { nav: Navigator, status: RouterStatus, room: Room },
     follows: ({ status, room }) => ({ page: status.page, room }),
-    state: () => ({ drawer: Drawer.local({ id: "changes-drawer", driver: "pointer" }) }),
   },
   (props: ChangesProps & { readonly shown: boolean; readonly crewed: boolean; readonly closed: string; readonly thread: string | undefined; readonly sides: boolean }, { nav }, ui, { page, room }) => {
-    const { drawer } = ui.state.value
     const beside = new URLSearchParams(page.href.split("?")[1]).get("with")
     const phone = room === "phone"
     const open = props.shown && room !== undefined && (!props.sides || phone) && (room !== "wide" || (beside !== null && beside !== props.thread))
-    return drawer.render({ open, side: phone ? "bottom" : "end", onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)) }, () =>
-      ui.el(
-        "div",
-        { class: "drawer-host", ref: followRoom() },
-        ...overlay(ui, drawer, { phone, title: "Changes", finalFocus: ".changes-button", size: "tall" },
-          panelHead(ui, { shown: "changes", count: fileCount(props.files), changes: panelHref(props.closed, "changes"), ...(props.crewed && !phone && { crew: panelHref(props.closed, "crew") }) },
-            Drawer.Close(ui, drawer, { attrs: { class: "icon-button", "aria-label": "Close changes" } }, icon(ui, "x")),
-          ),
-          ChangesPanel(ui, { at: "drawer-", files: props.files, unread: props.unread }),
-          props.worktree ? mergeStatus(ui, props.worktree) : DrawerCommit(ui, { intent: props.intent, branch: props.branch, files: props.files.length, phone }),
-        ),
-      ),
-    )
+    return Drawer(ui, {
+      id: "changes-drawer", title: "Changes", look: phone ? "tall" : "side", drag: true, open, finalFocus: ".changes-button",
+      onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)),
+      host: { ref: followRoom() },
+      content: ({ close }) => [
+        panelHead(ui, { shown: "changes", count: fileCount(props.files), changes: panelHref(props.closed, "changes"), ...(props.crewed && !phone && { crew: panelHref(props.closed, "crew") }) },
+          close("Close changes")),
+        ChangesPanel(ui, { at: "drawer-", files: props.files, unread: props.unread }),
+        props.worktree ? mergeStatus(ui, props.worktree) : DrawerCommit(ui, { intent: props.intent, branch: props.branch, files: props.files.length, phone }),
+      ],
+    })
   },
 )
 
@@ -1175,29 +1147,29 @@ const DetailsSheet = Page.component(
     uses: { nav: Navigator, room: Room, pick: PickBeside, feed: LiveFeed },
     follows: ({ room, feed }) => ({ room, live: feed.pulses }),
     // `leaving` is what the sheet shows while it slides away, and `after` what to do once it has.
-    state: () => ({ drawer: Drawer.local({ id: "details", driver: "pointer" }), leaving: undefined as DetailsProps["row"], after: Effect.void }),
+    state: () => ({ leaving: undefined as DetailsProps["row"], after: Effect.void }),
   },
   ({ row, commander, current, closed }: DetailsProps, { nav, pick }, ui, { room, live }) => {
-    const { drawer, leaving, after } = ui.state.value
+    const { leaving, after } = ui.state.value
     const shown = row ?? leaving
     const close = (after = Effect.void) => Effect.andThen(ui.state.update((s) => ({ ...s, leaving: row, after })), closeTo(nav, closed))
     const manage = (name: "rename" | "delete") => ({ href: `${shown?.href}?manage=${name}`, "data-router-history": "replace" as const })
-    return drawer.render({
-      open: row !== undefined && room === "phone",
+    const { thread, href } = shown ?? { thread: undefined, href: "" }
+    return Drawer(ui, {
+      id: "details", title: "Details of " + titleOf(thread?.title ?? ""), look: "sheet", drag: true, open: row !== undefined && room === "phone",
+      finalFocus: current ? ".details-button, .crew-button" : `.sidebar [href="${href}"]`,
       onOpenChange: (next) => (next ? Effect.void : close()),
       onOpenChangeComplete: (next) => next ? Effect.void : Effect.andThen(ui.state.update((s) => ({ ...s, leaving: undefined, after: Effect.void })), after),
-    }, () =>
-      ui.el("div", { class: "drawer-host" }, ...(shown === undefined ? [] : overlay(ui, drawer, {
-        phone: true, title: "Details of " + titleOf(shown.thread.title), finalFocus: current ? ".details-button, .crew-button" : `.sidebar [href="${shown.href}"]`,
-      },
-        Drawer.Close(ui, drawer, { attrs: { class: "icon-button sheet-close", "aria-label": "Close details" } }, icon(ui, "x")),
+      content: (parts) => shown === undefined || thread === undefined ? [] : [
+        parts.close("Close details", "sheet-close"),
         ui.el("div", { class: "sheet-body thread-card" },
-          ...threadCard(ui, shown, commander, newest(shown.thread, live)),
+          ...threadCard(ui, shown, commander, newest(thread, live)),
           ui.el("div", { class: "sheet-actions" },
             ...(current ? [Press(ui, { id: "details-beside", content: [icon(ui, "columns"), "Open a thread beside"], attrs: { on: { click: () => close(SubscriptionRef.set(pick, true)) } } })] : []),
-            CopyLink(ui, { id: "copy-details", href: shown.href, place: "sheet" }),
+            CopyLink(ui, { id: "copy-details", href, place: "sheet" }),
             ui.el("a", manage("rename"), icon(ui, "pencil"), "Rename"),
-            ui.el("a", { class: "danger", ...manage("delete") }, icon(ui, "trash"), "Delete")))))))
+            ui.el("a", { class: "danger", ...manage("delete") }, icon(ui, "trash"), "Delete")))],
+    })
   },
 )
 interface DetailsProps {
@@ -1579,7 +1551,6 @@ const StepInspector = Page.component(
       sideSteps: beside.steps,
       sideStatus: beside.status,
     }),
-    state: () => ({ drawer: Drawer.local({ id: "step-inspector", side: "end" }) }),
   },
   (
     props: { readonly open: string | undefined; readonly closed: string; readonly main: string; readonly side?: string },
@@ -1587,64 +1558,31 @@ const StepInspector = Page.component(
     ui,
     { history, steps, status, sideHistory, sideSteps, sideStatus },
   ) => {
-    const { drawer } = ui.state.value
     const main = history.flatMap(exchange => exchange.steps).concat(steps).find(s => s.id === props.open)
     const step = main ?? sideHistory.flatMap(exchange => exchange.steps).concat(sideSteps).find(s => s.id === props.open)
     const info = step && describeStep(step)
     // The log arrives after the page, so a step not found yet may still be on its way.
     const reading = [status, sideStatus].some(({ _tag }) => _tag === "Connecting" || _tag === "Running")
-    return drawer.render({ open: props.open !== undefined, onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)) }, () =>
-      ui.el(
-        "div",
-        { class: "drawer-host inspector-host" },
-        Drawer.Backdrop(ui, drawer, { attrs: { class: "drawer-backdrop" } }),
-        Drawer.Viewport(
-          ui,
-          drawer,
-          { attrs: { class: "drawer-viewport" } },
-          Drawer.Content(
-            ui,
-            drawer,
-            { attrs: { class: "drawer inspector" } },
-            ui.el(
-              "div",
-              { class: "inspector-head" },
-              Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "inspector-title", title: info?.title ?? "Step" } }, info?.title ?? "Step"),
-              ui.el("span", { class: "spacer" }),
-              Drawer.Close(ui, drawer, { attrs: { class: "icon-button", "aria-label": "Close step" } }, icon(ui, "x")),
-            ),
-            step
-              ? ui.el(
-                  "div",
-                  { class: "inspector-body" },
-                  ui.el("p", { class: "inspector-meta" }, `${step.name} · ${main ? props.main : props.side}`),
-                  ui.el(
-                    "p",
-                    { class: "inspector-meta", "data-state": step.state },
-                    step.state === "running"
-                      ? `Running, started at ${seconds(step.at)}`
-                      : `${step.state === "failed" ? "Failed" : "Done"} in ${seconds((step.ended ?? step.at) - step.at)}, at ${seconds(step.at)} into the turn`,
-                  ),
-                  ui.el("h3", {}, "Input"),
-                  ui.el("pre", { class: "inspector-text" }, step.input || "Not recorded for this step."),
-                  ui.el("h3", {}, step.state === "failed" ? "Error" : "Result"),
-                  ui.el(
-                    "pre",
-                    { class: "inspector-text", "data-state": step.state },
-                    // Logs from before results were kept read as empty, and the CLI words a tool's
-                    // empty answer itself, so an empty result was never recorded.
-                    step.state === "running" && !step.output ? "The tool hasn't answered yet." : info?.output || "Not recorded for this step.",
-                  ),
-                )
-              : ui.el(
-                  "p",
-                  { class: "inspector-body inspector-note" },
-                  reading ? "Reading this thread…" : "This thread has no such step.",
-                ),
-          ),
-        ),
-      ),
-    )
+    return Drawer(ui, {
+      id: "step-inspector", title: info?.title ?? "Step", titled: true, look: "wide", open: props.open !== undefined,
+      onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)),
+      host: { class: "inspector-host" },
+      content: ({ heading, close }) => [
+        ui.el("div", { class: "panel-head" }, heading, ui.el("span", { class: "spacer" }), close("Close step")),
+        step === undefined ? ui.el("p", { class: "inspector-body inspector-note" }, reading ? "Reading this thread…" : "This thread has no such step.")
+          : ui.el("div", { class: "inspector-body" },
+            ui.el("p", { class: "inspector-meta" }, `${step.name} · ${main ? props.main : props.side}`),
+            ui.el("p", { class: "inspector-meta", "data-state": step.state },
+              step.state === "running" ? `Running, started at ${seconds(step.at)}`
+                : `${step.state === "failed" ? "Failed" : "Done"} in ${seconds((step.ended ?? step.at) - step.at)}, at ${seconds(step.at)} into the turn`),
+            ui.el("h3", {}, "Input"),
+            ui.el("pre", { class: "inspector-text" }, step.input || "Not recorded for this step."),
+            ui.el("h3", {}, step.state === "failed" ? "Error" : "Result"),
+            // Logs from before results were kept read as empty, and the CLI words a tool's
+            // empty answer itself, so an empty result was never recorded.
+            ui.el("pre", { class: "inspector-text", "data-state": step.state }, step.state === "running" && !step.output ? "The tool hasn't answered yet." : info?.output || "Not recorded for this step.")),
+      ],
+    })
   },
 )
 
@@ -1654,10 +1592,6 @@ const ThreadActions = Page.component(
   {
     uses: { status: RouterStatus, nav: Navigator },
     follows: ({ status }) => ({ renamed: status.form(rename), removed: status.form(remove) }),
-    state: () => ({
-      naming: Dialog.local({ id: "rename-thread" }),
-      confirm: AlertDialog.local({ id: "delete-thread" }),
-    }),
   },
   (
     props: {
@@ -1674,7 +1608,6 @@ const ThreadActions = Page.component(
     ui,
     { renamed, removed },
   ) => {
-    const { naming, confirm } = ui.state.value
     const close = closeTo(nav, props.closed)
     const openChange = (open: boolean) => (open ? Effect.void : close)
     // What held the link has closed, so focus goes back to what opens it: the menu's button, or on a
@@ -1704,55 +1637,15 @@ const ThreadActions = Page.component(
     return ui.el(
       "div",
       { class: "thread-actions" },
-      naming.render({ open: props.manage === "rename", onOpenChange: openChange }, () =>
-        ui.el(
-          "div",
-          {},
-          Dialog.Backdrop(ui, naming, { attrs: { class: "drawer-backdrop" } }),
-          Dialog.Content(
-            ui,
-            naming,
-            { slotProps: { finalFocus: menuButton }, attrs: { class: "dialog" } },
-            Dialog.Title(ui, naming, {}, "Rename thread"),
-            ui.el(
-              "form",
-              { method: "post", action: props.post, class: "dialog-form", on: { submit: () => close } },
-              TextField(ui, { id: "rename-field", name: "title", label: "Name", look: "boxed", attrs: { value: prefill, required: true, maxlength: 120, autocomplete: "off" } }),
-              ui.el(
-                "div",
-                { class: "dialog-buttons" },
-                cancel(),
-                Button(ui, { id: "rename-save", submit: true, look: "main", text: "Save", busy: renamed._tag === "Pending", attrs: props.rename }),
-              ),
-            ),
-          ),
-        ),
-      ),
-      confirm.render({ open: props.manage === "delete", onOpenChange: openChange }, () =>
-        ui.el(
-          "div",
-          {},
-          AlertDialog.Backdrop(ui, confirm, { attrs: { class: "drawer-backdrop" } }),
-          AlertDialog.Content(
-            ui,
-            confirm,
-            { slotProps: { finalFocus: menuButton }, attrs: { class: "dialog" } },
-            AlertDialog.Title(ui, confirm, {}, "Delete this thread?"),
-            AlertDialog.Description(
-              ui,
-              confirm,
-              { attrs: { class: "dialog-note" } },
-              "Its turns and their traces are deleted from this machine. A running turn is stopped first. Files the agent changed stay as they are, and a builder's unmerged work stays on its branch.",
-            ),
-            ui.el(
-              "form",
-              { method: "post", action: props.post, class: "dialog-buttons" },
-              cancel(),
-              Button(ui, { id: "delete-confirm", submit: true, look: "danger", text: removed._tag === "Pending" ? "Deleting…" : "Delete", busy: removed._tag === "Pending", attrs: props.remove }),
-            ),
-          ),
-        ),
-      ),
+      Dialog(ui, { id: "rename-thread", title: "Rename thread", open: props.manage === "rename", onOpenChange: openChange, finalFocus: menuButton, content: [
+        dialogForm(ui, { action: props.post, on: { submit: () => close } },
+          [TextField(ui, { id: "rename-field", name: "title", label: "Name", look: "boxed", attrs: { value: prefill, required: true, maxlength: 120, autocomplete: "off" } })],
+          cancel(), Button(ui, { id: "rename-save", submit: true, look: "main", text: "Save", busy: renamed._tag === "Pending", attrs: props.rename })),
+      ] }),
+      ConfirmDialog(ui, { id: "delete-thread", title: "Delete this thread?", open: props.manage === "delete", onOpenChange: openChange, finalFocus: menuButton,
+        about: "Its turns and their traces are deleted from this machine. A running turn is stopped first. Files the agent changed stay as they are, and a builder's unmerged work stays on its branch.",
+        content: [dialogForm(ui, { action: props.post }, [],
+          cancel(), Button(ui, { id: "delete-confirm", submit: true, look: "danger", text: removed._tag === "Pending" ? "Deleting…" : "Delete", busy: removed._tag === "Pending", attrs: props.remove }))] }),
       ui.el("span", { class: "thread-said", role: "status" }, said),
     )
   },
@@ -1959,7 +1852,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string }>()((element) 
 
 /** Whether nothing else is open that a key would be meant for. */
 const nothingOpen = (doc: Document) =>
-  Array.from(doc.querySelectorAll("details[open] > .menu, .hover-card, .bar-card, [role='dialog'], [role='alertdialog']")).every((element) => element.getClientRects().length === 0 || element.closest("[inert]"))
+  Array.from(doc.querySelectorAll("details[open] > .menu, .hover-card, .tooltip, [role='dialog'], [role='alertdialog']")).every((element) => element.getClientRects().length === 0 || element.closest("[inert]"))
 
 /** The dock's keys, and its focus. Escape stops the turn, and a number presses the answer it marks.
  * `shows` changes with what the dock asks: when a control that had focus went away with the last one,
@@ -3235,23 +3128,23 @@ const CrewDrawer = Page.component(
   {
     uses: { nav: Navigator, room: Room },
     follows: ({ room }) => ({ room }),
-    state: () => ({ drawer: Drawer.local({ id: "crew-drawer", driver: "pointer" }) }),
   },
   (props: { readonly crew: CrewView; readonly thread: string; readonly split: boolean; readonly shown: boolean; readonly open: string; readonly closed: string; readonly view: keyof CrewTabs | undefined; readonly tabs: CrewTabs; readonly sides: boolean }, { nav }, ui, { room }) => {
-    const { drawer } = ui.state.value
     const phone = room === "phone"
     // A phone has no page for the crew view: both of its tabs are in the sheet.
     const open = phone ? props.shown || props.view !== undefined : !props.sides && props.shown && room !== undefined && (room !== "wide" || props.split)
     const tab = props.view ?? "now"
-    return drawer.render({ open, side: phone ? "bottom" : "end", onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)) }, () =>
-      ui.el("div", { class: "drawer-host" },
-        ...overlay(ui, drawer, { phone, title: "Crew", ...(phone && { initialFocus: ".sheet .crew-tabs [aria-current]" }), finalFocus: ".crew-button", size: "tall" },
-          panelHead(ui, { shown: "crew", ...(phone ? { beside: crewTabs(ui, tab, props.tabs) } : { crew: props.open, changes: panelHref(props.closed, "changes") }) },
-            // The title opens this sheet, so the way to the thread's own details is here.
-            ...(phone ? [iconLink(ui, { href: withField(props.closed, "details", props.thread), icon: "kebab", label: "Details of this thread", attrs: { "data-router-history": "replace" } })] : [viewLink(ui, props.tabs.now)]),
-            Drawer.Close(ui, drawer, { attrs: { class: "icon-button", "aria-label": "Close the crew" } }, icon(ui, "x"))),
-          ...(phone && tab === "history" ? [CrewHistory(ui, { key: "history", crew: props.crew })] : []),
-          ...(phone && tab === "history" ? [] : [CrewPanel(ui, { key: "now", crew: props.crew, shown: props.thread })]))))
+    return Drawer(ui, {
+      id: "crew-drawer", title: "Crew", look: phone ? "tall" : "side", drag: true, open, initialFocus: phone ? ".sheet .crew-tabs [aria-current]" : undefined, finalFocus: ".crew-button",
+      onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)),
+      content: ({ close }) => [
+        panelHead(ui, { shown: "crew", ...(phone ? { beside: crewTabs(ui, tab, props.tabs) } : { crew: props.open, changes: panelHref(props.closed, "changes") }) },
+          // The title opens this sheet, so the way to the thread's own details is here.
+          ...(phone ? [iconLink(ui, { href: withField(props.closed, "details", props.thread), icon: "kebab", label: "Details of this thread", attrs: { "data-router-history": "replace" } })] : [viewLink(ui, props.tabs.now)]),
+          close("Close the crew")),
+        phone && tab === "history" ? CrewHistory(ui, { key: "history", crew: props.crew }) : CrewPanel(ui, { key: "now", crew: props.crew, shown: props.thread }),
+      ],
+    })
   },
 )
 
