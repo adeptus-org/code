@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline"
 import { Effect, Option, Queue, Schema, Stream } from "effect"
-import { agentProcess, clip, resultBlocks, standingInstructions } from "./agent.server"
+import { agentProcess, clip, resultBlocks, standingInstructions, toolsFor } from "./agent.server"
 import { codexBrowser } from "./browser.server"
 import { codexGuard, codexGuardKey } from "./guard.server"
 import type { Ask } from "./threads"
@@ -112,7 +112,7 @@ const permissions = {
 
 /** One app-server per turn. A new process must check its login before receiving any history. */
 export const codexTurn = (
-  prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; replyTo?: ReadonlyArray<string>; env: Readonly<Record<string, string>> } | undefined,
+  prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; helper?: boolean; replyTo?: ReadonlyArray<string>; env: Readonly<Record<string, string>> } | undefined,
   command?: ReadonlyArray<string>, grace?: number, cwd = process.cwd(), browser?: string,
 ): Stream.Stream<TurnEvent> => Stream.callback<TurnEvent>(Effect.fnUntraced(function* (queue) {
   const env: NodeJS.ProcessEnv = { ...process.env, ...messaging?.env }
@@ -147,14 +147,15 @@ export const codexTurn = (
   child.on("close", () => fail("Codex closed before the turn finished. Check your Codex installation and login."))
   const plan = choice.mode === "plan"
   const { ask, confirmed } = permissions[choice.mode]
+  const tools = toolsFor(choice.mode, messaging?.helper ?? false).has
   // Codex's reasoning efforts stop at xhigh, so a turn asked to run at max runs at xhigh.
   const effort = choice.effort === "max" ? "xhigh" : choice.effort
   const startTurn = () => send("turn/start", 4, { threadId, input: [{ type: "text", text: prompt, text_elements: [] }], effort })
   const openThread = () => {
     const config = { ...(choice.mode === "build" && { sandbox_workspace_write: { network_access: true } }), mcp_servers: { ...(browser !== undefined && { browser: codexBrowser(browser) }), ...(messaging && { "adeptus-code": {
       url: messaging.url, http_headers: { Authorization: "Bearer " + messaging.token },
-      enabled_tools: plan ? ["list_threads", "ask_user"] : ["list_threads", "ask_user", "send_message", "create_thread"],
-      tools: { ask_user: { approval_mode: "approve" }, ...(!plan && { send_message: { approval_mode: "approve" }, create_thread: { approval_mode: "approve" } }) },
+      enabled_tools: tools,
+      tools: Object.fromEntries(tools.filter((name) => name !== "list_threads").map((name) => [name, { approval_mode: "approve" }])),
     } }) } }
     send(Option.isSome(session) ? "thread/resume" : "thread/start", 3, {
       threadId: Option.getOrUndefined(session), cwd, model: choice.model, modelProvider: "openai",

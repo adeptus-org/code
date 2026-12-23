@@ -65,7 +65,7 @@ export const groupsOf = <R extends Row>(rows: ReadonlyArray<R>) => {
 type Health = Pulse["health"]["word"]
 /** How much a helper's health asks for attention, the most first. A healthy helper goes between waiting
  * and steady all the time, so those share a place, or rows would swap under the pointer. */
-const worst: ReadonlyArray<ReadonlyArray<Health>> = [["In circles"], ["Quiet"], ["Failed"], ["Not merged"], ["Waiting", "Running low", "Steady"], ["Stopped"], ["Finished", "Done"]]
+const worst: ReadonlyArray<ReadonlyArray<Health>> = [["In circles"], ["Off its brief"], ["Quiet"], ["Failed"], ["Not merged"], ["Waiting", "Running low", "Steady"], ["Stopped"], ["Finished", "Done"]]
 const rankOf = (word: Health = "Finished") => worst.findIndex((words) => words.includes(word))
 /** How many helpers a crew lists before it folds the ones that are done. */
 const unfolded = 5

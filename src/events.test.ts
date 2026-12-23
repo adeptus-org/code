@@ -72,6 +72,14 @@ it("tells what happened in a crew from its threads' logs", () => {
   ])
   expect(more.filter(({ kind }) => kind === "finished")).toMatchObject([{ by: "a", open: { turn: 1 } }])
   expect(more.filter(({ kind }) => kind === "refused").map(({ text }) => text)).toEqual(["Push a branch", "deploy"])
+  // A question isn't the end of the work, and its answer goes to who asked.
+  const asked = (thread: string, more: object): Partial<Prompt> => ({ forwarded: true, from: [{ thread, turn: 1, at: 2 * minute, text: "The field?", ...more }] })
+  const questions = eventsOf([
+    { id: "lead", entries: turn(0, "Go", [[1, child("a")], [1, child("b")]]) },
+    { id: "a", entries: [...turn(1, "Job", [[5, edit], [60, { _tag: "asked", thread: "b", at: 2 * minute }], [70, edit], [80, done]], { forwarded: true }), ...turn(4, "It is theme", [[9, done]], asked("b", { turn: 2, answers: 2 * minute, at: 3 * minute, text: "It is theme" }))] },
+    { id: "b", entries: [...turn(1, "Job", [[9, done]], { forwarded: true }), ...turn(2.5, "The field?", [[30, done]], asked("a", { asks: true }))] },
+  ])
+  expect(questions.filter(({ by }) => by === "a" || by === "b").map(({ kind, by, to }) => [kind, by, ...to])).toEqual([["finished", "b"], ["question", "a", "b"], ["reply", "b", "a"], ["finished", "a"]])
   // Without the time a turn began, nobody knows when anything in it happened.
   expect(eventsOf([{ id: "lead", entries: [{ at: 0, event: { _tag: "prompt", text: "Old", mode: "build", model: "default" } }, { at: 3, event: child("lead") }] }])).toEqual([])
 })
@@ -99,6 +107,10 @@ it("draws a line per helper that leaves the commander's and returns to it", () =
   const later = railOf([open("started", "lead", "a", "c"), open("merged", "a"), open("wants", "c"), held, open("merged", "c"), open("approved", undefined, "c"), wrote], "lead", [], new Set(["c"]))
   const lineOf = (row: number, thread: string) => later.rows[row]!.cells.find((cell) => cell.thread === thread)
   expect([lineOf(3, "c")?.up, lineOf(6, "a")]).toEqual(["dotted", undefined])
+  // Whoever asked another thread waits from its question to the answer.
+  const between = railOf([open("started", "lead", "a", "b"), { ...held, kind: "question", by: "a", to: ["b"] }, open("back", "lead", "b"), { ...held, kind: "reply", by: "b", to: ["a"] }], "lead", [], new Set(["a", "b"]))
+  const askerAt = (row: number) => { const cell = between.rows[row]!.cells.find(({ thread }) => thread === "a"); return [cell?.up, cell?.dot] }
+  expect([0, 1, 2, 3].map(askerAt)).toEqual([["solid", undefined], ["dotted", "waits"], ["dotted", undefined], ["solid", "event"]])
   // Nor does work that is in.
   expect([lineOf(4, "c"), lineOf(5, "c")]).toMatchObject([{ up: "dotted", bend: undefined }, { down: "dotted", up: "solid", dot: "event" }])
 })

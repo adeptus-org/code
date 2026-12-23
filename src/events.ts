@@ -26,6 +26,8 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
     /** Whether the server merges what this turn did, which `landed` then tells. */
     let lands = false
     let asking = false
+    /** Whether its turn asked another thread something. It goes on once that answers. */
+    let waiting = false
     let text = ""
     /** Whether it did something since it last wrote to another thread. */
     let acted = false
@@ -40,7 +42,7 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
     const ended = (at: number) => ({ by: id, to: [], took: at * 1000, ...(again && { more: true }) })
     const finish = (at: number) => {
       fell = false
-      if (id !== lead && !asking && (acted || !wrote.has(`${id} ${turn}`))) add(at, { kind: "finished", ...ended(at), text: lastSentence(text) })
+      if (id !== lead && !asking && !waiting && (acted || !wrote.has(`${id} ${turn}`))) add(at, { kind: "finished", ...ended(at), text: lastSentence(text) })
     }
     for (const { at, began: start, event } of entries) Match.value(event).pipe(
       Match.tag("prompt", (prompt) => {
@@ -57,14 +59,16 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
             : add(0, { kind: asking ? "answered" : "asked", to: [about ?? id], text: text.slice(0, 400) })),
           Match.tag("Notes", ({ notes }) => {
             if (turn === 1 && id !== lead) return
-            for (const { thread, at = start, text, yours } of notes)
+            for (const { thread, at = start, text, yours, asks, answers } of notes)
               if (thread !== undefined && at !== undefined && ids.has(thread))
-                found.push({ kind: yours ? "passed" : fell && thread === lead ? "back" : "wrote", by: thread, to: [id], at, open: { thread: id, turn }, text: text.slice(0, 400) })
+                found.push({ kind: yours ? "passed" : asks ? "question" : answers !== undefined ? "reply" : fell && thread === lead ? "back" : "wrote", by: thread, to: [id], at, open: { thread: id, turn }, text: text.slice(0, 400) })
           }),
           Match.orElse(() => undefined),
         )
         asking = false
+        waiting = false
       }),
+      Match.tag("asked", () => { waiting = true }),
       Match.tag("child", ({ thread }) => ids.has(thread) ? add(at, { kind: "started", by: id, to: [thread] }) : undefined),
       Match.tag("text-start", () => { text = "" }),
       Match.tag("text", (part) => { text += part.text }),
@@ -161,7 +165,7 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, live: Rea
   events.forEach(({ kind, by, to }, row) => {
     const mark = Match.value(kind).pipe(
       Match.whenOr("held", "failed", () => "fault" as const),
-      Match.whenOr("asks", "wants", () => "waits" as const),
+      Match.whenOr("asks", "wants", "question", () => "waits" as const),
       Match.orElse(() => "event" as const),
     )
     // What the person writes shows on the line of the thread that gets it.
@@ -185,6 +189,8 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, live: Rea
       if (!known && by !== lead) continue
       const span = spanOf(thread, row, by === lead)
       span.to = row
+      // The answer ends the wait of the one that asked.
+      if (kind === "reply") span.dots.set(row, "event")
       if (known && by === lead) arrows.set(row, span)
     }
   })

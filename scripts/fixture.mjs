@@ -72,6 +72,10 @@ const job = (text, from = lead) =>
   `${header}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message. You work in your own git worktree, on your own branch.\n\n${text}`
 const message = (from, text) => `${header}${from}\nIf asked to reply, use send_message with thread set to the sender ID.\n\n${text}`
 const helper = { forwarded: true, parent: lead, worktree: true }
+/** The job of a helper that was given goals: its commander's step, what it has to reach and the files it may change. */
+const given = (text, ago, step, goals, files = [], from = lead) => ({ ...helper, parent: from, from: [{ thread: from, turn: 1, at: minutes(ago), text, step, goals, files }] })
+/** It marks the goals from `first` to `last` as reached, one a second. */
+const reach = (at, last, first = 1) => Array.from({ length: last - first + 1 }, (_, i) => [at + i, { _tag: "goal", goal: first + i, done: true }])
 
 // Oldest first: the server lists threads by when their files last changed.
 write(id(20), "Rename the build script",
@@ -107,36 +111,41 @@ write(id(14), "Publish the docs site",
 write(form, "Settings form",
   turn(21, job("Build the settings form, with labels and error messages."), opus, [
     ...edit(60, "src/settings.ts", "", "export const settings = {}"), ...say(640, "The form is built, with labels and error messages."), ...done(660, 41_000),
-    [668, { _tag: "landed", ok: true, commit: "4c1e9ab" }]], helper),
+    ...reach(600, 3), [668, { _tag: "landed", ok: true, commit: "4c1e9ab" }]].sort((a, b) => a[0] - b[0]),
+  given("Build the settings form, with labels and error messages.", 21, "Build the form", ["Every field has a label", "Errors show next to their field", "It works with only a keyboard"], ["src/settings.ts"])),
   turn(9.8, message(theme, "What is the theme field called?"), opus, [
     ...tool(5, "mcp__adeptus-code__send_message", theme, { thread: theme, text: "It's \"theme\". It takes light, dark or system." }, "Sent."),
-    ...say(8, "I told Theme switch what the field is called."), ...done(9, 3_000), [9, { _tag: "landed", ok: true }]], { forwarded: true, from: [{ thread: theme, turn: 1, at: minutes(18) + 490_000, text: "What is the theme field called?" }] }))
+    ...say(8, "I told Theme switch what the field is called."), ...done(9, 3_000), [9, { _tag: "landed", ok: true }]], { forwarded: true, from: [{ thread: theme, turn: 1, at: minutes(18) + 490_000, text: "What is the theme field called?", asks: true }] }))
 write(saved, "Saved preferences",
   turn(20.9, job("Save the preferences between visits."), astra, [
     ...edit(300, "src/preferences.ts", "", "const key = \"adeptus-preferences\"\n\nexport const load = () => JSON.parse(localStorage.getItem(key) ?? \"{}\")\nexport const save = (preferences) => localStorage.setItem(key, JSON.stringify(preferences))"),
-    ...say(835, "Preferences now survive a reload."), ...done(840, 29_000),
-    [870, { _tag: "landed", ok: false, reason: "`npm run typecheck` failed:\n> code@ typecheck\n> adeptus sync && tsc --noEmit\n\nsrc/threads.ts(41,7): error TS2322: Type 'string' is not assignable to type 'Theme'." }]], helper))
+    ...reach(700, 2), ...say(835, "Preferences now survive a reload."), ...done(840, 29_000),
+    [870, { _tag: "landed", ok: false, reason: "`npm run typecheck` failed:\n> code@ typecheck\n> adeptus sync && tsc --noEmit\n\nsrc/threads.ts(41,7): error TS2322: Type 'string' is not assignable to type 'Theme'." }]],
+  given("Save the preferences between visits.", 20.9, "Save preferences between visits", ["A choice survives a reload", "Broken data falls back to the defaults", "The type check passes"], ["src/preferences.ts"])))
 write(theme, "Theme switch",
   turn(18, job("Add the switch between light, dark and system. Apply the choice before the page paints, so it never flashes."), opus, [
     ...read(4, "src/app.ts"), ...read(6, "src/style.css"), ...read(8, "vite.config.ts"),
-    ...tool(490, "mcp__adeptus-code__send_message", form, { thread: form, text: "What is the theme field called?" }, "Sent."),
-    ...say(500, "I asked Settings form for the field's name."), ...done(505, 15_000), [505, { _tag: "landed", ok: true }]], helper),
+    ...tool(490, "mcp__adeptus-code__send_message", form, { thread: form, text: "What is the theme field called?" }, "Sent."), [490, { _tag: "asked", thread: form, at: minutes(18) + 490_000 }],
+    ...say(500, "I asked Settings form for the field's name."), ...done(505, 15_000), [505, { _tag: "landed", ok: true }]],
+  given("Add the switch between light, dark and system. Apply the choice before the page paints, so it never flashes.", 18, "Switch between light, dark and system", ["The switch has three choices", "System follows the computer", "The page never flashes", "The theme stays after a reload"], ["src/theme.ts", "src/app.ts", "src/style.css"])),
   turn(9.6, message(form, "It's \"theme\". It takes light, dark or system."), opus, [
-    ...edit(20, "src/theme.ts", "", "export const theme = \"system\""), ...edit(30, "src/app.ts", "a", "b"),
+    ...edit(20, "src/theme.ts", "", "export const theme = \"system\""), ...edit(30, "src/app.ts", "a", "b"), ...reach(34, 2),
     ...say(40, "The switch now writes to that field. The form and the switch share it, so there is one place to change."), ...done(42, 9_000),
-    [60, { _tag: "landed", ok: true }]], { forwarded: true, from: [{ thread: form, turn: 2, at: minutes(9.8) + 5_000, text: "It's \"theme\". It takes light, dark or system." }] }))
+    [60, { _tag: "landed", ok: true }]], { forwarded: true, from: [{ thread: form, turn: 2, at: minutes(9.8) + 5_000, text: "It's \"theme\". It takes light, dark or system.", answers: minutes(18) + 490_000 }] }))
 write(tests, "Settings tests",
   turn(9, job("Test the settings page."), opus, [
-    ...read(4, "src/app.test.ts"), ...say(50, "The tests for the form are in. A reload can't be tested before the saved preferences are merged."), ...done(52, 8_000),
-    [80, { _tag: "landed", ok: true }]], helper))
+    ...read(4, "src/app.test.ts"), ...reach(40, 1), ...say(50, "The tests for the form are in. A reload can't be tested before the saved preferences are merged."), ...done(52, 8_000),
+    [80, { _tag: "landed", ok: true }]],
+  given("Test the settings page.", 9, "Test that settings survive a reload", ["The form is tested", "A reload is tested", "Both run in under a second"], ["src/app.test.ts"])))
 // The results of its helpers aren't listed as delivered, so the server starts the turn that gets them.
 write(lead, "Ship the settings page",
   turn(24, "Build the settings page. Run in parallel what you can.", opus, [
+    [90, { _tag: "plan", steps: [{ title: "Build the form", based_on: [] }, { title: "Save preferences between visits", based_on: [] }, { title: "Switch between light, dark and system", based_on: [1] }, { title: "Test that settings survive a reload", based_on: [1, 2] }, { title: "Check everything together", based_on: [1, 2, 3, 4] }] }],
     ...tool(100, "mcp__adeptus-code__create_thread", "Settings form", { title: "Settings form" }, "Started."), [101, { _tag: "child", thread: form }],
     ...tool(102, "mcp__adeptus-code__create_thread", "Saved preferences", { title: "Saved preferences" }, "Started."), [103, { _tag: "child", thread: saved }],
     ...tool(280, "mcp__adeptus-code__create_thread", "Theme switch", { title: "Theme switch" }, "Started."), [281, { _tag: "child", thread: theme }],
     ...tool(890, "mcp__adeptus-code__create_thread", "Settings tests", { title: "Settings tests" }, "Started."), [891, { _tag: "child", thread: tests }],
-    ...say(895, "Three parts don't depend on each other, so I started a helper for each. The tests come after, once the form is in."), ...done(900)]))
+    [893, { _tag: "report", text: "The form is in and Theme switch is steady. Saved preferences failed the type check, so I'm looking at that error." }], ...say(895, "Three parts don't depend on each other, so I started a helper for each. The tests come after, once the form is in."), ...done(900)]))
 
 const long = "Rewrite every settings screen so that a very long title, longer than any sidebar or toolbar, still reads well"
 if (set === "cases") {
@@ -157,17 +166,22 @@ if (set === "cases") {
   const typecheck = (at, ok) => bash(at, "npm run typecheck", ok ? "ok" : `src/threads.ts(${at},7): error TS2322: Type 'string' is not assignable to type 'Theme'.`, ok)
   const [circles, quiet, low, links, two] = many
   const under = { ...helper, parent: big }
+  const steps = [...Array.from({ length: 8 }, (_, i) => `Move screen ${i + 1}`), "Give the theme its own type", "Translate every label", "Clean up the branches", "Keep old links working", "Rename one label",
+    ...["Remove the old screens", "Test every screen on a phone", "Check the contrast", "Write the guide", "Measure how fast it opens", "Update the screenshots", "Check everything together"]]
+  const goals = (count) => Array.from({ length: count }, (_, i) => ["The labels are translated", "The dates follow the language", "Plurals read well", "Nothing is cut off at 390px, also in German with its long words"][i % 4] + ` (${i + 1})`)
+  /** The job of the helper that does step `n`. */
+  const does = (n, ago, count, files) => given(steps[n - 1] + ".", ago, steps[n - 1], goals(count), files, big)
   const work = [...read(2, "src/app.ts"), ...read(4, "src/style.css"), ...edit(9, "src/theme.ts", "a", "b"), ...read(14, "src/turn.ts"), ...edit(20, "src/theme.ts", "b", "c"), ...typecheck(26, true)]
-  many.slice(5).forEach((thread, i) => write(thread, `Screen ${i + 1}`, turn(50 - i, job(`Move screen ${i + 1}.`, big), i % 2 ? astra : opus, [...work, ...say(30, "Moved."), ...done(31), [40, { _tag: "landed", ok: true, commit: "4c1e9ab" }]], under)))
-  write(circles, "Theme types", turn(9, job("Give the theme its own type.", big), astra, [...work, ...[40, 70, 100].flatMap((at) => [...read(at, "src/threads.ts"), ...edit(at + 5, "src/threads.ts", "a", "b"), ...typecheck(at + 10, false)]), ...say(120, "The type check still fails."), ...done(121)], under),
+  many.slice(5).forEach((thread, i) => write(thread, `Screen ${i + 1}`, turn(50 - i, job(`Move screen ${i + 1}.`, big), i % 2 ? astra : opus, [...work, ...reach(27, 3), ...say(30, "Moved."), ...done(31), [40, { _tag: "landed", ok: true, commit: "4c1e9ab" }]], does(i + 1, 50 - i, 3))))
+  write(circles, "Theme types", turn(9, job("Give the theme its own type.", big), astra, [...work, ...[40, 70, 100].flatMap((at) => [...read(at, "src/threads.ts"), ...edit(at + 5, "src/threads.ts", "a", "b"), ...typecheck(at + 10, false)]), ...say(120, "The type check still fails."), ...done(121)], does(9, 9, 3)),
     turn(6, message(big, "The type is in src/theme.ts. Import it from there."), astra, [...read(3, "src/theme.ts"), ...say(6, "I'll use that."), ...done(7), [20, { _tag: "landed", ok: false, reason: "`npm run typecheck` failed:\nsrc/threads.ts(9,7): error TS2322: Type 'string' is not assignable to type 'Theme'.", checks: [{ command: "npm run typecheck", ok: false, error: "src/threads.ts(9,7): error TS2322: Type 'string' is not assignable to type 'Theme'." }] }]], { ...under, from: [{ thread: big, turn: 1, at: minutes(6), text: "The type is in src/theme.ts. Import it from there." }] }))
-  write(links, "Old links", turn(12, job("Keep old links working.", big), opus, [...work, ...say(30, "Redirects are in."), ...done(31), [40, { _tag: "landed", ok: false, reason: "It conflicts with main in src/app.ts." }]], under))
-  write(two, "Two actions", turn(11, job("Rename one label.", big), opus, [...read(3, "src/app.ts"), ...edit(6, "src/app.ts", "a", "b"), [9, { _tag: "failed", reason: "Stopped." }]], under))
-  write(quiet, "Two thousand actions", turn(10, job("Translate every label.", big), opus, [...Array.from({ length: 2000 }, (_, i) => i % 9 === 8 ? typecheck(i / 5, true) : i % 3 ? read(i / 5, "src/app.ts") : edit(i / 5, "src/app.ts", "a", "b")).flat(), ...say(401, "Every label has a translation."), ...done(402)], under))
-  write(low, "Asks first", turn(8, job("Clean up the branches.", big), opus, [...work, [30, { _tag: "ask", question: "Delete the old branches?", recommended: "Keep them", others: ["Delete them"] }], ...say(31, "I need an answer first."), ...done(32)], under))
-  write(big, "Move settings to the new design", turn(55, "Move every settings screen to the new design.", opus, [...many.map((thread, i) => [i + 1, { _tag: "child", thread }]), ...say(20, "Thirteen helpers work on it."), ...done(21)]),
-    turn(5, "Results from the threads you gave work to.", opus, [...say(4, "Theme types goes in circles, so I told it where the type is."), ...done(5)], { forwarded: true, results: many.flatMap((thread) => [{ thread, turn: 1 }, { thread, turn: 2 }]) }))
-  // Two of its helpers need an approval, one failed and one conflicts with main.
+  write(links, "Old links", turn(12, job("Keep old links working.", big), opus, [...work, ...reach(27, 3), [30, { _tag: "asked", thread: circles, at: minutes(11.5) }], ...say(30, "Redirects are in. I asked Theme types for the new names."), ...done(31), [40, { _tag: "landed", ok: true }]], does(12, 12, 4)))
+  write(two, "Two actions", turn(11, job("Rename one label.", big), opus, [...read(3, "src/app.ts"), ...edit(6, "src/app.ts", "a", "b"), [9, { _tag: "failed", reason: "Stopped." }]], does(13, 11, 1, ["src/labels.ts"])))
+  write(quiet, "Two thousand actions", turn(10, job("Translate every label.", big), opus, [...Array.from({ length: 2000 }, (_, i) => i % 9 === 8 ? typecheck(i / 5, true) : i % 3 ? read(i / 5, "src/app.ts") : edit(i / 5, "src/app.ts", "a", "b")).flat(), ...reach(380, 12), ...say(401, "Every label has a translation."), ...done(402)].sort((a, b) => a[0] - b[0]), does(10, 10, 20)))
+  write(low, "Asks first", turn(8, job("Clean up the branches.", big), opus, [...work, [30, { _tag: "ask", question: "Delete the old branches?", recommended: "Keep them", others: ["Delete them"] }], ...say(31, "I need an answer first."), ...done(32)], does(11, 8, 7)))
+  write(big, "Move settings to the new design", turn(55, "Move every settings screen to the new design.", opus, [[0.8, { _tag: "plan", steps: steps.map((title, i) => ({ title, based_on: i < 8 ? [] : i === 19 ? Array.from({ length: 19 }, (_, n) => n + 1) : i === 14 ? [9, 11, 14] : [Math.max(1, i - 6)] })) }], ...many.map((thread, i) => [i + 1, { _tag: "child", thread }]), ...say(20, "Thirteen helpers work on it."), ...done(21)]),
+    turn(5, "Results from the threads you gave work to.", opus, [...say(4, "Theme types goes in circles, so I told it where the type is."), [4.5, { _tag: "report", text: "8 of 20 steps are done and 5 are started. Theme types is going in circles, so I told it where the type is." }], ...done(5)], { forwarded: true, results: many.flatMap((thread) => [{ thread, turn: 1 }, { thread, turn: 2 }]) }))
+  // Two of its helpers need an approval, one failed and one conflicts with main. The commander was told that one strayed.
   const [asks, browser, push, broke, conflict] = [140, 141, 142, 143, 144].map(id)
   const wants = (at, question, command) => [at, { _tag: "ask", question, command, recommended: "Yes, run it once", others: ["No, don't run it"] }]
   const part = { ...helper, parent: asks }
@@ -176,7 +190,8 @@ if (set === "cases") {
   write(broke, "Ran out", turn(7, job("Write the guide.", asks), astra, [...read(3, "README.md"), [40, { _tag: "failed", reason: "Codex reached its usage limit. Try again later." }]], part))
   write(conflict, "Conflicts", turn(6, job("Rename the page.", asks), opus, [...edit(3, "src/app.ts", "a", "b"), ...say(8, "Renamed."), ...done(9), [12, { _tag: "landed", ok: false, reason: "It conflicts with main in src/app.ts. The conflict markers are in its worktree." }]], part))
   write(asks, "A crew that needs you", turn(12, "Test and publish the settings page.", opus, [...[browser, push, broke, conflict].map((thread, i) => [i + 1, { _tag: "child", thread }]), ...say(5, "Four helpers work on it."), ...done(6)]),
-    turn(5, "Results from the threads you gave work to.", opus, [...say(4, "I can't approve that for you. It publishes the package, and the other helpers don't need it."), ...done(5)], { forwarded: true, results: [browser, push, broke, conflict].map((thread) => ({ thread, turn: 1 })) }))
+    turn(5, "Results from the threads you gave work to.", opus, [...say(4, "I can't approve that for you. It publishes the package, and the other helpers don't need it."), ...done(5)], { forwarded: true, results: [browser, push, broke, conflict].map((thread) => ({ thread, turn: 1 })) }),
+    turn(4, "Notice from the server, not from the user: one of your helpers needs you.", opus, [...say(4, "The rename needs that change, so I left it alone."), ...done(5)], { forwarded: true, notices: [{ thread: conflict, turn: 1, word: "Off its brief", reason: "Changed src/app.ts" }, { thread: broke, turn: 1, word: "Running low", reason: "83% of memory used" }] }))
   // A commander whose last turn failed, with a helper that was stopped after its work was held back.
   const [broken, held] = [150, 151].map(id)
   write(held, "Held then stopped", turn(14, job("Rename the menu.", broken), opus, [...edit(3, "src/app.ts", "a", "b"), ...say(8, "Renamed."), ...done(9), [12, { _tag: "landed", ok: false, reason: "It conflicts with main in src/app.ts." }]], { ...helper, parent: broken }),
@@ -276,7 +291,7 @@ async function standIn(provider, args, ids) {
     const ask = (body, session) => fetch(url, { method: "POST", headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream", ...(session && { "mcp-session-id": session }) }, body: JSON.stringify({ jsonrpc: "2.0", ...body }) })
     const hello = await ask({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fixture", version: "1" } } })
     await hello.text()
-    const answer = await ask({ id: 2, method: "tools/call", params: { name: "send_message", arguments: { thread, text } } }, hello.headers.get("mcp-session-id"))
+    const answer = await ask({ id: 2, method: "tools/call", params: { name: "send_message", arguments: { thread, text, needs_reply: false } } }, hello.headers.get("mcp-session-id"))
     use("mcp__adeptus-code__send_message", { thread, text }, await answer.text())
   }
   out({ type: "system", subtype: "init", model: args[args.indexOf("--model") + 1], session_id: crypto.randomUUID() })

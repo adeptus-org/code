@@ -55,18 +55,27 @@ export const Ask = Schema.Struct({
 })
 export type Ask = typeof Ask.Type
 
+/** A step of a commander's plan, and the numbers of the steps it is based on, from 1. `done` is the
+ * commander's word for a step that it does itself: a helper's step goes by what became of its work. */
+export const PlanStep = Schema.Struct({ title: Schema.String, based_on: Schema.Array(Schema.Number), done: Schema.optional(Schema.Boolean) })
+export type PlanStep = typeof PlanStep.Type
+
+/** A result that a commander expects from a helper, and when the helper said it was reached. */
+export const Goal = Schema.Struct({ text: Schema.String, done: Schema.optional(Schema.Number) })
+export type Goal = typeof Goal.Type
+
 /** What a helper did, and how it is doing. */
 export const Pulse = Schema.Struct({
   /** When the server read it. */
   now: Schema.Number,
   /** Its newest actions, oldest first, a letter for each: `r` for one that only reads or does something
-   * else, `c` for a change, `p` and `f` for a check that passed or failed. */
+   * else, `c` for a change, `o` for one outside its brief, `p` and `f` for a check that passed or failed. */
   bars: Schema.String,
   /** How many actions it took in all. */
   count: Schema.Number,
   health: Schema.Struct({
     /** The last four are how its turn ended, for one that isn't at work. */
-    word: Schema.Literals(["Done", "In circles", "Quiet", "Waiting", "Running low", "Steady", "Failed", "Stopped", "Not merged", "Finished"]),
+    word: Schema.Literals(["Done", "In circles", "Off its brief", "Quiet", "Waiting", "Running low", "Steady", "Failed", "Stopped", "Not merged", "Finished"]),
     reason: Schema.String,
     /** The time the reason speaks of. */
     at: Schema.optional(Schema.Number),
@@ -103,8 +112,11 @@ export const ThreadSummary = Schema.Struct({
   parent: Schema.optional(Schema.String),
   /** How many threads are working for this one now. It continues when they finish. */
   helpers: Schema.optional(Schema.Number),
-  /** Only a thread that another one started has it. */
+  /** Only a thread that another one started has these. `step` is the title of the commander's step it
+   * does. Neither is known for a helper from before there were plans. */
   pulse: Schema.optional(Pulse),
+  goals: Schema.optional(Schema.Array(Goal)),
+  step: Schema.optional(Schema.String),
   /** Whether its turn only waits for commands it left running in the background. */
   waiting: Schema.optional(Schema.Boolean),
   /** Why its newest turn failed, in the agent's words. */
@@ -179,8 +191,9 @@ export type OpenThread = typeof OpenThread.Type
 export const CrewEvent = Schema.Struct({
   /** The person `asked`, `answered`, `approved` or `refused`, and then nobody is `by`. A helper `asks`
    * the person something or `wants` to run a command. The commander `started` helpers, sent one `back`
-   * after its work came to nothing, or `passed` on what the person wrote. */
-  kind: Schema.Literals(["asked", "answered", "approved", "refused", "started", "wrote", "back", "passed", "asks", "wants", "held", "merged", "finished", "failed", "stopped"]),
+   * after its work came to nothing, or `passed` on what the person wrote. Threads send each other
+   * a `question` and its `reply`. */
+  kind: Schema.Literals(["question", "reply", "asked", "answered", "approved", "refused", "started", "wrote", "back", "passed", "asks", "wants", "held", "merged", "finished", "failed", "stopped"]),
   by: Schema.optional(Schema.String),
   to: Schema.Array(Schema.String),
   at: Schema.Number,
@@ -207,6 +220,9 @@ export const CrewView = Schema.Struct({
   /** What each one that runs a tool now does with it, by thread. */
   doing: Schema.Record(Schema.String, Schema.String),
   events: Schema.Array(CrewEvent),
+  /** The commander's newest plan and report, if it has set them. */
+  plan: Schema.Array(PlanStep),
+  report: Schema.optional(Schema.Struct({ text: Schema.String, at: Schema.Number })),
 })
 export type CrewView = typeof CrewView.Type
 // The crew is that of the page's own thread, if it is in one.

@@ -270,6 +270,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 /* A helper's newest actions, a bar for each. Newer ones push the others to the left. */
 .pulse { display: block; flex: none; overflow: visible; fill: var(--text3); }
 .pulse [data-bar="c"] { fill: var(--text2); }
+.pulse [data-bar="o"] { fill: var(--text); }
 .pulse [data-bar="p"] { fill: var(--accent); }
 .pulse :is([data-bar="f"], [data-bar="flat"]) { fill: var(--fault); }
 @media (prefers-reduced-motion: no-preference) { .pulse rect { transition: transform 0.2s ease-out; } }
@@ -977,7 +978,37 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .health b { color: var(--text2); font-weight: 600; }
 .health small { overflow-wrap: anywhere; color: var(--text3); font-size: 11px; line-height: 16px; }
 .health:is([data-health="Steady"], [data-health="Running low"]) b { color: var(--text); }
-.health:is([data-health="In circles"], [data-health="Quiet"], [data-health="Failed"], [data-health="Not merged"]) b { color: var(--fault); }
+.health:is([data-health="In circles"], [data-health="Off its brief"], [data-health="Quiet"], [data-health="Failed"], [data-health="Not merged"]) b { color: var(--fault); }
+.health:is([data-health="ahead"]) b { color: var(--text3); }
+.crew-report { padding: 4px 0 18px; border-bottom: 1px solid var(--line); }
+.report-head { display: flex; align-items: center; gap: 8px; color: var(--text3); font-size: 11px; line-height: 16px; }
+.report { overflow-wrap: anywhere; color: var(--text); font-weight: 500; }
+.crew-report .report { margin-top: 8px; line-height: 20px; }
+
+/* How many of its goals a helper reached. */
+.goals { display: flex; align-items: center; gap: 9px; min-width: 0; color: var(--text2); font-size: 12px; line-height: 16px; white-space: nowrap; }
+.goal-marks { display: flex; flex: none; gap: 3px; }
+.goal-marks i { width: 14px; height: 6px; border-radius: 3px; background: var(--line); }
+.goal-marks i[data-done] { background: var(--accent); }
+.goal-bar { flex: none; width: 65px; height: 6px; overflow: hidden; border-radius: 3px; background: var(--line); }
+.goal-bar i { display: block; height: 100%; background: var(--accent); }
+/* The whole row opens the helper, so this lies above that. */
+button.goals { position: relative; z-index: 2; justify-self: start; min-height: 28px; margin-left: -8px; padding: 0 8px; border: 0; border-radius: var(--inner); background: none; font-family: inherit; cursor: pointer; }
+button.goals:hover { color: var(--text); background: var(--raised); }
+@media (scripting: none) { button.goals { pointer-events: none; } }
+.goals-box { position: relative; z-index: 2; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; margin-top: 12px; padding: 10px 14px; border-radius: var(--inner); background: var(--raised); }
+.goals-box h3 { margin: 0; color: var(--text3); font-size: 11px; font-weight: 400; line-height: 16px; }
+:is(.goals-box ul, .all-goals ol) { margin: 0; padding: 0; list-style: none; }
+:is(.goals-box, .all-goals) li { display: flex; align-items: flex-start; gap: 9px; padding: 1px 0; color: var(--text2); line-height: 20px; }
+:is(.goals-box, .all-goals) li > span { min-width: 0; overflow-wrap: anywhere; }
+:is(.goals-box, .all-goals) li > .octicon { flex: none; margin-top: 3px; color: var(--accent-text); }
+:is(.goals-box, .all-goals) li > i { flex: none; width: 12px; height: 12px; margin: 4px 1px 0; border: 1px solid var(--text3); border-radius: 50%; }
+:is(.goals-box, .all-goals) li[data-state="now"] { color: var(--text); }
+:is(.goals-box, .all-goals) li[data-state="now"] > i { width: 6px; height: 6px; margin: 7px 4px 0; border: 0; background: var(--accent); }
+.goals-box a { display: inline-block; padding: 1px 0; margin-left: 23px; border-radius: 4px; color: var(--text); font-weight: 500; line-height: 20px; text-decoration: none; }
+.goals-box ul:empty + a { margin-left: 0; }
+.goals-box a:hover { text-decoration: underline; }
+.all-goals { display: grid; gap: 8px; }
 .crew-top .health { max-width: 60%; text-align: end; }
 .crew-top .health small { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 /* A strip that has no room shows its newest end whole, smaller. */
@@ -993,16 +1024,32 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .crew-now { flex: 1; min-height: 0; padding: 12px 48px 24px; overflow-y: auto; }
 .crew-now > header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 20px; }
 .crew-now > header > div { flex: 1; min-width: 0; }
-.crew-now > header p { display: flex; align-items: center; gap: 8px; color: var(--text3); font-size: 11px; line-height: 16px; }
 .crew-now h2 { margin: 8px 0 0; color: var(--text); font-size: 20px; font-weight: 500; line-height: 1.4; letter-spacing: -0.01em; }
-.crew-now h2::first-letter { text-transform: uppercase; }
+.crew-now h2.report { max-width: 760px; }
+.crew-now h2:not(.report)::first-letter { text-transform: uppercase; }
 .crew-tabs { display: flex; flex: none; gap: 2px; }
 .crew-tabs .picker[aria-current] { color: var(--text); background: var(--line); }
 .steps-now { margin: 0; padding: 0; border-bottom: 1px solid var(--line); list-style: none; }
 .steps-done { border-top: 1px solid var(--line); }
 .steps-done .steps-now { border-bottom: 0; }
-.steps-now li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 356px 164px; align-items: center; gap: 0 24px; padding: 14px 0; border-top: 1px solid var(--line); }
-.steps-now li[data-shown] { box-shadow: -24px 0 var(--bg), -26px 0 var(--accent); }
+.steps-now > li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 356px 164px; align-items: center; gap: 0 24px; padding: 14px 0; border-top: 1px solid var(--line); }
+.crew-now[data-goals] .steps-now > li { grid-template-columns: minmax(180px, 1fr) 356px minmax(130px, 158px) 164px; }
+.crew-now[data-plan] .steps-now > li { grid-template-columns: 16px minmax(180px, 270px) 356px minmax(130px, 1fr) 164px; }
+.crew-now[data-long] .steps-now > li { padding: 9px 0; }
+.crew-now[data-long] .step-told { margin-top: 6px; }
+.crew-now[data-long] .step-of > span { font-size: 11px; line-height: 16px; }
+.crew-now[data-long] .steps-done > summary { min-height: 40px; }
+.steps-done > summary small { color: var(--text3); font-size: 11px; font-weight: 400; }
+.crew-now[data-plan] .steps-done > summary { gap: 28px; }
+.crew-now[data-plan] .steps-done > summary small { margin-left: -4px; }
+/* Beside the step's first line. */
+.step-number { align-self: start; color: var(--text3); font-variant-numeric: tabular-nums; line-height: 20px; }
+.step-of > small { display: block; margin-top: 2px; color: var(--text3); font-size: 11px; line-height: 16px; }
+.crew-now[data-plan] :is(.step-told, .goals-box) { grid-column: 2 / -1; }
+.goals-box { grid-column: 1 / -1; }
+.steps-now + .steps-done { border-top: 0; border-bottom: 1px solid var(--line); }
+.steps-now + .steps-done .steps-now { border-top: 0; }
+.steps-now > li[data-shown] { box-shadow: -24px 0 var(--bg), -26px 0 var(--accent); }
 .step-of { min-width: 0; border-radius: var(--inner); color: var(--text2); text-decoration: none; }
 /* All of the row opens the helper. */
 .step-of::after { position: absolute; z-index: 1; inset: 0; content: ""; }
@@ -1019,11 +1066,28 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .step-told > .glyph { margin-top: 2px; }
 .step-told > span:nth-child(2) { display: -webkit-box; flex: 1; min-width: 0; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .step-told time { flex: none; color: var(--text3); font-size: 11px; line-height: 20px; }
+/* The words under a strip leave the row's other parts level with it. */
+@container thread (min-width: 1041px) {
+  .crew-now[data-goals] .steps-now > li:has(.step-pulse > small) > :is(.step-of, .goals, .health) { margin-bottom: 20px; }
+}
+/* Beside each other the columns need 1032px. */
+@container thread (max-width: 1040px) {
+  .crew-now[data-goals] .steps-now > li { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; }
+  .crew-now[data-plan] .steps-now > li { grid-template-columns: 16px minmax(0, 1fr) auto; }
+  .crew-now[data-goals] .steps-now .health { max-width: 180px; text-align: end; }
+  .crew-now[data-goals] .step-pulse { grid-row: 2; grid-column: 1 / -1; }
+  .crew-now[data-goals] .step-pulse:empty { display: none; }
+  .crew-now[data-goals] .steps-now .goals { grid-row: 3; grid-column: 1 / -1; }
+  .crew-now[data-goals] .steps-now .goals:empty { display: none; }
+  .crew-now[data-plan] .steps-now :is(.step-pulse, .goals) { grid-column: 2 / -1; }
+  .crew-now[data-plan] .steps-now .health { grid-row: 1; grid-column: 3; }
+  .crew-now[data-goals] :is(.step-told, .goals-box) { margin-top: 0; }
+}
 .legend { display: flex; flex-wrap: wrap; gap: 4px 20px; padding-top: 8px; color: var(--text3); font-size: 11px; line-height: 16px; }
 .legend > span { display: flex; align-items: center; gap: 6px; }
 @container thread (max-width: 900px) {
   .crew-now { padding-inline: 24px 20px; }
-  .steps-now li { grid-template-columns: minmax(0, 1fr) auto; row-gap: 10px; }
+  .steps-now > li { grid-template-columns: minmax(0, 1fr) auto; row-gap: 10px; }
   .steps-now .health { max-width: 180px; text-align: end; }
   .step-pulse { grid-row: 2; grid-column: 1 / -1; }
   .step-pulse:empty { display: none; }
@@ -1034,10 +1098,16 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
   .crew-now > header > div { flex-basis: 100%; }
   .crew-now h2 { font-size: 16px; }
   /* The health gets a line of its own, so the job has all of the width. */
-  .steps-now li { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+  .steps-now > li { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .steps-now .health { grid-row: 3; max-width: none; text-align: start; }
   .steps-now .health b { display: inline; margin-right: 8px; }
   .steps-now .health small { display: inline; }
+  .crew-now[data-goals] .steps-now > li { grid-template-columns: minmax(0, 1fr); }
+  .crew-now[data-plan] .steps-now > li { grid-template-columns: 16px minmax(0, 1fr); column-gap: 12px; }
+  .crew-now[data-goals] .steps-now .health { grid-row: 4; grid-column: 1; max-width: none; text-align: start; }
+  .crew-now[data-plan] .steps-now .health { grid-column: 2; }
+  .crew-now[data-plan] .steps-done > summary { gap: 16px; }
+  .goals-box { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* The crew over time. */

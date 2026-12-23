@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { actionsOf, circlesIn, healthOf, pulseOf } from "./health"
+import { actionsOf, circlesIn, goalsOf, healthOf, pulseOf, strayedIn } from "./health"
 import type { ThreadSummary } from "./threads"
 import type { Entry, TurnEvent } from "./turn"
 
@@ -68,6 +68,33 @@ it("names a helper's health by the first thing that applies", () => {
   expect(health({ state: "stopped" }, read)).toBe("Stopped")
   expect(health({ state: "done", ...tree("held") }, read)).toBe("Not merged")
   expect(health({ state: "done" }, read)).toBe("Finished")
+})
+
+it("is off its brief once it changed a file that the brief doesn't name, until its commander writes again", () => {
+  const from = (text: string, files?: ReadonlyArray<string>) => [{ thread: "lead", turn: 1, at: began, text, ...(files && { files }) }]
+  const asked = (more: Partial<Extract<TurnEvent, { _tag: "prompt" }>>): Entry => ({ at: 0, began, event: { _tag: "prompt", text: "Go", mode: "build", model: "default", ...more } })
+  const edit = (path: string, ok = true): ReadonlyArray<Entry> => [
+    at(2, { _tag: "tool", id: String(++calls), name: "Edit", detail: path, input: JSON.stringify({ file_path: path }) }), at(3, { _tag: "tool-done", id: String(calls), ok, output: "" })]
+  const outside = (files: ReadonlyArray<string>, ...paths: ReadonlyArray<string>) => strayedIn([asked({ from: from("Job", files) }), ...paths.flatMap((path) => edit(path))])
+  expect(outside(["src/theme.ts", "docs/", "test/*.ts"], "src/theme.ts", "docs/a/b.md", "test/a.ts", "/x/.adeptus-code/worktrees/f0/src/theme.ts")).toEqual([])
+  expect(outside(["src/theme", "test/*.ts"], "src/theme.ts", "test/a/b.ts", "src/app.ts", "src/app.ts")).toEqual(["src/theme.ts", "test/a/b.ts", "src/app.ts"])
+  // Without a list nothing is outside it. Nor is a file outside the project, such as a scratch note.
+  expect([outside([], "src/app.ts"), outside(["."], "src/app.ts"), outside(["src/a.ts"], "/tmp/note")]).toEqual([[], [], []])
+  const brief = asked({ from: from("Job", ["src/a.ts"]) })
+  expect(strayedIn([brief, ...edit("src/b.ts", false)])).toEqual([])
+  const strayed = [brief, start, ...edit("src/b.ts")]
+  expect(pulseOf({ state: "running" }, strayed, began, new Map(), undefined)).toMatchObject({ bars: "o", health: { word: "Off its brief", reason: "Changed src/b.ts" } })
+  // The bar stays, and the job still limits what it may change.
+  const told = [...strayed, asked({ from: from("That one is fine.") }), ...edit("src/a.ts")]
+  expect(pulseOf({ state: "running" }, told, began, new Map(), undefined)).toMatchObject({ bars: "oc", health: { word: "Steady" } })
+  expect(strayedIn([...told, ...edit("src/c.ts")])).toEqual(["src/c.ts"])
+})
+
+it("keeps when each goal was last marked, and forgets one that was undone", () => {
+  const brief: Entry = { at: 0, began, event: { _tag: "prompt", text: "Go", mode: "build", model: "default", from: [{ thread: "lead", turn: 1, at: began, text: "Job", goals: ["a", "b"] }] } }
+  const mark = (seconds: number, goal: number, done: boolean) => at(seconds, { _tag: "goal", goal, done })
+  expect(goalsOf([brief, mark(5, 1, true), mark(6, 2, true), mark(8, 1, false)])).toEqual([{ text: "a" }, { text: "b", done: began + 6000 }])
+  expect(goalsOf([prompt])).toBeUndefined()
 })
 
 it("runs low once most of what its model can hold is used, as far as anyone told", () => {

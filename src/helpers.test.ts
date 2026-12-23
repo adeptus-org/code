@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { appendFile, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Fiber, Option, Scope, Stream, type Duration } from "effect"
@@ -30,7 +30,11 @@ const setup = (idleAfter: Duration.Input = "5 minutes") => Effect.gen(function* 
     process.stdin.on("data", (c) => (prompt += c)).on("end", () => {
       say({ type: "system", subtype: "init", model: "m", session_id: "s" })
       fs.appendFileSync(dir + "/calls", JSON.stringify({ token, prompt }) + "\\n")
+      let shown = 0
       const timer = setInterval(() => {
+        const acts = fs.existsSync(dir + "/" + token + ".acts") ? fs.readFileSync(dir + "/" + token + ".acts", "utf8").split("\\n").slice(0, -1) : []
+        for (const line of acts.slice(shown)) console.log(line)
+        shown = acts.length
         if (!fs.existsSync(dir + "/" + token)) return
         clearInterval(timer)
         const { reply, ok } = JSON.parse(fs.readFileSync(dir + "/" + token, "utf8"))
@@ -57,7 +61,14 @@ const setup = (idleAfter: Duration.Input = "5 minutes") => Effect.gen(function* 
       await writeFile(join(dir, token + ".part"), JSON.stringify({ reply, ok }))
       await rename(join(dir, token + ".part"), join(dir, token))
     })
-  return { server, received, turn, finish }
+  let acts = 0
+  /** Has the CLI of a turn use a tool, which works unless it returns an error. */
+  const act = ({ token }: Call, name: string, input: object, error?: string) =>
+    Effect.promise(() => appendFile(join(dir, token + ".acts"), [
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "act" + ++acts, name, input }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "act" + acts, is_error: error !== undefined, content: error ?? "ok" }] } },
+    ].map((line) => JSON.stringify(line) + "\n").join("")))
+  return { server, received, turn, finish, act }
 })
 type Turns = Effect.Success<ReturnType<typeof makeTurns>>
 
@@ -477,6 +488,132 @@ live("holds back a risky command until the user approves it, for that command an
     yield* turns.ask(token, { question: "Which branch?", recommended: "main", others: [] })
     expect(yield* Effect.flip(turns.guard(token, push))).toContain("NOT added")
     expect((yield* turns.list).find(({ id }) => id === other)?.ask?.question).toBe("Which branch?")
+  }), 60_000)
+
+live("keeps a commander's plan, its helpers' goals and its report, and stops a helper for it", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, finish } = yield* setup()
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const plan = [{ title: "Build the form", based_on: [] }, { title: "Save it", based_on: [1] }]
+    const job = { title: "Form", brief: "Do the form", goals: ["It has labels", "It shows errors"], files: ["src/form.ts"] }
+    expect(yield* Effect.flip(turns.create(lead.token, { ...job, step: 1 }))).toContain("Call set_plan first")
+    expect(yield* Effect.flip(turns.setPlan(lead.token, [...plan].reverse()))).toContain("Step 1 can only be based on steps before it")
+    expect(yield* Effect.flip(turns.setPlan(lead.token, [plan[0]!, { title: " build the form", based_on: [] }]))).toContain("Two steps are called")
+    yield* turns.setPlan(lead.token, plan)
+    expect(yield* Effect.flip(turns.create(lead.token, { ...job, step: 3 }))).toContain("steps 1 to 2")
+    expect(yield* Effect.flip(turns.report(lead.token, "All fine"))).toContain("no helpers")
+    const helper = yield* turns.create(lead.token, { ...job, step: 1 })
+    const first = yield* turn("Do the form")
+    expect(first.prompt).toContain("Goals:\n1. It has labels\n2. It shows errors\n")
+    expect(first.prompt).toContain("Change only these files and folders: src/form.ts.")
+
+    // A helper marks its own goals, and nothing else of the crew.
+    for (const refused of [turns.setPlan(first.token, plan), turns.report(first.token, "Fine"), turns.stopHelper(first.token, id)])
+      expect(yield* Effect.flip(refused)).toContain("Only the thread that gave you this job")
+    expect(yield* Effect.flip(turns.goalDone(first.token, 3))).toContain("numbered 1 to 2")
+    expect(yield* turns.goalDone(first.token, 1)).toContain("Not done yet: 2.")
+    yield* turns.report(lead.token, "Form is steady.")
+    const crew = Effect.map(turns.crew(helper.id), Option.getOrThrow)
+    expect(yield* crew).toMatchObject({ plan, report: { text: "Form is steady.", at: expect.any(Number) }, helpers: [{ step: "Build the form", goals: [{ text: "It has labels", done: expect.any(Number) }, { text: "It shows errors" }] }] })
+    yield* turns.reopenGoal(lead.token, helper.id, 1)
+    expect((yield* crew).helpers[0]!.goals!.filter(({ done }) => done !== undefined)).toEqual([])
+    // The plan can be put in another order, but says who lost their step.
+    expect(yield* turns.setPlan(lead.token, [{ title: "Save it", based_on: [] }])).toContain('"Form" had "Build the form"')
+    yield* turns.setPlan(lead.token, plan)
+
+    // What it was sent and hadn't read is what it reads next. The commander hears of that turn only.
+    expect(yield* turns.message(lead.token, helper.id, "Use the shared type")).toContain("Queued")
+    expect(yield* turns.stopHelper(lead.token, helper.id)).toContain("goes on with what you sent it before")
+    const second = yield* turn("Use the shared type")
+    yield* turns.goalDone(second.token, 2)
+    yield* finish(second, "It has the type")
+    yield* finish(lead, "Waiting")
+    const told = yield* turn(results)
+    expect(told.prompt).toContain("It has the type")
+    expect(told.prompt).toContain("It marked 1 of 2 goals as done. Not done:\n1. It has labels")
+    expect(told.prompt).not.toContain("did not finish")
+    // With nothing unread it stays stopped, and it isn't reported to who stopped it.
+    yield* turns.message(told.token, helper.id, "Add the labels")
+    yield* turn("Add the labels")
+    expect(yield* turns.stopHelper(told.token, helper.id)).toContain("send_message starts its next turn")
+    expect(yield* state(turns, helper.id)).toBe("stopped")
+    expect(yield* Effect.flip(turns.stopHelper(told.token, helper.id))).toContain("isn't working")
+    yield* finish(told, "Stopped it")
+    yield* settled(turns, id, "done")
+    yield* Effect.sleep("300 millis")
+    expect((yield* received).filter(({ prompt }) => prompt.includes(results))).toHaveLength(1)
+  }), 60_000)
+
+live("tells a commander once of each trouble of a helper, whether it works or rests", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, finish, act } = yield* setup()
+    const turns = yield* server
+    yield* turns.resume
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const helper = yield* turns.create(lead.token, { title: "Theme", brief: "Do the theme", goals: ["It works"], files: ["src/theme.ts"] })
+    const working = yield* turn("Do the theme")
+    const word = Effect.map(Option.getOrThrow(turns.get(helper.id)), ({ pulse }) => pulse?.health.word)
+    const reaches = (expected: string) => word.pipe(Effect.delay("10 millis"), Effect.repeat({ until: (now) => now === expected }), Effect.timeout("30 seconds"))
+    yield* act(working, "Edit", { file_path: "src/theme.ts" })
+    yield* reaches("Steady")
+    yield* act(working, "Edit", { file_path: "src/app.ts" })
+    yield* reaches("Off its brief")
+    // It works, so it hears of this when its turn ends.
+    yield* finish(lead, "Waiting")
+    const notice = "Notice from the server"
+    const strayed = yield* turn(notice)
+    expect(strayed.prompt).toContain(`"Theme" (thread ${helper.id}) changed files that its job doesn't name: src/app.ts.`)
+    expect((yield* Option.getOrThrow(turns.open(id))).asked).toMatchObject({ _tag: "Notices", notices: [{ thread: helper.id, turn: 1, word: "Off its brief" }] })
+    yield* finish(strayed, "It may")
+    yield* settled(turns, id, "done")
+
+    // It rests, so the next trouble wakes it. The one it knows of doesn't come again.
+    for (const line of [4, 9, 12]) yield* act(working, "Bash", { command: "npm run typecheck" }, `src/a.ts(${line},7): error TS2322: Wrong type.`)
+    const circling = yield* turn(notice, 2)
+    expect(circling.prompt).toContain("`npm run typecheck` failed 3 times in a row with: src/a.ts: error TS2322: Wrong type.")
+    expect(circling.prompt).toContain("call stop_helper")
+    expect(circling.prompt).not.toContain("doesn't name")
+    yield* finish(circling, "Noted")
+    yield* settled(turns, id, "done")
+    yield* Effect.sleep("2500 millis")
+    expect((yield* received).filter(({ prompt }) => prompt.includes(notice))).toHaveLength(2)
+  }), 60_000)
+
+live("has a helper wait for the thread it asked, and go on with its job once that answers", () =>
+  Effect.gen(function* () {
+    const { server, turn, finish } = yield* setup()
+    const turns = yield* server
+    yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const form = yield* turns.create(lead.token, { title: "Form", brief: "Do the form" })
+    const theme = yield* turns.create(lead.token, { title: "Theme", brief: "Do the theme" })
+    const [one, two] = [yield* turn("Do the form"), yield* turn("Do the theme")]
+    const health = Effect.map(Option.getOrThrow(turns.get(theme.id)), ({ pulse }) => pulse?.health)
+    yield* turns.message(two.token, form.id, "Which field?", true)
+    yield* finish(two, "I asked")
+    yield* settled(turns, theme.id, "done")
+    expect(yield* health).toMatchObject({ word: "Waiting", reason: "For Form" })
+    yield* finish(lead, "Waiting")
+    expect((yield* turn("I asked")).prompt).toContain("waits for the answer")
+    yield* finish(one, "The form is in")
+    const asked = yield* turn("Which field?")
+    expect(asked.prompt).toContain("The sender can't go on without your answer")
+    yield* turns.message(asked.token, theme.id, "It is theme")
+    const answered = yield* turn("It is theme")
+    expect(answered.prompt).toContain("This answers what you asked")
+    expect((yield* health)?.word).not.toBe("Waiting")
+    const exchange = { sent: "Which field?", replied: "It is theme", asks: true }
+    expect((yield* Option.getOrThrow(turns.open(theme.id))).exchanges).toMatchObject([{ thread: form.id, ...exchange }])
+    expect((yield* Option.getOrThrow(turns.open(form.id))).exchanges).toMatchObject([{ thread: theme.id, ...exchange }])
+    const kinds = (yield* turns.crew(theme.id)).pipe(Option.getOrThrow).events.flatMap(({ kind, by, to }) => ["question", "reply"].includes(kind) ? [[kind, by, ...to]] : [])
+    expect(kinds).toEqual([["question", theme.id, form.id], ["reply", form.id, theme.id]])
+    // What comes of the answer is still the commander's to hear.
+    yield* finish(answered, "The switch uses theme")
+    yield* finish(yield* turn("I asked"), "Fine")
+    expect((yield* turn("The switch uses theme")).prompt).toContain(results)
   }), 60_000)
 
 live("frees a thread whose sender left while it waited for a turn to end", () =>

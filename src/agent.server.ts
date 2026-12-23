@@ -1,5 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { Effect } from "effect"
+import type { Mode } from "./threads"
 
 /** Limit the trace kept for any one tool input or result. */
 export const clip = (text: string) => text.length > 20_000 ? text.slice(0, 20_000) + "\n… cut short" : text
@@ -81,6 +82,16 @@ export const agentProcess = ([file, ...args]: ReadonlyArray<string>, cwd: string
     }),
     (child) => Effect.sync(() => stop(child, grace)),
   )
+
+/** The workspace's tools that a turn has. A plan changes nothing. Only a helper has goals to mark, and
+ * only another thread can have helpers. */
+export const toolsFor = (mode: Mode, helper: boolean) => {
+  const acts = mode !== "plan"
+  return {
+    has: ["list_threads", "ask_user", ...(helper ? ["goal_done"] : ["set_plan", "report"]), ...(acts ? ["send_message", ...(helper ? [] : ["create_thread", "stop_helper", "reopen_goal"])] : [])],
+    lacks: [...(helper ? ["set_plan", "report", "create_thread", "stop_helper", "reopen_goal"] : ["goal_done"])],
+  }
+}
 
 /** Told to every agent that has the workspace's tools. Without it, most of them put a question only
  * in their reply, where nothing tells the user that the thread waits. */

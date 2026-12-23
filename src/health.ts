@@ -1,7 +1,7 @@
 import { Match, Option, Schema } from "effect"
 import { checkCommands, lowContext, quietAfter, sameErrors } from "./health.settings"
 import { shellCommand } from "./step"
-import type { Pulse, ThreadSummary } from "./threads"
+import type { Goal, Pulse, ThreadSummary } from "./threads"
 import type { Entry } from "./turn"
 
 // What a helper did, as one action per tool call, and how it is doing. Both come from its log alone:
@@ -16,6 +16,8 @@ export interface Action {
   readonly at: number | undefined
   /** Whether it worked. Missing while it runs. */
   readonly ok: boolean | undefined
+  /** The files it changed that its brief doesn't name. */
+  readonly outside?: ReadonlyArray<string>
   /** The checks it ran. */
   readonly check?: string
   /** The first error of a check that failed, without what changes from one run to the next. */
@@ -43,9 +45,41 @@ const kindOf = (tool: string): Action["kind"] => Match.value(tool.replace(/^mcp_
   Match.orElse(() => "other" as const),
 )
 
+const inWorktree = /^.*\/\.adeptus-code\/worktrees\/[^/]+\//
+/** The files of the project that an edit changes. Codex names them only in its input, which can be cut short. */
+const filesIn = (detail: string, input: string) =>
+  (/^\s*[[{]/.test(detail) ? [...input.matchAll(/"path": "((?:[^"\\]|\\.)+)"/g)].map((found) => found[1]!) : [detail])
+    .map((path) => path.replace(inWorktree, "")).filter((path) => path !== "" && !path.startsWith("/"))
+
+/** Whether `named`, a file, a folder or a pattern such as `src/*.ts`, includes `path`. */
+const includes = (named: string, path: string) => {
+  const bare = named.trim().replace(inWorktree, "").replace(/^\.?\//, "").replace(/\/(?:\*\*)?$/, "")
+  if (bare === "" || bare === "." || bare === "**") return true
+  const pattern = bare.split(/(\*\*\/?|\*)/).map((part) => part === "*" ? "[^/]*" : part.startsWith("**") ? ".*" : part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("")
+  return new RegExp(`^${pattern}(?:/|$)`).test(path)
+}
+
+/** What a helper was started with. One from before that was kept has none. */
+export const briefOf = (entries: ReadonlyArray<Entry>) => {
+  const first = entries.find(({ event }) => event._tag === "prompt")?.event
+  return first?._tag === "prompt" ? first.from?.[0] : undefined
+}
+
+/** A helper's goals, and when it reached them, as it says itself. */
+export const goalsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Goal> | undefined => {
+  const goals = briefOf(entries)?.goals?.map((text): Goal => ({ text }))
+  if (goals === undefined) return undefined
+  let began = 0
+  for (const { at, began: start, event } of entries) {
+    if (event._tag === "prompt") began = start ?? began
+    if (event._tag === "goal" && goals[event.goal - 1]) goals[event.goal - 1] = { text: goals[event.goal - 1]!.text, ...(event.done && { done: began + at * 1000 }) }
+  }
+  return goals
+}
+
 /** Everything a thread did, oldest first. The checks that kept its work from being merged count too,
  * though the server ran them. */
-export const actionsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Action> => {
+export const actionsOf = (entries: ReadonlyArray<Entry>, files = briefOf(entries)?.files ?? []): ReadonlyArray<Action> => {
   const actions: Array<Action> = []
   const open = new Map<string, number>()
   let began: number | undefined
@@ -58,8 +92,10 @@ export const actionsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Action> 
       }),
       Match.tag("tool", ({ id, name, detail, input }) => {
         const check = name !== "Bash" ? undefined : checkIn(Option.match(inputOf(input), { onNone: () => detail, onSome: ({ command }) => command }))
+        const kind = check === undefined ? kindOf(name) : "check"
+        const outside = kind === "change" && files.length ? filesIn(detail, input).filter((path) => !files.some((named) => includes(named, path))) : []
         open.set(id, actions.length)
-        actions.push({ kind: check === undefined ? kindOf(name) : "check", at: time, ok: undefined, ...(check !== undefined && { check }) })
+        actions.push({ kind, at: time, ok: undefined, ...(outside.length && { outside }), ...(check !== undefined && { check }) })
       }),
       Match.tag("tool-done", ({ id, ok, output }) => {
         const index = open.get(id)
@@ -83,6 +119,15 @@ export const actionsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Action> 
   return actions
 }
 
+/** The files outside its brief that a helper changed since its commander last wrote to it. By then the
+ * commander knows of those before. */
+export const strayedIn = (entries: ReadonlyArray<Entry>): ReadonlyArray<string> => {
+  const brief = briefOf(entries)
+  if (!brief?.files?.length) return []
+  const heard = entries.findLastIndex(({ event }) => event._tag === "prompt" && event.from?.some(({ thread }) => thread === brief.thread))
+  return [...new Set(actionsOf(entries.slice(heard), brief.files).flatMap(({ ok, outside = [] }) => ok === false ? [] : outside))]
+}
+
 /** The same check failing with the same error, again and again until now: how often, and the first of
  * those actions. A pass, or another error, is progress. */
 export const circlesIn = (actions: ReadonlyArray<Action>) => {
@@ -93,7 +138,8 @@ export const circlesIn = (actions: ReadonlyArray<Action>) => {
     if (ok || error === undefined) runs.delete(check)
     else runs.set(check, run?.error === error ? { ...run, count: run.count + 1 } : { error, count: 1, from: index })
   })
-  return [...runs.values()].find(({ count }) => count >= sameErrors)
+  const found = [...runs].find(([, { count }]) => count >= sameErrors)
+  return found && { check: found[0], ...found[1] }
 }
 
 /** How much of its context a thread has used, if its agent says. `limits` has what each model can hold,
@@ -108,11 +154,15 @@ export const contextOf = (entries: ReadonlyArray<Entry>, limits: ReadonlyMap<str
 
 /** The health of a thread at `now`. The first that applies wins. */
 export const healthOf = (
-  { state, waiting, worktree, failure, ask }: Pick<ThreadSummary, "state" | "waiting" | "worktree" | "failure" | "ask">,
+  { state, waiting, worktree, failure, ask, waitsFor }: Pick<ThreadSummary, "state" | "waiting" | "worktree" | "failure" | "ask"> & {
+    /** The name of the thread that it asked something and that hasn't answered. */
+    readonly waitsFor?: string | undefined
+  },
   entries: ReadonlyArray<Entry>, now: number, limits: ReadonlyMap<string, number> = new Map(), actions = actionsOf(entries),
 ): Pulse["health"] => {
   const circles = circlesIn(actions)
-  const last = entries.findLast(({ event }) => event._tag !== "title")
+  const strayed = strayedIn(entries)
+  const last = entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "goal")
   const began = entries.findLast(({ event }) => event._tag === "prompt")?.began
   const at = began === undefined || last === undefined ? undefined : began + last.at * 1000
   const running = state === "running" && worktree?.state !== "merging"
@@ -127,10 +177,12 @@ export const healthOf = (
     // What stopped it is what someone has to see to, also when it went in circles before.
     Match.when({ state: "failed" }, () => ({ word: "Failed", reason: failure ?? "", at })),
     Match.when(() => circles !== undefined, () => ({ word: "In circles", reason: `Same error ${circles!.count} times` })),
+    Match.when(() => strayed.length > 0, () => ({ word: "Off its brief", reason: "Changed " + (strayed.length === 1 ? strayed[0]! : `${strayed.length} files outside it`) })),
     Match.when(() => idle, () => ({ word: "Quiet", reason: "No action", at })),
     Match.when({ merge: "merging" }, () => ({ word: "Waiting", reason: "For the checks", at })),
     Match.when(() => running && waiting === true, () => ({ word: "Waiting", reason: "For background commands", at })),
     Match.when(() => running && last?.event._tag === "prompt", () => ({ word: "Waiting", reason: "To start", at })),
+    Match.when(() => state === "done" && waitsFor !== undefined, () => ({ word: "Waiting", reason: "For " + waitsFor, at })),
     Match.when(() => used >= lowContext, () => ({ word: "Running low", reason: `${Math.round(used * 100)}% of memory used` })),
     Match.when({ state: "running" }, () => ({ word: "Steady", reason: "Last action", at: actions.at(-1)?.at ?? at })),
     Match.when({ state: "stopped" }, () => ({ word: "Stopped", reason: "", at })),
@@ -141,7 +193,7 @@ export const healthOf = (
 
 /** How many of its newest actions a pulse has at most. */
 const longest = 40
-const barOf = ({ kind, ok }: Action) => kind === "change" ? "c" : kind === "check" && ok !== undefined ? (ok ? "p" : "f") : "r"
+const barOf = ({ kind, ok, outside }: Action) => kind === "change" ? (outside ? "o" : "c") : kind === "check" && ok !== undefined ? (ok ? "p" : "f") : "r"
 
 /** The pulse of a helper at `now`. */
 export const pulseOf = (thread: Parameters<typeof healthOf>[0], entries: ReadonlyArray<Entry>, now: number, limits: ReadonlyMap<string, number>, told: Pulse["told"]): Pulse => {

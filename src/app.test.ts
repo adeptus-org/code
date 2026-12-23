@@ -146,7 +146,7 @@ it.effect("recovers a deleted pane's draft and moves only the focus its removal 
     yield* TestClock.adjust(0)
     for (const location of ["composer", "elsewhere", "other pane", "blurred"]) {
       const focus = vi.fn()
-      const field = { isConnected: true }
+      const field = { isConnected: true, closest: () => null }
       const body = {}
       const doc = Object.assign(new EventTarget(), { body, activeElement: location === "elsewhere" ? body : field })
       const pane = Object.assign(new EventTarget(), {

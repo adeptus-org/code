@@ -13,7 +13,7 @@ The first version of the design is built and on `main`. `SPEC.md` is now the sec
 | Tokens, type, icons, buttons, sidebar groups, hover card, toolbar, transcript, Changes, phone home and sheets | Built, and they stay |
 | Message box, question, approval and failure in the dock | Built. They stay for a commander and for a thread without a crew |
 | A helper's actions and health, from its log | Built in `src/health.ts`. The sidebar, the hover card and a phone's details show them |
-| Crew panel and the crew view's Now | Built from what the logs hold: job, pulse, health and the commander's last message. The report, steps and goals come with commit 7 |
+| Crew panel and the crew view's Now | Built, with the commander's plan and report and each helper's goals. A crew from before there were plans lists its helpers by their job |
 | Asked and Answered between threads | Half built: pairs say Sent and Replied |
 | Pulse, folding, the bar in a helper, the chip, "Passed on to" | Built |
 | History | Built in `src/events.ts`, from the threads' logs |
@@ -74,7 +74,7 @@ Opus 5.6, Haiku, GPT-6.3 Astra and GPT-6.2 Sol were tried with stand-ins for the
 4. **Crew panel and Now.** Until there is a plan, Now lists the helpers by their job, without step numbers, goals or a report. Older crews always look like this. Built.
 5. **History**, then the crew map goes. Built.
 6. **Phone**: the bar, and Crew with Now and History. Built.
-7. **Plan, goals, files, report and notices**, as far as Felipe agrees: the tools, then goals, steps and long plans on screen.
+7. **Plan, goals, files, report and notices**: the tools, then goals, steps and long plans on screen. Built.
 
 ## How the app works today
 
@@ -167,7 +167,7 @@ The second version settled some of these. Their numbers stay, because commits an
 32. *Gone with the crew map.*
 33. *Gone with the crew map.*
 34. *Gone with the crew map.*
-35. **A pair of messages says "Sent" and "Replied"** until proposal G tells a question from other messages. Logs from before that keep these words.
+35. **A pair of messages says "Asked" and "Answered" only when the sender said that it needs a reply.** Any other pair, and every pair from before that was recorded, says "Sent" and "Replied".
 36. **On a phone the title opens the details** of a thread without a crew, since a finger held on a row can't be found by a keyboard or a screen reader. In a crew it opens the crew, whose ⋯ button leads to the details.
 37. **"Open a thread beside" is in the details on a phone**, where its button has no room in the header.
 38. **Rename and Delete in the details open the thread's page**, whose dialogs do both. Cancel leaves you in the thread.
@@ -197,7 +197,7 @@ The second version settled some of these. Their numbers stay, because commits an
 61. **Now lists helpers in the order they were started, and the panel puts the least healthy first.** The first reads as a plan, the second as a list of what to look at.
 62. **Past 7 helpers, Now folds the done ones** above the others. The panel folds them past 5, like the sidebar.
 63. **The line under a step is the commander's last message to that helper**, as in conflict 58, and it goes once the work is merged.
-64. **History says "Wrote to", not "Asked" and "Answered"**, until proposal G tells a question from other messages.
+64. **History says "Asked" and "Answered" only for a message that needs a reply.** Any other says "Wrote to".
 65. **History has more kinds of rows than the spec lists**: finished without anything to merge, stopped, didn't finish, waiting for the person, and what the person wrote or decided. Without them a line would end, or go on after a wait, for no visible reason.
 66. **The person's row quotes their words after "Asked the commander."** The board sums them up as "Asked for the settings page", which no log says.
 67. **A helper's line ends at its last row when its work came to nothing and nobody took it up again.** The board has no such helper.
@@ -210,6 +210,16 @@ The second version settled some of these. Their numbers stay, because commits an
 74. **Without JavaScript a phone shows the crew view as a page**, since a sheet needs JavaScript.
 75. **History hides the lines of more than 6 helpers in a pane under 360px.** They would leave no room for the words, which say the same.
 76. **On a screen under 480px high, the crew view and the dock scroll as one page.** A request would otherwise leave the crew no room.
+77. **A step without a helper belongs to the commander**, as on the board, also when it means to start a helper for it later. It says "Not started" while a step it is based on isn't done, and "Next" after that: no log says when the commander begins a step itself. It marks its own steps as done with `set_plan`.
+78. **A step can have several helpers**, such as one that builds and one that fixes. Each has a row, and the number stands at the first. The step is done when all of them are.
+79. **A helper without a step comes after the plan**, without a number, under the first sentence of its job.
+80. **"Now, goal 13" shows only while the helper works or waits.** For one that rests, the goals it didn't reach are under "Not done". Now is the first goal that isn't marked, since no agent says which one it works on.
+81. **The full list of goals stands under the job in the helper's thread**, where "See all 20 goals" leads. The spec names no place in it.
+82. **The report keeps its time and isn't rewritten by the app.** When the commander doesn't call `report`, an old one stays, and its time says so.
+83. **A stopped helper can be Off its brief.** What it changed is still there. It clears once the commander writes to it again.
+84. **A file outside the project doesn't count as outside the brief**, such as a note in a temporary folder.
+85. **What the server told the commander shows as a card**, "2 helpers need the commander", like the card of results. No board has it.
+86. **The legend names "Changed outside its brief" only when such a bar is on screen.**
 
 ## Approving a command
 

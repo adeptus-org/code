@@ -552,16 +552,16 @@ live("lets a running turn's agent list and message other threads, a few hops at 
     expect(JSON.parse(text(listed))).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: b, title: "b" })]),
     )
-    expect(text(yield* call(ta, "send_message", { thread: b, text: "one" }))).toContain("Sent")
+    expect(text(yield* call(ta, "send_message", { thread: b, text: "one", needs_reply: false }))).toContain("Sent")
     // Hops: a person asked A (0), A told B (1), B tells A (2), A tells B (3), and B may not go on.
     // Neither sender can finish until both tools return. Release the two recipients separately.
     const fromB = yield* nextToken(tb)
     const queued = yield* Effect.all([
-      call(fromB, "send_message", { thread: a, text: "two" }),
-      call(ta, "send_message", { thread: b, text: "crossing" }),
+      call(fromB, "send_message", { thread: a, text: "two", needs_reply: false }),
+      call(ta, "send_message", { thread: b, text: "crossing", needs_reply: false }),
     ], { concurrency: 2 }).pipe(Effect.timeout("30 seconds"))
     expect(queued.map(text)).toEqual([expect.stringContaining("Queued"), expect.stringContaining("Queued")])
-    expect(text(yield* call(fromB, "send_message", { thread: a, text: "second note" }))).toContain("Queued")
+    expect(text(yield* call(fromB, "send_message", { thread: a, text: "second note", needs_reply: false }))).toContain("Queued")
     const finish = (token: string) => Effect.promise(() => writeFile(tokens + token + ".finish", ""))
     const promptOf = (token: string) => Effect.promise(() => readFile(tokens + token, "utf8"))
     yield* finish(ta)
@@ -573,8 +573,8 @@ live("lets a running turn's agent list and message other threads, a few hops at 
     yield* finish(fromB)
     const crossing = yield* nextToken(fromA)
     expect(yield* promptOf(crossing)).toContain("crossing")
-    expect(text(yield* call(crossing, "send_message", { thread: a, text: "cancel me" }))).toContain("Queued")
-    expect(text(yield* call(fromA, "send_message", { thread: b, text: "three" }))).toContain("Queued")
+    expect(text(yield* call(crossing, "send_message", { thread: a, text: "cancel me", needs_reply: false }))).toContain("Queued")
+    expect(text(yield* call(fromA, "send_message", { thread: b, text: "three", needs_reply: false }))).toContain("Queued")
     yield* finish(crossing)
     const last = yield* nextToken(crossing)
     expect(yield* promptOf(last)).toMatch(/three$/)
@@ -582,11 +582,11 @@ live("lets a running turn's agent list and message other threads, a few hops at 
     const history = yield* read(yield* get(entry, `/api/turns/${a}/events`))
     expect(history.filter(({ event }) => event === "prompt")).toHaveLength(2)
     expect(history.at(-1)?.data).toEqual({ _tag: "failed", reason: "Stopped." })
-    const refused = yield* call(last, "send_message", { thread: a, text: "four" })
+    const refused = yield* call(last, "send_message", { thread: a, text: "four", needs_reply: false })
     expect(refused.isError).toBe(true)
     expect(text(refused)).toContain("already passed 3 messages")
     // A token from a turn that ended speaks for nobody.
-    const ended = yield* call(ta, "send_message", { thread: b, text: "late" })
+    const ended = yield* call(ta, "send_message", { thread: b, text: "late", needs_reply: false })
     expect(ended.isError).toBe(true)
     expect(text(ended)).toContain("This turn has ended")
     yield* post(entry, "/t/" + b, "remove")
