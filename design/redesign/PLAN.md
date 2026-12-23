@@ -2,6 +2,76 @@
 
 How `SPEC.md` lands in this app: what each board changes, what the app doesn't record, where the two disagree, and what each commit holds. `SPEC.md` wins over this file.
 
+The first version of the design is built and on `main`. `SPEC.md` is now the second version, and the next section says what that changes.
+
+## The second version
+
+### Where the app stands
+
+| Part | State |
+| --- | --- |
+| Tokens, type, icons, buttons, sidebar groups, hover card, toolbar, transcript, Changes, phone home and sheets | Built, and they stay |
+| Message box, question, approval and failure in the dock | Built. They stay for a commander and for a thread without a crew |
+| A helper's actions and health, from its log | Built as pure functions in `src/health.ts`, not on screen yet |
+| Crew panel | Half built: it opens, but shows a tree and messages instead of the report, pulse and goals |
+| Asked and Answered between threads | Half built: pairs say Sent and Replied |
+| Crew view, History, pulse, goals, the bar in a helper, the chip, "Passed on to", folding | Not built |
+
+### What goes
+
+- The crew map: `src/lanes.ts` and its test, `CrewMap`, `?panel=map` and the `NextCrewMap` board. Old links open the crew view. This comes last, once Now and History work.
+- The message box, "Fix it and merge", "Try the merge again" and "Try again" in a helper, and the server's `retry` for one.
+- "Send this reply to the thread beside" when that thread is a helper.
+- The list of messages in the crew panel. History has them.
+- The rule that moved a helper's failure to Needs you once its commander stopped.
+
+### What changes how agents run
+
+Felipe decides on these before they are built. Each needs a new tool, a new instruction, or wakes an agent.
+
+| | Needed for | Proposal |
+| --- | --- | --- |
+| **A. Plan** | Steps, who has each, what each is based on | A `set_plan` tool for the commander: up to 40 steps, each with a title and the steps it is based on. `create_thread` names the step it starts. The commander sets the plan again when it changes |
+| **B. Goals** | "2 of 3 goals" | `create_thread` takes 1 to 20 goals. The helper marks one with a `goal_done` tool, and the commander can undo it. **So "done" is an agent's word, not something the app measured**, except that the merge still needs the checks to pass |
+| **C. Files** | Off its brief | `create_thread` takes the files or folders the helper may change. Without them, a helper is never Off its brief. Reading them from the brief's text doesn't work: of 24 real briefs, 8 named files, and 4 of the 5 helpers that could be compared had changed others |
+| **D. Report** | The two sentences on top | A `report` tool for the commander, at most 240 characters, called when it is told of a change in health |
+| **E. Health notices** | "The commander is told when it changes" | Tell it only when a helper starts to be In circles, Off its brief, Quiet or Running low, once per helper and turn, with changes that come together in one message. **Each notice wakes the commander, which uses the plan.** Waiting and Steady change too often to be worth a turn |
+| **F. Reach a helper that works** | "Gives it new information", "restarts it" | Today a message to a busy helper waits until its turn ends, so a helper in circles never hears it. A `stop_helper` tool lets the commander stop its own helper, then send the message. The helper keeps its session and files |
+| **G. Asking** | Waiting for whom; Asked and Answered | `send_message` gets `needs_reply`. The sender then waits for that thread until a message comes back, which is the answer |
+| **H. Queue the person's messages** | "Waiting for the commander" | A message to a commander that works is saved in its log and becomes its next turn, also after a restart. The same holds for a thread without a crew |
+
+### What the app can record or work out without that
+
+| Needed | How |
+| --- | --- |
+| Action log, with the first error of a failed check | From the log. `src/health.settings.ts` lists the commands that are checks. A check whose result is hidden, as in `npm test \| tail`, is drawn as another action |
+| In circles, Quiet, Steady, Done | From the log |
+| Waiting for background commands, the checks, or to start | From the log |
+| Context used | New field on a turn's entries. Codex sends its size and limit. Claude Code sends the size with every message but its limit only when a turn ends, so a model's first turn shows no "Running low" |
+| "From your message", and which order came from it | The person's message records the helper in its chip. A message the commander sends that helper in the same turn is the one passed on |
+| Waiting, Working on it, Done on that card | From the queue and the helper's log |
+| Which helper a command is for | It is in that helper's log already. The commander's thread shows it from there |
+
+### Rules for a crew's approvals
+
+"Approving a command" below holds in full. On top of it:
+
+- The commander's dock shows the helper's request with its name, and posts the helper's thread, question and command. The server checks all three, as today.
+- It shows at once, also while the commander works, and Stop stays in reach.
+- With several requests, the oldest shows first with how many more wait. Each new one starts the time before a key counts again.
+- The commander can't approve it, and neither can a message to the commander.
+- A helper whose commander was deleted has no crew. It gets its own message box and approvals back.
+
+### New commits
+
+1. **Actions and health** from the log, as pure functions. Built.
+2. **Only the commander takes instructions.** The server refuses a person's message, forwarded reply or retry to a helper that has a commander. The bar, the chip and @, "Passed on to" and "From your message". Helpers' approvals in the commander's dock, and Needs you only for commanders and single threads.
+3. **Pulse** in the sidebar and the hover card, with health, and folding past 5 helpers. Context used is recorded here.
+4. **Crew panel and Now.** Until there is a plan, Now lists the helpers by their job, without step numbers, goals or a report. Older crews always look like this.
+5. **History**, then the crew map goes.
+6. **Phone**: the bar, and Crew with Now and History.
+7. **Plan, goals, files, report and notices**, as far as Felipe agrees: the tools, then goals, steps and long plans on screen.
+
 ## How the app works today
 
 - **Styling.** One hand-written `src/style.css`, with tokens as custom properties. Dark follows the system (`prefers-color-scheme`); there is no theme setting, and this plan adds none.
@@ -22,9 +92,11 @@ How `SPEC.md` lands in this app: what each board changes, what the app doesn't r
 | NextThread | `threadPage` header, `drawTrace`, `drawReply`, `History`, `ChangesPanel`, `commitForm` | Change. The panel becomes a slot that opens and closes |
 | NextHover | `ThreadLink`; new `ThreadCard`, `HelperResults` | Add |
 | NextDocks, NextApproval, NextMerge | `Composer`, `Progress`, `StopTurn`, `mergeStatus`, `InboxItem` | One `Dock` replaces the first four in a thread. `InboxItem` stays for `/inbox` |
-| NextCrew | New `CrewPanel` and `Crew` query | Add |
-| NextHelper | Header; new `ExchangeCard` | Change and add |
-| NextCrewMap | New `CrewMap` | Add |
+| NextCrew | `CrewPanel` and the crew's query | Change: report, health, pulse and goals |
+| NextPulse, NextMany | New `CrewNow`, in place of `CrewMap` | Add |
+| NextHistory, NextPhoneHistory | New `CrewHistory` | Add |
+| NextHealth | `src/health.ts`, new `Pulse` | Add |
+| NextHelper, NextCommand, NextAsk | Header, `ExchangeCard`, `Dock`, `Composer`; new `HelperBar` and `PassedOn` | Change and add |
 | NextPhoneHome | `newThread` page, `ThreadsDrawer`, top bar | Replace the drawer and top bar on phones |
 | NextPhoneThread, Approval, Question, Merge | The same header and dock at phone size | Change |
 | NextPhoneChanges, Details, Crew | New `Sheet` around `ChangesPanel`, `ThreadCard` and `CrewPanel` | Add |
@@ -37,12 +109,12 @@ How `SPEC.md` lands in this app: what each board changes, what the app doesn't r
 | Who started a thread, and when | Yes: `prompt.parent` and the time of its first prompt | Use it |
 | When a helper worked | Yes: each turn's start and end | Use it |
 | When a helper waited, and why | Partly: waiting for background commands, or, for a commander, for its helpers. A turn that hasn't started yet has a prompt and no `start`, which covers both a full queue and a slow start | Show the first two as Waiting, and the third as "Starting" |
-| **Which thread a helper waits for** | **No.** An agent that needs another's work ends its turn and says so in words | Leave it out. No "Waits for Saved preferences" |
+| **Which thread a helper waits for** | **No.** An agent that needs another's work ends its turn and says so in words | Proposal G. Until then, no "for Saved preferences" |
 | Merge state, time and hash | Yes: `landed` | Use it |
 | Failed check and its first error | Partly: the reason names the check and keeps the last 3,000 characters of its output, so the first error can be gone | Record the check and its first error as optional fields on new `landed` entries. For older ones, show the kept text without calling it the first error |
-| **Which check is running, and how long each took** | **No** | While checking, list both checks without marking one as running. No times on checks |
+| **Which check is running, and how long each took** | **No** | While checking before a merge, list both checks without marking one as running. No times on checks |
 | Message sender, receiver, time and text | The sender is an ID inside the prompt's text. Messages to a busy thread are joined into one prompt, without their times. A reply a person forwards has only the sender's name | Record an optional `from` list on new prompts, with each message's thread, turn, time and text. In old logs, name a sender only when the text has exactly one. No old log is rewritten |
-| **The message it answers** | **No** | A commander's job and its result are already paired. Between other threads, a message shows with the only one that its turn sent back, as "Sent" and "Replied" (conflict 35). Anything else shows as a message of its own |
+| **The message it answers** | **No** | Proposal G. Until then: a commander's job and its result are already paired. Between other threads, a message shows with the only one that its turn sent back, as "Sent" and "Replied" (conflict 35). Anything else shows as a message of its own |
 
 Also on the boards and not recorded, so left out:
 
@@ -54,9 +126,11 @@ Also on the boards and not recorded, so left out:
 
 ## Where the spec and the app disagree
 
-1. **Whose trouble is it?** The boards count a failed helper under Needs you even while its commander looks at it. Felipe decided that who can fix it decides. An approval is only his, so it shows at once. A failure or a blocked merge is the commander's first: the row keeps a rose mark without a tile, and moves to Needs you only once the commander and all its helpers have stopped. A helper's question always goes to its commander, never to him. The rule is `needOf` in `src/groups.ts`; `/inbox` keeps its own until it goes.
+The second version settled some of these. Their numbers stay, because commits and tests name them.
+
+1. *Settled by the second version.* Only commanders and threads without a crew can be in Needs you. A helper's failure or blocked merge never is, also not after its commander stopped: the commander got the result and asks if it needs to.
 2. **"Merge into Ship the settings page."** Work is merged into the main branch, not into the commander. The dock says "Merge into main", with the real branch.
-3. **"Add something while it works."** The server refuses a message during a turn. The field still takes a draft, which is kept, and its placeholder doesn't promise more. See question 3.
+3. **"Add something while it works."** The server refuses a message during a turn, so the text stays as a draft. The second version needs a queue, which is proposal H.
 4. **Some docks on the board lack a control the app has.** None is removed. Merged is a strip above the message box, so a merged helper can still get a follow-up. Checking keeps Stop. Turn failed keeps the model picker, since changing models is the way on after a usage limit. A commander waiting for its helpers keeps both its message box and a Stop, in the strip above it.
 5. **The home screen on phones is the thread list, but `/` is New thread.** `/` keeps both: a phone shows the list, and `/?new=1` shows the form. Wider screens show the form at either address.
 6. **Enter sends.** Today it is ⌘↵, which keeps working. Shift+Enter makes a new line. On touch keyboards Return makes a new line, since those have no Shift+Enter.
@@ -79,26 +153,32 @@ Also on the boards and not recorded, so left out:
 22. **The dock can't tell which check runs now.** The checks run show a hollow dot and no "Running". Each shows "Passed" or "Failed" once the merge is decided.
 23. **An approval keeps the line that says why it was held back**, such as "This deploys."
 24. **"It resets at 16:40" is missing** from a usage limit, because no agent reports the time in a form the app keeps (question 4).
-25. **"Fix it and merge" becomes "Try the merge again"** when there is nothing for the helper to fix. Both build, even if the helper last made a plan, and the commander hears the result.
+25. *Gone.* "Fix it and merge" and "Try the merge again" leave with the helper's message box. The commander sends the work back.
 26. **The crew's tab stays open when you follow a link in it**, unlike Changes, so a person can go through the crew. In a drawer, which covers the page, a link closes it. A link to a message opens the turn that it started, through `#turn-2` in the address.
 27. **A helper's line says what its tool does**, such as "Editing theme.ts", or a command in the agent's own words. The boards' longer sentences, such as "Applying the theme before the first paint", aren't recorded.
-28. **The crew panel lists messages sent to a thread, not jobs or results.** The tree already shows those. A message still waiting for a busy thread shows once that thread reads it.
+28. *Gone.* The crew panel no longer lists messages. History does.
 29. **A focused message box has a thin moss line**, where SPEC.md asks every control for a 2px ring and the boards draw none. The message box has focus most of the time, so the full ring would always be there.
 30. **A model's name, the crew's count and the tabs are weight 500**, as `redesign.css` sets it. The boards draw them at 400, because their style for buttons overrides it.
 31. **A failed turn's reason shows only in the dock** while it is the newest turn. Once another turn follows, the transcript shows it.
-32. **The crew map says "Waiting", not for whom**, since no agent records it (question 5). A lane is dashed whenever its thread waits: for background commands, for its helpers, for an answer, for the checks before a merge, or between two turns.
-33. **The map has its own address, `?panel=map`**, so Back, a link and a page without JavaScript work. It counts "not merged" where the board says "needs you", since a held merge is the commander's to fix first.
-34. **The line for now shows only while someone works or waits.** A finished crew ends at its last turn. The times under the map go from minutes to days, so that the crew fits in about the page's width.
-35. **A pair of messages says "Sent" and "Replied"**, where the boards say "Asked" and "Answered". No log says whether a message is a question or answers one, and guessing from the words showed wrong pairs. A pair is one message that started a turn and the only message that turn sent back. Anything else shows as single messages.
+32. *Gone with the crew map.*
+33. *Gone with the crew map.*
+34. *Gone with the crew map.*
+35. **A pair of messages says "Sent" and "Replied"** until proposal G tells a question from other messages. Logs from before that keep these words.
 36. **On a phone the title opens the details** of a thread without a crew, since a finger held on a row can't be found by a keyboard or a screen reader. In a crew it opens the crew, whose ⋯ button leads to the details.
 37. **"Open a thread beside" is in the details on a phone**, where its button has no room in the header.
 38. **Rename and Delete in the details open the thread's page**, whose dialogs do both. Cancel leaves you in the thread.
-39. **The crew's sheet keeps the button for the map**, which the board doesn't show. It would be out of reach otherwise.
+39. *Gone.* The crew's sheet has the tabs Now and History in place of the map's button.
 40. **A sideways phone gets the layout of a wide screen**, as before, with sizes for a finger. The sheets and the list as home are for screens up to 760px wide.
 41. **Without JavaScript a phone keeps the ⋯ menu beside the title**, since a sheet needs JavaScript, and New thread shows the message box instead of the cards.
 42. **In a split view on a phone** the tabs stand between the way back and the changes, and each thread keeps its own title row and menu.
 43. **A helper on the right of a split view names its commander too.** The link opens the commander in the helper's place, or alone when it is already on the left.
 44. **The palette's list of keys is hidden on touch screens**, and its highlighted row is grey like a menu's, since moss marks what the person must answer.
+45. **Health has six words, all for a helper at work or merged.** A helper whose turn ended otherwise isn't Steady, so it says what the app records: Failed, Stopped, Not merged or Finished.
+46. **An action that is none of read, change or check**, such as `git commit`, has no bar in the design. It gets the small bar of a read, and the legend says "Read or other". In real logs that is most shell commands.
+47. **"Same error" ignores the line number and the time**, since an edit above an error moves it. Another error of the same check starts the count again.
+48. **The checks before a merge count as the helper's**, so work that is held back 3 times by one error is In circles. Checks that passed there have no bar, since a merge doesn't record them.
+49. **At most 3 helpers work at once, and a commander can give 12 jobs before the person writes again.** NextMany shows 5 at work. These limits stay, since they bound what a crew can use. The rest wait to start.
+50. **A helper that ran out of its plan can't be moved to another model.** "Try again" on another model leaves with its message box, so its commander starts a new helper.
 
 ## Approving a command
 
@@ -111,25 +191,15 @@ Also on the boards and not recorded, so left out:
 
 The first that applies: working, then approval or question, failed, checking, not merged, and the message box, with a strip for merged or for waiting helpers. A question asked during a turn shows once the turn ends. Esc stops a turn only when nothing else is open to close.
 
-## Commits
+## Commits of the first version
 
-Each leaves typecheck, lint, tests and the app working.
-
-1. **Tokens.** `src/tokens.css` is the only file with hex values, and a test checks that. Fonts, type scale, corners, and `src/icons.ts` from `@primer/octicons` (one SVG file per icon, since its main module puts every icon in the bundle).
-2. **Parts.** Styles for button, split button, icon button, tile, dock frame, panel, sheet and hover card, over the controls `@adeptus/ui` already has. `src/parts.ts` holds only what those lack. Existing screens move to them where they already have the same control.
-3. **Sidebar.** `src/groups.ts` with tests, then the rows, crew tree and hover card. Threads get the fields these need: why a turn failed, tokens and time worked.
-4. **Thread.** First the data: `from` on prompts and the merge result of each turn. Then the toolbar, one-sentence steps, messages without agent text, helper results and the Changes panel with line numbers. The panel opens as a drawer below 1181px and in a split view, as today.
-5. **Dock.** All the states, with the rules above. The "needs you" link to the Inbox goes away here, once the dock can answer. `/inbox` keeps working.
-6. **Crew.** The `Crew` query, read again every few seconds while its panel is open, then the panel, helper title and exchange card. The crew button appears here.
-7. **Crew map**, as a commit of its own.
-8. **Phone.** List as home, header, sheets, long press, New thread. Every "New thread" link goes to `/?new=1`. "Connect your plans" and "Reopen last pair" stay on the list.
-9. **The rest.** Split view, dialogs, plan connection, step details, palette, tablet and narrow phones get the new styles in their current layout.
+Tokens, parts, sidebar, thread, dock, crew, crew map, phone, and the screens without a board. All are on `main`. The commits of the second version are at the top.
 
 **Fixture.** `npm run fixture` copies this checkout to a temporary folder and starts a dev server there with the boards' threads. Stand-ins for Claude Code and Codex make threads really run, message each other and merge. It never touches your threads, files or Git history.
 
 `npm run fixture -- 5310 cases` adds long titles, crews of one and ten, and a command of 20 lines. `empty` has no threads.
 
-**Checks after each step from 3 on**, from the brief: type check, lint and tests; screenshots at 1440 × 920 and 390 × 844 in light and dark; each beside its image in `screens/`, with every difference in spacing, size, color, corners and alignment fixed and compared again; long titles, one helper, ten, none, an empty list and a 20-line command; only the keyboard, and Reduce Motion.
+**Checks after each step**, from the brief: type check, lint and tests; screenshots at 1440 × 920 and 390 × 844 in light and dark; each beside its image in `screens/`, with every difference in spacing, size, color, corners and alignment fixed and compared again; long titles, one helper, 13, none, a plan of 20 steps, a helper with 20 goals, one with 2 actions and one with 2,000, an empty list and a 20-line command; only the keyboard, and Reduce Motion.
 
 **The report at the end**: what each step built, screenshots, what differs from the design and why, what is left out for lack of data, and questions.
 
@@ -137,10 +207,9 @@ Each leaves typecheck, lint, tests and the app working.
 
 ## Questions for Felipe
 
-None of these blocks a step: each has a default that changes nothing about how agents run.
+1. **Which of A to H may I build?** Recommended: all of them. A, B and D fill the crew view. E and F are what let a commander act before a helper ends. E is the one that uses more of the plan.
+2. **Who says that a goal is done?** Recommended: the helper, and its commander can undo it.
+3. **Should the app read usage limits from Claude and Codex, to show when a plan is back?** Recommended: later, as its own feature.
+4. **Can `/inbox` go?** It stays until he confirms.
 
-1. **When you press "Fix it and merge", should the commander hear how it went?** Decided: yes. It comes with the dock, in step 5.
-2. **Should a helper in trouble count as "Needs you" while its commander is still dealing with it?** Decided: no. See the first point above.
-3. **Should a message sent during a turn wait and go out when the turn ends?** Recommended: yes, after the redesign. The server already queues messages between agents that way. Until then the text stays in the box as a draft.
-4. **Should the app read usage limits from Claude and Codex, to show when a plan is back?** Recommended: later, as its own feature.
-5. **Should a helper be able to say which thread it waits for?** It needs a new tool for agents. Recommended: only if the crew map feels incomplete without it.
+Decided earlier: a commander hears how work it sent back went, and a helper in trouble doesn't count as Needs you.

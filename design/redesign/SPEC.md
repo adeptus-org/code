@@ -11,6 +11,10 @@ Boards are static HTML. Open them in a browser and inspect them for exact sizes.
 | Commander | A thread that started other threads |
 | Helper | A thread started by a commander |
 | Crew | A commander and all its helpers |
+| Pulse | A strip with one bar per action of a helper |
+| Health | One of six words for how a helper is doing, always with its reason |
+| Goal | A result the commander expects from a helper, written when it starts it |
+| Plan | The commander's steps, who has each one, and which steps each is based on |
 | Dock | The box at the bottom of a thread: message box, question, approval, failure or merge |
 | Tile | A 24px colored square behind an icon. It means the thread needs the person |
 
@@ -22,25 +26,30 @@ Use these words in the UI. Never show thread IDs, or text written only for an ag
 |---|---|
 | NextThread | Thread, sidebar, Changes panel |
 | NextHover | Helper results in a thread, hover card on a sidebar row |
-| NextMerge | A helper whose merge is blocked |
+| NextMerge | Inside a helper whose work isn't merged |
 | NextApproval | Approval in the dock |
-| NextCrew | Crew panel open on a commander |
-| NextCrewMap | Crew map |
-| NextHelper | Inside a helper, exchange between threads |
+| NextCrew | Crew panel, beside the commander's thread |
+| NextPulse | Crew view, Now tab: the plan, with a pulse per helper |
+| NextMany | Crew view with 20 steps, 13 helpers and up to 20 goals each |
+| NextHistory | Crew view, History tab |
+| NextHealth | The six kinds of health |
+| NextHelper | Inside a helper: read, stop, or message the commander |
+| NextCommand | Telling the commander about one helper |
+| NextAsk | A helper needs the person, so the commander asks |
 | NextDocks | Every dock state, both themes |
 | NextIcons | One icon per state, both themes |
 | NextPalette | Tokens, both themes |
 | NextCraft | Corners, buttons, padding and optical centering |
 | NextRules | The rules in sections 5 and 7, as a board |
-| NextPhoneHome, Thread, Approval, Question, Merge, Changes, Details, New, Crew | Phone, 390 × 844 |
+| NextPhoneHome, Thread, Approval, Question, Merge, Changes, Details, New, Crew, History | Phone, 390 × 844 |
 
 ## 3. Color
 
 Only the 14 tokens in `redesign.css`. No other hex value anywhere in the UI. Edges of buttons are calculated from a token, see 5.
 
 - Moss (`accent`, `accent-text`, `accent-soft`, `on-accent`): the main action, what the person must answer, what went well, added lines, and Claude's thread icon.
-- Rose (`fault`, `fault-soft`): what failed or was removed.
-- Slate (`codex`): Codex's thread icon and its lane on the crew map. Nothing else.
+- Rose (`fault`, `fault-soft`): what failed, is stuck or was removed.
+- Slate (`codex`): Codex's thread icon and its line in the history. Nothing else.
 - Everything else is neutral. There is no orange or amber.
 - Words on `accent-soft` use `accent-text` or `text2`, never `text3`, which is too faint there.
 
@@ -57,7 +66,7 @@ Only the 14 tokens in `redesign.css`. No other hex value anywhere in the UI. Edg
 - Desktop: surfaces 18, everything inside 9. Phone: docks 24, everything inside 15. Sheets 24 on the top corners.
 - Never go below half the outer radius. At twice the outer radius away, an element uses its own radius.
 
-**Color of a button.** One token in `--c`. The light top edge, dark bottom edge and pressed state are calculated with `oklab(from var(--c) ...)`. Use `oklab`, not `oklch`: with `oklch` the greys turn pink. Only buttons that commit to something get edges (Build, Stop, Commit, Approve, Merge). Toolbar icons, the model picker and Send are flat.
+**Color of a button.** One token in `--c`. The light top edge, dark bottom edge and pressed state are calculated with `oklab(from var(--c) ...)`. Use `oklab`, not `oklch`: with `oklch` the greys turn pink. Only buttons that commit to something get edges (Build, Stop, Commit, Approve, Message the commander). Toolbar icons, the model picker and Send are flat.
 
 **Padding of a button.** It depends on what sits at each end. Copy the formulas from `.fit`, `.ico` and `.tx` in `redesign.css`.
 
@@ -93,7 +102,7 @@ GitHub Octicons, 16px set (`@primer/octicons`, MIT). The thread icon is the app'
 | Question | question | moss tile |
 | Approval | terminal | moss tile |
 | Turn failed | alert | rose tile |
-| Not merged | git-branch with x-circle-fill at its corner | rose tile |
+| Not merged | git-branch with x-circle-fill at its corner | rose, bare. No tile, because the commander handles it |
 | Checking and merging | git-merge-queue | neutral tile in the dock, bare elsewhere |
 | Merged | git-merge | moss, bare |
 | Waiting for another thread | hourglass | text3, bare |
@@ -105,7 +114,11 @@ Every icon that carries meaning has a word beside it or an accessible label.
 
 **Sidebar.** Groups in this order: Needs you, Working, Recent, Inactive. Needs you shows its count. A row is one line. A thread that needs the person gets a second line that says why, and a tile.
 
-**Crew in the sidebar.** Helpers hang under their commander on a tree line. The crew moves as one block to the group of its most urgent member, so a helper is never listed away from its commander. Urgency: needs you, working, recent, inactive. The count beside "Needs you" counts threads, not crews. The crew opens by itself while anyone in it works or needs the person. Closed, the commander's row shows the most urgent state and the number of helpers. If the person closes or opens it, keep their choice.
+**Crew in the sidebar.** Helpers hang under their commander on a tree line. The crew is listed in the group of its commander, so a helper is never listed alone. Only a commander, or a thread without a crew, can be in Needs you. Beside each working or waiting helper is a pulse of its last 12 actions, 58 × 16, with its health as an accessible label. A merged helper shows the merge icon instead. The crew opens by itself while anyone in it works. If the person closes or opens it, keep their choice.
+
+**Only the commander takes instructions.** A helper has no message box, on any screen. In its place is a bar: "Only the commander gives [name] instructions", Stop, and Message the commander. A finished helper has no Stop. Message the commander opens the commander's thread with the helper's name as a chip in the message box and focus after it. The person can also add a chip by typing @. The commander decides what to do with the message. When it passes it on, its thread shows a card: Passed on to, the helper, the time, the exact words, and Waiting, Working on it or Done. The helper's thread shows the same words as a card from the commander, marked "From your message". If the commander can't read the message right away, show "Waiting for the commander" under it. Stop works at once and doesn't go through the commander, but the commander is told.
+
+**A helper that needs something** asks its commander. The commander answers if it can. If it can't, it asks the person in its own dock and names the helper: "Run this command for Settings tests?" The commander never approves a command for the person. The answer goes back to the helper by itself. A failed check goes back to the helper first, with what the commander knows.
 
 **Toolbar.** Title, menu, space, crew button with the number of helpers (only in a crew), open beside, changes with its +/− count. In a helper, the title starts with its commander: "Ship the settings page › Theme switch". The first part goes to the commander. The chevron after the second part switches to another helper.
 
@@ -113,32 +126,65 @@ Every icon that carries meaning has a word beside it or an accessible label.
 
 **Exchange between threads.** One card in both threads: the other thread's name and the time, then Asked and Answered, and a link to the same moment on the other side.
 
-**Hover card.** Opens after 400 ms, or on keyboard focus, beside the row. It shows the last message, model and commander, changes, time and tokens, merge state, and Open beside and Copy link. It closes after 150 ms or with Esc. It never holds anything the person can't reach another way.
+**Hover card.** Opens after 400 ms, or on keyboard focus, beside the row. For a helper it shows the job, the pulse, the goals, model and commander, changes, time and tokens, health with its reason and what the commander did, and Open beside and Copy link. It closes after 150 ms or with Esc. It never holds anything the person can't reach another way.
 
-**Side panel.** One slot with two tabs, Crew and Changes. A thread without a crew has only Changes.
+**Side panel.** One slot with two tabs, Crew and Changes. A thread without a crew has only Changes. Crew shows the commander's report and a row per helper: name, health, pulse and goals, the least healthy first. The button in its header opens the crew view.
 
-**Crew panel.** The commander and its helpers as a tree, each with its state and one line about what it is doing. Below, the messages between them, with sender, receiver and time. The button in its header opens the crew map.
+**Crew view.** Two tabs, Now and History.
+- *Now* starts with the commander's report: two sentences at most, on who is fine, who isn't, and what it already did about it. It is rewritten when someone's health changes, not on every action. Below are the steps of the plan in order: the step, who has it, what it is based on, the pulse, the goals and the health. When the commander stepped in, its action is a line under that step. A step opens its helper.
+- *History* has one row per event, newest at the top: started, asked, answered, not merged, sent back, merged, waiting. What runs now is above the rest. Each helper has a line that leaves the commander where it started and returns where it merged. A dotted line is waiting. A row says how long the work took and opens the turn behind it. The same failure several times in a row is one row with a count.
 
-**Crew map.** One lane per thread, commander first, time from left to right, a line for now. A lane leaves the commander where the helper was started and returns where it merged. Solid is working, dashed is waiting. The lane takes the agent's color. Numbered arrows are messages and match the list below. A lane name opens that thread. Give the graph a text description for screen readers. The list below holds the same messages, so nothing is only in the drawing. When a crew is too long for the width, scroll the graph sideways and keep the names in place.
+**Pulse.** One bar per action, newest on the right, 4px wide with 5px between. All bars are centered on one line. Read: 28% of the height, `text3`. Change: 58%, `text2`. Check passed: 100%, `accent`. Check failed: 100%, `fault`. A change outside the brief: 58%, `text`. Waiting: one 2.6px dot per 20 seconds, `text3`, at most 10. Quiet: a flat `fault` line. Never draw a bar that isn't an action in the log. When the same check fails with the same error 3 times, underline that part and write "Same error 3 times". The strip has a text label with the health and its reason. New bars push the strip left; with Reduce Motion they just appear.
 
-**Dock.** The message box. Its button carries the mode (Plan, Build, Full) and its chevron changes it. Enter sends. While a turn runs, the button becomes Stop, and Esc stops. A question, an approval, a failure or a blocked merge takes the place of the message box, and a text field stays as its last row, with the word Send. Keys 1 to 3 pick an answer, only while no text field has focus.
+**Health.** Checked in this order, the first match wins:
+
+| Health | What the app sees | What the commander does |
+|---|---|---|
+| Done | Merged | Nothing |
+| In circles | The same check failed with the same error 3 times, with no pass between | Gives it new information, or takes over |
+| Off its brief | It changed files its brief doesn't name | Asks why, or sends the work back |
+| Quiet | Its turn is running, but no action came for 5 minutes | Asks what is happening, then restarts it |
+| Waiting | It asked another thread for something and has done nothing since | Hurries the thread it waits for |
+| Running low | It has used 80% of its context | Asks for a summary and starts a fresh helper |
+| Steady | None of these | Leaves it alone |
+
+Keep 3, 5 minutes and 80% in one settings file, because they will be tuned. A long command that is still running is not Quiet. The app works out health; the commander is told when it changes.
+
+**Progress** is goals done, "2 of 3 goals". Never a percentage.
+- Up to 6 goals: one mark per goal, 14 × 6, 3px apart.
+- More than 6: one bar, 65 × 6, filled in proportion, with the count beside it. It never gets wider.
+- A click on the progress opens the goals under the row in three parts: Now (one), Next (at most 3), Just done (at most 2), and "See all 20 goals", which opens the full list in the helper's thread. One row is open at a time.
+- The commander aims for 7 goals or fewer per helper. When a job needs more, it first considers splitting it between helpers.
+
+**Long plans and big crews.** See NextMany.
+- Up to 7 steps: show them all, as in NextPulse.
+- More than 7: steps in progress stay open in plan order, in the shorter row of NextMany. Steps that are done fold into one line ("8 steps done, Steps 1 to 8"), and so do steps that haven't started. If done steps aren't next to each other, still use one line and leave out the numbers. The report starts with the count.
+- A step that needs attention is never folded.
+- Sidebar and Crew panel: with more than 5 helpers, list the ones that aren't done, least healthy first, and fold the rest as "8 done".
+- If more than 12 helpers work at once, the page scrolls. The report stays at the top.
+
+**Dock.** The message box. Its button carries the mode (Plan, Build, Full) and its chevron changes it. Enter sends. While a turn runs, the button becomes Stop, and Esc stops. A question, an approval or a failure takes the place of the message box, and a text field stays as its last row, with the word Send. Keys 1 to 3 pick an answer, only while no text field has focus.
 
 **Approval.** The whole command, wrapped, never scrolled or shortened. Approve and "Don't run it" are the same button twice, side by side. Neither is filled.
 
-**Merge.** A list of checks. The failing one is open at its first error. Then the merge with its state. "Fix it and merge" sends the error back to the helper.
+**Merge.** A list of checks in the helper's thread. The failing one is open at its first error. Then the merge with its state. Below it, what the commander told the helper to do.
 
-**Phone.** The thread list is the home screen: a large project name, search on the right, "Start a thread" at the bottom. No drawer. In a thread: back with the count of threads that need the person, title with one line of state, and changes. In a helper, that line is "Helping" and its commander's name. Changes, Details and Crew are sheets over the thread; drag down, tap outside or press Close to dismiss. A long press on a row opens Details. A tap on the title of a thread in a crew opens Crew. New thread: write first, at 22px, then mode, model and effort.
+**Phone.** The thread list is the home screen: a large project name, search on the right, "Start a thread" at the bottom. No drawer. In a thread: back with the count of threads that need the person, title with one line of state, and changes. In a helper, that line is "Helping" and its commander's name. Changes, Details and Crew are sheets over the thread; drag down, tap outside or press Close to dismiss. A long press on a row opens Details. A tap on the title of a thread in a crew opens Crew, with the tabs Now and History. New thread: write first, at 22px, then mode, model and effort.
 
 **Accessibility.** Everything works with a keyboard, with a visible focus ring (2px `accent`, 2px away). Sheets and dialogs hold focus and give it back. Respect Reduce Motion. State is never shown by color alone.
 
 ## 8. What the crew needs from the data
 
 - For each thread: the thread that started it, and when.
-- For each helper: intervals of working and waiting, and which thread it waits for.
+- The plan: steps, who has each one, and which steps or answers each is based on.
+- For each helper: its brief, its goals and which are done, and the files its brief names.
+- An action log for each helper: time, kind (read, change, check, other), the file or command, and the result. For a failed check, its first error, so two failures can be compared.
+- Which thread it waits for and since when, and how much of its context it has used.
 - The merge: state, time, hash, failed check and its first error.
-- Each message between threads: sender, receiver, time, text, and the message it answers.
+- Each message between threads: sender, receiver, time, text, the message it answers, and the message from the person that caused it.
+- The commander's report and its time.
 
-Show only what the app really records. Never invent a time, a state or a message to fill a board.
+Goals, plan, health and the report are probably new. The commander's own instructions must ask it to write the plan, the goals and the report. Show only what the app really records. Never invent a time, a state, a bar or a goal to fill a screen.
 
 ## 9. Not designed yet
 
