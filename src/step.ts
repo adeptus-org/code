@@ -20,6 +20,9 @@ export const editPreviews = (step: Step) => {
 const readable = (name: string) => name.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ").toLowerCase().replace(/^./, c => c.toUpperCase())
 const friendly = (text: string) => text.replace(/mcp__([\w-]+?)__([\w-]+)/g, (_, server, name) => `${readable(name)} (${server})`)
 
+/** A command without the shell that Codex runs it in. */
+export const shellCommand = (command: string) => command.replace(/^\/(?:usr\/)?bin\/(?:ba|z)?sh -lc (['"])(.*)\1$/s, "$2")
+
 export const describeStep = (step: Step) => {
   const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(step.name) ?? []
   const name = tool ? readable(tool) : step.name === "ToolSearch" ? "Load tools" : step.name
@@ -32,7 +35,7 @@ export const describeStep = (step: Step) => {
     ? ` · lines ${offset}–${offset + input.limit - 1}` : offset > 1 ? ` · from line ${offset}` : ""
   const selected = step.name === "ToolSearch" && subject.startsWith("select:")
     ? subject.slice(7).split(",").map(s => readable(s.trim().split("__").at(-1)!)).filter(Boolean) : []
-  const command = name === "Bash" ? subject.replace(/^\/(?:usr\/)?bin\/(?:ba|z)?sh -lc (['"])(.*)\1$/s, "$2") : subject
+  const command = name === "Bash" ? shellCommand(subject) : subject
   const detail = selected.length ? selected.join(", ") : friendly(command).replace(/\s+/g, " ").slice(0, 120) + range
   const target = tool === "send_message" && typeof input.thread === "string" ? `to ${input.thread.slice(0, 8)}` : detail
   const title = name === "Read" || name === "Bash" ? `${name === "Bash" ? "Run" : name} ${detail}`.trim()
