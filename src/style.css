@@ -288,6 +288,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .bar-card [data-bad] { color: var(--fault); }
 .bar-what { display: flex; align-items: baseline; gap: 5px; }
 .bar-what > :first-child { display: -webkit-box; overflow: hidden; min-width: 0; margin-right: 3px; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.bar-what > .bar-end { flex: none; align-self: flex-end; margin-left: -4px; }
 .bar-what[data-file] > :first-child { -webkit-line-clamp: none; }
 .bar-what > :is(.add, .del) { flex: none; font: 11px/16px var(--mono); }
 .bar-card > .bar-error { margin: 0; padding: 8px 10px; border-radius: 7px; background: var(--sunken); overflow-wrap: anywhere; white-space: pre-wrap; font-size: 11px; line-height: 17.6px; }

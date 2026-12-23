@@ -1311,7 +1311,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const halt = haltOf((yield* current(receiver)).entries)
       if (halt === undefined) return
       if (!job) return yield* Effect.fail("That thread was stopped, so it can't read this. Only its commander can start it again. Go on without it.")
-      if (halt.by === "person" && writtenAt((yield* current(sender)).entries) < halt.at)
+      if (halt.by === "person" && writtenAt((yield* current(sender)).entries) <= halt.at)
         return yield* Effect.fail("The user stopped this helper. Leave it stopped until they ask for it again, and go on with the work that doesn't need it.")
     })
 

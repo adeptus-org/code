@@ -704,9 +704,11 @@ const tailWords = ({ now, health: { word, reason, at } }: Pulse, last: Act | und
 }
 
 const barCard = (ui: Page.TemplateUI, { verb, code, file, name, end, lines, error, when, after }: BarWords) => {
-  const what = [...(verb ? [verb] : []), ...(code ? [ui.el("code", {}, ...(file ? code.split(/(?<=\/)/).flatMap((part, index) => index ? [ui.el("wbr", {}), part] : [part]) : [code]))] : []), ...(name ? [ui.el("b", {}, name)] : []), ...(end ? [ui.el("span", { ...(end.bad && { "data-bad": "" }) }, end.word)] : [])]
+  const what = [...(verb ? [verb] : []), ...(code ? [ui.el("code", {}, ...(file ? code.split(/(?<=\/)/).flatMap((part, index) => index ? [ui.el("wbr", {}), part] : [part]) : [code]))] : []), ...(name ? [ui.el("b", {}, name)] : [])]
   return [
-    ui.el("span", { class: "bar-what", ...(file && { "data-file": "" }) }, ui.el("span", {}, ...what.flatMap((part, index) => index ? [" ", part] : [part])), ...(lines ? counted(ui, lines.added, lines.removed) : [])),
+    ui.el("span", { class: "bar-what", ...(file && { "data-file": "" }) }, ui.el("span", {}, ...what.flatMap((part, index) => index ? [" ", part] : [part])),
+      // Outside the words, which are cut after two lines.
+      ...(end ? [ui.el("span", { class: "bar-end", ...(end.bad && { "data-bad": "" }) }, end.word)] : []), ...(lines ? counted(ui, lines.added, lines.removed) : [])),
     ...(error ? [ui.el("code", { class: "bar-error" }, error)] : []),
     ...(when.length ? [ui.el("small", {}, when.join(". "), ...(after ? [" ", ui.el("code", {}, after)] : []))] : []),
   ]
