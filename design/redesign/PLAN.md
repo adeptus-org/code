@@ -266,6 +266,12 @@ The second version settled some of these. Their numbers stay, because commits an
 125. **A tab's card starts with the thread's name when the thread asks something**, since its tab may cut it. The board has only the question. A thread that asks nothing shows its name and its commander's report, or else its last message.
 126. **New thread has no board.** It has the left part of NoSideNow: the title row with the list of threads, what the modes do and the link to connect plans under it, and the message box at the bottom.
 
+## History's lines, after the first test
+
+127. **"Answered" and "Didn't answer" don't count as working again in History.** The server also writes them for a helper that failed or was stopped. After a failure they are a dot on the rose. After a stop the helper has no line, so the dot is on the line of the one that asked.
+128. **In History a line begins where the message came that started its turn.** A helper asked by another after its work was in has a line from that question on, once something comes of it. When the message came while it was still busy, its line goes on through the mark.
+129. **A screen reader hears which question in History is still open**: "still waiting for the answer" after the row's words, or "still open" when it waits for the person.
+
 ## Approving a command
 
 - Every control in a question or an approval posts `answer` with the thread, the question and the command, never `reply`.

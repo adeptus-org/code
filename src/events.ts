@@ -187,10 +187,15 @@ const ends = (kind: CrewEvent["kind"]) => kind === "merged" || kind === "finishe
 export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, standing: ReadonlyArray<Standing>): { readonly rows: ReadonlyArray<Row>; readonly columns: number; readonly live: ReadonlyArray<Standing> } => {
   const spans: Array<Span> = []
   const now = new Map<string, Span>()
+  /** Where a helper whose work was over got a message from another one. */
+  const asked = new Map<string, number>()
   const spanOf = (thread: string, row: number, leaves: boolean) => {
     const known = now.get(thread)
     if (known) return known
-    const span: Span = { thread, from: row, to: row, leaves, begun: row, wait: undefined, faults: [], returns: new Set(), marks: new Map() }
+    // What comes of a message begins where that came.
+    const from = leaves ? row : asked.get(thread) ?? row
+    asked.delete(thread)
+    const span: Span = { thread, from, to: row, leaves, begun: from, wait: undefined, faults: [], returns: new Set(), marks: new Map(from < row ? [[from, "point"]] : []) }
     now.set(thread, span)
     spans.push(span)
     return span
@@ -204,6 +209,9 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, standing:
    * couldn't be cut short comes after that. */
   const stopped = new Map<string, number>()
   const leave = (thread: string) => { if (stopped.delete(thread)) now.delete(thread) }
+  /** The newest turn that a message of an earlier row started. A message that came while the helper was
+   * busy starts one as soon as the turn before it ends. */
+  const turns = new Map<string, number>()
 
   events.forEach(({ kind, by, to, open }, row) => {
     for (const thread of to) {
@@ -211,9 +219,13 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, standing:
       // A question that only the asker's log has was not read yet, so nothing starts with it.
       const starts = open.thread === thread || kind === "reply" || kind === "missed" || (by === lead && kind !== "question")
       if (starts) leave(thread)
+      if (open.thread === thread) turns.set(thread, Math.max(open.turn, turns.get(thread) ?? 0))
       const known = now.has(thread)
       // A message from another helper doesn't take up work that is over. What comes of it does.
-      if (!known && by !== lead) continue
+      if (!known && by !== lead) {
+        if (starts) asked.set(thread, row)
+        continue
+      }
       const span = spanOf(thread, row, by === lead)
       span.to = row
       if (starts) {
@@ -232,12 +244,25 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, standing:
       ownWait = waits ? row : undefined
       return
     }
-    if (by !== undefined && open.thread === at && open.turn > (stopped.get(at) ?? Infinity)) leave(at)
+    // The server writes these too, for a helper that ended without an answer. So they don't tell that
+    // it works again: only a turn that started does.
+    const settles = kind === "reply" || kind === "missed"
+    if (settles && stopped.has(at)) {
+      // Its line ended at the stop, so this shows on the line of the one that hears it.
+      const heard = to[0]!
+      if (heard === lead) own.set(row, "point")
+      else now.get(heard)?.marks.set(row, "point")
+      return
+    }
+    if (by !== undefined && (open.thread !== at || open.turn > (stopped.get(at) ?? Infinity))) leave(at)
     const span = spanOf(at, row, false)
     span.to = row
     span.marks.set(row, ends(kind) ? "done" : mark)
-    if (failed(kind)) span.faults.push({ from: row })
-    else if (by !== undefined) mend(span, row)
+    const goesOn = open.thread === at && (turns.get(at) ?? 0) > open.turn
+    if (failed(kind)) {
+      span.faults.push({ from: row, ...(goesOn && { to: row + 1 }) })
+      if (goesOn) span.begun = row + 1
+    } else if (by !== undefined && !settles) mend(span, row)
     if (waits) span.wait = row
     if (kind === "stopped") {
       span.wait = undefined
@@ -247,7 +272,10 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, standing:
     own.set(row, "point")
     span.returns.add(row)
     // A command can wait for the person after the work of its turn is in, and then the line goes on.
-    if (span.wait === undefined) now.delete(at)
+    if (span.wait !== undefined) return
+    // So it does when a message already waited for the end of that turn.
+    if (goesOn) span.begun = row
+    else now.delete(at)
   })
 
   const alone = standing.filter(({ id, waits }) => id !== lead && !(waits && now.get(id)?.wait !== undefined))

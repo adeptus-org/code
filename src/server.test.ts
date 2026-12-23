@@ -6,7 +6,7 @@ import { options } from "./app.server"
 import { App, Page } from "@adeptus/core/web"
 import { app, missingContent, Posted, stop, stopBeside, threadPage } from "./app"
 import { fakeThreads, thread } from "./threads.fake"
-import { Thread, Workspace, type Pulse, type ThreadSummary } from "./threads"
+import { Thread, Workspace, type CrewEvent, type Pulse, type ThreadSummary } from "./threads"
 
 it.effect("says why a Stop was refused, above the message box of the pane it was pressed in", () =>
   Effect.gen(function* () {
@@ -215,9 +215,8 @@ it.effect("tells in History who works, and says each outcome in words beside its
     const helpers = [helper("works", { state: "running", began: now - 120_000, preview: "Reading" }), helper("checked", { state: "running", began: now - 60_000, worktree: { branch: "b", state: "merging" } }), helper("fell")]
     const at = { at: now - 180_000, open: { thread: "a1", turn: 1 } }
     const events = [{ ...at, kind: "started" as const, by: "a1", to: ["works", "checked", "fell"] }, { ...at, kind: "held" as const, by: "fell", to: [], text: "Tests failed", times: 3 }]
-    const crew = (standing: ReadonlyArray<ThreadSummary>) => ({ now, lead: thread, helpers: standing, doing: { works: "Running npm test" }, events, plan: [] })
-    const historyOf = Effect.fnUntraced(function* (standing: ReadonlyArray<ThreadSummary>) {
-      const read = Thread.toLayer(() => Effect.succeed({ layout: "sides" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, crew: crew(standing), ...thread, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
+    const historyOf = Effect.fnUntraced(function* (standing: ReadonlyArray<ThreadSummary>, happened: ReadonlyArray<CrewEvent> = events) {
+      const read = Thread.toLayer(() => Effect.succeed({ layout: "sides" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, crew: { now, lead: thread, helpers: standing, doing: { works: "Running npm test" }, events: happened, plan: [] }, ...thread, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
       const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(), read) })
       const html = yield* Effect.flatMap(server.fetch("/t/a1?panel=history"), (response) => Effect.promise(() => response.text()))
       const history = /<section[^>]*aria-label="Crew history".*?<\/section>/s.exec(html)![0]
@@ -227,6 +226,11 @@ it.effect("tells in History who works, and says each outcome in words beside its
     expect(yield* historyOf(helpers)).toEqual(["1 working", "1 waiting", "1 failed check",
       "Working", "works Running npm test 2 min so far",
       "Earlier", "checked Running the checks 1 min so far Now", "fell Not merged, tests failed, 3 times in a row", "Commander Started works, checked and fell"])
+    // Only a question that is still open says so.
+    const asked = { ...at, kind: "question" as const, by: "fell", to: ["works"], text: "Which port?" }
+    const told = (standing: ReadonlyArray<ThreadSummary>) => Effect.map(historyOf(standing, [...events, asked]), (rows) => rows.find((row) => row.includes("Asked")))
+    expect(yield* told([helpers[0]!, { ...helpers[2]!, pulse: { now, bars: "", count: 0, health: { word: "Waiting", reason: "For works" } } }])).toMatch(/^fell Asked works , still waiting for the answer .*Which port\?$/)
+    expect(yield* told(helpers)).not.toContain("still")
     // Without anyone at work there are no groups.
     expect(yield* historyOf(helpers.slice(2))).toEqual(["1 failed check", "fell Not merged, tests failed, 3 times in a row", "Commander Started A deleted thread, A deleted thread and fell"])
   }),

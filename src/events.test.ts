@@ -193,3 +193,40 @@ it("counts helpers by where they stand, and failures one by one", () => {
   expect(tallyOf(events, "lead", [works("lead"), works("c"), waits("e")])).toEqual({ works: 1, waits: 1, done: 1, fault: 2, checks: true, stopped: 1 })
   expect(tallyOf([...events, did(8, "failed", "b")], "lead", [])).toMatchObject({ works: 0, waits: 0, done: 2, fault: 3, checks: false })
 })
+
+it("keeps the rose when a helper that failed is only said not to have answered", () => {
+  const fell = [did(1, "started", "lead", ["a", "b"]), did(2, "question", "a", ["b"], 2), did(3, "held", "b", [], 2)]
+  for (const kind of ["missed", "reply"] as const) {
+    const told = [...fell, did(4, kind, "b", ["a"], 2), did(5, "finished", "a", [], 2)]
+    expect(lineIn(railOf(told, "lead", []), "b")).toEqual(["leaves  ended", "ended", "fault fault", "point fault", "fault"])
+    // Once it starts again, or something else comes of it, the rose ends.
+    expect(lineIn(railOf([...told, did(6, "back", "lead", ["b"], 3)], "lead", [works("b")]), "b").slice(2)).toEqual(["fault fault", "point fault", "fault", "works", "works end"])
+    expect(lineIn(railOf(told, "lead", [works("b", 5)]), "b").slice(2)).toEqual(["fault fault", "point fault", "works", "works end"])
+  }
+  expect(lineIn(railOf([...fell, did(4, "wrote", "b", ["a"], 2), did(5, "merged", "b", [], 3)], "lead", []), "b").slice(2)).toEqual(["fault fault", "point ended", "done returns end"])
+})
+
+it("ends a stopped helper's line at its square, and shows what is said for it later on the other's line", () => {
+  const stop = [did(1, "started", "lead", ["a", "b"]), did(2, "question", "a", ["b"], 2), did(3, "stopped", "b", [], 2)]
+  for (const kind of ["missed", "reply"] as const) {
+    const rail = railOf([...stop, did(4, kind, "b", ["a"], 2)], "lead", [works("a")])
+    expect(lineIn(rail, "b")).toEqual(["leaves  ended", "ended", "stopped end", undefined, undefined])
+    expect(lineIn(rail, "a").slice(3)).toEqual(["point works", "works end"])
+    expect(lineIn(railOf([...stop, did(4, kind, "b", ["lead"], 2)], "lead", []), "lead").at(-1)).toBe("point end")
+  }
+})
+
+it("begins each line where its turn did, so that no dot stands alone", () => {
+  // b got its next job while it was busy, and began it as soon as the first was in.
+  const early = [did(1, "started", "lead", ["b"]), did(2, "wrote", "lead", ["b"], 2), did(3, "merged", "b"), did(4, "started", "lead", ["c"])]
+  expect(lineIn(railOf([...early, did(5, "merged", "b", [], 2)], "lead", [works("c")]), "b")).toEqual(["leaves  ended", "ended", "done returns ended", "ended", "done returns end", undefined])
+  expect(lineIn(railOf(early, "lead", [works("b")]), "b")).toEqual(["leaves  ended", "ended", "done returns works", "works", "works end"])
+  // The same after a failure, which was taken up at once.
+  expect(lineIn(railOf([...early.slice(0, 2), did(3, "held", "b"), early[3]!, did(5, "merged", "b", [], 2)], "lead", []), "b")).toEqual(["leaves  ended", "ended", "fault fault", "ended", "done returns end"])
+  // Another helper asks b after its work was in, and b fails or works on it.
+  const late = [did(1, "started", "lead", ["a", "b"]), did(2, "merged", "b"), did(3, "question", "a", ["b"], 2), did(4, "started", "lead", ["c"])]
+  expect(lineIn(railOf([...late, did(5, "failed", "b", [], 2)], "lead", []), "b")).toEqual(["leaves  ended", "done returns end", "point ended", "ended", "fault fault"])
+  expect(lineIn(railOf(late, "lead", [works("b")]), "b")).toEqual(["leaves  ended", "done returns end", "point works", "works", "works end"])
+  // As long as nothing comes of it, there is no line.
+  expect(lineIn(railOf(late, "lead", []), "b")).toEqual(["leaves  ended", "done returns end", undefined, undefined])
+})
