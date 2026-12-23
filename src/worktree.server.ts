@@ -107,6 +107,10 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     const currentBranch = Effect.flatMap(git(root, "symbolic-ref", "--short", "HEAD"), ({ ok, out }) =>
       ok ? Effect.succeed(out) : Effect.fail("The main checkout isn't on a branch, so a builder has nowhere to merge its work."))
 
+    // Every read of the thread list names each builder's target, so git is asked once, also when it
+    // has none. Only `aim` changes it.
+    const targets = new Map<string, string>()
+
     /** Records that builder `id`'s work goes to the branch the main checkout is on. Git refuses while
      * someone else writes its config, as when several builders start at once, so it tries again. */
     const aim = Effect.fnUntraced(function* (id: string) {
@@ -115,6 +119,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         Effect.flatMap((set) => (set.ok ? Effect.void : Effect.fail("Could not record where its work goes: " + said(set)))),
         Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 60 }),
       )
+      targets.set(id, name)
       return name
     })
     /** Where builder `id`'s work goes. A builder from before `aim` tried again can have no record. */
@@ -160,12 +165,11 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       return Option.some(`Note from the server: your worktree has an unfinished merge of ${target}${found} Don't run git merge, and don't abort this one.`)
     })
 
-    // A builder's target never changes, and every read of the thread list names it.
-    const targets = new Map<string, string>()
     const target = (id: string) => Effect.suspend(() => {
       const known = targets.get(id)
       return known !== undefined ? Effect.succeed(known) : Effect.tap(targetOf(tools, root, id), (name) => Effect.sync(() => {
-        if (name !== "") targets.set(id, name)
+        // `aim` may have recorded one while git answered.
+        if (!targets.has(id)) targets.set(id, name)
       }))
     })
 
