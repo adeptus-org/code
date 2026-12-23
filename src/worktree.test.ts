@@ -431,3 +431,67 @@ live("runs a created builder in its worktree, and tells the lead how the merge w
     expect(yield* openWorktrees(dir)).toEqual([])
     yield* after.shutdown
   }))
+
+live("stops the checks of a crew for good, also when one helper asked another", () =>
+  Effect.gen(function* () {
+    const { dir } = yield* repository
+    const calls = join(dir, "node_modules", "calls")
+    yield* Effect.promise(() => writeFile(calls, ""))
+    // The stand-in agent records its prompt. A builder commits a file, and ends once the test says so.
+    const script = `
+      const fs = require("node:fs"), { execFileSync } = require("node:child_process"), calls = ${JSON.stringify(calls)}
+      const token = JSON.parse(process.argv[process.argv.indexOf("--mcp-config") + 1]).mcpServers["adeptus-code"].headers.Authorization.slice(7)
+      const say = (line) => console.log(JSON.stringify(line))
+      let prompt = ""
+      process.stdin.on("data", (c) => (prompt += c)).on("end", () => {
+        say({ type: "system", subtype: "init", model: "m", session_id: "s" })
+        const file = prompt.match(/BUILD (\\S+)/)?.[1]
+        if (file) {
+          fs.writeFileSync(file, "built")
+          execFileSync("git", ["add", "-A"])
+          execFileSync("git", ["commit", "-qm", "build"])
+        }
+        fs.appendFileSync(calls, JSON.stringify({ token, prompt }) + "\\n")
+        const timer = setInterval(() => {
+          if (!fs.existsSync(calls + token)) return
+          clearInterval(timer)
+          say({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 })
+        }, 10)
+      })`
+    const slow = [process.execPath, "-e", "setInterval(() => {}, 1000)"]
+    const start = Effect.gen(function* () {
+      const scope = yield* Scope.make()
+      const worktrees = yield* makeWorktrees({ root: dir, checks: [slow] })
+      const turns = yield* Scope.provide(makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir: join(dir, "node_modules", "threads"), messages: true, worktrees }), scope)
+      yield* turns.resume
+      return { turns, shutdown: Scope.close(scope, Exit.void) }
+    })
+    const received = Effect.promise(async () => (await readFile(calls, "utf8")).split("\n").filter(Boolean).map((line): { token: string; prompt: string } => JSON.parse(line)))
+    const call = (part: string) => received.pipe(Effect.map((all) => all.find(({ prompt }) => prompt.includes(part))),
+      Effect.delay("10 millis"), Effect.repeat({ until: (found) => found !== undefined }), Effect.timeout("30 seconds"), Effect.map((found) => found!))
+    const end = ({ token }: { readonly token: string }) => Effect.promise(() => writeFile(calls + token, ""))
+    const one = yield* start
+    const lead = yield* one.turns.start("Lead the work", { mode: "build", model: "default", effort: "medium" })
+    const leading = yield* call("Lead the work")
+    const form = yield* one.turns.create(leading.token, { title: "Form", brief: "BUILD form.txt" })
+    const theme = yield* one.turns.create(leading.token, { title: "Theme", brief: "BUILD theme.txt" })
+    const [asking, asked] = [yield* call("BUILD form.txt"), yield* call("BUILD theme.txt")]
+    yield* one.turns.message(asking.token, theme.id, "Which field?", true)
+    yield* end(asking)
+    yield* end(asked)
+    yield* end(leading)
+    const summaries = (turns: typeof one.turns) => Effect.forEach([lead, form.id, theme.id], (id) => Option.getOrThrow(turns.get(id)))
+    yield* summaries(one.turns).pipe(Effect.delay("10 millis"), Effect.repeat({ until: ([first, ...builders]) => first!.state === "done" && builders.every(({ worktree }) => worktree?.state === "merging") }), Effect.timeout("30 seconds"))
+
+    yield* one.turns.stop(lead)
+    const shown = (turns: typeof one.turns) => Effect.map(summaries(turns), (all) => all.map(({ state, worktree, pulse }) => [state, worktree?.detail, pulse?.health.word]))
+    const held = ["done", "It was stopped with its crew before the merge.", "Not merged"]
+    yield* Effect.sleep("300 millis")
+    expect(yield* shown(one.turns)).toEqual([["done", undefined, undefined], held, held])
+    yield* one.shutdown
+    const two = yield* start
+    yield* Effect.sleep("500 millis")
+    expect(yield* shown(two.turns)).toEqual([["done", undefined, undefined], held, held])
+    expect(yield* received).toHaveLength(3)
+    yield* two.shutdown
+  }), 60_000)

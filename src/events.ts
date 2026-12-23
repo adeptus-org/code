@@ -93,6 +93,10 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
         fell = true
         add(at, reason.startsWith("Stopped") ? { kind: "stopped", ...ended(at) } : { kind: "failed", ...ended(at), text: reason })
       }),
+      Match.tag("called-off", () => {
+        fell = true
+        add(at, { kind: "stopped", by: id, to: [] })
+      }),
       Match.tag("landed", ({ ok, commit, reason = "" }) => {
         // A log that doesn't say the turn worked on its own branch had its end read as the end of the work.
         if (found.at(-1)?.kind === "finished" && found.at(-1)?.open.turn === turn) found.pop()

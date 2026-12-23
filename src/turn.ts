@@ -96,13 +96,15 @@ export const TurnEvent = Schema.Union([
   // The agent asked `thread` something, and can't go on without the answer. `at` is that message's time.
   // That thread's log has the message only once it reads it.
   Schema.TaggedStruct("asked", { thread: Schema.String, at: Schema.Number, text: Schema.optional(Schema.String) }),
+  // The crew was stopped while this thread, whose turn had ended, waited for an answer. It waits no more.
+  Schema.TaggedStruct("called-off", {}),
   // What the person wrote while the thread worked. It becomes a turn of its own once this one ends.
   Schema.TaggedStruct("queued", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), ...Choice }),
 ])
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "called-off"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -340,6 +342,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       case "report":
       case "goal":
       case "asked":
+      case "called-off":
         return Effect.void
     }
   }

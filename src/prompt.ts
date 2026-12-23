@@ -129,16 +129,21 @@ interface Started {
 /** The messages that thread `id` got, paired with what came back. An answer names its question. Of
  * other messages no log says whether one answers the other, so a pair says only what the logs do: the
  * turn that one message started sent one message back. With more of either, each stands alone, and so does what follows a reply. A job is answered
- * by its result, not by a message. */
-export const exchangesOf = (id: string, turnsOf: (thread: string) => ReadonlyArray<Started>): ReadonlyArray<Exchange> => {
+ * by its result, not by a message, and a question only by an answer that names it. `asked` is what `id`
+ * asked, since a thread that never read a question doesn't have it. */
+export const exchangesOf = (id: string, turnsOf: (thread: string) => ReadonlyArray<Started>, asked: ReadonlyArray<{ readonly thread: string; readonly at: number; readonly text?: string | undefined }> = []): ReadonlyArray<Exchange> => {
   const got = (thread: string) => turnsOf(thread).flatMap(({ from = [] }) => from)
   /** The message that `message`, which `to` got, came back for. */
-  const sentFor = (to: string, message: Message): Message | undefined => {
-    if (message.answers !== undefined) return got(message.thread).find(({ thread, at }) => thread === to && at === message.answers)
+  const sentFor = (to: string, message: Message): Pick<Message, "at" | "text" | "asks"> | undefined => {
+    if (message.answers !== undefined) {
+      const unread = to === id ? asked.find(({ thread, at }) => thread === message.thread && at === message.answers) : undefined
+      return got(message.thread).find(({ thread, at }) => thread === to && at === message.answers)
+        ?? (unread?.text === undefined ? undefined : { at: unread.at, text: unread.text, asks: true })
+    }
     const turn = turnsOf(message.thread)[message.turn - 1]
     const back = got(to).filter(({ thread, turn }) => thread === message.thread && turn === message.turn)
     const [sent, ...more] = (turn?.from ?? []).filter(({ thread }) => thread === to)
-    return turn?.parent !== to && back.length === 1 && sent !== undefined && more.length === 0 && sent.at < message.at
+    return turn?.parent !== to && back.length === 1 && sent !== undefined && more.length === 0 && !sent.asks && sent.at < message.at
       && sentFor(message.thread, sent) === undefined ? sent : undefined
   }
   return turnsOf(id).flatMap(({ from = [] }, index) => from.flatMap((message) => {

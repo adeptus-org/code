@@ -687,8 +687,154 @@ live("lets an answer through after the last message, but no question with it", (
     const last = yield* turn("Which size?")
     expect(yield* Effect.flip(turns.message(last.token, a, "Large, or?", true))).toContain("needs_reply false")
     yield* turns.message(last.token, a, "Large")
-    const done = yield* turn("Large")
+    // Each still owes the other the answer to an earlier question, and nothing after that.
+    const third = yield* turn("Large")
+    yield* turns.message(third.token, b, "Red")
+    yield* finish(last, "Said it")
+    const fourth = yield* turn("Red")
+    yield* turns.message(fourth.token, a, "The big one")
+    yield* finish(third, "Said it too")
+    const done = yield* turn("The big one")
     expect(yield* Effect.flip(turns.message(done.token, b, "Thanks"))).toContain("already passed 3 messages")
+  }), 60_000)
+
+live("keeps each question open until its own answer comes, whatever turns come between", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, finish } = yield* setup()
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const [form, theme, icons] = yield* Effect.forEach(["form", "theme", "icons"], (name) => turns.create(lead.token, { title: name, brief: "Do the " + name }))
+    const [one, two, three] = [yield* turn("Do the form"), yield* turn("Do the theme"), yield* turn("Do the icons")]
+    const health = Effect.map(Option.getOrThrow(turns.get(form!.id)), ({ pulse }) => pulse?.health)
+    const told = Effect.map(received, (all) => all.filter(({ prompt }) => prompt.includes("Note from the server")))
+    // Two for theme and one for icons. Theme answers the first, and says nothing to the second.
+    yield* turns.message(one.token, theme!.id, "Which field?", true)
+    yield* turns.message(one.token, icons!.id, "Which size?", true)
+    yield* turns.message(one.token, theme!.id, "Which default?", true)
+    yield* finish(one, "I asked three things")
+    yield* settled(turns, form!.id, "done")
+    yield* finish(two, "The theme is in")
+    const both = yield* turn("Which default?")
+    yield* turns.message(both.token, form!.id, "The field is theme")
+    const second = yield* turn("The field is theme")
+    // A turn about something else changes nothing, nor does what the commander wants meanwhile.
+    yield* turns.message(lead.token, form!.id, "Add a label too")
+    yield* finish(second, "Used the field")
+    yield* finish(yield* turn("Add a label too"), "Added the label")
+    yield* settled(turns, form!.id, "done")
+    expect(yield* health).toMatchObject({ word: "Waiting", reason: "For icons" })
+    expect(yield* told).toEqual([])
+
+    yield* finish(both, "System is the default")
+    const third = yield* turn("System is the default")
+    expect(third.prompt).toContain("You asked: Which default?")
+    expect(third.prompt).not.toContain("Which size?")
+    yield* finish(third, "Used the default")
+    yield* settled(turns, form!.id, "done")
+    expect(yield* health).toMatchObject({ word: "Waiting", reason: "For icons" })
+    // Stopped before it read the question.
+    yield* turns.stop(icons!.id)
+    const fourth = yield* turn("You asked: Which size?")
+    expect(fourth.prompt).toContain("gets no answer")
+    const { exchanges } = yield* Option.getOrThrow(turns.open(form!.id))
+    expect(exchanges.map(({ sent, replied, missed }) => [sent, replied, missed])).toEqual([
+      ["Which field?", "The field is theme", undefined], ["Which default?", "System is the default", undefined],
+      ["Which size?", "It was stopped before it read the question.", true],
+    ])
+    yield* finish(fourth, "Went on without it")
+    yield* settled(turns, form!.id, "done")
+    expect((yield* health)?.word).toBe("Finished")
+    yield* Effect.sleep("300 millis")
+    expect(yield* told).toHaveLength(2)
+    expect(yield* state(turns, id)).toBe("running")
+    expect(three.prompt).toContain("Do the icons")
+  }), 60_000)
+
+live("lets a question back pass before the first one is answered, or ends", () =>
+  Effect.gen(function* () {
+    const { server, turn, finish } = yield* setup()
+    const turns = yield* server
+    const [a, b] = [yield* turns.start("First", build), yield* turns.start("Second", build)]
+    yield* finish(yield* turn("Second"), "Ready")
+    yield* settled(turns, b, "done")
+    const ask = (from: Call, to: string, text: string, more = true) => Effect.andThen(turns.message(from.token, to, text, more), finish(from, text + " is sent"))
+    // The third message answers the question back. The first still gets its answer after that.
+    yield* ask(yield* turn("First"), b, "Which one?")
+    yield* ask(yield* turn("Which one?"), a, "Of which kind?")
+    yield* ask(yield* turn("Of which kind?"), b, "Of the round kind", false)
+    const back = yield* turn("Of the round kind")
+    expect(back.prompt).toContain("still waits for your answer")
+    yield* turns.message(back.token, a, "Then the red one")
+    const answered = yield* turn("Then the red one")
+    expect(answered.prompt).toContain("This answers what you asked")
+    expect((yield* Option.getOrThrow(turns.open(a))).exchanges.map(({ sent, replied }) => [sent, replied])).toEqual([["Of which kind?", "Of the round kind"], ["Which one?", "Then the red one"]])
+    yield* finish(back, "Told it")
+    yield* finish(answered, "Took it")
+    yield* settled(turns, a, "done")
+
+    // Each reads the other's question and asks one more. Nobody answers, and yet nobody waits for ever.
+    yield* turns.reply(a, "Once more", build)
+    yield* ask(yield* turn("Once more"), b, "Question 1")
+    yield* ask(yield* turn("Question 1"), a, "Question 2")
+    yield* ask(yield* turn("Question 2"), b, "Question 3")
+    yield* finish(yield* turn("Question 3"), "End of 3")
+    yield* finish(yield* turn("You asked: Question 3"), "End of 2")
+    yield* finish(yield* turn("You asked: Question 2"), "End of 1")
+    yield* finish(yield* turn("You asked: Question 1"), "All known")
+    yield* Effect.sleep("300 millis")
+    expect([yield* state(turns, a), yield* state(turns, b)]).toEqual(["done", "done"])
+  }), 60_000)
+
+live("ends a crew's waits when a person stops it, also after a restart, but tells a thread outside it", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, finish } = yield* setup()
+    const start = Effect.gen(function* () {
+      const scope = yield* Scope.make()
+      const turns = yield* Scope.provide(server, scope)
+      yield* turns.resume
+      return { turns, shutdown: Scope.close(scope, Exit.void) }
+    })
+    const one = yield* start
+    const outside = yield* one.turns.start("Outside", build)
+    const other = yield* turn("Outside")
+    const id = yield* one.turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const form = yield* one.turns.create(lead.token, { title: "Form", brief: "Do the form" })
+    const theme = yield* one.turns.create(lead.token, { title: "Theme", brief: "Do the theme" })
+    const asking = yield* turn("Do the form")
+    yield* turn("Do the theme")
+    yield* one.turns.message(asking.token, theme.id, "Which field?", true)
+    yield* one.turns.message(other.token, theme.id, "Which color?", true)
+    yield* finish(asking, "I asked")
+    yield* finish(other, "I asked too")
+    yield* finish(lead, "Waiting")
+    yield* finish(yield* turn(results), "Noted")
+    yield* settled(one.turns, id, "done")
+    const health = (turns: Turns) => Effect.map(Option.getOrThrow(turns.get(form.id)), ({ state, pulse }) => [state, pulse?.health.word])
+    expect(yield* health(one.turns)).toEqual(["done", "Waiting"])
+
+    yield* one.turns.stop(id)
+    expect(yield* health(one.turns)).toEqual(["stopped", "Stopped"])
+    yield* finish(yield* turn("You asked: Which color?"), "Went on without it")
+    yield* settled(one.turns, outside, "done")
+    yield* one.shutdown
+    const between = yield* start
+    yield* between.shutdown
+    const two = yield* start
+    yield* Effect.sleep("500 millis")
+    expect((yield* received).filter(({ prompt }) => prompt.includes("Which field?") || prompt.includes(results))).toHaveLength(1)
+    expect(yield* health(two.turns)).toEqual(["stopped", "Stopped"])
+    // The commander takes it up again, and nothing of the old question comes with that.
+    yield* two.turns.reply(id, "Take it up again", build)
+    const again = yield* turn("Take it up again")
+    yield* two.turns.message(again.token, form.id, "Finish the form")
+    yield* finish(yield* turn("Finish the form"), "The form is in")
+    yield* settled(two.turns, form.id, "done")
+    expect((yield* health(two.turns))[1]).toBe("Finished")
+    yield* finish(again, "Waiting")
+    expect((yield* turn("The form is in")).prompt).not.toContain("waits for the answer")
+    yield* two.shutdown
   }), 60_000)
 
 live("frees a thread whose sender left while it waited for a turn to end", () =>

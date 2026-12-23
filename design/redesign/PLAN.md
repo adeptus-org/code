@@ -222,9 +222,9 @@ The second version settled some of these. Their numbers stay, because commits an
 86. **The legend names "Changed outside its brief" only when such a bar is on screen.**
 87. **In the panel and on a phone, a tap on the goals opens the helper**, like the rest of its row. The full list is in its thread. Only Now, which has room for it, opens the goals in place.
 88. **A step that the commander calls done stays in view while one of its helpers still needs someone**, such as one that failed or waits for an approval.
-89. **A question that gets no message back is settled by the server.** The one that asked gets the other's final reply, or hears why none comes. History then says "Didn't answer", and the card "No answer".
+89. **A question that gets no message back is settled by the server.** The one that asked gets the other's final reply, or hears why none comes. History then says "Didn't answer", and the card "No answer". A question stays open until its own answer or that word comes, whatever turns come between, and a question back doesn't answer it. **Stop on a commander ends every wait in its crew**: a helper that waited says "Stopped", and starts again only when its commander writes to it.
 90. **A turn that one helper starts in another belongs to their commander's crew.** It hears of trouble in it, and of its result when that was merged, held back or failed. A turn that only answered gives it nothing to do.
-91. **An answer goes through after the last of the 3 messages**, since its question was let through. A new question with it doesn't.
+91. **An answer goes through after the last of the 3 messages**, since its question was let through. A new question with it doesn't. Two threads that each owe an answer both get to give it.
 92. **A stopped helper says "Stopped" in the sidebar, also when it is Off its brief.** Its card and Now say the second.
 
 ## Approving a command

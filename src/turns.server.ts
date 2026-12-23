@@ -158,15 +158,15 @@ const reportOf = (entries: ReadonlyArray<Entry>) => {
   return event?._tag === "report" && began !== undefined ? { text: event.text, at: began + entries[index]!.at * 1000 } : undefined
 }
 
-/** When the newest turn asked `thread` something that it can't go on without. A turn since then had
- * the answer, or went on without. */
-const questionTo = (entries: ReadonlyArray<Entry>, thread: string) => {
-  const event = entries.slice(entries.findLastIndex(({ event }) => event._tag === "prompt")).findLast(({ event }) => event._tag === "asked" && event.thread === thread)?.event
-  return event?._tag === "asked" ? event.at : undefined
+/** What a thread asked others and still waits for, oldest first. Only an answer to that question, or
+ * word that none comes, ends the wait: a turn since then can be about something else. So does a Stop on
+ * the whole crew. */
+const waitsOf = (entries: ReadonlyArray<Entry>) => {
+  const since = entries.slice(entries.findLastIndex(({ event }) => event._tag === "called-off"
+    || (event._tag === "failed" && event.reason === cancelled) || (event._tag === "landed" && event.reason === cancelledMerge)) + 1)
+  const answered = new Set(promptsOf(since).flatMap(({ from = [] }) => from.map(({ thread, answers }) => `${thread} ${answers}`)))
+  return since.flatMap(({ event }) => event._tag === "asked" && !answered.has(`${event.thread} ${event.at}`) ? [event] : [])
 }
-/** What the newest turn asked other threads, and waits for. */
-const waitsOf = (entries: ReadonlyArray<Entry>) =>
-  entries.slice(entries.findLastIndex(({ event }) => event._tag === "prompt")).flatMap(({ event }) => event._tag === "asked" ? [event] : [])
 
 /** What the server does for a thread runs as the person last asked it to, not in a mode that another
  * thread's message lowered it to. */
@@ -186,7 +186,8 @@ const jobNote = (entries: ReadonlyArray<Entry>, turn: ReadonlyArray<Entry>) => {
   const goals = goalsOf(entries) ?? []
   const missing = goals.flatMap(({ text, done }, index) => done === undefined ? [`${index + 1}. ${text}`] : [])
   const strayed = strayedIn(entries)
-  const waits = turn.some(({ event }) => event._tag === "asked")
+  // One that asked and has had a turn since went on, or waits for another answer.
+  const waits = waitsOf(entries).length > 0 || (turn.at(-1) !== entries.at(-1) && turn.some(({ event }) => event._tag === "asked"))
   return (goals.length === 0 ? "" : missing.length === 0 ? `\n\nIt marked all ${goals.length} of its goals as done.` : `\n\nIt marked ${goals.length - missing.length} of ${goals.length} goals as done. Not done:\n${missing.join("\n")}`) +
     (strayed.length ? `\n\nIt changed files that its job doesn't name: ${strayed.join(", ")}.` : "") +
     (waits ? "\n\nIt asked another thread something and waits for the answer. It goes on by itself once that comes." : "")
@@ -221,6 +222,7 @@ const stateOf = ({ entries, over }: Log): ThreadState => {
   if (last?._tag === "prompt" || unlanded(entries)) return "running"
   if (last?._tag === "done") return last.ok ? "done" : "failed"
   if (last?._tag === "failed") return last.reason.startsWith("Stopped") ? "stopped" : "failed"
+  if (last?._tag === "called-off") return "stopped"
   return over ? "failed" : "running"
 }
 
@@ -230,10 +232,18 @@ const stopped = "Stopped."
 const restarted = "Stopped when the server restarted."
 const cancelled = "Stopped with the thread that asked for it."
 const halted = "Stopped by its commander."
+const stoppedMerge = "It was stopped before the merge."
 const haltedMerge = "The commander stopped it before the merge."
+const cancelledMerge = "It was stopped with its crew before the merge."
 const reasonOf = (entries: ReadonlyArray<Entry>) => {
   const last = lastTurnEntry(entries)?.event
-  return last?._tag === "failed" ? last.reason : undefined
+  return last?._tag === "failed" ? last.reason : last?._tag === "called-off" ? cancelled : undefined
+}
+/** Whether someone stopped the thread's newest turn, or the merge after it. What agents owe it then
+ * waits for its next turn, which only a message starts. */
+const isStopped = (entries: ReadonlyArray<Entry>) => {
+  const reason = reasonOf(entries)
+  return (reason !== restarted && reason?.startsWith("Stopped") === true) || [stoppedMerge, haltedMerge, cancelledMerge].includes(landedOf(entries)?.reason ?? "")
 }
 
 /** Limit the sidebar, never the lifetime of a bookmarked conversation. */
@@ -378,7 +388,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           )
           const entries = text.split("\n").flatMap((line) => Option.toArray(decodeEntry(line)))
           const last = lastTurnEntry(entries)
-          const open = last !== undefined && last.event._tag !== "done" && last.event._tag !== "failed"
+          const open = last !== undefined && last.event._tag !== "done" && last.event._tag !== "failed" && last.event._tag !== "called-off"
           if (open) entries.push({ at: last.at, event: { _tag: "failed", reason: restarted } })
           // Repair an interrupted append without rewriting intact legacy logs on every read.
           if (open || !text.endsWith("\n")) {
@@ -470,7 +480,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           const asked = promptsOf(turn)[0]
           const landed = landedOf(turn)
           const quiet = asked !== undefined && isAside(asked, id) && state === "done" && landed?.commit === undefined && landed?.ok !== false
-          const due = asked?.parent === id && state !== "running" && !quiet && landed?.reason !== haltedMerge &&
+          const due = asked?.parent === id && state !== "running" && !quiet && landed?.reason !== haltedMerge && landed?.reason !== cancelledMerge &&
             reasonOf(turn) !== cancelled && reasonOf(turn) !== halted && (given.get(key(thread, index + 1)) ?? 0) < 2
           if (!due) return []
           const last = lastTurnEntry(turn)?.event
@@ -543,8 +553,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** What became of the question that thread `id` sent to `thread` at `at`, once no answer comes any
      * more: that thread's final reply, or why there is none. The logs alone say so, apart from what a
      * thread hasn't read. */
-    const unanswered = Effect.fnUntraced(function* (id: string, run: Run, { thread, at }: Extract<TurnEvent, { _tag: "asked" }>) {
-      const none = { missed: undefined, hops: 0, turn: 1, text: "" }
+    const unanswered = Effect.fnUntraced(function* (id: string, run: Run, { thread, at, text: question }: Extract<TurnEvent, { _tag: "asked" }>) {
+      const none = { question, missed: undefined, hops: 0, turn: 1, text: "" }
       if (run.inbox?.some(({ message }) => message.thread === thread && message.answers === at)) return []
       const other = runs.get(thread)
       if (other === undefined) return [{ ...none, thread, at, missed: true, text: "The thread was deleted." }]
@@ -556,18 +566,19 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       // A busy thread can be about to read it.
       if (turn === undefined) return other.claimed ? [] : [{ ...none, thread, at, missed: true, text: "It was stopped before it read the question." }]
       const state = stateOf({ entries: turn, over: false })
-      // A person who stopped the crew doesn't want more work from it.
-      if (state === "running" || reasonOf(turn) === cancelled) return []
-      // It can wait for an answer itself, and then still give this one.
+      if (state === "running") return []
+      // It can wait for an answer itself, and then still give this one. Only what it asked after it read
+      // this counts: two threads that waited for each other's older questions would wait for ever.
       const open = turn.some(({ event }) => event._tag === "asked" || event._tag === "ask")
-      if (open && (other.claimed || askOf(entries) !== undefined || (stateOf({ entries, over: true }) === "done" && waitsOf(entries).length > 0))) return []
+      const read = turn[0]?.began ?? 0
+      if (open && (other.claimed || askOf(entries) !== undefined || (stateOf({ entries, over: true }) === "done" && waitsOf(entries).some((asked) => asked.at >= read)))) return []
       // What it waited for came in a later turn, which then has its last word.
       const last = open ? turnsOf(entries).length - 1 : index
       const ended = turnsOf(entries)[last]!
       const finished = stateOf({ entries: ended, over: true }) === "done"
       const reply = finished ? clip(lastReply({ entries: ended, over: true })) : ""
       const why = finished ? "It ended its turn without an answer." : "It didn't finish: " + (reasonOf(ended) ?? "its agent reported an error.")
-      return [{ thread, at, hops: other.hops ?? 0, turn: last + 1, missed: reply === "" ? true : undefined, text: reply || why }]
+      return [{ question, thread, at, hops: other.hops ?? 0, turn: last + 1, missed: reply === "" ? true : undefined, text: reply || why }]
     })
 
     /** The turn that tells thread `id` of questions that nobody answered with a message, so that it
@@ -579,13 +590,14 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const now = yield* Clock.currentTimeMillis
       const lead = parentOf(entries)
       return Option.some<Request>({
-        prompt: found.map(({ thread, missed, text }) => `${agentHeader}${thread}\n` + (missed
+        prompt: found.map(({ thread, question, missed, text }) => `${agentHeader}${thread}\n` + (question ? `You asked: ${clip(question)}\n\n` : "") + (missed
           ? `Note from the server: what you asked this thread gets no answer. ${text} Go on with your work as far as you can without it, and say in your final reply what stays open.`
           : `Note from the server: this thread ended its turn without sending you an answer. This is its final reply, which may hold it. Go on with your work.\n\n${text}`)).join("\n\n"),
         choice: ownChoice(entries),
         hops: Math.max(run.hops ?? 0, ...found.map(({ hops }) => hops)),
         forwarded: true,
-        from: found.map(({ thread, turn, at, missed, text }) => ({ thread, turn, at: now, text, answers: at, missed })),
+        // Each has a time of its own, which is what tells two from one thread apart.
+        from: found.map(({ thread, turn, at, missed, text }, index) => ({ thread, turn, at: now + index, text, answers: at, missed })),
         // A helper goes on with its job, so what comes of it still returns to its lead.
         parent: lead !== undefined && runs.has(lead) ? lead : undefined,
       })
@@ -621,7 +633,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       if (stateOf(log) !== "running") return
       if (!unlanded(log.entries)) return yield* append(id, run, { _tag: "failed", reason: retired ? restarted : run.cancelled ?? stopped })
       // After a restart the merge starts again.
-      if (!retired) yield* append(id, run, { _tag: "landed", ok: false, reason: run.cancelled === halted ? haltedMerge : "It was stopped before the merge." })
+      if (!retired) yield* append(id, run, { _tag: "landed", ok: false, reason: run.cancelled === halted ? haltedMerge : run.cancelled === cancelled ? cancelledMerge : stoppedMerge })
     }, loaded)
 
     /** Frees thread `id` once its turns have ended, then passes on what waited for that. */
@@ -636,7 +648,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const { entries } = yield* current(run)
       const parent = parentOf(entries)
       if (parent) yield* wake(parent)
-      if (run.cancelled !== cancelled) yield* Effect.forEach(askersOf(entries, unread), wake, { discard: true })
+      yield* Effect.forEach(askersOf(entries, unread), wake, { discard: true })
       yield* wake(id)
     }, loaded)
 
@@ -690,12 +702,14 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const lead = promptsOf(before)[0]?.parent ?? parent
       const helper = lead !== undefined && runs.has(lead)
       const origin = yield* ServerOrigin
+      // Those that still wait for an answer to what an earlier turn read.
+      const waiting = (yield* Effect.forEach(askersOf(before), (asker) => readable(Effect.map(questionTo(asker, id), (at) => at === undefined ? [] : [asker])))).flat(2)
       // Pages can be changed through a browser, so a plan has none.
       const browser = browsers === undefined || choice.mode === "plan" ? undefined : join(browsers, id)
       const streamOf = ({ session, input }: ReturnType<typeof continuation>) => Match.value(provider).pipe(
         Match.when("codex", () => {
           // Past the last hop, only a question that was let through still gets its answer.
-          const replyTo = hops === 0 ? undefined : hops < maxHops ? senders : senders?.filter((sender) => from?.some(({ thread, asks }) => asks && thread === sender))
+          const replyTo = hops === 0 ? undefined : [...new Set([...waiting, ...(hops < maxHops ? senders ?? [] : (senders ?? []).filter((sender) => from?.some(({ thread, asks }) => asks && thread === sender)))])]
           return codexTurn(input, choice, session, messages ? { url: origin + "/api/mcp", token, helper, replyTo, env: guardEnv(origin, token) } : undefined, command, grace, cwd, browser)
         }),
         Match.when("claude", () => {
@@ -844,9 +858,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const waiting = Effect.gen(function* () {
           const written = yield* nextQueued(run)
           if (Option.isSome(written)) return written
-          const reason = reasonOf((yield* current(run)).entries)
-          const held = reason !== restarted && reason?.startsWith("Stopped")
-          return held ? Option.none<Request>() : yield* news(id, run)
+          return isStopped((yield* current(run)).entries) ? Option.none<Request>() : yield* news(id, run)
         })
         // Look before claiming, so a thread with nothing waiting never refuses a person's message.
         return Effect.flatMap(waiting, Option.match({
@@ -955,13 +967,35 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const stop = Effect.fn("Turns.stop")(function* (id: string) {
       const run = runs.get(id)
       if (run === undefined) return yield* Effect.fail("This turn is not on the server any more.")
+      // After a restart, a merge that hasn't started again has no fiber to end.
+      const end = (id: string, run: Run) => run.claimed && run.fiber ? Fiber.interrupt(run.fiber) : cutShort(id, run)
       // The thread itself first, so it can't answer its helpers' ends with more work.
-      if (run.fiber) yield* Fiber.interrupt(run.fiber)
-      const helpers = yield* working(id, (yield* current(run)).entries)
-      yield* Effect.forEach(helpers, ({ run }) => {
+      yield* end(id, run)
+      // What agents owe a thread can be starting a turn of it just now, so this waits for that. Those at
+      // rest then stop as well, or the end of a helper would wake them: the thread with a result on its
+      // way, and each that waits for an answer.
+      const { woken, waiting } = yield* Effect.gen(function* () {
+        const log = yield* current(run)
+        const crew = [{ id, run, log }, ...(yield* childrenOf(log.entries))]
+        const waiting = yield* Effect.filter(crew, (one) => stateOf(one.log) === "running" || isStopped(one.log.entries) ? Effect.succeed(false)
+          : waitsOf(one.log.entries).length > 0 ? Effect.succeed(true)
+          : Effect.map(one.id === id ? owed(id, log.entries) : Effect.succeed([]), (results) => results.length > 0))
+        yield* Effect.forEach(waiting, ({ id, run }) => append(id, run, { _tag: "called-off" }), { discard: true })
+        // What the person wrote meanwhile goes on.
+        return { waiting, woken: run.claimed && promptsOf(log.entries).at(-1)?.forwarded === true }
+      }).pipe(Semaphore.withPermit(waking))
+      if (woken) yield* end(id, run)
+      // One that has just ended can still be about to read its next message.
+      const helpers = (yield* childrenOf((yield* current(run)).entries)).filter(({ run, log }) =>
+        (stateOf(log) === "running" || run.claimed) && promptsOf(log.entries).at(-1)?.parent === id)
+      yield* Effect.forEach(helpers, ({ id, run }) => {
         run.cancelled = cancelled
-        return run.fiber ? Fiber.interrupt(run.fiber) : Effect.void
+        return end(id, run)
       }, { concurrency: "unbounded", discard: true })
+      if (waiting.length === 0) return
+      yield* changed
+      // A thread outside the crew can have asked one of those, and hears now that no answer comes.
+      yield* Effect.forEach(new Set(waiting.flatMap(({ log }) => [...askersOf(log.entries)])), wake, { discard: true })
     })
 
     /** Names thread `id`. The name is an entry of its log, so it survives a restart. */
@@ -1020,9 +1054,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const landed = newest?.ok && !newest.commit ? mergedOf(log.entries) ?? newest : newest
         const merging = unlanded(log.entries)
         const parent = prompts[0]?.parent
-        // It has done nothing since it asked, so what it asked is in its newest turn.
-        const question = state === "done" ? log.entries.slice(index).findLast(({ event }) => event._tag === "asked")?.event : undefined
-        const askedOf = question?._tag === "asked" ? runs.get(question.thread) : undefined
+        const askedOf = state === "done" && !isStopped(log.entries) ? waitsOf(log.entries).flatMap(({ thread }) => runs.get(thread) ?? [])[0] : undefined
         const waitsFor = askedOf && (yield* readable(current(askedOf))).map(({ entries }) => nameOf(entries))[0]
         const worktree: Worktree | undefined = prompts[0]?.worktree ? {
           branch: branchOf(id),
@@ -1117,7 +1149,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       for (const { id: other } of others.flat()) for (const { entries } of yield* readable(current(runs.get(other)!))) asked.set(other, promptsOf(entries))
       return {
         ...(yield* summary(id, run)), asked: readPrompt(prompts.at(-1) ?? { text: "" }), others: others.flat(),
-        exchanges: exchangesOf(id, (thread) => asked.get(thread) ?? []),
+        exchanges: exchangesOf(id, (thread) => asked.get(thread) ?? [], entries.flatMap(({ event }) => event._tag === "asked" ? [event] : [])),
         asking: requestsOf(helpers.flat()),
         crewed, passed, queued: queuedOf(entries).map(({ id, text, about }) => ({ id, text, about })),
       }
@@ -1168,6 +1200,20 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         return yield* Effect.fail(`This thread has given out ${maxJobs} jobs since the user last wrote. Report where the work stands and let them continue it.`)
     })
 
+    /** What `to` asked `from`, which has read it and hasn't answered. What its newest turn read comes first,
+     * then the oldest. */
+    const questionTo = Effect.fnUntraced(function* (to: string, from: string) {
+      const [asker, reader] = [runs.get(to), runs.get(from)]
+      if (asker === undefined || reader === undefined) return undefined
+      const prompts = promptsOf((yield* current(reader)).entries)
+      const read = (of: ReadonlyArray<Prompt>) => new Set(of.flatMap(({ from = [] }) => from.flatMap(({ thread, at }) => thread === to ? [at] : [])))
+      // An answer that waits until the asking thread is free is an answer too.
+      const answered = new Set([...(asker.inbox ?? []), ...(asker.unread ?? [])].flatMap(({ message }) => message.thread === from ? [message.answers] : []))
+      const [all, newest] = [read(prompts), read(prompts.slice(-1))]
+      const open = waitsOf((yield* current(asker)).entries).filter(({ thread, at }) => thread === from && all.has(at) && !answered.has(at))
+      return (open.find(({ at }) => newest.has(at)) ?? open[0])?.at
+    })
+
     /** Sends `text` from thread `from` to thread `to`, where it arrives as a follow-up, in the
      * mode and on the model `to` last ran with. A person sends a reply as it is; an agent's
      * message is one more hop in a conversation between threads. */
@@ -1182,11 +1228,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const job = by === "agent" && receiver.parent === from
       const sent = runs.get(from)?.hops ?? 0
       if (job) yield* allowJob(from)
-      const answers = by === "agent" ? questionTo((yield* current(runs.get(to)!)).entries, from) : undefined
+      const question = by === "agent" ? yield* questionTo(to, from) : undefined
+      // A question back is no answer, so the first one stays open.
+      const answers = needsReply ? undefined : question
       // The limit was counted for the question, so its answer still goes through. A question back doesn't.
-      if (by === "agent" && !job && sent >= maxHops && (answers === undefined || needsReply))
+      if (by === "agent" && !job && sent >= maxHops && answers === undefined)
         return yield* Effect.fail(
-          `This conversation has already passed ${maxHops} messages between threads. ` + (answers === undefined
+          `This conversation has already passed ${maxHops} messages between threads. ` + (question === undefined
             ? "Tell the user what you need instead; they can carry it on."
             : "You can still answer what that thread asked you: send this again with needs_reply false."),
         )
@@ -1194,6 +1242,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       // What another thread has a helper do is part of its crew's work too.
       const parent = job ? from : by === "agent" && receiver.parent !== undefined && runs.has(receiver.parent) ? receiver.parent : undefined
       const asks = by === "agent" && !job && needsReply ? true : undefined
+      const owes = by === "agent" && (yield* questionTo(from, to)) !== undefined
       const prompt = Match.value(by).pipe(
         Match.when("person", () => `A message from the thread "${name}", which is open beside this one:\n\n${text}`),
         Match.when(
@@ -1202,7 +1251,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
             job
               ? jobPrompt(from, text, receiver.worktree !== undefined)
               : `${agentHeader}${from}\n${asks ? "The sender can't go on without your answer. Send it with send_message, with thread set to the sender ID: your reply alone doesn't reach it."
-                : answers !== undefined ? "This answers what you asked. Go on with your work."
+                : answers !== undefined ? "This answers what you asked. Go on with your work." + (owes ? " The sender still waits for your answer to its own question: send it with send_message, with thread set to the sender ID." : "")
                 : "If asked to reply, use send_message with thread set to the sender ID."}\n\n${text}`,
         ),
         Match.exhaustive,
