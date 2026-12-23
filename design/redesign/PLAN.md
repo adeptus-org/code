@@ -184,7 +184,7 @@ The second version settled some of these. Their numbers stay, because commits an
 
 51. **A helper that waits for an approval says so in its bar**, with "See the request" in the place of "Message the commander". Its own thread doesn't show the command, since only the commander's can answer it.
 52. **The merge card names "main"**, not the commander, as the dock did. "Failed 3 times" comes with the pulse, which counts them.
-53. **A message about a helper keeps the message box, also while the commander asks for an approval or its last turn failed.** That stands in a line above it, with a way there. Otherwise the message would answer the other request.
+53. **A message about a helper keeps the message box, also while the commander asks for an approval or its last turn failed.** That stands in a line above it, with a way there. The name then stays after sending, so the next message is about the same helper too, until × or "See the request". A message about a helper never counts as the answer to the commander's own question. Otherwise the message would answer the other request.
 54. **A commander in Needs you keeps its count and chevron**, before its tile. The board shows neither, but then its helpers couldn't be folded.
 
 ## Approving a command

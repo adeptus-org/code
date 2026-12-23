@@ -236,13 +236,17 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .fold { display: flex; flex: none; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--inner); color: var(--text3); background: transparent; font-size: 11px; cursor: pointer; }
 .fold:hover { color: var(--text); }
 .row:has(.fold) .thread-link { padding-right: 4px; }
-/* All tiles stand in one column, so a commander's count goes before its tile. */
-@media (hover: hover), (max-width: 760px) {
-  .row:has(> .fold):has([data-need]) { position: relative; --edge-room: 8px; }
-  .row:has(> .fold) .thread-link[data-need] { padding-right: var(--edge-room); }
-  .row:has(> .fold) .thread-link[data-need] .words { padding-right: 38px; }
-  .row:has([data-need]) > .fold { position: absolute; right: calc(var(--edge-room) + 26px); }
+/* All tiles stand in one column, so a commander's count goes before its tile, and a row without
+ * "Open beside" leaves its room free where the others have it. */
+.row:has(> .fold):has([data-need]) { position: relative; --edge-room: 8px; }
+.row:has(> .fold) .thread-link[data-need] { padding-right: var(--edge-room); }
+.row:has(> .fold) .thread-link[data-need] .words { padding-right: 38px; }
+.row:has([data-need]) > .fold { position: absolute; right: calc(var(--edge-room) + 26px + var(--beside, 0px)); }
+@media (hover: none) and (min-width: 761px), (scripting: none) and (min-width: 761px) {
+  .threads:has(.beside) .row:has([data-need]) { --beside: 28px; }
+  .threads:has(.beside) .row:has([data-need]):not(:has(> .beside)) { padding-right: var(--beside); }
 }
+@media (pointer: coarse) and (min-width: 761px) { .threads:has(.beside) .row:has([data-need]) { --beside: 44px; } }
 
 /* The threads a commander started, each on a branch of the line that comes down from its icon.
  * Without JavaScript nothing could open them, so they all show. */
@@ -799,7 +803,11 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 /* What the thread does, above the message box. */
 .strip { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 16px; border-bottom: 1px solid var(--line); }
 .strip strong { flex: none; font-weight: 500; }
-.strip .cut { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.strip .cut-name { flex: 0 1 auto; min-width: 0; }
+/* A sentence with a name in it. Only the name gives way, so the rest always reads. */
+.cut-name { display: flex; }
+.cut-name > * { flex: none; white-space: pre; }
+.cut-name > .who { flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; }
 .strip code { min-width: 0; overflow: hidden; color: var(--text3); font: 11px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .strip > .octicon { flex: none; color: var(--text3); }
 .strip[data-tone="merged"] > .octicon { color: var(--accent-text); }
@@ -861,14 +869,18 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .bar p { display: flex; flex: 1; align-items: center; gap: 11px; min-width: 0; color: var(--text2); }
 .bar p > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bar-acts { display: flex; flex: none; gap: 8px; }
-/* On a phone and in a split, the words need a line of their own. */
-@container thread (max-width: 600px) {
+/* On a phone, in a split and beside a panel, the words need a line of their own. */
+@container thread (max-width: 700px) {
   .bar { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 8px 8px; }
   .bar p { justify-content: center; }
   .bar p > :last-child { flex: none; max-width: calc(100% - 27px); }
   .bar .who { display: none; }
   .bar-acts > .main { flex: 1; justify-content: center; }
   .bar-acts > .halt { flex: 0 1 33%; justify-content: center; }
+}
+@container thread (max-width: 340px) {
+  .bar .cut-name { display: block; }
+  .bar .cut-name > * { white-space: normal; }
 }
 
 /* What a helper does now, and what became of its work, at the end of its turn. */

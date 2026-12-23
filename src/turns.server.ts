@@ -94,12 +94,12 @@ const queuedOf = (entries: ReadonlyArray<Entry>) => {
 }
 
 /** The question that waits for the user. Only their own prompt answers it: a helper's result can
- * start another turn meanwhile. So can what they wrote before it was asked. */
+ * start another turn meanwhile. So can what they wrote before it was asked, or about a helper. */
 const askOf = (entries: ReadonlyArray<Entry>): Ask | undefined => {
   const index = entries.findLastIndex(({ event }) => event._tag === "ask")
   const event = entries[index]?.event
   const before = new Set(entries.slice(0, Math.max(0, index)).flatMap(({ event }) => (event._tag === "queued" ? [event.id] : [])))
-  const answered = promptsOf(entries.slice(index + 1)).some(({ forwarded, queued }) => !forwarded && !(queued && before.has(queued)))
+  const answered = promptsOf(entries.slice(index + 1)).some(({ forwarded, queued, about }) => !forwarded && about === undefined && !(queued && before.has(queued)))
   return event?._tag === "ask" && !answered ? { question: event.question, recommended: event.recommended, others: event.others, command: event.command } : undefined
 }
 const askedAtOf = (entries: ReadonlyArray<Entry>) => {

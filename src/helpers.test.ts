@@ -332,15 +332,19 @@ live("keeps what a person writes to a busy thread, and has its commander pass on
     yield* two.turns.stop(helper.id)
     expect((yield* passed).map((note) => note[3])).toEqual(["done", "failed", "lost"])
 
-    // A message from before a question doesn't answer it. One from after it does.
+    // Neither a message from before a question answers it, nor one about a helper. Another one does.
     const question = { question: "Which first?", recommended: "System", others: [] }
     yield* two.turns.reply(id, "Before it", build)
     yield* two.turns.ask(rename.token, question)
+    yield* two.turns.reply(id, "Make it blue", build, helper.id)
     yield* two.turns.reply(id, "After it", build)
     yield* finish(rename, "Asked")
     const before = yield* turn("Before it")
     expect((yield* view(two.turns)).ask).toEqual(question)
     yield* finish(before, "Noted")
+    const blue = yield* turn("Make it blue")
+    expect((yield* view(two.turns)).ask).toEqual(question)
+    yield* finish(blue, "Noted")
     yield* turn("After it")
     expect((yield* view(two.turns)).ask).toBeUndefined()
 

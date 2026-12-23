@@ -299,6 +299,9 @@ const sendOnEnter = (event: KeyboardEvent) => Effect.sync(() => {
 interface Addressing {
   readonly helpers: ReadonlyArray<HelperName>
   readonly helper: HelperName | undefined
+  /** Whether the name stays once its message is sent. While a request waits, that would take the
+   * message box's place, and the next message about the helper would answer it. */
+  readonly stays: boolean
   /** This page with another helper named, or none. */
   readonly href: (helper?: string) => string
 }
@@ -428,7 +431,8 @@ const Composer = Page.component(
         class: "composer",
         ...(props.thread && { ref: keepDraft({
           id: props.thread.id, turns: props.thread.turns, latest: props.thread.latest, queued: props.thread.queued, mode, model, effort,
-          sent: helper ? address() : Effect.void,
+          accepted: run._tag === "Succeeded" ? run.input.prompt : undefined,
+          sent: helper && !props.about?.stays ? address() : Effect.void,
           restore: (choice) => ui.state.update((s) => ({ ...s, ...choice })),
         }) }),
       },
@@ -1708,7 +1712,7 @@ const nothingOpen = (doc: Document) =>
 /** The dock's keys, and its focus. Escape stops the turn, and a number presses the answer it marks.
  * `shows` changes with what the dock asks: when a control that had focus went away with the last one,
  * focus moves to the new text field, where a key that is being typed can't approve anything. */
-const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: string }>()((dock, { pane }, _, signal) =>
+const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: string; readonly hold: (shows: string) => Effect.Effect<void> }>()((dock, { pane, shows, hold }, _, signal) =>
   Effect.gen(function* () {
     const turn = yield* turnIn(pane)
     const doc = dock.ownerDocument
@@ -1718,14 +1722,16 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
     const moved = focused.get(turn)?.isConnected === false && doc.activeElement === doc.body
     if (moved) field?.focus({ preventScroll: true })
     let since = performance.now()
-    // Someone may still be typing a message when a request takes its place. Until they pause, Enter
-    // doesn't send the rest of it as the answer.
+    // Someone may still be typing a message when a request takes its place. Until they pause, the first
+    // Enter doesn't send the rest of it as the answer. The dock then says so, and the next one does.
     let typed = field?.matches("input") && (moved || since - (typedAt.get(turn) ?? -Infinity) < 1000) ? since : undefined
     field?.addEventListener("keydown", (event) => {
       if (typed === undefined) return
       const now = performance.now()
       typed = now - typed < 1000 ? now : undefined
-      if (typed !== undefined && event.key === "Enter") event.preventDefault()
+      if (typed === undefined || event.key !== "Enter") return
+      event.preventDefault()
+      if (!event.repeat) typed = undefined
     }, { signal })
     /** Whether all of `element` is on screen, inside the dock's own scrolling. */
     const inView = (element: Element) => {
@@ -1735,6 +1741,10 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
     }
     doc.addEventListener("keydown", (event) => {
       const active = doc.activeElement
+      // An answer needs a moment without any key, whatever that key was. Someone who presses the same
+      // one again and again hasn't read it, and in "V1" or "16px" the "1" is no answer.
+      const rested = performance.now() - since > 600
+      since = performance.now()
       // With two threads on screen, a key is for the one that has focus.
       const mine = section.contains(active) || (active?.contains(section) && !doc.querySelector(".panes[data-split]"))
       if (!mine || event.defaultPrevented || event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !nothingOpen(doc)) return
@@ -1743,11 +1753,11 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
       const answer = dock.querySelector<HTMLButtonElement>(`button[data-digit="${CSS.escape(event.key)}"]`)
       const command = dock.querySelector(".command")
       // The answer was on screen long enough to be read, and all of what it approves is.
-      if (answer && performance.now() - since > 600 && inView(answer) && (command === null || inView(command))) answer.click()
-      // Someone who presses the same key again and again hasn't read it, so the wait starts over. So it
-      // does for one who writes and doesn't see that it goes nowhere: the "1" of "16px" is no answer.
-      else if (answer || event.key.length === 1) since = performance.now()
+      if (answer && rested && inView(answer) && (command === null || inView(command))) answer.click()
     }, { signal })
+    if (field?.matches("input")) yield* Stream.fromEventListener<KeyboardEvent>(field, "keydown").pipe(
+      Stream.filter((event) => event.key === "Enter" && event.defaultPrevented),
+      Stream.runForEach(() => hold(shows)))
   }),
 )
 
@@ -1987,15 +1997,15 @@ const HelperBar = Page.component({ uses: { nav: Navigator } }, ({ thread, lead, 
   })
   return ui.el("section", { class: "dock bar", key: "bar", "aria-label": "Instructions" },
     ui.el("p", {}, glyph(ui, lead.thread), asks ? ui.el("span", {}, "The commander is asking you about this")
-      : ui.el("span", {}, "Only the commander gives ", ui.el("span", { class: "who" }, titleOf(thread.title), " "), "instructions")),
+      : ui.el("span", { class: "cut-name" }, ui.el("span", {}, "Only the commander gives"), ui.el("span", { class: "who" }, " " + titleOf(thread.title)), ui.el("span", {}, " instructions"))),
     ui.el("div", { class: "bar-acts" }, ...(stop ? [stop] : []),
       ui.el("a", { class: "button main", href, ...(pane && { on: { click: toLead(pane) } }) }, tx(ui, asks ? "See the request" : "Message the commander"))))
 })
 
 /** Above a message about one helper, what else the commander needs from the person. That doesn't take
  * the message box's place meanwhile: what is written would answer it. */
-const setAside = (ui: Page.TemplateUI, mark: IconName, said: string, link: string, href: string) =>
-  ui.el("div", { class: "strip", key: "aside" }, icon(ui, mark), ui.el("strong", { class: "cut" }, said), ui.el("span", { class: "spacer" }),
+const setAside = (ui: Page.TemplateUI, mark: IconName, said: ReadonlyArray<Page.TemplateNode | string>, link: string, href: string) =>
+  ui.el("div", { class: "strip", key: "aside" }, icon(ui, mark), ui.el("strong", { class: "cut-name" }, ...said), ui.el("span", { class: "spacer" }),
     ui.el("a", { class: "text-button", href, "data-router-history": "replace" }, tx(ui, link)))
 
 /** The bottom of a thread: the message box, or what the thread needs instead. Until the turn's log
@@ -2013,6 +2023,8 @@ const Dock = Page.component(
       replied: services.router.form(pane === "main" ? reply : replyBeside),
       stopped: services.router.form(pane === "main" ? stop : stopBeside),
     }),
+    // What the dock asked when it held back an Enter.
+    state: () => "",
   },
   (props: DockProps, _services, ui, { prompt, status, steps, elapsed, answered, retried, replied, stopped }) => {
     const { pane, thread } = props
@@ -2043,7 +2055,8 @@ const Dock = Page.component(
     // An answered request stays on screen until the page has read what came after it.
     const settled = answers && answered._tag === "Succeeded"
     const busy = settled || (answers && answered._tag === "Pending") || (mine(retried) && retried._tag === "Pending") || (own && replied._tag === "Pending")
-    const said = [answers ? refusalOf(answered) : "", mine(retried) ? refusalOf(retried) : ""].filter(Boolean).join(" ")
+    const asks = shows === "ask" ? request!.id + JSON.stringify(request!.ask) : shows + thread.turns + (shows === "bar" && (running || merging) ? "stop" : "")
+    const said = [ui.state.value === asks && !busy ? "This request is new. Press Enter again to answer it." : "", answers ? refusalOf(answered) : "", mine(retried) ? refusalOf(retried) : ""].filter(Boolean).join(" ")
     const otherStop = "input" in stopped && ((stopped.input.thread !== undefined && stopped.input.thread !== thread.id)
       || (stopped.input.turns !== undefined && stopped.input.turns !== String(thread.turns)))
     const stoppable = running || waiting !== "" || merging
@@ -2068,7 +2081,7 @@ const Dock = Page.component(
       : thread.worktree?.state === "merged" ? [ui.el("div", { class: "strip", key: "strip", "data-tone": "merged" }, icon(ui, "gitMerge"),
         ui.el("strong", {}, thread.worktree.target ? "Merged into " + thread.worktree.target : "Merged"), ui.el("span", { class: "spacer" }), ui.el("code", {}, thread.worktree.detail ?? ""))]
       : []
-    return ui.el("div", { class: "composer-area", ref: dockKeys({ pane, shows: shows === "ask" ? request!.id + JSON.stringify(request!.ask) : shows + thread.turns + (shows === "bar" && (running || merging) ? "stop" : "") }) },
+    return ui.el("div", { class: "composer-area", ref: dockKeys({ pane, shows: asks, hold: ui.state.set }) },
       ui.el("p", { class: "visually-hidden", role: "status" }, announced),
       ui.el("form", { id: stopping.form, method: "post", hidden: true }, ...(pane === "side" ? [threadField(ui, thread.id)] : []),
         ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) })),
@@ -2086,9 +2099,9 @@ const Dock = Page.component(
         Match.when("message", () => ui.el("form", { method: "post", class: "dock", key: "message" },
           ...(pane === "side" ? [threadField(ui, thread.id)] : []),
           ...(!writing ? []
-            : request ? [setAside(ui, request.ask?.command === undefined ? "question" : "terminal", `${titleOf(request.title)} waits for your answer`, "See the request", props.address())]
-            : state === "failed" ? [setAside(ui, "alert", "The last turn failed", "See why", props.address())]
-            : trouble === "held" ? [setAside(ui, "alert", "Not merged", "See why", props.address())] : []),
+            : request ? [setAside(ui, request.ask?.command === undefined ? "question" : "terminal", [ui.el("span", { class: "who" }, titleOf(request.title)), ui.el("span", {}, " needs you")], "See the request", props.address())]
+            : state === "failed" ? [setAside(ui, "alert", ["The last turn failed"], "See why", props.address())]
+            : trouble === "held" ? [setAside(ui, "alert", ["Not merged"], "See why", props.address())] : []),
           ...strip,
           Composer(ui, {
             at: pane === "main" ? "" : "side-",
@@ -2097,7 +2110,7 @@ const Dock = Page.component(
             key: thread.id,
             thread,
             intent: props.reply,
-            about: { helpers: thread.crewed, helper, href: props.address },
+            about: { helpers: thread.crewed, helper, stays: thread.ask !== undefined || thread.asking.length > 0, href: props.address },
             placeholder: running ? "Add something while it works" : props.placeholder ?? "Ask for a follow-up",
             choice: thread,
             ...(running && { stop: stopping }),
@@ -2231,10 +2244,13 @@ const decodeDraft = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Stru
 const unsavedDrafts = new Map<string, string>()
 const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "latest" | "queued"> & Choice & {
   restore: (choice: Choice) => Effect.Effect<void>
+  /** The last message that the server took, which can be a moment before the page has read it. Until
+   * the text goes, the next message would repeat it. */
+  accepted: string | undefined
   /** Runs once the server has the message. */
   sent: Effect.Effect<void>
 }>()(
-  (composer, { id, turns, latest, queued, mode, model, effort, restore, sent }, _, signal) => Effect.gen(function* () {
+  (composer, { id, turns, latest, queued, mode, model, effort, restore, accepted, sent }, _, signal) => Effect.gen(function* () {
     const key = "adeptus-code:draft:" + id
     const field = composer.querySelector<HTMLTextAreaElement>('textarea[name="prompt"]')!
     const saved = Option.getOrUndefined(Option.flatMap(readStored(key), decodeDraft))
@@ -2249,7 +2265,7 @@ const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "lates
     const differs = (choice: Choice) => mode !== choice.mode || model !== choice.model || effort !== choice.effort
     // The user can keep typing while the server accepts the prefix sent with Cmd+Enter.
     const waits = queued.some(({ id, text }) => text === submitted?.trim() && !known?.includes(id))
-    if (submitted && saved?.turns !== undefined && (waits || (turns > saved.turns && latest === submitted.trim()))) {
+    if (submitted && saved?.turns !== undefined && (waits || accepted?.trim() === submitted.trim() || (turns > saved.turns && latest === submitted.trim()))) {
       if (!field.value) field.value = saved.text
       if (field.value.startsWith(submitted)) field.setRangeText("", 0, submitted.length, "preserve")
       submitted = undefined
