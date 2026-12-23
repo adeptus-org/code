@@ -147,7 +147,8 @@ export const codexTurn = (
   child.on("close", () => fail("Codex closed before the turn finished. Check your Codex installation and login."))
   const plan = choice.mode === "plan"
   const { ask, confirmed } = permissions[choice.mode]
-  const tools = toolsFor(choice.mode, messaging?.helper ?? false).has
+  const available = toolsFor(choice.mode, messaging?.helper ?? false)
+  const tools = available.has
   // Codex's reasoning efforts stop at xhigh, so a turn asked to run at max runs at xhigh.
   const effort = choice.effort === "max" ? "xhigh" : choice.effort
   const startTurn = () => send("turn/start", 4, { threadId, input: [{ type: "text", text: prompt, text_elements: [] }], effort })
@@ -159,7 +160,7 @@ export const codexTurn = (
     } }) } }
     send(Option.isSome(session) ? "thread/resume" : "thread/start", 3, {
       threadId: Option.getOrUndefined(session), cwd, model: choice.model, modelProvider: "openai",
-      ...ask, config, ...(messaging && { developerInstructions: standingInstructions }),
+      ...ask, config, ...(messaging && { developerInstructions: standingInstructions(available) }),
     })
   }
   createInterface({ input: child.stdout }).on("line", (line) => {

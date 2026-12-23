@@ -133,6 +133,8 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       if (yield* exists(join(cwd, ".git"))) {
         // Unfinished work, such as a conflict it was asked to resolve, stays as it is.
         if (!(yield* midMerge(cwd)) && (yield* clean(cwd))) {
+          // It can have checked out another commit, to look at it or test it.
+          if ((yield* git(cwd, "symbolic-ref", "--short", "HEAD")).out !== branch) yield* git(cwd, "switch", branch)
           const target = yield* aimed(id)
           const merged = yield* git(cwd, "merge", "--no-edit", target)
           const kept = !merged.ok && keepConflict && (yield* conflictsIn(tools, cwd, target)).length > 0
@@ -219,6 +221,9 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         const found = yield* Effect.result(aimed(id))
         if (Result.isFailure(found)) return held(found.failure)
         const target = found.success
+        // Another commit that it checked out isn't its work.
+        const branch = yield* git(cwd, "symbolic-ref", "--short", "HEAD")
+        if (branch.out !== branchOf(id)) return held(`Its worktree isn't on its own branch, ${branchOf(id)}, so nothing was merged. Switch back to it, with the work to merge.`)
         const unresolved = yield* conflictsIn(tools, cwd, target)
         if (unresolved.length > 0) return conflicted(target, unresolved)
         if (!(yield* clean(cwd))) return held("It left uncommitted changes. They need to be committed, or undone.")

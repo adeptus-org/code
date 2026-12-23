@@ -18,8 +18,9 @@ export const Message = Schema.Struct({
   /** The server wrote this: no answer came, and `text` says why. */
   missed: Schema.optional(Schema.Boolean),
   /** For a helper's first message, its job: the commander's step that it does, by its title, what it
-   * has to reach, and the files it may change. */
+   * has to reach, the files it may change, and whether it only tests, so nothing of it is merged. */
   step: Schema.optional(Schema.String),
+  testsOnly: Schema.optional(Schema.Boolean),
   goals: Schema.optional(Schema.Array(Schema.String)),
   files: Schema.optional(Schema.Array(Schema.String)),
 })

@@ -432,6 +432,74 @@ live("runs a created builder in its worktree, and tells the lead how the merge w
     yield* after.shutdown
   }))
 
+live("never merges what a helper that only tests did, and has it test again after a fix", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    const calls = join(dir, "node_modules", "calls")
+    yield* Effect.promise(() => writeFile(calls, ""))
+    const first = git(dir, "rev-parse", "HEAD")
+    // The tester commits a file and then checks out another commit. The lead runs until it is stopped.
+    const script = `
+      const fs = require("node:fs"), { execFileSync } = require("node:child_process")
+      const git = (...args) => execFileSync("git", args).toString().trim()
+      const token = JSON.parse(process.argv[process.argv.indexOf("--mcp-config") + 1]).mcpServers["adeptus-code"].headers.Authorization.slice(7)
+      const say = (line) => console.log(JSON.stringify(line))
+      let prompt = ""
+      process.stdin.on("data", (c) => (prompt += c)).on("end", () => {
+        say({ type: "system", subtype: "init", model: "m", session_id: "s" })
+        const tests = prompt.includes("own git worktree")
+        fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ token, prompt, ...(tests && { file: fs.readFileSync("a.txt", "utf8") }) }) + "\\n")
+        if (prompt.startsWith("Lead the work")) return setInterval(() => {}, 1000)
+        if (prompt.includes("Test it")) {
+          fs.writeFileSync("found.txt", "x")
+          git("add", "-A")
+          git("commit", "-qm", "found")
+          git("checkout", "-q", "${first}")
+        }
+        say({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 })
+      })`
+    const worktrees = yield* makeWorktrees({ root: dir, checks: [check] })
+    const turns = yield* makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, messages: true, worktrees })
+    const call = (part: string) =>
+      Effect.promise(async () => (await readFile(calls, "utf8")).split("\n").filter(Boolean)
+        .map((line): { token: string; prompt: string; file: string } => JSON.parse(line)).find(({ prompt }) => prompt.includes(part))).pipe(
+        Effect.delay("10 millis"), Effect.repeat({ until: (found) => found !== undefined }), Effect.timeout("30 seconds"), Effect.map((found) => found!))
+    yield* turns.start("Lead the work", { mode: "build", model: "default", effort: "medium" })
+    const { token } = yield* call("Lead the work")
+    const { id } = yield* turns.create(token, { title: "Tester", brief: "Test it", testsOnly: true })
+    const ended = Effect.suspend(() => Option.getOrThrow(turns.get(id))).pipe(
+      Effect.delay("10 millis"), Effect.repeat({ until: ({ state }) => state !== "running" }), Effect.timeout("30 seconds"))
+    expect((yield* call("Test it")).prompt).toContain("Nothing you change here is merged.")
+    const tested = yield* ended
+    expect(tested.state).toBe("done")
+    expect(tested.worktree).toBeUndefined()
+    expect(git(dir, "rev-parse", "HEAD")).toBe(first)
+
+    // The fix is merged meanwhile. The same helper then finds it in its worktree.
+    yield* Effect.promise(() => write(dir, "a.txt", "fixed\n"))
+    const fixed = git(dir, "rev-parse", "HEAD")
+    yield* Effect.suspend(() => turns.message(token, id, "Look again")).pipe(Effect.retry({ times: 100, schedule: Schedule.spaced("50 millis") }))
+    const again = yield* call("Look again")
+    expect(again.prompt).toContain("Nothing you change here is merged.")
+    expect(again.prompt).not.toContain("Commit your work")
+    expect(again.file).toBe("fixed\n")
+    yield* ended
+    expect(git(dir, "rev-parse", "HEAD")).toBe(fixed)
+  }))
+
+live("holds back a builder that ends on another branch than its own", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    const trees = yield* makeWorktrees({ root: dir, checks: [] })
+    const id = "88888888-eight"
+    const cwd = yield* trees.open(id)
+    const first = git(dir, "rev-parse", "HEAD")
+    git(cwd, "switch", "-qc", "elsewhere")
+    yield* Effect.promise(() => write(cwd, "b.txt", "b\n"))
+    expect(yield* land(trees, id)).toMatchObject({ ok: false, reason: expect.stringContaining("isn't on its own branch") })
+    expect(git(dir, "rev-parse", "HEAD")).toBe(first)
+  }))
+
 live("stops the checks of a crew for good, also when one helper asked another", () =>
   Effect.gen(function* () {
     const { dir } = yield* repository
