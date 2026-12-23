@@ -71,8 +71,10 @@ export const Pulse = Schema.Struct({
     /** The time the reason speaks of. */
     at: Schema.optional(Schema.Number),
   }),
+  /** How many of its newest actions go in circles, from the first failure on. */
+  circles: Schema.optional(Schema.Number),
   /** What its commander last wrote to it, after its job. */
-  told: Schema.optional(Schema.String),
+  told: Schema.optional(Schema.Struct({ text: Schema.String, at: Schema.Number })),
 })
 export type Pulse = typeof Pulse.Type
 export const Pulses = Schema.Record(Schema.String, Pulse)

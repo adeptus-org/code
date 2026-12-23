@@ -848,7 +848,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const waiting = last?.event._tag === "waiting"
         const failure = state === "failed" ? reasonOf(log.entries) : undefined
         // Its first message is its job.
-        const told = prompts.slice(1).flatMap((prompt) => prompt.from ?? []).findLast(({ thread }) => thread === parent)?.text
+        const told = prompts.slice(1).flatMap((prompt) => prompt.from ?? []).findLast(({ thread }) => thread === parent)
         return {
           id,
           prompt: prompts[0]?.text ?? "",
@@ -867,7 +867,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           waiting,
           failure,
           parent,
-          pulse: parent === undefined ? undefined : pulseOf({ state, waiting, failure, worktree, ask }, log.entries, now, limits, told?.slice(0, 400)),
+          pulse: parent === undefined ? undefined : pulseOf({ state, waiting, failure, worktree, ask }, log.entries, now, limits, told && { text: told.text.slice(0, 400), at: told.at }),
           helpers: (yield* working(id, log.entries)).length,
           ask,
           askedAt: ask && askedAtOf(log.entries),

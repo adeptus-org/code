@@ -67,13 +67,18 @@ const worst: ReadonlyArray<Pulse["health"]["word"]> = ["In circles", "Quiet", "F
 /** How many helpers a crew lists before it folds the ones that are done. */
 const unfolded = 5
 
+/** `helpers` with the least healthy first. */
+export const byHealth = <R>(helpers: ReadonlyArray<R>, healthOf: (helper: R) => Pulse["health"]["word"] | undefined): ReadonlyArray<R> => {
+  const rank = (helper: R) => worst.indexOf(healthOf(helper) ?? "Finished")
+  return [...helpers].sort((a, b) => rank(a) - rank(b))
+}
+
 /** The helpers of a crew to list, and those that are done, to fold. In a big crew, the least healthy
  * come first. The one on screen, `shown`, is never folded. */
 export const foldedOf = <R>(helpers: ReadonlyArray<R>, healthOf: (helper: R) => Pulse["health"]["word"] | undefined, shown: (helper: R) => boolean) => {
   if (helpers.length <= unfolded) return { listed: helpers, done: [] }
-  const rank = (helper: R) => worst.indexOf(healthOf(helper) ?? "Finished")
-  const isDone = (helper: R) => rank(helper) >= worst.indexOf("Finished") && !shown(helper)
-  return { listed: helpers.filter((helper) => !isDone(helper)).sort((a, b) => rank(a) - rank(b)), done: helpers.filter(isDone) }
+  const isDone = (helper: R) => worst.indexOf(healthOf(helper) ?? "Finished") >= worst.indexOf("Finished") && !shown(helper)
+  return { listed: byHealth(helpers.filter((helper) => !isDone(helper)), healthOf), done: helpers.filter(isDone) }
 }
 
 const checks: Record<string, string> = { "npm run typecheck": "Type check", "npm test": "Tests" }

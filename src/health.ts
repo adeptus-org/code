@@ -142,7 +142,11 @@ const longest = 40
 const barOf = ({ kind, ok }: Action) => kind === "change" ? "c" : kind === "check" && ok !== undefined ? (ok ? "p" : "f") : "r"
 
 /** The pulse of a helper at `now`. */
-export const pulseOf = (thread: Parameters<typeof healthOf>[0], entries: ReadonlyArray<Entry>, now: number, limits: ReadonlyMap<string, number>, told: string | undefined): Pulse => {
+export const pulseOf = (thread: Parameters<typeof healthOf>[0], entries: ReadonlyArray<Entry>, now: number, limits: ReadonlyMap<string, number>, told: Pulse["told"]): Pulse => {
   const actions = actionsOf(entries)
-  return { now, bars: actions.slice(-longest).map(barOf).join(""), count: actions.length, health: healthOf(thread, entries, now, limits, actions), ...(told !== undefined && { told }) }
+  const health = healthOf(thread, entries, now, limits, actions)
+  return {
+    now, bars: actions.slice(-longest).map(barOf).join(""), count: actions.length, health,
+    ...(health.word === "In circles" && { circles: actions.length - circlesIn(actions)!.from }), ...(told && { told }),
+  }
 }

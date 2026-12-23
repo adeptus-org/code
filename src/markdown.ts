@@ -139,5 +139,12 @@ export const lastSentence = (text: string) => {
   return line === undefined ? undefined : [...new Intl.Segmenter("en", { granularity: "sentence" }).segment(line)].at(-1)?.segment.trim().slice(0, 160)
 }
 
+/** What `text` starts with, up to its first full stop or line break. */
+export const firstSentence = (text: string) => {
+  const [line = ""] = text.trim().split("\n")
+  const [first] = new Intl.Segmenter("en", { granularity: "sentence" }).segment(line)
+  return (first?.segment ?? "").trim().replace(/[.:]$/, "")
+}
+
 /** Draws Markdown text as elements. */
 export const markdown = (ui: Page.TemplateUI, text: string): Array<Node> => blocks(ui, lex(text))

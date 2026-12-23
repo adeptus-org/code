@@ -13,9 +13,10 @@ The first version of the design is built and on `main`. `SPEC.md` is now the sec
 | Tokens, type, icons, buttons, sidebar groups, hover card, toolbar, transcript, Changes, phone home and sheets | Built, and they stay |
 | Message box, question, approval and failure in the dock | Built. They stay for a commander and for a thread without a crew |
 | A helper's actions and health, from its log | Built in `src/health.ts`. The sidebar, the hover card and a phone's details show them |
-| Crew panel | Half built: it opens, but shows a tree and messages instead of the report, pulse and goals |
+| Crew panel and the crew view's Now | Built from what the logs hold: job, pulse, health and the commander's last message. The report, steps and goals come with commit 7 |
 | Asked and Answered between threads | Half built: pairs say Sent and Replied |
-| Crew view, History, pulse, goals, the bar in a helper, the chip, "Passed on to", folding | Not built |
+| Pulse, folding, the bar in a helper, the chip, "Passed on to" | Built |
+| History, plan, goals, report, notices | Not built |
 
 ### What goes
 
@@ -69,7 +70,7 @@ Opus 5.6, Haiku, GPT-6.3 Astra and GPT-6.2 Sol were tried with stand-ins for the
 1. **Actions and health** from the log, as pure functions. Built.
 2. **Only the commander takes instructions.** The server refuses a person's message, forwarded reply or retry to a helper that has a commander. The bar, the chip and @, "Passed on to" and "From your message". Helpers' approvals in the commander's dock, and Needs you only for commanders and single threads. Built.
 3. **Pulse** in the sidebar and the hover card, with health, and folding past 5 helpers. Context used is recorded here. Built.
-4. **Crew panel and Now.** Until there is a plan, Now lists the helpers by their job, without step numbers, goals or a report. Older crews always look like this.
+4. **Crew panel and Now.** Until there is a plan, Now lists the helpers by their job, without step numbers, goals or a report. Older crews always look like this. Built.
 5. **History**, then the crew map goes.
 6. **Phone**: the bar, and Crew with Now and History.
 7. **Plan, goals, files, report and notices**, as far as Felipe agrees: the tools, then goals, steps and long plans on screen.
@@ -191,6 +192,11 @@ The second version settled some of these. Their numbers stay, because commits an
 57. **A helper in circles keeps its pulse after its turn ends**, as on NextHover, where its work was held back. The spec shows a pulse only while it works or waits.
 58. **The card quotes the commander's last message to the helper** where the board says what the commander did, since the app doesn't know that until there is a report.
 59. **Failed, Not merged and Stopped helpers count as not done**, so a big crew never folds them. Neither does it fold the helper on screen.
+60. **Until there is a report, the headline counts the helpers by health**, such as "1 done, 1 not merged, 1 steady". The board shows the commander's own words there.
+61. **Now lists helpers in the order they were started, and the panel puts the least healthy first.** The first reads as a plan, the second as a list of what to look at.
+62. **Past 7 helpers, Now folds the done ones** above the others. The panel folds them past 5, like the sidebar.
+63. **The line under a step is the commander's last message to that helper**, as in conflict 58, and it goes once the work is merged.
+64. **The panel still lists the crew's messages** and the crew view has the tab Map, until History replaces both.
 
 ## Approving a command
 

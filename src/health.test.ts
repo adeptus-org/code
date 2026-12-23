@@ -88,4 +88,8 @@ it("draws a letter per action, and waits for the person while a question is open
   expect(pulseOf({ state: "done", ask }, entries, began, new Map(), undefined).health).toMatchObject({ word: "Waiting", reason: "For an answer" })
   const many = pulseOf({ state: "running" }, [prompt, start, ...Array.from({ length: 50 }, (_, i) => call(i + 2, i < 49 ? "Read" : "Edit", {}, true)).flat()], began, new Map(), undefined)
   expect([many.count, many.bars.length, many.bars.at(-1)]).toEqual([50, 40, "c"])
+  // The first failure counts, and what was done between them. What came before doesn't.
+  const circling = [prompt, start, ...call(2, "Read", {}, true), ...failing(3, 1), ...call(4, "Edit", {}, true), ...failing(5, 2), ...failing(6, 3)]
+  expect(pulseOf({ state: "running" }, circling, began, new Map(), undefined)).toMatchObject({ bars: "rfcff", circles: 4 })
+  expect(pulseOf({ state: "running" }, circling.slice(0, -2), began, new Map(), undefined).circles).toBeUndefined()
 })

@@ -10,9 +10,9 @@ import { HoverCard } from "@adeptus/ui/hover-card"
 import { Input, Textarea } from "@adeptus/ui/input"
 import { partEl } from "@adeptus/ui/primitive"
 import { laneY, layoutOf } from "./lanes"
-import { fixable, foldedOf, groupsOf, heldReason, requestsOf, troubleOf, type Crew, type Group, type Need } from "./groups"
+import { byHealth, fixable, foldedOf, groupsOf, heldReason, requestsOf, troubleOf, type Crew, type Group, type Need } from "./groups"
 import { icon, type IconName } from "./icons"
-import { markdown } from "./markdown"
+import { firstSentence, markdown } from "./markdown"
 import { Palette, PickBeside } from "./palette"
 import { ico, notMerged, tile, tx, type TileKind } from "./parts"
 import { readPrompt, type Asked as Prompted, type Note, type Result } from "./prompt"
@@ -596,6 +596,8 @@ const ageOf = (ms: number) => {
 const healthReason = ({ now, health: { word, reason, at } }: Pulse) => {
   const age = at === undefined ? "" : ageOf(now - at)
   return Match.value(word).pipe(
+    Match.when("Done", () => reason + (at === undefined ? "" : " at " + sentAt(at))),
+    Match.when("Not merged", () => heldReason(reason).why),
     Match.when("Quiet", () => `${reason} for ${age}`),
     Match.when("Steady", () => age && `${reason} ${age} ago`),
     Match.when("Waiting", () => age ? `${age}, ${reason[0]!.toLowerCase()}${reason.slice(1)}` : reason),
@@ -607,7 +609,10 @@ const healthLine = (pulse: Pulse) => {
   return pulse.health.word + (reason ? ", " + reason[0]!.toLowerCase() + reason.slice(1) : "")
 }
 
-const strips = { row: { most: 12, wide: 2.5, step: 5, high: 16 }, card: { most: 33, wide: 4, step: 9, high: 30 } }
+const strips = {
+  row: { most: 12, wide: 2.5, step: 5, high: 16 }, card: { most: 33, wide: 4, step: 9, high: 30 },
+  panel: { most: 36, wide: 4, step: 9, high: 30 }, now: { most: 40, wide: 4, step: 9, high: 36 },
+}
 const barHeights: Record<string, number> = { r: 0.28, c: 0.58, p: 1, f: 1 }
 
 /** A helper's newest actions, a bar for each. While it waits, a dot follows for every 20 seconds. When
@@ -685,7 +690,7 @@ const healthEnd = (ui: Page.TemplateUI, thread: ThreadSummary, pulse: Pulse) => 
   const bad = unwell.includes(pulse.health.word)
   if (!bad && (thread.state !== "running" || thread.worktree?.state === "merging")) return cardEnd(ui, thread)
   return [ui.el("div", { class: "card-end", "data-tone": bad ? "fault" : "plain" }, ui.el("div", {}, ui.el("strong", {}, healthLine(pulse)),
-    ...(pulse.told ? [ui.el("span", {}, "The commander wrote: " + pulse.told)] : [])))]
+    ...(pulse.told ? [ui.el("span", {}, "The commander wrote: " + pulse.told.text)] : [])))]
 }
 
 /** What a helper was started for, without what the server adds for its agent. */
@@ -2800,28 +2805,85 @@ const crewMessages = (ui: Page.TemplateUI, { lead, helpers, messages }: CrewView
         ui.el("span", { class: "message-text" }, text))))))]
 }
 
-/** The commander and its helpers as a tree, then what they wrote to each other. `panel` keeps the crew
- * open behind a link. In a drawer, which covers the page, a link closes it. */
-const CrewPanel = (ui: Page.TemplateUI, crew: CrewView, shown: string, panel?: "crew") => {
-  const { lead, helpers, doing } = crew
-  const row = (thread: ThreadSummary, state: Page.TemplateNode) => {
-    const line = crewLine(thread, doing[thread.id])
-    return ui.el("a", { class: "crew-row", href: threadHref(thread.id, { panel }), ...((thread.state !== "running" || thread.waiting) && { "data-resting": "" }), ...(thread.id === shown && { "aria-current": "page" as const }) },
-      glyph(ui, thread),
-      ui.el("span", { class: "words" },
-        ui.el("span", { class: "crew-top" }, ui.el("span", { class: "title" }, titleOf(thread.title)), state),
-        ...(line ? [ui.el("span", { class: "why" }, line)] : [])))
-  }
-  return ui.el("div", { class: "panel-body" },
-    row(lead, ui.el("span", { class: "crew-state" }, "Commander")),
-    ui.el("ul", { class: "helpers", "aria-label": "Helpers" }, ...helpers.map((helper) => ui.el("li", { key: helper.id }, row(helper, crewState(ui, helper))))),
-    ...crewMessages(ui, crew, { panel }))
-}
+/** A helper's health and its reason. */
+const healthWords = (ui: Page.TemplateUI, pulse: Pulse) =>
+  ui.el("span", { class: "health", "data-health": pulse.health.word }, ui.el("b", {}, pulse.health.word), ui.el("small", {}, healthReason(pulse)))
+
+/** Whether nothing happens in the thread now. */
+const isResting = ({ state, waiting }: ThreadSummary) => state !== "running" || waiting === true
+
+/** A row per helper: how it is doing and what it did. `panel` keeps the crew open behind a link. In a
+ * drawer, which covers the page, a link closes it. */
+const CrewPanel = Page.component(
+  { uses: { feed: LiveFeed }, follows: ({ feed }) => ({ live: feed.pulses }) },
+  ({ crew, shown, panel }: { readonly crew: CrewView; readonly shown: string; readonly panel?: "crew" }, _services, ui, { live }) => {
+    const { listed, done } = foldedOf(crew.helpers, (helper) => newest(helper, live)?.health.word, ({ id }) => id === shown)
+    const row = (helper: ThreadSummary) => {
+      const pulse = newest(helper, live)
+      return ui.el("li", { key: helper.id }, ui.el("a", { class: "crew-row", href: threadHref(helper.id, { panel }), ...(isResting(helper) && { "data-resting": "" }), ...(helper.id === shown && { "aria-current": "page" as const }) },
+        ui.el("span", { class: "crew-top" }, glyph(ui, helper), ui.el("span", { class: "title" }, titleOf(helper.title)), ...(pulse ? [healthWords(ui, pulse)] : [])),
+        ...(pulse ? pulseStrip(ui, pulse, "panel") : [])))
+    }
+    return ui.el("div", { class: "panel-body" },
+      ui.el("ul", { class: "crew-list", "aria-label": "Helpers" }, ...byHealth(listed, (helper) => newest(helper, live)?.health.word).map(row)),
+      ...(done.length ? [ui.el("details", { class: "crew-done", key: "done" }, ui.el("summary", {}, icon(ui, "chevronRight", { size: 12 }), `${done.length} done`),
+        ui.el("ul", { class: "crew-list", "aria-label": "Helpers that are done" }, ...done.map(row)))] : []),
+      ...crewMessages(ui, crew, { panel }))
+  },
+)
+
+/** The crew view's two tabs. They stay on the page they are on, whose focus the click keeps. */
+const crewTabs = (ui: Page.TemplateUI, shown: "now" | "map", hrefs: Readonly<Record<"now" | "map", string>>) =>
+  ui.el("nav", { class: "crew-tabs", "aria-label": "Crew view" }, ...(["now", "map"] as const).map((name) =>
+    ui.el("a", { key: name, class: "picker", href: hrefs[name], "data-router-history": "replace", ...(name === shown && { "aria-current": "true" }), on: toCrewButton }, tx(ui, name === "now" ? "Now" : "Map"))))
+
+/** How many helpers the crew view lists before it folds the ones that are done. */
+const unfoldedSteps = 7
+
+/** What each helper was started for, what it did and how it is doing, in the order they were started.
+ * It takes the conversation's place. */
+const CrewNow = Page.component(
+  { uses: { feed: LiveFeed }, follows: ({ feed }) => ({ live: feed.pulses }) },
+  ({ crew, shown, tabs }: { readonly crew: CrewView; readonly shown: string; readonly tabs: Readonly<Record<"now" | "map", string>> }, _services, ui, { live }) => {
+    const helpers = crew.helpers.map((thread) => ({ thread, pulse: newest(thread, live) }))
+    const words = Map.groupBy(helpers, ({ pulse }) => pulse?.health.word ?? "Finished")
+    const isDone = ({ pulse }: (typeof helpers)[number]) => ["Done", "Finished"].includes(pulse?.health.word ?? "Finished")
+    const done = helpers.length > unfoldedSteps ? helpers.filter(isDone) : []
+    const step = ({ thread, pulse }: (typeof helpers)[number]) => {
+      const strip = pulse ? pulseStrip(ui, pulse, "now") : []
+      // The line under the bars that go in circles, as a part of the strip, which shrinks on a narrow page.
+      const { step: apart, wide } = strips.now
+      const across = (bars: number) => bars * apart - (apart - wide)
+      const bars = pulse?.bars.length ?? 0
+      const circled = strip.length && pulse?.circles ? across(Math.min(pulse.circles, bars)) / across(bars) * 100 : 0
+      return ui.el("li", { key: thread.id, ...(isResting(thread) && { "data-resting": "" }), ...(thread.id === shown && { "data-shown": "" }) },
+        ui.el("a", { class: "step-of", href: threadHref(thread.id) },
+          ui.el("b", {}, firstSentence(jobOf(thread)) || titleOf(thread.title)),
+          ui.el("span", {}, glyph(ui, thread), ui.el("span", { class: "title" }, titleOf(thread.title)))),
+        ui.el("div", { class: "step-pulse" }, ...strip, ...(circled ? [ui.el("small", { "aria-hidden": "true", style: `width: ${circled}%`, ...(bars <= 12 && { "data-short": "" }) }, pulse!.health.reason)] : [])),
+        ...(pulse ? [healthWords(ui, pulse)] : []),
+        // What the commander did about it. Once the work is in, it no longer matters.
+        ...(pulse?.told && !isDone({ thread, pulse }) ? [ui.el("p", { class: "step-told" }, glyph(ui, crew.lead, true), ui.el("span", {}, pulse.told.text), ui.el("time", {}, sentAt(pulse.told.at)))] : []))
+    }
+    const key = (kind: string, words: string) => ui.el("span", {}, ui.svg("svg", { class: "pulse", width: kind === "wait" ? "15" : "3", height: "14", viewBox: `0 0 ${kind === "wait" ? 15 : 3} 14`, "aria-hidden": "true" },
+      ...(kind === "wait" ? [1.5, 7.5, 13.5].map((cx) => ui.svg("circle", { cx: String(cx), cy: "7", r: "1.3" }))
+        : [ui.svg("rect", { "data-bar": kind, y: String(7 - barHeights[kind]! * 7), width: "3", height: String(barHeights[kind]! * 14), rx: "1.5" })])), words)
+    return ui.el("section", { class: "crew-now", "aria-label": "Crew" },
+      ui.el("header", {},
+        ui.el("div", {}, ui.el("p", {}, glyph(ui, crew.lead), `Crew, ${plural(helpers.length, "helper")}`),
+          ui.el("h2", {}, [...words].map(([word, { length }]) => `${length} ${word.toLowerCase()}`).join(", "))),
+        crewTabs(ui, "now", tabs)),
+      ...(done.length ? [ui.el("details", { class: "steps-done", key: "done" }, ui.el("summary", {}, icon(ui, "chevronRight", { size: 12 }), `${done.length} helpers done`), ui.el("ol", { class: "steps-now" }, ...done.map(step)))] : []),
+      ui.el("ol", { class: "steps-now", "aria-label": "Helpers" }, ...helpers.filter((helper) => !done.includes(helper)).map(step)),
+      ui.el("p", { class: "legend" }, ui.el("span", {}, "One bar per action, newest on the right"), ui.el("span", { class: "spacer" }),
+        key("r", "Read"), key("c", "Changed"), key("p", "Check passed"), key("f", "Check failed"), key("wait", "Waiting")))
+  },
+)
 
 /** Moves focus to the crew's button, which stays when the link that was clicked goes away. */
 const toCrewButton = { click: () => Effect.sync(() => document.querySelector<HTMLElement>(".crew-button")?.focus()) }
-const mapLink = (ui: Page.TemplateUI, href: string) =>
-  ui.el("a", { class: "icon-button", href, title: "Open the crew map", "aria-label": "Open the crew map", on: toCrewButton }, icon(ui, "screenFull"))
+const viewLink = (ui: Page.TemplateUI, href: string) =>
+  ui.el("a", { class: "icon-button", href, title: "Open the crew view", "aria-label": "Open the crew view", on: toCrewButton }, icon(ui, "screenFull"))
 
 /** Scrolls a map that is too wide for the page to what happens now, or in a crew that finished, to
  * where its last helper did. The commander's lane can go on long after. */
@@ -2832,7 +2894,7 @@ const showNewest = Page.ref<HTMLElement>()((element) => Effect.sync(() => {
 
 /** When each thread of the crew worked and waited, and what they wrote to each other, over time. It
  * takes the conversation's place. */
-const CrewMap = (ui: Page.TemplateUI, { crew, shown, close }: { readonly crew: CrewView; readonly shown: string; readonly close: string }) => {
+const CrewMap = (ui: Page.TemplateUI, { crew, shown, tabs }: { readonly crew: CrewView; readonly shown: string; readonly tabs: Readonly<Record<"now" | "map", string>> }) => {
   const members = [crew.lead, ...crew.helpers]
   const drawn = layoutOf(crew, midnightOf)
   const states = members.map(standing)
@@ -2876,7 +2938,7 @@ const CrewMap = (ui: Page.TemplateUI, { crew, shown, close }: { readonly crew: C
   })()
   return ui.el("section", { class: "crew-map", key: "map", "aria-label": "Crew map", ...(isBusy(crew) && { ref: refreshCrew() }) },
     ui.el("header", {}, ui.el("h2", {}, "Crew"), ui.el("span", { class: "counts" }, [...counts].map(([words, count]) => `${count} ${words}`).join(", ")),
-      ui.el("a", { class: "button", href: close, on: toCrewButton }, ico(ui, "x"), tx(ui, "Close map"))),
+      crewTabs(ui, "map", tabs)),
     ui.el("div", { class: "map-scroll", ref: showNewest() },
       ui.el("ol", { class: "lane-names", "aria-label": "Threads" }, ...members.map((thread, index) => ui.el("li", { key: thread.id },
         ui.el("a", { href: threadHref(thread.id), ...((thread.state !== "running" || thread.waiting) && { "data-resting": "" }), ...(thread.id === shown && { "aria-current": "page" as const }) }, glyph(ui, thread),
@@ -2892,7 +2954,7 @@ const CrewDrawer = Page.component(
     follows: ({ room }) => ({ room }),
     state: () => ({ drawer: Drawer.local({ id: "crew-drawer", driver: "pointer" }) }),
   },
-  (props: { readonly crew: CrewView; readonly thread: string; readonly split: boolean; readonly shown: boolean; readonly open: string; readonly closed: string; readonly map: string }, { nav }, ui, { room }) => {
+  (props: { readonly crew: CrewView; readonly thread: string; readonly split: boolean; readonly shown: boolean; readonly open: string; readonly closed: string; readonly view: string }, { nav }, ui, { room }) => {
     const { drawer } = ui.state.value
     const phone = room === "phone"
     const open = props.shown && room !== undefined && (room !== "wide" || props.split)
@@ -2902,9 +2964,9 @@ const CrewDrawer = Page.component(
           panelHead(ui, { shown: "crew", count: plural(props.crew.helpers.length, "helper"), ...(!phone && { crew: props.open, changes: panelHref(props.closed, "changes") }) },
             // The title opens this sheet, so the way to the thread's own details is here.
             ...(phone ? [ui.el("a", { class: "icon-button", href: withField(props.closed, "details", props.thread), "data-router-history": "replace", "aria-label": "Details of this thread" }, icon(ui, "kebab", { alone: true }))] : []),
-            mapLink(ui, props.map),
+            viewLink(ui, props.view),
             Drawer.Close(ui, drawer, { attrs: { class: "icon-button", "aria-label": "Close the crew" } }, icon(ui, "x"))),
-          CrewPanel(ui, props.crew, props.thread))))
+          CrewPanel(ui, { crew: props.crew, shown: props.thread }))))
   },
 )
 
@@ -3022,7 +3084,7 @@ const missingPane = (ui: Page.TemplateUI, id: string, close?: string) =>
 
 /** The panel open beside the page. The shell draws the changes, and a thread's page its crew. The map
  * of the crew takes the conversation's place. */
-const Panel = Schema.optional(Schema.Literals(["crew", "changes", "map"]))
+const Panel = Schema.optional(Schema.Literals(["crew", "changes", "now", "map"]))
 
 export const threadPage = Page.define({
   path: "/t/:id",
@@ -3069,7 +3131,7 @@ export const threadPage = Page.define({
     const leads = crew?.lead.id === page.data.id
     const lead = page.data.id === null ? undefined : leadOf(page.data)
     const crewShown = crew !== null && page.search.panel === "crew"
-    const mapShown = crew !== null && page.search.panel === "map"
+    const view = crew !== null && (page.search.panel === "now" || page.search.panel === "map") ? page.search.panel : undefined
     const { panel, about } = page.search
     const keep = { with: side, panel, about }
     const address = (about?: string) => page.hrefSelf({ search: { with: side, panel, about } })
@@ -3083,7 +3145,7 @@ export const threadPage = Page.define({
     const closed = page.hrefSelf({ search: keep })
     const unpanelled = page.hrefSelf({ search: { with: side, about } })
     const crewHref = page.hrefSelf({ search: { with: side, panel: "crew", about } })
-    const map = page.hrefSelf({ search: { with: side, panel: "map", about } })
+    const tabs = { now: page.hrefSelf({ search: { with: side, panel: "now", about } }), map: page.hrefSelf({ search: { with: side, panel: "map", about } }) }
     // Closing the thread beside also closes its step, if one is open.
     const alone = page.hrefSelf({ search: { panel, about } })
     const links = (pane: Pane): StepLinks => ({ pane, href: (step) => page.hrefSelf({ search: { ...keep, step } }), open: page.search.step })
@@ -3108,8 +3170,8 @@ export const threadPage = Page.define({
           ui.el("a", { class: "danger", href: page.hrefSelf({ search: { ...keep, manage: "delete" } }) }, "Delete"),
         )),
         ...(crew ? [ui.el("a", {
-          class: "picker crew-button", href: crewShown || mapShown ? unpanelled : crewHref,
-          "aria-label": "Crew, " + plural(crew.helpers.length, "helper"), ...((crewShown || mapShown) && { "aria-current": "true" }),
+          class: "picker crew-button", href: crewShown || view ? unpanelled : crewHref,
+          "aria-label": "Crew, " + plural(crew.helpers.length, "helper"), ...((crewShown || view) && { "aria-current": "true" }),
         }, ico(ui, "workflow"), tx(ui, String(crew.helpers.length)))]
           // On a phone, the title opens the crew, or else the details.
           : [ui.el("a", { class: "details-button", href: withField(closed, "details", page.data.id), "aria-label": "Details of this thread" })]),
@@ -3124,7 +3186,8 @@ export const threadPage = Page.define({
           remove: page.intent("remove"),
         }),
       ),
-      crew && mapShown ? CrewMap(ui, { crew, shown: page.data.id, close: crewHref }) : ui.el(
+      crew && view === "now" ? CrewNow(ui, { key: "now", crew, shown: page.data.id, tabs })
+        : crew && view === "map" ? CrewMap(ui, { crew, shown: page.data.id, tabs }) : ui.el(
         "div",
         { class: "conversation", key: "conversation", "data-turns": String(page.data.turns), ref: followNewest({ id: page.params.id }) },
         History(ui, { ...links("main"), known: knownOf(page.data), target: page.data.worktree?.target }),
@@ -3141,7 +3204,7 @@ export const threadPage = Page.define({
         ...drawQueued(ui, page.data),
         ...(page.data.beside === null || leadOf(page.data.beside) ? [] : [SendBeside(ui, { from: page.params.id, to: page.data.beside.id, intent: page.intent("sendBeside"), finished: page.data.state === "done" })]),
       ),
-      Dock(ui, { ...dock, changes: panelHref(unpanelled, "changes"), key: page.params.id, pane: "main", ...(mapShown && leads && { placeholder: "Message the commander" }), thread: page.data, lead: lead && leadAt(lead), providers: page.data.providers, reply: page.intent("reply"), stop: page.intent("stop") }),
+      Dock(ui, { ...dock, changes: panelHref(unpanelled, "changes"), key: page.params.id, pane: "main", ...(view && leads && { placeholder: "Message the commander" }), thread: page.data, lead: lead && leadAt(lead), providers: page.data.providers, reply: page.intent("reply"), stop: page.intent("stop") }),
     )
     return ui.el(
       "div",
@@ -3169,13 +3232,13 @@ export const threadPage = Page.define({
                 }),
           ]),
       ...(crew && crewShown ? [
-        ui.el("aside", { class: "crew-panel", "aria-label": "Crew", ...(isBusy(crew) && { ref: refreshCrew() }) },
+        ui.el("aside", { class: "crew-panel", "aria-label": "Crew" },
           panelHead(ui, { shown: "crew", crew: closed, changes: panelHref(unpanelled, "changes") },
-            mapLink(ui, map),
+            viewLink(ui, tabs.now),
             ui.el("a", { class: "icon-button", href: unpanelled, "aria-label": "Close the crew", on: toCrewButton }, icon(ui, "x"))),
-          CrewPanel(ui, crew, page.params.id, "crew")),
+          CrewPanel(ui, { crew, shown: page.params.id, panel: "crew" })),
       ] : []),
-      ...(crew ? [CrewDrawer(ui, { crew, thread: page.params.id, split: side !== undefined, shown: crewShown, open: crewHref, closed: unpanelled, map })] : []),
+      ...(crew ? [CrewDrawer(ui, { crew, thread: page.params.id, split: side !== undefined, shown: crewShown, open: crewHref, closed: unpanelled, view: tabs.now })] : []),
       StepInspector(ui, { open: page.search.step, closed, main: page.params.id, side }),
     )
   },

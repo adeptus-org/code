@@ -955,26 +955,81 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .crew-panel { display: flex; flex: 0 0 372px; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--line); }
 /* The changes button stays in the thread's toolbar, left of the panel. */
 @media (min-width: 1181px) { .app:has(.panes:not([data-split]) > .crew-panel) > .changes-toggle { margin-right: 391px; } }
-.crew-row { display: flex; align-items: flex-start; gap: 9px; min-height: 46px; padding: 6px 8px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
-.crew-row:hover { background: var(--raised); }
-.crew-row > .glyph { margin-top: 2px; }
-.crew-row .words { flex: 1; min-width: 0; }
-.crew-row :is(.title, .why) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.crew-row .title { flex: 1; min-width: 0; font-weight: 500; }
-.crew-row .why { min-height: 16px; color: var(--text2); font-size: 11px; line-height: 16px; }
-.panel-body > .crew-row .title { font-weight: 600; }
-.helpers .crew-row[aria-current] { background: var(--raised); }
-.crew-top { display: flex; align-items: center; gap: 8px; }
+.crew-list { margin: 0; padding: 0; list-style: none; }
+.crew-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; margin-inline: -8px; padding: 13px 8px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
+.crew-list li + li, .crew-done .crew-list { border-top: 1px solid var(--line); }
+.crew-row:hover, .crew-row[aria-current] { background: var(--raised); }
+.crew-top { display: flex; align-items: flex-start; gap: 8px; }
+.crew-top > .glyph { margin-top: 2px; }
+.crew-top .title { flex: 1; min-width: 5em; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.crew-done { border-top: 1px solid var(--line); }
+:is(.crew-done, .steps-done) > summary { display: flex; align-items: center; gap: 12px; min-height: 44px; color: var(--text2); font-weight: 500; list-style: none; cursor: pointer; }
+:is(.crew-done, .steps-done) > summary::-webkit-details-marker { display: none; }
+:is(.crew-done, .steps-done) > summary:hover { color: var(--text); }
+:is(.crew-done, .steps-done)[open] > summary .octicon { rotate: 90deg; }
+.health { min-width: 0; }
+.health :is(b, small) { display: block; }
+.health b { color: var(--text2); font-weight: 600; }
+.health small { overflow-wrap: anywhere; color: var(--text3); font-size: 11px; line-height: 16px; }
+.health:is([data-health="Steady"], [data-health="Running low"]) b { color: var(--text); }
+.health:is([data-health="In circles"], [data-health="Quiet"], [data-health="Failed"], [data-health="Not merged"]) b { color: var(--fault); }
+.crew-top .health { max-width: 60%; text-align: end; }
+.crew-top .health small { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* A strip that has no room shows its newest end whole, smaller. */
+:is(.crew-row, .step-pulse) > .pulse { max-width: 100%; }
+
+/* The crew view. It takes the conversation's place, and the dock stays below it. */
+.crew-now { flex: 1; min-height: 0; padding: 12px 32px 24px 48px; overflow-y: auto; }
+.crew-now > header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 20px; }
+.crew-now > header > div { flex: 1; min-width: 0; }
+.crew-now > header p { display: flex; align-items: center; gap: 8px; color: var(--text3); font-size: 11px; line-height: 16px; }
+.crew-now h2 { margin: 8px 0 0; color: var(--text); font-size: 20px; font-weight: 500; line-height: 1.4; letter-spacing: -0.01em; }
+.crew-now h2::first-letter { text-transform: uppercase; }
+.crew-tabs { display: flex; flex: none; gap: 2px; }
+.crew-tabs .picker[aria-current] { color: var(--text); background: var(--line); }
+.steps-now { margin: 0; padding: 0; border-bottom: 1px solid var(--line); list-style: none; }
+.steps-done { border-top: 1px solid var(--line); }
+.steps-done .steps-now { border-bottom: 0; }
+.steps-now li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 356px 164px; align-items: center; gap: 0 24px; padding: 14px 0; border-top: 1px solid var(--line); }
+.steps-now li[data-shown] { box-shadow: -24px 0 var(--bg), -26px 0 var(--accent); }
+.step-of { min-width: 0; color: var(--text2); text-decoration: none; }
+/* All of the row opens the helper. */
+.step-of::after { position: absolute; inset: 0; content: ""; }
+.step-of b { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; color: var(--text); font-weight: 600; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.step-of:hover b { text-decoration: underline; }
+.step-of > span { display: flex; align-items: center; gap: 7px; margin-top: 2px; }
+.step-of .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-pulse { position: relative; min-width: 0; }
+.step-pulse:has(> small) { justify-self: start; margin-bottom: 20px; }
+/* Its words can be longer than the line. They then go on to the left, or under a short strip to the right. */
+.step-pulse > small { position: absolute; right: 0; bottom: -20px; display: flex; justify-content: flex-end; padding-top: 3px; border-top: 1px solid var(--fault); color: var(--fault); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.step-pulse > small[data-short] { justify-content: flex-start; }
+.step-told { display: flex; grid-column: 1 / -1; gap: 8px; margin-top: 12px; padding: 8px 12px; border-radius: var(--inner); color: var(--text2); background: var(--raised); }
+.step-told > .glyph { margin-top: 2px; }
+.step-told > span:nth-child(2) { display: -webkit-box; flex: 1; min-width: 0; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.step-told time { flex: none; color: var(--text3); font-size: 11px; line-height: 20px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 20px; padding-top: 8px; color: var(--text3); font-size: 11px; line-height: 16px; }
+.legend > span { display: flex; align-items: center; gap: 6px; }
+@container thread (max-width: 900px) {
+  .crew-now { padding-inline: 24px 20px; }
+  .steps-now li { grid-template-columns: minmax(0, 1fr) auto; row-gap: 10px; }
+  .steps-now .health { max-width: 180px; text-align: end; }
+  .step-pulse { grid-row: 2; grid-column: 1 / -1; }
+  .step-pulse:empty { display: none; }
+}
+@container thread (max-width: 600px) {
+  .crew-now { padding-inline: 16px; }
+  .crew-now > header { flex-wrap: wrap-reverse; gap: 8px; }
+  .crew-now > header > div { flex-basis: 100%; }
+  .crew-now h2 { font-size: 16px; }
+}
+
 .crew-state { display: flex; flex: none; align-items: center; gap: 6px; color: var(--text3); font-size: 11px; line-height: 16px; }
 .crew-state[data-tone="merged"] { color: var(--text2); }
 .crew-state:is([data-tone="merged"], [data-tone="accent"]) .octicon { color: var(--accent-text); }
 .crew-state[data-tone="fault"] { gap: 9px; color: var(--fault); font-weight: 500; }
 .crew-state[data-tone="accent"] { color: var(--accent-text); font-weight: 500; }
-.panel-body:has(> .crew-row) { padding-top: 4px; }
-.panel-body > .helpers { margin: 0; padding: 0; list-style: none; }
-.helpers li:has(> .crew-row) { --turn: 16px; }
-.helpers .crew-row { min-height: 50px; padding-left: 34px; }
-.messages { padding: 18px 8px 0; }
+.messages { padding: 18px 0 0; }
 .messages h3 { margin: 0; padding-bottom: 2px; color: var(--text3); font: 500 11px/16px var(--sans); }
 .messages ol { margin: 0; padding: 0; list-style: none; }
 .messages a { display: block; margin-inline: -8px; padding: 8px; border-radius: var(--inner); color: var(--text2); text-decoration: none; }
@@ -990,7 +1045,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .crew-map > * { flex: none; }
 .crew-map > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--text3); }
 .crew-map h2 { margin: 0; color: var(--text); font-size: 20px; font-weight: 600; line-height: 28px; letter-spacing: -0.01em; }
-.crew-map > header > .button { margin-left: auto; }
+.crew-map > header > .crew-tabs { margin-left: auto; }
 .map-scroll { display: flex; margin: 0 -20px 0 -24px; padding: 0 20px 0 24px; overflow-x: auto; overflow-y: hidden; }
 .lane-names { position: sticky; left: -24px; z-index: 2; flex: none; width: 240px; margin: 0 0 0 -24px; padding: 14px 10px 0 24px; background: var(--bg); list-style: none; }
 .lane-names li { height: 70px; }
@@ -1051,6 +1106,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .panel-head nav [aria-current] { color: var(--text); background: var(--raised); }
 .panel-body { flex: 1; min-height: 0; padding: 0 10px 10px; overflow-y: auto; }
 .panel-body > p { padding: 8px 10px; color: var(--text3); }
+.panel-body:has(> .crew-list) { padding-inline: 18px; }
 .files { margin: 0; padding: 0; list-style: none; }
 button.file { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--inner); color: var(--text); background: transparent; text-align: start; cursor: pointer; }
 button.file:hover { background: var(--raised); }
@@ -1236,12 +1292,8 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .sheet .panel-head { height: 52px; padding: 4px 8px 4px 16px; }
   .sheet .panel-head h2 { font-size: 16px; }
   .sheet .panel-body { padding-inline: 6px; }
-  .sheet .messages { padding-inline: 10px; }
-  .sheet .crew-row { gap: 12px; min-height: 56px; padding: 9px 10px; }
-  .sheet .helpers .crew-row { padding-left: 40px; }
-  .sheet .helpers li { --line-x: 18px; --turn: 19px; }
-  .sheet .helpers li::before { width: 16px; }
-  .sheet .helpers .crew-row[aria-current] { background: var(--sunken); }
+  .sheet .panel-body:has(> .crew-list) { padding-inline: 16px; }
+  .sheet .crew-row[aria-current] { background: var(--sunken); }
   .sheet .commit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 16px 16px; border: 0; }
   .sheet .commit input { background: var(--page); width: 100%; height: 48px; margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--inner); outline-offset: 0; }
   .sheet .commit .merge-said { padding: 0; }
