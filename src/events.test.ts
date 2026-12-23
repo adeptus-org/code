@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
-import { eventsOf, railOf } from "./events"
+import { eventsOf, railOf, type Standing, tallyOf } from "./events"
 import type { Message } from "./prompt"
+import type { CrewEvent } from "./threads"
 import type { Entry, TurnEvent } from "./turn"
 
 const minute = 60_000
@@ -97,38 +98,98 @@ it("tells what happened in a crew from its threads' logs", () => {
   expect(eventsOf([{ id: "lead", entries: [{ at: 0, event: { _tag: "prompt", text: "Old", mode: "build", model: "default" } }, { at: 3, event: child("lead") }] }])).toEqual([])
 })
 
-it("draws a line per helper that leaves the commander's and returns to it", () => {
-  const open = (kind: "started" | "merged" | "back" | "wants" | "approved" | "stopped", by: string | undefined, ...to: ReadonlyArray<string>) => ({ kind, by, to, at: 0, open: { thread: "lead", turn: 1 } })
-  const { rows, columns } = railOf([open("started", "lead", "a", "b"), open("back", "lead", "b"), open("merged", "a"), open("started", "lead", "c"), open("wants", "c"), open("wants", "b")], "lead", [{ id: "d", waits: false }], new Set(["lead", "c", "d"]))
-  const cell = (row: number, thread: string) => { const found = rows[row]!.cells.find((cell) => cell.thread === thread); return found && [found.column, found.down ?? "", found.up ?? "", found.bend ?? "", found.dot ?? ""] }
-  expect(cell(0, "a")).toEqual([1, "", "solid", "leaves", ""])
-  expect(cell(0, "b")).toEqual([2, "", "solid", "leaves", ""])
-  expect([rows[0]!.arrow, rows[1]!.arrow]).toEqual([undefined, 2])
-  expect(cell(2, "a")).toEqual([1, "solid", "", "returns", ""])
-  expect(cell(2, "lead")).toEqual([0, "solid", "solid", "", "event"])
-  // The next helper takes the column that is free again, and waits up to the top.
-  expect(cell(3, "c")).toEqual([1, "", "solid", "leaves", ""])
-  expect([cell(4, "c"), cell(5, "c"), cell(6, "c")]).toEqual([[1, "solid", "dotted", "", "waits"], [1, "dotted", "dotted", "", ""], [1, "dotted", "dotted", "", ""]])
-  // One that rests ends where it last did something, and one that works begins its own row.
-  expect([cell(5, "b"), cell(6, "b")]).toEqual([[2, "solid", "", "", "waits"], undefined])
-  expect(cell(6, "d")).toEqual([2, "", "", "", "live"])
-  expect(columns).toBe(3)
+/** An event `minute` minutes after the first. Its turn is the one it starts in who gets it, or else that of `by`. */
+const did = (minute: number, kind: CrewEvent["kind"], by: string | undefined, to: ReadonlyArray<string> = [], turn = 1): CrewEvent =>
+  ({ kind, by, to, at: minute, open: { thread: kind === "started" || to.length === 0 ? by! : to[0]!, turn } })
+const works = (id: string, began?: number): Standing => ({ id, waits: false, began })
+const waits = (id: string): Standing => ({ id, waits: true })
+/** What a helper's line has in each row, oldest first: the line up to the next row, and its mark. */
+const lineIn = ({ rows }: ReturnType<typeof railOf>, thread: string) => rows.map(({ cells }) => {
+  const cell = cells.find((cell) => cell.thread === thread)
+  return cell && [...(cell.leaves ? ["leaves"] : []), cell.mark ?? "", ...(cell.returns ? ["returns"] : []), cell.up ?? "end"].join(" ").trim()
+})
 
-  // Work that isn't merged doesn't end the wait for an answer, and a message after the end draws nothing.
-  const held = { kind: "held", by: "c", to: [], at: 0, open: { thread: "c", turn: 1 } } as const
-  const wrote = { kind: "wrote", by: "c", to: ["a"], at: 0, open: { thread: "a", turn: 2 } } as const
-  const later = railOf([open("started", "lead", "a", "c"), open("merged", "a"), open("wants", "c"), held, open("merged", "c"), open("approved", undefined, "c"), wrote], "lead", [], new Set(["c"]))
-  const lineOf = (row: number, thread: string) => later.rows[row]!.cells.find((cell) => cell.thread === thread)
-  expect([lineOf(3, "c")?.up, lineOf(6, "a")]).toEqual(["dotted", undefined])
-  // A stop ends the line without a way back, and the next job begins another.
-  const cut = railOf([open("started", "lead", "a"), open("stopped", "a"), open("started", "lead", "b"), open("back", "lead", "a"), open("merged", "a")], "lead", [], new Set(["lead", "b"]))
-  expect(cut.rows.map(({ cells, arrow }) => { const cell = cells.find(({ thread }) => thread === "a"); return cell && [cell.up, cell.down, cell.bend, cell.dot, arrow] })).toEqual([
-    ["solid", undefined, "leaves", undefined, undefined], [undefined, "solid", undefined, "event", undefined], undefined,
-    ["solid", undefined, "leaves", undefined, undefined], [undefined, "solid", "returns", undefined, undefined]])
-  // Whoever asked another thread waits from its question to the answer.
-  const between = railOf([open("started", "lead", "a", "b"), { ...held, kind: "question", by: "a", to: ["b"] }, open("back", "lead", "b"), { ...held, kind: "reply", by: "b", to: ["a"] }], "lead", [], new Set(["a", "b"]))
-  const askerAt = (row: number) => { const cell = between.rows[row]!.cells.find(({ thread }) => thread === "a"); return [cell?.up, cell?.dot] }
-  expect([0, 1, 2, 3].map(askerAt)).toEqual([["solid", undefined], ["dotted", "waits"], ["dotted", undefined], ["solid", "event"]])
-  // Nor does work that is in.
-  expect([lineOf(4, "c"), lineOf(5, "c")]).toMatchObject([{ up: "dotted", bend: undefined }, { down: "dotted", up: "solid", dot: "event" }])
+it("draws what is over in grey, with its outcome at the end of its line", () => {
+  const rail = railOf([did(0, "asked", undefined, ["lead"]), did(1, "started", "lead", ["a", "b"]), did(2, "merged", "a"), did(3, "started", "lead", ["c"]), did(4, "stopped", "b"), did(5, "finished", "c")], "lead", [])
+  expect(lineIn(rail, "a")).toEqual([undefined, "leaves  ended", "done returns end", undefined, undefined, undefined])
+  // A stop has no way back.
+  expect(lineIn(rail, "b")).toEqual([undefined, "leaves  ended", "ended", "ended", "stopped end", undefined])
+  // The next helper takes the column that is free again.
+  expect(rail.rows.map(({ cells }) => cells.find(({ thread }) => thread === "a" || thread === "c")?.column)).toEqual([undefined, 1, 1, 1, 1, 1])
+  // The commander's line ends with the last row, since nobody works.
+  expect(lineIn(rail, "lead")).toEqual(["point lead", "point lead", "point lead", "point lead", "lead", "point end"])
+  expect(rail.columns).toBe(3)
+})
+
+it("ends a running line at its own dot, in the color of its newest stretch only", () => {
+  const back = did(3, "back", "lead", ["a"], 2)
+  const rail = railOf([did(1, "started", "lead", ["a", "b"]), did(2, "held", "a"), back, did(4, "merged", "b"), did(5, "wrote", "lead", ["b"], 2)], "lead", [works("b"), works("a")])
+  // The rose stays until the commander sent the work back.
+  expect(lineIn(rail, "a")).toEqual(["leaves  ended", "fault fault", "works", "works", "works", "works", "works end"])
+  expect(rail.rows[2]!.arrow).toBe(1)
+  // Work that was over begins another line.
+  expect(lineIn(rail, "b")).toEqual(["leaves  ended", "ended", "ended", "done returns end", "leaves  works", "works end", undefined])
+  expect(rail.rows[4]!.arrow).toBeUndefined()
+  expect(lineIn(rail, "lead").at(-1)).toBe("lead")
+  expect(rail.live.map(({ id }) => id)).toEqual(["b", "a"])
+  // One that nothing is known of has only its own row.
+  expect(lineIn(railOf([did(1, "started", "lead", ["a"])], "lead", [works("d")]), "d")).toEqual([undefined, "works end"])
+})
+
+it("keeps a failure rose until the work is taken up again, or to the top", () => {
+  const held = [did(1, "started", "lead", ["a", "b"]), did(2, "held", "a"), did(5, "merged", "b")]
+  expect(lineIn(railOf(held, "lead", []), "a")).toEqual(["leaves  ended", "fault fault", "fault"])
+  expect(lineIn(railOf(held, "lead", []), "lead").at(-1)).toBe("point lead")
+  // It runs again without a message: from when its turn began, if that is known.
+  expect(lineIn(railOf(held, "lead", [works("a", 4)]), "a")).toEqual(["leaves  ended", "fault fault", "works", "works end"])
+  expect(lineIn(railOf(held, "lead", [works("a", 9)]), "a")).toEqual(["leaves  ended", "fault fault", "fault", "works end"])
+  expect(lineIn(railOf(held, "lead", [works("a", 1)]), "a")).toEqual(["leaves  ended", "fault fault", "fault", "works end"])
+  // Two failures are one stretch, and once it is over only the rose keeps a color.
+  expect(lineIn(railOf([...held.slice(0, 2), did(3, "failed", "a"), did(4, "back", "lead", ["a"], 2), did(6, "merged", "a", [], 2)], "lead", []), "a"))
+    .toEqual(["leaves  ended", "fault fault", "fault fault", "ended", "done returns end"])
+})
+
+it("draws a wait as dots from where it began to the top", () => {
+  const asked = [did(1, "started", "lead", ["a", "b"]), did(2, "wants", "a"), did(3, "merged", "b")]
+  const waiting = railOf(asked, "lead", [waits("a")])
+  expect(lineIn(waiting, "a")).toEqual(["leaves  waited", "waits waits", "waits"])
+  // Its own event has the ring, so it needs no other row.
+  expect(waiting.live).toEqual([])
+  // Neither work that is in nor work that isn't merged ends the wait.
+  expect(lineIn(railOf([...asked, did(4, "held", "a"), did(5, "merged", "a")], "lead", [waits("a")]), "a")).toEqual(["leaves  waited", "waits waits", "waits", "fault waits", "done returns waits"])
+  // After the answer all of it is grey, and what comes next has its own color.
+  const approved = [...asked, did(4, "merged", "a"), did(5, "approved", undefined, ["a"], 2)]
+  expect(lineIn(railOf(approved, "lead", [works("a")]), "a")).toEqual(["leaves  ended", "point ended", "ended", "done returns ended", "point works", "works end"])
+  // So does an answer of another helper, or that none comes.
+  for (const kind of ["reply", "missed"] as const) {
+    const between = [did(1, "started", "lead", ["a", "b"]), { ...did(2, "question", "a", ["b"]), open: { thread: "a", turn: 1 } }]
+    expect(lineIn(railOf(between, "lead", [waits("a"), works("b")]), "a")).toEqual(["leaves  waited", "waits waits", "waits"])
+    // The question has no way to b yet, which reads it once it is free.
+    expect(lineIn(railOf(between, "lead", [waits("a"), works("b")]), "b")).toEqual(["leaves  works", "works", "works end"])
+    expect(lineIn(railOf([...between, did(3, kind, "b", ["a"], 2)], "lead", [works("a")]), "a")).toEqual(["leaves  ended", "point ended", "works", "works end"])
+  }
+  // A wait for the checks, or for a free slot, has no event. It gets a row, below whoever works.
+  const silent = railOf(asked, "lead", [works("b"), waits("c"), waits("a")])
+  expect(silent.live.map(({ id }) => id)).toEqual(["c", "b"])
+  expect(lineIn(silent, "c")).toEqual([undefined, undefined, undefined, "waits waits", "waits"])
+  // The commander's own question has the ring only while it waits.
+  const own = [did(1, "asks", "lead")]
+  expect([[waits("lead")], []].map((standing) => lineIn(railOf(own, "lead", standing), "lead"))).toEqual([["waits lead"], ["point end"]])
+})
+
+it("begins another line after a stop, whoever starts the work again", () => {
+  const cut = [did(1, "started", "lead", ["a"]), did(2, "stopped", "a"), did(3, "started", "lead", ["b"])]
+  const again = railOf([...cut, did(4, "back", "lead", ["a"], 2), did(5, "merged", "a", [], 2)], "lead", [works("b")])
+  expect(lineIn(again, "a")).toEqual(["leaves  ended", "stopped end", undefined, "leaves  ended", "done returns end", undefined])
+  expect(again.rows[3]!.arrow).toBeUndefined()
+  expect(lineIn(railOf([...cut, did(4, "asked", undefined, ["a"], 2)], "lead", [works("a")]), "a")).toEqual(["leaves  ended", "stopped end", undefined, "point works", "works end"])
+  // A merge that couldn't be cut short belongs to the line that was stopped.
+  expect(lineIn(railOf([...cut, did(4, "merged", "a")], "lead", []), "a")).toEqual(["leaves  ended", "stopped ended", "ended", "done returns end"])
+})
+
+it("counts helpers by where they stand, and failures one by one", () => {
+  const events = [did(1, "started", "lead", ["a", "b", "c", "d", "e"]), did(2, "held", "a"), did(3, "merged", "a", [], 2), { ...did(4, "held", "b"), times: 3 }, did(5, "merged", "c"), did(6, "stopped", "d"), did(7, "wants", "e")]
+  // c merged once and works again, and b failed the same way three times in one row.
+  expect(tallyOf(events, "lead", [works("lead"), works("c"), waits("e")])).toEqual({ works: 1, waits: 1, done: 1, fault: 2, checks: true, stopped: 1 })
+  expect(tallyOf([...events, did(8, "failed", "b")], "lead", [])).toMatchObject({ works: 0, waits: 0, done: 2, fault: 3, checks: false })
 })

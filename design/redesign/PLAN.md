@@ -200,7 +200,7 @@ The second version settled some of these. Their numbers stay, because commits an
 64. **History says "Asked" and "Answered" only for a message that needs a reply.** Any other says "Wrote to".
 65. **History has more kinds of rows than the spec lists**: finished without anything to merge, stopped, didn't finish, waiting for the person, and what the person wrote or decided. Without them a line would end, or go on after a wait, for no visible reason.
 66. **The person's row quotes their words after "Asked the commander."** The board sums them up as "Asked for the settings page", which no log says.
-67. **A helper's line ends at its last row when its work came to nothing and nobody took it up again.** The board has no such helper.
+67. **The line of work that came to nothing goes on in rose to the top while nobody takes it up again.** The design of December 23 reversed what stood here. When the helper runs again without a message, the rose ends where its turn began, or at its own row if no log says when.
 68. **More than 5 lines side by side stand closer together**, so 13 helpers still leave room for the words.
 69. **A row opens the turn of whoever did it.** A message opens the turn it started, as in its card.
 70. **Waiting, Running low and Steady share a place in the order**, and keep the order in which they were started. The spec puts them one after another, but a healthy helper goes from one to the other all the time, and its row would swap under the pointer.
@@ -208,7 +208,7 @@ The second version settled some of these. Their numbers stay, because commits an
 72. **A row with keyboard focus isn't folded** when its helper finishes, until the focus is on another row.
 73. **The phone's Crew sheet keeps the ⋯ button**, which opens the details of the thread on screen. The board has no other way to them, since the title opens the crew.
 74. **Without JavaScript a phone shows the crew view as a page**, since a sheet needs JavaScript.
-75. **History hides the lines of more than 6 helpers in a pane under 360px.** They would leave no room for the words, which say the same.
+75. **History hides the lines of more than 6 helpers in a pane under 360px.** They would leave no room for the words, which say the same. The marks then stand before the words.
 76. **On a screen under 480px high, the crew view and the dock scroll as one page.** A request would otherwise leave the crew no room.
 77. **A step without a helper belongs to the commander**, as on the board, also when it means to start a helper for it later. It says "Not started" while a step it is based on isn't done, and "Next" after that: no log says when the commander begins a step itself. It marks its own steps as done with `set_plan`.
 78. **A step can have several helpers**, such as one that builds and one that fixes. Each has a row, and the number stands at the first. The step is done when all of them are.
@@ -234,6 +234,15 @@ The second version settled some of these. Their numbers stay, because commits an
 98. **A bar's card names an action that failed by what it tried**, "Tried to change src/a.ts". The spec has no words for one that isn't a check. It shows no lines then, since none changed.
 99. **A wait without another thread keeps its own words**, such as "Waiting for an approval" or "Waiting to start". The spec only has "Waiting for" and the thread.
 100. **An action that isn't a command says what the agent did**, such as "Sent a message". The log has only the ID of the thread it went to, so the card leaves that out.
+101. **In History a helper waits when its health says so**, also for the checks before a merge, for commands in the background or for a free slot. Now says Waiting for the same ones. Such a wait has no event, so the helper keeps a row of its own on top of Earlier, with the ring and "29 min so far". Any other wait has the ring at its own event.
+102. **A wait that ended keeps a dot of 7px instead of its ring**, like the question of Theme switch on the board. A ring is only for who waits now.
+103. **A helper that waits after its work was merged or held back has both marks.** Its line goes on in dots, since it isn't over.
+104. **History's key counts helpers by their newest mark**, so one that was merged before and works again counts once, as working. NoSideHistoryYours says "4 done" for a crew of five with three at work, which counts the marks in view. By the spec it is "2 done". A helper that failed last counts only among the failures.
+105. **A failure that is folded into one row counts once in the key**, also when it came 3 times, as on the board. The key says "failed" instead of "failed checks" when one of them is a turn that didn't finish, and on a phone always.
+106. **The commander's own failure, stop and open question get their mark on its line**, which stays grey. The key counts only helpers, but every failure.
+107. **"Asked" keeps its words and its icon** while it waits. The board says "Waiting for Saved preferences" there, but the update leaves the words of the rows as they are.
+108. **With more than 5 lines side by side the marks shrink with the room between them**, so that one never covers the next line.
+109. **On a phone a wait's dots are 6.7px apart instead of 6**, three to a line of words, so that they go on evenly from row to row.
 101. **An action of less than half a second says "under 1 s"**, not "0 s".
 102. **A check before a merge opens the turn it belongs to**, not a step. The server ran it, so the thread lists no step for it.
 103. **In the panel the link of a row covers the row, and the pulse lies on top of it**, because a link can't hold another link. The row still opens the helper anywhere else.
