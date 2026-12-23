@@ -200,7 +200,7 @@ The second version settled some of these. Their numbers stay, because commits an
 64. **History says "Asked" and "Answered" only for a message that needs a reply.** Any other says "Wrote to".
 65. **History has more kinds of rows than the spec lists**: finished without anything to merge, stopped, didn't finish, waiting for the person, and what the person wrote or decided. Without them a line would end, or go on after a wait, for no visible reason.
 66. **The person's row quotes their words after "Asked the commander."** The board sums them up as "Asked for the settings page", which no log says.
-67. **A helper's line ends at its last row when its work came to nothing and nobody took it up again.** The board has no such helper.
+67. **The line of work that came to nothing goes on in rose to the top while nobody takes it up again.** The design of December 23 reversed what stood here. When the helper runs again without a message, the rose ends where its turn began, or at its own row if no log says when.
 68. **More than 5 lines side by side stand closer together**, so 13 helpers still leave room for the words.
 69. **A row opens the turn of whoever did it.** A message opens the turn it started, as in its card.
 70. **Waiting, Running low and Steady share a place in the order**, and keep the order in which they were started. The spec puts them one after another, but a healthy helper goes from one to the other all the time, and its row would swap under the pointer.
@@ -208,7 +208,7 @@ The second version settled some of these. Their numbers stay, because commits an
 72. **A row with keyboard focus isn't folded** when its helper finishes, until the focus is on another row.
 73. **The phone's Crew sheet keeps the ⋯ button**, which opens the details of the thread on screen. The board has no other way to them, since the title opens the crew.
 74. **Without JavaScript a phone shows the crew view as a page**, since a sheet needs JavaScript.
-75. **History hides the lines of more than 6 helpers in a pane under 360px.** They would leave no room for the words, which say the same.
+75. **History hides the lines of more than 6 helpers in a pane under 360px.** They would leave no room for the words, which say the same. The marks then stand before the words.
 76. **On a screen under 480px high, the crew view and the dock scroll as one page.** A request would otherwise leave the crew no room.
 77. **A step without a helper belongs to the commander**, as on the board, also when it means to start a helper for it later. It says "Not started" while a step it is based on isn't done, and "Next" after that: no log says when the commander begins a step itself. It marks its own steps as done with `set_plan`.
 78. **A step can have several helpers**, such as one that builds and one that fixes. Each has a row, and the number stands at the first. The step is done when all of them are.
@@ -241,21 +241,30 @@ The second version settled some of these. Their numbers stay, because commits an
 105. **The hover card of a stopped helper says "Stopped, by you at 11:27"**, also when its work wasn't merged. The spec keeps the button out of the card, not the word.
 106. **A command that failed says "failed" on its card, but not in rose**, since its bar isn't rose either. Only a check's failure says something about the work. One that was cut short says "didn't finish".
 107. **A helper that a server restart stopped says "By a server restart"** and the time under Stopped.
+108. **In History a helper waits when its health says so**, also for the checks before a merge, for commands in the background or for a free slot. Now says Waiting for the same ones. Such a wait has no event, so the helper keeps a row of its own on top of Earlier, with the ring and "29 min so far". Any other wait has the ring at its own event.
+109. **A wait that ended keeps a dot of 7px instead of its ring**, like the question of Theme switch on the board. A ring is only for who waits now.
+110. **A helper that waits after its work was merged or held back has both marks.** Its line goes on in dots, since it isn't over.
+111. **History's key counts helpers by their newest mark**, so one that was merged before and works again counts once, as working. NoSideHistoryYours says "4 done" for a crew of five with three at work, which counts the marks in view. By the spec it is "2 done". A helper that failed last counts only among the failures.
+112. **A failure that is folded into one row counts once in the key**, also when it came 3 times, as on the board. The key says "failed" instead of "failed checks" when one of them is a turn that didn't finish, and on a phone always.
+113. **The commander's own failure, stop and open question get their mark on its line**, which stays grey. The key counts only helpers, but every failure.
+114. **"Asked" keeps its words and its icon** while it waits. The board says "Waiting for Saved preferences" there, but the update leaves the words of the rows as they are.
+115. **With more than 5 lines side by side the marks shrink with the room between them**, so that one never covers the next line.
+116. **On a phone a wait's dots are 6.7px apart instead of 6**, three to a line of words, so that they go on evenly from row to row.
 
 ## Tabs in the layout without a sidebar
 
 `design/no-sidebar/BRIEF.md` has one tab per project. On December 23, 2026 Felipe asked for one per thread, and that wins. The look of the tabs is the boards'.
 
-108. **A tab is a commander or a thread without a crew.** A helper has none: its commander's tab is the open one. A helper whose commander was deleted stands on its own, so it gets one.
-109. **Opening a thread adds its tab at the end.** A thread opened beside another one gets none until it is opened itself.
-110. **A thread that needs the person always has a tab, without a button to close it.** The tab stays once the thread is answered, so tabs never change places. Then it can be closed.
-111. **Closing a tab only takes the tab away.** The next one opens, or else the one before, or else New thread. The button lies over the tab's state, so tabs keep their width under the pointer. A touch screen shows it on the open tab.
-112. **New thread is a tab only while it is open.** Its draft stays for the next time. The tab becomes the thread's when it starts.
-113. **The tabs are in the cookie `adeptus-code-tabs`**, so the server's first page has them. It keeps up to 80. It also keeps IDs that the page doesn't know, since copies of the app on other ports share it. A window reads it again when it gets the focus.
-114. **The server also reads the threads with a tab that are older than the 50 it lists.** One that needs the person, is older than those and never had a tab is still missing, as it is from the sidebar.
-115. **Tabs shrink to 124px, or more with a state, and then the strip scrolls.** A tab is at most 280px wide.
-116. **A tab's card starts with the thread's name when the thread asks something**, since its tab may cut it. The board has only the question. A thread that asks nothing shows its name and its commander's report, or else its last message.
-117. **New thread has no board.** It has the left part of NoSideNow: the title row with the list of threads, what the modes do and the link to connect plans under it, and the message box at the bottom.
+117. **A tab is a commander or a thread without a crew.** A helper has none: its commander's tab is the open one. A helper whose commander was deleted stands on its own, so it gets one.
+118. **Opening a thread adds its tab at the end.** A thread opened beside another one gets none until it is opened itself.
+119. **A thread that needs the person always has a tab, without a button to close it.** The tab stays once the thread is answered, so tabs never change places. Then it can be closed.
+120. **Closing a tab only takes the tab away.** The next one opens, or else the one before, or else New thread. The button lies over the tab's state, so tabs keep their width under the pointer. A touch screen shows it on the open tab.
+121. **New thread is a tab only while it is open.** Its draft stays for the next time. The tab becomes the thread's when it starts.
+122. **The tabs are in the cookie `adeptus-code-tabs`**, so the server's first page has them. It keeps up to 80. It also keeps IDs that the page doesn't know, since copies of the app on other ports share it. A window reads it again when it gets the focus.
+123. **The server also reads the threads with a tab that are older than the 50 it lists.** It also lists every older one that needs the person, with its commander if it is a helper, so those have a tab and stand under Needs you in the sidebar too. A question or a command waits however old it is. A failure or held work counts for 72 hours, as everywhere.
+124. **Tabs shrink to 124px, or more with a state, and then the strip scrolls.** A tab is at most 280px wide.
+125. **A tab's card starts with the thread's name when the thread asks something**, since its tab may cut it. The board has only the question. A thread that asks nothing shows its name and its commander's report, or else its last message.
+126. **New thread has no board.** It has the left part of NoSideNow: the title row with the list of threads, what the modes do and the link to connect plans under it, and the message box at the bottom.
 
 ## Approving a command
 

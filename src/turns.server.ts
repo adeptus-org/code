@@ -290,6 +290,38 @@ const stateOf = (log: Parameters<typeof turnState>[0]): ThreadState => {
   return state !== "running" && haltOf(log.entries) !== undefined && landedOf(log.entries)?.reason !== stoppedMerge ? "stopped" : state
 }
 
+/** Where the work in the thread's worktree stands, if it has one, and what became of it. */
+const workOf = ({ entries }: Log, state: ThreadState): { readonly state: Worktree["state"]; readonly landed: ReturnType<typeof landedOf> } | undefined => {
+  if (!promptsOf(entries)[0]?.worktree || briefOf(entries)?.testsOnly) return undefined
+  const newest = state === "running" ? landedOf(entries) : standingOf(entries)
+  // A turn that committed nothing, such as an answer to a question, leaves earlier work merged.
+  const landed = newest?.ok && !newest.commit ? mergedOf(entries) ?? newest : newest
+  return { landed, state: unlanded(entries) ? "merging" : landed === undefined ? "working" : landed.commit ? "merged" : landed.ok ? "unchanged" : "held" }
+}
+/** When the newest turn began and when the thread was last active. A log from before turns had a time
+ * only has its file's, `modified`. */
+const timesIn = ({ entries }: Log, modified: number | undefined) => {
+  const began = entries.findLast(({ event }) => event._tag === "prompt")?.began ?? modified
+  return { began, updated: began === undefined ? undefined : began + (lastTurnEntry(entries)?.at ?? 0) * 1000 }
+}
+const isInactive = (state: ThreadState, updated: number | undefined, now: number) => state !== "running" && updated !== undefined && now - updated >= 72 * 3600_000
+
+/** What `needIn` found in each log. A log is replaced when it changes, so an answer never gets old. */
+const needs = new WeakMap<Log, ReturnType<typeof readNeed>>()
+const readNeed = (log: Log) => {
+  const state = stateOf(log)
+  const work = workOf(log, state)
+  const ask = askOf(log.entries)
+  return { ask, state, worktree: work && { branch: "", state: work.state }, parent: parentOf(log.entries) }
+}
+/** What decides whether a thread needs the person, from its log alone. Cheap to ask again of a log that
+ * hasn't changed. */
+const needIn = (log: Log) => {
+  const known = needs.get(log) ?? readNeed(log)
+  needs.set(log, known)
+  return known
+}
+
 /** Why a turn was cut short. A result cut short by a restart is delivered; one that Stop on the
  * asking thread cancelled is not, since a person ended that work. */
 const stopped = "Stopped."
@@ -1168,28 +1200,24 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const prompts = promptsOf(log.entries)
         const latest = prompts.at(-1)
         const index = log.entries.findLastIndex(({ event }) => event._tag === "prompt")
-        const began = log.entries[index]?.began ?? run.modified
+        const { began, updated } = timesIn(log, run.modified)
         const state = stateOf(log)
         const last = lastTurnEntry(log.entries)
         const effort = effortOf(log.entries)
-        const updated = began === undefined ? undefined : began + (last?.at ?? 0) * 1000
         const now = yield* Clock.currentTimeMillis
         const reply = log.entries.slice(index + 1).map(({ event }) =>
           event._tag === "text" ? event.text : event._tag === "text-start" ? "\n" : "",
         ).join("")
-        const newest = state === "running" ? landedOf(log.entries) : standingOf(log.entries)
-        // A turn that committed nothing, such as an answer to a question, leaves earlier work merged.
-        const landed = newest?.ok && !newest.commit ? mergedOf(log.entries) ?? newest : newest
-        const merging = unlanded(log.entries)
+        const work = workOf(log, state)
         const parent = prompts[0]?.parent
         const askedOf = state === "done" && !isStopped(log.entries) ? waitsOf(log.entries).flatMap(({ thread }) => runs.get(thread) ?? [])[0] : undefined
         const waitsFor = askedOf && (yield* readable(current(askedOf))).map(({ entries }) => nameOf(entries))[0]
-        const worktree: Worktree | undefined = prompts[0]?.worktree && !briefOf(log.entries)?.testsOnly ? {
+        const worktree: Worktree | undefined = work ? {
           branch: branchOf(id),
           target: (yield* worktrees?.target(id) ?? Effect.succeed("")) || undefined,
-          checks: merging ? worktrees?.checks.map((command) => ({ command })) : landed?.checks,
-          state: merging ? "merging" : landed === undefined ? "working" : landed.commit ? "merged" : landed.ok ? "unchanged" : "held",
-          detail: landed?.commit ?? landed?.reason,
+          checks: work.state === "merging" ? worktrees?.checks.map((command) => ({ command })) : work.landed?.checks,
+          state: work.state,
+          detail: work.landed?.commit ?? work.landed?.reason,
         } : undefined
         const ask = askOf(log.entries)
         const stopped = state === "stopped" ? haltOf(log.entries) : undefined
@@ -1203,7 +1231,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           title: titleOf(log.entries),
           latest: latest?.text ?? "",
           preview: previewLine(reply),
-          inactive: state !== "running" && updated !== undefined && now - updated >= 72 * 3600_000,
+          inactive: isInactive(state, updated, now),
           created: log.entries.find(({ event }) => event._tag === "prompt")?.began,
           began,
           updated,
@@ -1230,9 +1258,27 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         }
       })
 
-    /** The recent threads, newest first, then any that created or were created by one of them. */
+    /** The threads that aren't recent and need the person, newest first, each helper after its commander.
+     * The first listing of a server reads their files, once; after that this looks at logs in memory. */
+    const needy = Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis
+      const found = yield* Effect.forEach([...runs].slice(0, -recent), ([id, run]) => readable(Effect.map(current(run), (log) => {
+        const { parent, ...need } = needIn(log)
+        const lead = parent !== undefined && runs.has(parent) ? parent : undefined
+        const trouble = troubleOf({ ...need, inactive: isInactive(need.state, timesIn(log, run.modified).updated, now) })
+        // A helper's failure or held work is its commander's to see to.
+        if (trouble === undefined || (lead !== undefined && need.ask === undefined)) return []
+        return lead === undefined ? [id] : [lead, id]
+      })))
+      return found.reverse().flat(2)
+    })
+
+    /** The recent threads, newest first, and older ones that need the person, then any that created or were
+     * created by one of them. */
     const list = Effect.gen(function* () {
-      const ids = new Set([...runs.keys()].slice(-recent).reverse())
+      // Looked for first, so that what the newest logs say of a model's limit is learned last.
+      const older = yield* needy
+      const ids = new Set([...[...runs.keys()].slice(-recent).reverse(), ...older])
       for (const id of [...ids]) {
         const run = runs.get(id)
         if (run === undefined) continue

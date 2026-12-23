@@ -1,4 +1,4 @@
-import { appendFile, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { appendFile, mkdtemp, readFile, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Clock, Effect, Exit, Fiber, Option, Scope, Stream, type Duration } from "effect"
@@ -1052,5 +1052,60 @@ live("totals what a helper worked and used, while it runs and however its turns 
     const old = yield* Option.getOrThrow(three.turns.get("old"))
     expect(old).toMatchObject({ turns: 5, worked: 21_000, tokens: 50, workingSince: undefined, cached: undefined })
     yield* three.shutdown
+  }),
+)
+
+live("lists a thread that needs the person whatever its age, and a helper's commander with it", () =>
+  Effect.gen(function* () {
+    const { dir, server } = yield* setup()
+    const now = yield* Clock.currentTimeMillis
+    const hours = (count: number) => now - count * 3600_000
+    const ask = { _tag: "ask", question: "Which one?", recommended: "A", others: [] }
+    const done = { _tag: "done", ok: true, ms: 1, turns: 1 }
+    const failed = { _tag: "failed", reason: "The CLI crashed." }
+    const held = [done, { _tag: "landed", ok: false, reason: "Tests failed" }]
+    // Oldest first, with the hours since each was active.
+    const old: ReadonlyArray<readonly [id: string, age: number, prompt: object, ...events: ReadonlyArray<object>]> = [
+      ["asks", 900, {}, ask, done],
+      ["quiet", 800, {}, done],
+      ["lead", 700, {}, { _tag: "child", thread: "helper" }, { _tag: "child", thread: "other" }, done],
+      ["other", 699, { parent: "lead" }, done],
+      ["helper", 698, { parent: "lead" }, ask, done],
+      ["gone", 600, {}, failed],
+      ["calm", 60, {}, { _tag: "child", thread: "fell" }, done],
+      ["fell", 59, { parent: "calm" }, failed],
+      ["orphan", 58, { parent: "deleted" }, failed],
+      ["held", 57, { worktree: true, mode: "build" }, ...held],
+      ["failed", 56, {}, failed],
+    ]
+    const put = async (id: string, age: number, prompt: object, ...events: ReadonlyArray<object>) => {
+      const file = join(dir, id + ".jsonl")
+      const lines = [{ at: 0, began: hours(age), event: { _tag: "prompt", text: id, ...prompt } }, ...events.map((event) => ({ at: 0, event }))]
+      await writeFile(file, lines.map((line) => JSON.stringify(line) + "\n").join(""))
+      await utimes(file, hours(age) / 1000, hours(age) / 1000)
+    }
+    yield* Effect.promise(() => Promise.all([...old.map((thread) => put(...thread)), ...Array.from({ length: 55 }, (_, n) => put("new" + n, 1 + n / 100, {}, done))]))
+    const older = (turns: Turns) => Effect.map(turns.list, (all) => {
+      const ids = all.map(({ id }) => id)
+      expect(ids.filter((id) => id.startsWith("new"))).toHaveLength(50)
+      return ids.filter((id) => !id.startsWith("new"))
+    })
+    const turns = yield* server
+    expect(yield* older(turns)).toEqual(["failed", "held", "orphan", "lead", "helper", "asks", "other"])
+
+    // The next listing doesn't read the files again.
+    yield* Effect.promise(() => rm(join(dir, "failed.jsonl")))
+    expect(yield* older(turns)).toEqual(["failed", "held", "orphan", "lead", "helper", "asks", "other"])
+
+    // An answer makes it a recent thread that asks nothing.
+    yield* turns.answer("asks", ask.question, "A")
+    expect((yield* turns.list)[0]).toMatchObject({ id: "asks", ask: undefined })
+    yield* turns.stop("asks")
+    // Another server finds the others in their files.
+    const restarted = yield* server
+    expect((yield* restarted.list).slice(50).map(({ id }) => id)).toEqual(["held", "orphan", "lead", "helper", "other"])
+    // Deleting a commander stops its crew, which takes back what a helper asked.
+    yield* restarted.remove("lead")
+    expect((yield* restarted.list).slice(50).map(({ id }) => id)).toEqual(["held", "orphan"])
   }),
 )

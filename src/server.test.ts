@@ -207,3 +207,27 @@ it.effect("draws the tabs in the first page: the ones the browser kept, then who
     expect(yield* tabsAt("/t/a1", ["c3"], "sidebar")).toEqual([])
   }),
 )
+
+it.effect("tells in History who works, and says each outcome in words beside its mark", () =>
+  Effect.gen(function* () {
+    const now = 10_000_000
+    const helper = (id: string, more: Partial<ThreadSummary> = {}): ThreadSummary => ({ ...thread, id, title: id, parent: "a1", ...more })
+    const helpers = [helper("works", { state: "running", began: now - 120_000, preview: "Reading" }), helper("checked", { state: "running", began: now - 60_000, worktree: { branch: "b", state: "merging" } }), helper("fell")]
+    const at = { at: now - 180_000, open: { thread: "a1", turn: 1 } }
+    const events = [{ ...at, kind: "started" as const, by: "a1", to: ["works", "checked", "fell"] }, { ...at, kind: "held" as const, by: "fell", to: [], text: "Tests failed", times: 3 }]
+    const crew = (standing: ReadonlyArray<ThreadSummary>) => ({ now, lead: thread, helpers: standing, doing: { works: "Running npm test" }, events, plan: [] })
+    const historyOf = Effect.fnUntraced(function* (standing: ReadonlyArray<ThreadSummary>) {
+      const read = Thread.toLayer(() => Effect.succeed({ layout: "sides" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, crew: crew(standing), ...thread, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
+      const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(), read) })
+      const html = yield* Effect.flatMap(server.fetch("/t/a1?panel=history"), (response) => Effect.promise(() => response.text()))
+      const history = /<section[^>]*aria-label="Crew history".*?<\/section>/s.exec(html)![0]
+      // Without the drawings, which a screen reader skips.
+      return [...history.replace(/<svg[^>]*aria-hidden="true".*?<\/svg>/gs, "").matchAll(/<li.*?<\/li>/gs)].map(([row]) => row.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().replace(/( \d+ \w+,)? \d\d:\d\d$/, ""))
+    })
+    expect(yield* historyOf(helpers)).toEqual(["1 working", "1 waiting", "1 failed check",
+      "Working", "works Running npm test 2 min so far",
+      "Earlier", "checked Running the checks 1 min so far Now", "fell Not merged, tests failed, 3 times in a row", "Commander Started works, checked and fell"])
+    // Without anyone at work there are no groups.
+    expect(yield* historyOf(helpers.slice(2))).toEqual(["1 failed check", "fell Not merged, tests failed, 3 times in a row", "Commander Started A deleted thread, A deleted thread and fell"])
+  }),
+)

@@ -129,7 +129,15 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
   }, [])
 }
 
-type Line = "solid" | "dotted"
+/** How a stretch of a line is drawn. It is the state of the work then, never whose it is:
+ * - `works`: it works now
+ * - `waited`: up to where the wait of now began, and `waits` from there on
+ * - `fault`: its work came to nothing, until someone takes it up again
+ * - `ended`: over
+ * - `lead`: the commander's own line */
+export type Line = "works" | "waited" | "waits" | "fault" | "ended" | "lead"
+/** What stands on a line in a row. A `point` is something that happened. The others say how a stretch ended. */
+export type Mark = "point" | "works" | "waits" | "fault" | "done" | "stopped"
 /** What one column of the drawing has in one row. The drawing goes up with time. */
 export interface Cell {
   /** The thread whose line it is. */
@@ -138,14 +146,22 @@ export interface Cell {
   /** The line above and below the row's middle. */
   readonly up?: Line | undefined
   readonly down?: Line | undefined
-  /** Whether the line leaves the commander's here, or returns to it. */
-  readonly bend?: "leaves" | "returns" | undefined
-  readonly dot?: "event" | "fault" | "waits" | "live" | undefined
+  /** Whether the line leaves the commander's here, and whether what came of it goes back there. */
+  readonly leaves?: boolean
+  readonly returns?: boolean
+  readonly mark?: Mark | undefined
 }
 export interface Row {
   readonly cells: ReadonlyArray<Cell>
   /** The column that a message from the commander goes to. */
   readonly arrow?: number | undefined
+}
+/** A thread that isn't over: it works, or it waits for anything. */
+export interface Standing {
+  readonly id: string
+  readonly waits: boolean
+  /** When its newest turn began. */
+  readonly began?: number | undefined
 }
 
 interface Span {
@@ -153,96 +169,164 @@ interface Span {
   readonly from: number
   readonly leaves: boolean
   to: number
-  returns: boolean
-  readonly dots: Map<number, NonNullable<Cell["dot"]>>
+  /** The row where its newest stretch began. All before that is over. */
+  begun: number
+  /** The row of a wait that nothing has ended. */
+  wait: number | undefined
+  /** From each failure to where the work was taken up again, if it was. */
+  readonly faults: Array<{ readonly from: number; to?: number }>
+  readonly returns: Set<number>
+  readonly marks: Map<number, Mark>
 }
 
-/** Whether the helper waits below row `below`. That its work wasn't merged doesn't end the wait. */
-const waits = ({ dots }: Span, below: number) => [...dots].findLast(([at, dot]) => at < below && dot !== "fault")?.[1] === "waits"
-
+const failed = (kind: CrewEvent["kind"]) => kind === "held" || kind === "failed"
 const ends = (kind: CrewEvent["kind"]) => kind === "merged" || kind === "finished"
 
-/** The lines beside `events`, a row for each and then for each thread of `live`, which
- * works or waits now.
- * `open` are the helpers that aren't over: their lines go on to the top. */
-export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, live: ReadonlyArray<{ readonly id: string; readonly waits: boolean }>, open: ReadonlySet<string>): { readonly rows: ReadonlyArray<Row>; readonly columns: number } => {
-  const count = events.length + live.length
+/** The lines beside `events`: a row for each, and then one for each thread of `live`. Those are the
+ * helpers of `standing` that work, last, and before them the ones whose wait has no event of its own. */
+export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, standing: ReadonlyArray<Standing>): { readonly rows: ReadonlyArray<Row>; readonly columns: number; readonly live: ReadonlyArray<Standing> } => {
   const spans: Array<Span> = []
   const now = new Map<string, Span>()
-  const own: Span = { thread: lead, from: 0, to: count - 1, leaves: false, returns: false, dots: new Map() }
   const spanOf = (thread: string, row: number, leaves: boolean) => {
     const known = now.get(thread)
     if (known) return known
-    const span: Span = { thread, from: row, to: row, leaves, returns: false, dots: new Map() }
+    const span: Span = { thread, from: row, to: row, leaves, begun: row, wait: undefined, faults: [], returns: new Set(), marks: new Map() }
     now.set(thread, span)
     spans.push(span)
     return span
   }
+  /** Ends the rose of work that came to nothing. */
+  const mend = (span: Span, row: number) => { for (const fault of span.faults) fault.to ??= row }
+  const own = new Map<number, Mark>()
+  let ownWait: number | undefined
   const arrows = new Map<number, Span>()
-  /** Helpers whose line ended without a merge. Only a merge that couldn't be cut short comes after that. */
-  const stopped = new Set<string>()
-  events.forEach(({ kind, by, to }, row) => {
-    const mark = Match.value(kind).pipe(
-      Match.whenOr("held", "failed", () => "fault" as const),
-      Match.whenOr("asks", "wants", "question", () => "waits" as const),
-      Match.orElse(() => "event" as const),
-    )
-    // What the person writes shows on the line of the thread that gets it.
-    const at = by ?? to[0]!
-    const helpers = to.filter((thread) => thread !== lead)
-    if (at === lead) own.dots.set(row, mark)
-    else {
-      const span = spanOf(at, row, false)
-      span.to = row
-      if (kind === "stopped") stopped.add(at)
-      // A command can wait for the person after the work of its turn is in, and then the line goes on.
-      if (ends(kind) && waits(span, row)) own.dots.set(row, "event")
-      else if (ends(kind)) {
-        span.returns = true
-        own.dots.set(row, "event")
-        now.delete(at)
-      } else span.dots.set(row, mark)
-    }
-    if (by !== undefined) for (const thread of helpers) {
-      if (by === lead && stopped.delete(thread)) now.delete(thread)
+  /** Helpers whose line ended without a way back, by the turn that was stopped. Only a merge that
+   * couldn't be cut short comes after that. */
+  const stopped = new Map<string, number>()
+  const leave = (thread: string) => { if (stopped.delete(thread)) now.delete(thread) }
+
+  events.forEach(({ kind, by, to, open }, row) => {
+    for (const thread of to) {
+      if (thread === lead) continue
+      // A question that only the asker's log has was not read yet, so nothing starts with it.
+      const starts = open.thread === thread || kind === "reply" || kind === "missed" || (by === lead && kind !== "question")
+      if (starts) leave(thread)
       const known = now.has(thread)
       // A message from another helper doesn't take up work that is over. What comes of it does.
       if (!known && by !== lead) continue
       const span = spanOf(thread, row, by === lead)
       span.to = row
-      // The answer, or that none comes, ends the wait of the one that asked.
-      if (kind === "reply" || kind === "missed") span.dots.set(row, "event")
+      if (starts) {
+        mend(span, row)
+        span.wait = undefined
+        span.begun = row
+      }
       if (known && by === lead) arrows.set(row, span)
     }
+    // What the person writes shows on the line of the thread that gets it.
+    const at = by ?? to[0]!
+    const waits = kind === "asks" || kind === "wants" || kind === "question"
+    const mark: Mark = failed(kind) ? "fault" : kind === "stopped" ? "stopped" : "point"
+    if (at === lead) {
+      own.set(row, mark)
+      ownWait = waits ? row : undefined
+      return
+    }
+    if (by !== undefined && open.thread === at && open.turn > (stopped.get(at) ?? Infinity)) leave(at)
+    const span = spanOf(at, row, false)
+    span.to = row
+    span.marks.set(row, ends(kind) ? "done" : mark)
+    if (failed(kind)) span.faults.push({ from: row })
+    else if (by !== undefined) mend(span, row)
+    if (waits) span.wait = row
+    if (kind === "stopped") {
+      span.wait = undefined
+      stopped.set(at, open.turn)
+    }
+    if (!ends(kind)) return
+    own.set(row, "point")
+    span.returns.add(row)
+    // A command can wait for the person after the work of its turn is in, and then the line goes on.
+    if (span.wait === undefined) now.delete(at)
   })
-  live.forEach((thread, index) => spanOf(thread.id, events.length + index, false).dots.set(events.length + index, thread.waits ? "waits" : "live"))
-  for (const [thread, span] of now) if (open.has(thread)) span.to = count - 1
+
+  const alone = standing.filter(({ id, waits }) => id !== lead && !(waits && now.get(id)?.wait !== undefined))
+  const live = [...alone.filter(({ waits }) => waits), ...alone.filter(({ waits }) => !waits)]
+  const count = events.length + live.length
+  live.forEach(({ id, waits, began }, index) => {
+    const row = events.length + index
+    leave(id)
+    const span = spanOf(id, row, false)
+    span.to = row
+    span.marks.set(row, waits ? "waits" : "works")
+    if (waits) span.wait = row
+    // It started again without a message, or with one from before its work came to nothing.
+    const failure = span.faults.find(({ to }) => to === undefined)?.from
+    if (failure === undefined) return
+    const after = events.findIndex(({ at }) => began !== undefined && at >= began)
+    const again = after < 0 && began !== undefined ? events.length : after
+    span.begun = again > failure ? again : row
+    mend(span, span.begun)
+  })
+  const states = new Map(standing.map(({ id, waits }) => [id, waits]))
+  if (states.get(lead) && ownWait !== undefined) own.set(ownWait, "waits")
+  /** Whether a line's thread waits now, or works. One that is over does neither. */
+  const waitsNow = (span: Span) => now.get(span.thread) === span ? states.get(span.thread) : undefined
+  const rises = new Set(spans.filter((span) => waitsNow(span) || (now.get(span.thread) === span && span.faults.some(({ to }) => to === undefined))))
+  for (const span of rises) {
+    if (waitsNow(span)) span.marks.set(span.wait!, "waits")
+    span.to = count - 1
+  }
+  /** The line of `span` from row `row` to the one above. */
+  const lineOf = (span: Span, row: number): Line => {
+    const waits = waitsNow(span)
+    if (waits && row >= span.wait!) return "waits"
+    if (span.faults.some(({ from, to = count }) => row >= from && row < to)) return "fault"
+    return waits === undefined || row < span.begun ? "ended" : waits ? "waited" : "works"
+  }
 
   // A line takes the first column that is free again.
   const taken: Array<number> = []
-  const placed = [{ span: own, column: 0 }, ...[...spans].sort((a, b) => a.from - b.from).map((span) => {
+  const placed = [...spans].sort((a, b) => a.from - b.from).map((span) => {
     const free = taken.findIndex((to) => to < span.from)
     const column = free < 0 ? taken.length : free
     taken[column] = span.to
     return { span, column: column + 1 }
-  })]
+  })
   const rows = Array.from({ length: count }, (_, row): Row => {
     const arrow = arrows.get(row)
     return {
-      cells: placed.flatMap(({ span, column }): ReadonlyArray<Cell> => {
-        const { thread, from, to, leaves, returns, dots } = span
-        if (row < from || row > to) return []
-        const line = (below: number): Line => waits(span, below) ? "dotted" : "solid"
-        const top = to === count - 1 && (thread === lead ? open.size > 0 : open.has(thread) && now.get(thread) === span) && dots.get(row) !== "live"
-        return [{
-          thread, column, dot: dots.get(row),
-          up: row < to || top ? line(row + 1) : undefined,
-          down: row > from ? line(row) : undefined,
-          bend: row === from && leaves ? "leaves" : row === to && returns && row > from ? "returns" : undefined,
-        }]
-      }),
+      cells: [
+        { thread: lead, column: 0, mark: own.get(row) ?? (events[row]?.by === lead ? "point" : undefined), up: row < count - 1 || standing.length > 0 || rises.size > 0 ? "lead" : undefined, down: row > 0 ? "lead" : undefined },
+        ...placed.flatMap(({ span, column }): ReadonlyArray<Cell> => row < span.from || row > span.to ? [] : [{
+          thread: span.thread, column, mark: span.marks.get(row),
+          up: row < span.to || rises.has(span) ? lineOf(span, row) : undefined,
+          down: row > span.from ? lineOf(span, row - 1) : undefined,
+          ...(row === span.from && span.leaves && { leaves: true }),
+          ...(span.returns.has(row) && { returns: true }),
+        }]),
+      ],
       arrow: arrow && placed.find(({ span }) => span === arrow)?.column,
     }
   })
-  return { rows, columns: taken.length + 1 }
+  return { rows, columns: taken.length + 1, live }
+}
+
+/** How many helpers are in each state, as the newest mark of each says. What failed counts each time,
+ * and the same failure several times in a row once, since it has one row. `checks` tells whether all
+ * of those were work that wasn't merged. */
+export const tallyOf = (events: ReadonlyArray<CrewEvent>, lead: string, standing: ReadonlyArray<Standing>) => {
+  const helpers = standing.filter(({ id }) => id !== lead)
+  const over = new Map(events.flatMap(({ kind, by }) => by !== undefined && by !== lead && (ends(kind) || failed(kind) || kind === "stopped") ? [[by, kind] as const] : []))
+  for (const { id } of helpers) over.delete(id)
+  const last = [...over.values()]
+  const failures = events.filter(({ kind }) => failed(kind))
+  return {
+    works: helpers.filter(({ waits }) => !waits).length,
+    waits: helpers.filter(({ waits }) => waits).length,
+    done: last.filter(ends).length,
+    fault: failures.length,
+    checks: failures.every(({ kind }) => kind === "held"),
+    stopped: last.filter((kind) => kind === "stopped").length,
+  }
 }
