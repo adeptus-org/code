@@ -3,12 +3,13 @@ import { Navigator, Page } from "@adeptus/core/web"
 import { Command } from "@adeptus/ui/command"
 import { Dialog } from "@adeptus/ui/dialog"
 import { icon } from "./icons"
-import { providerOf, type ThreadSummary } from "./threads"
+import { layoutCookie, providerOf, type Layout, type ThreadSummary } from "./threads"
 
 interface SearchProps {
   readonly threads: ReadonlyArray<{ thread: ThreadSummary; href: string; beside?: string }>
   readonly paths: readonly string[]
   readonly newHref: string
+  readonly layout: Layout
 }
 
 /** Set while the palette is open to pick the thread to show beside the one on screen. */
@@ -58,6 +59,11 @@ export const Palette = Page.component({
   // dialog, which outlives the list.
   const choose = (value: string, { event }: { event?: Event }) => {
     if (value === "focus") return show(false, prompt(""))
+    // The server draws the first page, so it has to hear of the layout too.
+    if (value === "layout") return show(false, Effect.sync(() => {
+      document.cookie = `${layoutCookie}=${props.layout === "sides" ? "sidebar" : "sides"}; path=/; max-age=31536000; samesite=lax`
+      location.reload()
+    }))
     if (value.startsWith("@")) return show(false, prompt(value))
     const beside = picking || event instanceof KeyboardEvent && (event.metaKey || event.ctrlKey)
     const row = props.threads.find(row => row.href === value)
@@ -90,6 +96,8 @@ export const Palette = Page.component({
           ...rows("Commands", picking || query.startsWith("@") ? [] : [
             { value: props.newHref, label: "New thread", hint: "" },
             { value: "focus", label: "Focus prompt", hint: "" },
+            // A phone has one layout.
+            ...(globalThis.matchMedia?.("(max-width: 760px)").matches ? [] : [{ value: "layout", label: props.layout === "sides" ? "Show the sidebar" : "Hide the sidebar", hint: props.layout === "sides" ? "" : "New layout" }]),
           ].filter(item => matches(item.label))),
           ui.el("p", { role: "status", class: "no-results" }, "No matches"),
         ),

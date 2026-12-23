@@ -75,6 +75,20 @@ export const byHealth = <R>(helpers: ReadonlyArray<R>, healthOf: (helper: R) => 
   return [...helpers].sort((a, b) => rankOf(healthOf(a)) - rankOf(healthOf(b)))
 }
 
+/** What the project's tab says, in short: what needs the person, or else the worst health in a crew that
+ * works, or else how many helpers work. `at` is the crew it leads to: the one that has waited longest. */
+export const tabOf = <R extends Row>(groups: ReturnType<typeof groupsOf<R>>, healthOf: (thread: ThreadSummary) => Health | undefined): { readonly need?: Need; readonly at?: Crew<R>; readonly words: string } => {
+  const inside = (name: Group) => groups.find((group) => group.name === name)?.crews ?? []
+  const since = ({ from }: Crew<R>) => from.askedAt ?? from.began ?? from.created ?? 0
+  const [asks] = [...inside("needs")].sort((a, b) => since(a) - since(b))
+  if (asks?.need) return { need: asks.need, at: asks, words: "" }
+  const helpers = inside("working").flatMap((crew) => crew.helpers.map(({ thread }) => thread))
+  const [word] = byHealth(helpers, healthOf).map(healthOf)
+  if (word !== undefined && rankOf(word) < rankOf("Steady")) return { words: `${helpers.filter((helper) => healthOf(helper) === word).length} ${word.toLowerCase()}` }
+  const working = helpers.filter(({ state }) => state === "running").length
+  return { words: working ? `${working} helper${working === 1 ? "" : "s"}` : "" }
+}
+
 /** The helpers of a crew to list, and those that are done, to fold. In a big crew, the least healthy
  * come first. The one on screen, `shown`, is never folded. */
 export const foldedOf = <R>(helpers: ReadonlyArray<R>, healthOf: (helper: R) => Health | undefined, shown: (helper: R) => boolean) => {

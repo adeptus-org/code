@@ -2,6 +2,7 @@
 @import "@adeptus/ui/layer.css";
 @import "./tokens.css";
 @import "./parts.css";
+@import "./sides.css";
 
 * {
   box-sizing: border-box;

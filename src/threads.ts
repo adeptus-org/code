@@ -192,7 +192,15 @@ export type Account = typeof Account.Type
 
 const Providers = Schema.Struct({ claude: Schema.Boolean, codex: Schema.Boolean })
 export type Providers = typeof Providers.Type
-const repository = { project: Schema.String, providers: Providers }
+/** How a wide window is laid out: the threads in a sidebar, or the open one on the left and its crew or
+ * its changes on the right. Each browser picks its own and keeps it in a cookie, so the server's first
+ * page already has it. */
+export const Layout = Schema.Literals(["sidebar", "sides"])
+export type Layout = typeof Layout.Type
+export const layoutCookie = "adeptus-code-layout"
+export const layoutIn = (cookies: string | null): Layout =>
+  (cookies ?? "").split(/;\s*/).includes(layoutCookie + "=sides") ? "sides" : "sidebar"
+const repository = { project: Schema.String, providers: Providers, layout: Layout }
 /** A thread page's read: its thread, and the one open beside it at `?with=`, if any. Both come in
  * one read so the server draws both panes, which a page without JavaScript needs. */
 // A failed background refresh keeps the last screen. Missing panes are successful reads

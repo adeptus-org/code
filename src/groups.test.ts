@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { foldedOf, groupsOf, heldReason } from "./groups"
+import { foldedOf, groupsOf, heldReason, tabOf } from "./groups"
 import type { ThreadSummary } from "./threads"
 import { thread } from "./threads.fake"
 
@@ -72,4 +72,17 @@ it("folds what is done in a crew of more than five, the least healthy first, but
   // Waiting and steady are both fine, so those keep the order they were started in.
   expect(fold("abcdef")).toEqual(["cae", "bdf"])
   expect(fold("abcdef", "b")).toEqual(["caeb", "df"])
+})
+
+it("says in the project's tab what needs the person first, then the worst health, then how many work", () => {
+  const tab = (health: Record<string, "Steady" | "In circles">, ...rows: ReadonlyArray<ReturnType<typeof row>>) => {
+    const { need, at, words } = tabOf(groupsOf(rows), ({ id }) => health[id])
+    return [need, at?.lead.thread.id, words]
+  }
+  const crew = [row("lead", { state: "running" }), row("a", { parent: "lead", state: "running" }), row("b", { parent: "lead", state: "running" })]
+  // The one that has waited longest.
+  expect(tab({ a: "In circles" }, ...crew, row("new", { ask, askedAt: 2 }), row("old", { ask, askedAt: 1 }))).toEqual(["question", "old", ""])
+  expect(tab({ a: "Steady", b: "In circles" }, ...crew)).toEqual([undefined, undefined, "1 in circles"])
+  expect(tab({ a: "Steady", b: "Steady" }, ...crew)).toEqual([undefined, undefined, "2 helpers"])
+  expect(tab({}, row("quiet"))).toEqual([undefined, undefined, ""])
 })

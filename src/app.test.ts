@@ -5,7 +5,7 @@ import { Testing } from "@adeptus/core/testing"
 import { Store } from "@adeptus/core/advanced"
 import * as Cache from "@adeptus/core/cache"
 import { TestClock } from "effect/testing"
-import { Thread } from "./threads"
+import { layoutIn, Thread } from "./threads"
 import { vi } from "vitest"
 import { LiveFeed, Turn } from "./turn"
 import { app, noticeFor, trackPaneFocus } from "./app"
@@ -166,3 +166,24 @@ it.effect("recovers a deleted pane's draft and moves only the focus its removal 
     }
   }).pipe(Effect.provide(Turn.layer)),
 )
+
+it.effect("opens a helper beside its commander without a sidebar, and on its own page with one", () =>
+  Effect.gen(function* () {
+    const threads = [thread, { ...thread, id: "b2", parent: "a1" }, { ...thread, id: "c3", parent: "deleted" }]
+    const goes = (layout: "sides" | "sidebar", href: string) => Effect.gen(function* () {
+      const router = yield* Testing.router(app, { services: fakeThreads(new Set(), thread, () => false, { layout, threads }) })
+      yield* router.navigate(href).pipe(Effect.ignore)
+      return (yield* router.state).screen.href
+    })
+    expect(yield* goes("sides", "/t/b2")).toBe("/t/a1?with=b2")
+    expect(yield* goes("sides", "/t/b2?panel=changes")).toBe("/t/a1?panel=changes&with=b2")
+    // Its dialogs belong to its own page, and a deleted commander has none.
+    expect(yield* goes("sides", "/t/b2?manage=rename")).toBe("/t/b2?manage=rename")
+    expect(yield* goes("sides", "/t/c3")).toBe("/t/c3")
+    expect(yield* goes("sidebar", "/t/b2")).toBe("/t/b2")
+  }),
+)
+
+it("keeps the sidebar until the browser picks the other layout", () => {
+  expect([null, "", "x=1; adeptus-code-layout=other", "x=1; adeptus-code-layout=sides"].map(layoutIn)).toEqual(["sidebar", "sidebar", "sidebar", "sides"])
+})

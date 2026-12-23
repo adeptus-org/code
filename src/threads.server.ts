@@ -1,11 +1,12 @@
 import { basename, join } from "node:path"
 import { Cache, Effect, Exit, FileSystem, Layer, Option, Stream } from "effect"
+import { CurrentRequest } from "@adeptus/core/server"
 import { Accounts, installed } from "./accounts.server"
 import { makeGit } from "./git.server"
 import { WorkingTree } from "./tree.server"
 import { Turns } from "./turns.server"
 import { openWorktrees } from "./worktree.server"
-import { Actions, Plans, Thread, Workspace, type DiffLine, type FileChange } from "./threads"
+import { Actions, layoutIn, Plans, Thread, Workspace, type DiffLine, type FileChange } from "./threads"
 
 // A git failure here is the server's fault, not the reader's, so it fails as a defect (a 500).
 const gitIn = (cwd: string) => Effect.map(makeGit, (git) => (...args: ReadonlyArray<string>) =>
@@ -85,6 +86,8 @@ const untracked = Effect.fnUntraced(function* (cwd: string) {
 })
 
 const repository = { project: basename(process.cwd()), providers: { claude: installed("claude"), codex: installed("codex") } }
+/** The layout that the browser asking has picked. */
+const layout = Effect.map(CurrentRequest, Option.match({ onNone: () => layoutIn(null), onSome: ({ headers }) => layoutIn(headers.get("cookie")) }))
 
 const byPath = (files: ReadonlyArray<FileChange>) => [...files].sort((a, b) => a.path.localeCompare(b.path))
 
@@ -138,7 +141,7 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
     // Read the counts first so changes during the read are replayed on connection.
     const versions = { threads: yield* turns.version, tree: yield* tree.version, accounts: yield* accounts.version }
     const gitState = yield* Cache.get(snapshots, tree.edited(""))
-    return { ...repository, versions, ...gitState, builders: yield* builders, threads: yield* turns.list }
+    return { ...repository, layout: yield* layout, versions, ...gitState, builders: yield* builders, threads: yield* turns.list }
   }))
 }))
 
@@ -152,7 +155,7 @@ export const threadServices = Layer.mergeAll(
       const read = (key: string) => Option.match(turns.open(key), { onNone: () => Effect.succeed(null), onSome: Effect.orDie })
       const thread = yield* read(id)
       const beside = other === undefined || other === id ? null : yield* read(other)
-      return { ...repository, ...(thread ?? { id: null }), beside, crew: Option.getOrNull(yield* turns.crew(id)) }
+      return { ...repository, layout: yield* layout, ...(thread ?? { id: null }), beside, crew: Option.getOrNull(yield* turns.crew(id)) }
     }),
   ),
 )

@@ -1,0 +1,136 @@
+/* The layout without a sidebar, from design/no-sidebar: the commander on the left, its crew on the
+ * right. A phone keeps its own layout, and a page without JavaScript the one with the sidebar, since
+ * the list of threads is a menu here. */
+
+/* What only this layout draws, until it shows. */
+.bar-top, .thread-head.jobs-head, .new-words { display: none; }
+.jobs-button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 0; border: 0; color: inherit; background: none; font: inherit; pointer-events: none; }
+.jobs-button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jobs-button > .octicon { display: none; }
+.side-state { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin: 6px 24px 0; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.side-state .health { text-align: end; }
+.side-top { flex: none; }
+.side-top > .refused { padding: 0 24px; }
+.side-top > .refused:empty { display: none; }
+.side-stop { flex: none; margin: 0; }
+.thread-title > .side-back { flex: none; max-width: 45%; margin-right: 8px; }
+.side-back .tx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 760px) {
+  /* The tabs above say which thread shows, and the crew is in its sheet. */
+  .panes > .crew-part { display: none; }
+  .side-top .side-back { display: none; }
+  .side-state { margin-inline: 16px; }
+}
+
+@media (min-width: 761px) and (scripting: enabled) {
+  .app[data-layout="sides"] {
+    --left: 440px;
+    grid-template: "bar bar" 50px "main changes" minmax(0, 1fr) / minmax(0, 1fr) auto;
+
+    /* ---- The top bar */
+    .bar-top { display: flex; grid-area: bar; align-items: center; gap: 4px; min-width: 0; padding: 0 50px 0 16px; }
+    .bar-top > .mark { flex: none; width: 16px; height: 16px; margin-right: 8px; border-radius: 5px; background: var(--accent); }
+    .bar-top nav { display: flex; gap: 4px; min-width: 0; }
+    .project-tab { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 420px; height: 34px; padding: 0 12px 0 10px; border-radius: var(--inner); color: var(--text); background: var(--raised); font-weight: 500; text-decoration: none; }
+    .project-tab .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .project-tab small { flex: none; color: var(--text3); font-size: 11px; font-weight: 400; line-height: 16px; }
+    .project-tab:has(.tile) { padding-right: 6px; }
+    .bar-top > .part-switch { display: none; flex: none; }
+    .part-switch .picker[aria-current] { color: var(--text); background: var(--raised); }
+    .part-switch .picker .tile { margin-block: -2px; }
+    > .search-host { grid-area: bar; align-self: center; margin: 0 14px 0 0; }
+
+    /* ---- One surface, two parts */
+    > [data-router-outlet] { margin: 0 8px 8px; }
+    .panes > [data-pane="main"] { border-right: 1px solid var(--line); }
+    .panes:has(> :is(.crew-part, [data-pane="side"])) > [data-pane="main"] { flex: 0 0 var(--left); }
+    .panes > [data-pane="side"] { border-left: 0; }
+    .thread-head { padding-right: 10px !important; }
+    .crew-part > .thread-head { padding-left: 12px; }
+    > .changes > .thread-head { padding-left: 24px; }
+    > .changes > .thread-head:has(.crew-tabs, .side-back) { padding-left: 12px; }
+    .changes > .thread-head h2 { font-size: 13px; font-weight: 600; line-height: 20px; }
+    .crew-tabs .picker[aria-current] { background: var(--raised); }
+    .conversation { padding-inline: 20px; }
+    [data-pane="side"] > .conversation { padding-inline: 24px; }
+    [data-helper] > [data-pane="side"] > .conversation > * { margin-left: 0; margin-right: auto; }
+    .composer-area { padding-inline: 14px; }
+
+    /* The shell draws the changes, so the page before them is the left part alone. */
+    &:has(> .changes) { grid-template-columns: calc(var(--left) + 9px) minmax(0, 1fr); }
+    &:has(> .changes) > [data-router-outlet] { margin-right: 0; border-radius: var(--outer) 0 0 var(--outer); }
+    &:has(> .changes) .panes > [data-pane="main"] { flex: 1 1 0; border-right: 0; }
+    &:has(> .changes) > .changes { display: flex; width: auto; margin: 0 8px 8px 0; border-left: 0; }
+    &:has(> .changes) .panes > :is(.crew-part, [data-pane="side"]) { display: none; }
+
+    /* The counts stand at the end of the right part's first row, before a helper's Stop. */
+    > .changes-toggle { grid-row: 2; grid-column: 1 / -1; z-index: 2; margin: 11px 20px 0 0 !important; }
+    .changes-toggle > .changes-button { background: none; }
+    .changes-toggle > .changes-button > .ico, .changes-toggle > .changes-button:not(:has(.tx)) { display: none; }
+    &:not(:has(> .changes)):has(.side-stop) > .changes-toggle { margin-right: 80px !important; }
+    [data-pane="side"] .thread-head { padding-right: 20px !important; }
+    [data-pane="side"] .thread-title { padding-right: calc(var(--toggle) - 42px + 16px); }
+    [data-pane="side"] .side-stop { margin-right: -8px; }
+
+    /* ---- The title, and the list of threads under it */
+    :is(.thread-head.jobs-head, .new-words) { display: flex; }
+    .jobs-head { flex: none; align-self: stretch; }
+    .jobs-head > p { min-width: 0; margin-left: -6px; font-weight: 600; }
+    .crew-button { display: none; }
+    .jobs-button { margin: -4px 0; padding: 4px 6px; border-radius: var(--inner); cursor: pointer; pointer-events: auto; }
+    .jobs-button:is(:hover, [aria-expanded="true"]) { background: var(--raised); }
+    .jobs-button > .octicon { display: block; color: var(--text3); }
+    /* The heading cuts what overflows it, also the button's edges and its focus ring. */
+    .thread-title > h1 { padding: 6px 2px; margin: -6px -2px -6px -8px; }
+    > .sidebar { display: none; grid-row: 2; grid-column: 1 / -1; z-index: 39; align-self: start; width: 340px; max-height: min(620px, calc(100% - 64px)); margin: 46px 0 0 20px; padding: 8px 10px 0; border: 1px solid var(--line); border-radius: var(--outer); background: var(--raised); box-shadow: var(--shadow); }
+    > .jobs-open + .sidebar { display: flex; }
+    .sidebar .brand { height: 34px; padding: 0; }
+    .sidebar .brand :is(.mark, strong) { display: none; }
+    .sidebar .new-thread { flex: 1; justify-content: flex-start; gap: 9px; height: 34px; padding: 0 8px; }
+    .sidebar :is(.new-thread, .row):hover, .sidebar .row:has([aria-current="page"]) { background: var(--sunken); }
+    /* Their commander's crew shows them. */
+    .sidebar :is(.helpers, .fold) { display: none; }
+    .sidebar .row:has(> .fold) .thread-link { padding-right: 8px; }
+    .sidebar .row:has(> .fold) .thread-link[data-need] .words { padding-right: 0; }
+    .sidebar .threads { padding-bottom: 10px; }
+    .sidebar .group { margin-top: 8px; }
+    .sidebar .home-links { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 8px 4px; }
+
+    /* ---- The crew beside its commander */
+    .crew-now[data-part] { padding: 10px 24px 24px; }
+    .crew-now[data-part] > header { padding-bottom: 16px; }
+    .crew-now[data-part] h2 { max-width: 720px; font-size: 17px; line-height: 1.42; }
+    .crew-now[data-part] .steps-now > li { padding: 12px 0; }
+    .crew-now[data-part] .step-of > span { color: var(--text3); font-size: 11px; line-height: 16px; }
+    .crew-now[data-part] .steps-now > li { box-shadow: none; }
+    .crew-history { padding-top: 10px; }
+    .crew-part > .crew-history > * { margin-inline: 0 auto; }
+  }
+
+  /* Beside each other the columns need 924px, and the part has 24px on each side. */
+  @container thread (min-width: 972px) {
+    .app[data-layout="sides"] .crew-now[data-part] .steps-now > li { column-gap: 16px; grid-template-columns: minmax(0, 1fr) 248px 152px 54px; }
+    .app[data-layout="sides"] .crew-now[data-part][data-goals] .steps-now > li { grid-template-columns: minmax(230px, 1fr) 248px minmax(140px, 158px) 152px 54px; }
+    .app[data-layout="sides"] .crew-now[data-part][data-plan] .steps-now > li { grid-template-columns: 16px 230px 248px minmax(140px, 1fr) 152px 54px; }
+    .app[data-layout="sides"] .crew-now[data-part][data-goals] .steps-now .health { max-width: none; text-align: start; }
+    .app[data-layout="sides"] .crew-now[data-part][data-goals] .steps-now :is(.step-number, .step-of, .step-pulse, .goals, .health) { grid-row: 1; grid-column: auto; }
+    .app[data-layout="sides"] .crew-now[data-part][data-goals] .steps-now :is(.step-pulse, .goals):empty { display: block; }
+    .app[data-layout="sides"] .crew-now[data-part][data-goals] .steps-now > li:has(.step-pulse > small) > :is(.step-of, .goals, .health, .step-stop) { margin-bottom: 20px; }
+    .app[data-layout="sides"] .crew-now[data-part] .steps-now > li > :is(.step-told, .goals-box) { margin-top: 12px; }
+  }
+}
+
+/* No room for both: one part at a time. */
+@media (min-width: 761px) and (max-width: 1199px) and (scripting: enabled) {
+  .app[data-layout="sides"] {
+    .bar-top > .part-switch { display: flex; }
+    &[data-part="left"] > .changes, &[data-part="left"] .crew-part, &[data-part="left"] > .changes-toggle { display: none; }
+    &:has(> .changes) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "bar" "main"; }
+    &[data-part="left"] .panes > [data-pane="main"] { flex: 1 1 0; border: 0; }
+    &[data-part="left"] > [data-router-outlet] { margin-right: 8px; border-radius: var(--outer); }
+    &[data-part="right"] .panes > [data-pane="main"] { display: none; }
+    &[data-part="right"]:has(> .changes) > [data-router-outlet] { display: none; }
+    &[data-part="right"] > .changes { grid-area: main; margin: 0 8px 8px; border-left: 1px solid var(--line); border-radius: var(--outer); }
+  }
+}
