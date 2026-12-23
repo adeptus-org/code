@@ -619,6 +619,78 @@ live("has a helper wait for the thread it asked, and go on with its job once tha
     expect((yield* turn("The switch uses theme")).prompt).toContain(results)
   }), 60_000)
 
+live("tells who asked that no answer comes, and watches a turn that a question started", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, finish, act } = yield* setup()
+    const turns = yield* server
+    yield* turns.resume
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const form = yield* turns.create(lead.token, { title: "Form", brief: "Do the form", files: ["src/form.ts"] })
+    const theme = yield* turns.create(lead.token, { title: "Theme", brief: "Do the theme" })
+    yield* finish(yield* turn("Do the form"), "The form is in")
+    yield* settled(turns, form.id, "done")
+    const two = yield* turn("Do the theme")
+    yield* turns.message(two.token, form.id, "Which field?", true)
+    yield* finish(two, "I asked")
+    yield* settled(turns, theme.id, "done")
+    yield* finish(lead, "Waiting")
+    yield* finish(yield* turn(results), "Noted")
+    yield* settled(turns, id, "done")
+
+    // Theme gave form this work, and the commander still hears that it goes wrong.
+    const asked = yield* turn("Which field?")
+    yield* act(asked, "Edit", { file_path: "src/app.ts" })
+    const notice = yield* turn("Notice from the server")
+    expect(notice.prompt).toContain(`"Form" (thread ${form.id}) changed files`)
+    yield* finish(notice, "It may")
+    yield* settled(turns, id, "done")
+
+    // It answers only in its own thread. That goes to theme, and gives the commander nothing to do.
+    yield* finish(asked, "The field is called theme")
+    const answered = yield* turn("without sending you an answer")
+    expect(answered.prompt).toContain("The field is called theme")
+    const exchange = Effect.map(Option.getOrThrow(turns.open(theme.id)), ({ exchanges }) => exchanges.at(-1))
+    expect(yield* exchange).toMatchObject({ sent: "Which field?", replied: "The field is called theme", asks: true })
+    yield* Effect.sleep("300 millis")
+    expect((yield* received).filter(({ prompt }) => prompt.includes(results) && prompt.includes("The field is called"))).toEqual([])
+
+    // One that is stopped before it reads a question can't answer it.
+    yield* finish(answered, "The switch is in")
+    const told = yield* turn("The switch is in")
+    yield* turns.message(told.token, form.id, "Add a label")
+    yield* turns.message(told.token, theme.id, "Add an icon")
+    const [labels, icon] = [yield* turn("Add a label"), yield* turn("Add an icon")]
+    yield* turns.message(icon.token, form.id, "Which icon?", true)
+    yield* finish(icon, "I asked again")
+    yield* settled(turns, theme.id, "done")
+    // Stopped to read it now, it still can.
+    expect(yield* turns.stopHelper(told.token, form.id)).toContain("goes on with what you sent")
+    const again = yield* turn("Which icon?")
+    expect(again.token).not.toBe(labels.token)
+    yield* turns.stop(form.id)
+    expect((yield* turn("gets no answer")).prompt).toContain("It didn't finish: Stopped.")
+    expect(yield* exchange).toMatchObject({ sent: "Which icon?", missed: true })
+  }), 60_000)
+
+live("lets an answer through after the last message, but no question with it", () =>
+  Effect.gen(function* () {
+    const { server, turn, finish } = yield* setup()
+    const turns = yield* server
+    const [a, b] = [yield* turns.start("First", build), yield* turns.start("Second", build)]
+    yield* finish(yield* turn("Second"), "Ready")
+    yield* settled(turns, b, "done")
+    const ask = (from: Call, to: string, text: string, more = true) => Effect.andThen(turns.message(from.token, to, text, more), finish(from, text + " is sent"))
+    yield* ask(yield* turn("First"), b, "Which one?")
+    yield* ask(yield* turn("Which one?"), a, "Which color?")
+    yield* ask(yield* turn("Which color?"), b, "Which size?")
+    const last = yield* turn("Which size?")
+    expect(yield* Effect.flip(turns.message(last.token, a, "Large, or?", true))).toContain("needs_reply false")
+    yield* turns.message(last.token, a, "Large")
+    const done = yield* turn("Large")
+    expect(yield* Effect.flip(turns.message(done.token, b, "Thanks"))).toContain("already passed 3 messages")
+  }), 60_000)
+
 live("frees a thread whose sender left while it waited for a turn to end", () =>
   Effect.gen(function* () {
     const { server, turn, finish } = yield* setup()

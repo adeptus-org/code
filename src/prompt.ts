@@ -15,6 +15,8 @@ export const Message = Schema.Struct({
   asks: Schema.optional(Schema.Boolean),
   /** When the message that this one answers was sent. */
   answers: Schema.optional(Schema.Number),
+  /** The server wrote this: no answer came, and `text` says why. */
+  missed: Schema.optional(Schema.Boolean),
   /** For a helper's first message, its job: the commander's step that it does, by its title, what it
    * has to reach, and the files it may change. */
   step: Schema.optional(Schema.String),
@@ -56,6 +58,7 @@ const Note = Schema.Struct({
   yours: Schema.optional(Schema.Boolean),
   asks: Schema.optional(Schema.Boolean),
   answers: Schema.optional(Schema.Number),
+  missed: Schema.optional(Schema.Boolean),
 })
 export type Note = typeof Note.Type
 
@@ -101,7 +104,7 @@ export const readPrompt = ({ text, forwarded, from, results, notices, decision, 
   if (notices?.length) return { _tag: "Notices", notices }
   // A person can paste one of these headers. Only the server's own prompts are messages.
   const notes = from ?? (forwarded === false ? [] : legacyNotes(text))
-  return notes.length ? { _tag: "Notes", notes: notes.map(({ thread, turn, at, text, name, yours, asks, answers }: Note) => ({ thread, turn, at, text, name, yours, asks, answers })) } : { _tag: "Words", text, about }
+  return notes.length ? { _tag: "Notes", notes: notes.map(({ thread, turn, at, text, name, yours, asks, answers, missed }: Note) => ({ thread, turn, at, text, name, yours, asks, answers, missed })) } : { _tag: "Words", text, about }
 }
 
 /** The threads a prompt names. */
@@ -113,8 +116,8 @@ export const namedIn = (asked: Asked): ReadonlyArray<string> =>
 /** A message and what came back, as either thread shows them. `thread` and `at` name the one that
  * arrived. */
 export const Exchange = Schema.Struct({ thread: Schema.String, at: Schema.Number, sent: Schema.String, replied: Schema.String,
-  /** The first is a question, and the other its answer. */
-  asks: Schema.optional(Schema.Boolean) })
+  /** The first is a question, and the other its answer, or why none came. */
+  asks: Schema.optional(Schema.Boolean), missed: Schema.optional(Schema.Boolean) })
 export type Exchange = typeof Exchange.Type
 
 /** What started a turn, as far as it can hold messages. `parent` waits for the turn's result. */
@@ -141,9 +144,9 @@ export const exchangesOf = (id: string, turnsOf: (thread: string) => ReadonlyArr
   return turnsOf(id).flatMap(({ from = [] }, index) => from.flatMap((message) => {
     const { thread, at, text } = message
     const sent = sentFor(id, message)
-    if (sent) return [{ thread, at, sent: sent.text, replied: text, ...(sent.asks && { asks: true }) }]
+    if (sent) return [{ thread, at, sent: sent.text, replied: text, ...(sent.asks && { asks: true }), ...(message.missed && { missed: true }) }]
     // An answer can come from a later turn than the one its question started.
     const back = got(thread).find((back) => back.thread === id && (message.asks || back.turn === index + 1) && sentFor(thread, back)?.at === at)
-    return back ? [{ thread, at, sent: text, replied: back.text, ...(message.asks && { asks: true }) }] : []
+    return back ? [{ thread, at, sent: text, replied: back.text, ...(message.asks && { asks: true }), ...(back.missed && { missed: true }) }] : []
   }))
 }

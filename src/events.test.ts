@@ -80,6 +80,13 @@ it("tells what happened in a crew from its threads' logs", () => {
     { id: "b", entries: [...turn(1, "Job", [[9, done]], { forwarded: true }), ...turn(2.5, "The field?", [[30, done]], asked("a", { asks: true }))] },
   ])
   expect(questions.filter(({ by }) => by === "a" || by === "b").map(({ kind, by, to }) => [kind, by, ...to])).toEqual([["finished", "b"], ["question", "a", "b"], ["reply", "b", "a"], ["finished", "a"]])
+  // While b is busy, only a's log has the question. That no answer comes ends the wait too.
+  const unread = eventsOf([
+    { id: "lead", entries: turn(0, "Go", [[1, child("a")], [1, child("b")]]) },
+    { id: "a", entries: [...turn(1, "Job", [[60, { _tag: "asked", thread: "b", at: 2 * minute, text: "The field?" }], [80, done]], { forwarded: true }), ...turn(4, "None", [[9, done]], asked("b", { answers: 2 * minute, at: 4 * minute, text: "It was stopped.", missed: true }))] },
+    { id: "b", entries: turn(1, "Job", [[9, done]], { forwarded: true }) },
+  ]).filter(({ kind }) => kind === "question" || kind === "missed")
+  expect(unread).toMatchObject([{ kind: "question", by: "a", to: ["b"], at: 2 * minute, text: "The field?" }, { kind: "missed", by: "b", to: ["a"], text: "It was stopped." }])
   // Without the time a turn began, nobody knows when anything in it happened.
   expect(eventsOf([{ id: "lead", entries: [{ at: 0, event: { _tag: "prompt", text: "Old", mode: "build", model: "default" } }, { at: 3, event: child("lead") }] }])).toEqual([])
 })

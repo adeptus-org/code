@@ -94,7 +94,8 @@ export const TurnEvent = Schema.Union([
   // A helper marked goal `goal`, counted from 1, as done, or its commander undid that.
   Schema.TaggedStruct("goal", { goal: Schema.Number, done: Schema.Boolean }),
   // The agent asked `thread` something, and can't go on without the answer. `at` is that message's time.
-  Schema.TaggedStruct("asked", { thread: Schema.String, at: Schema.Number }),
+  // That thread's log has the message only once it reads it.
+  Schema.TaggedStruct("asked", { thread: Schema.String, at: Schema.Number, text: Schema.optional(Schema.String) }),
   // What the person wrote while the thread worked. It becomes a turn of its own once this one ends.
   Schema.TaggedStruct("queued", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), ...Choice }),
 ])

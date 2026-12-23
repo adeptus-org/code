@@ -19,6 +19,8 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
   const read = members.map((member) => ({ ...member, prompts: member.entries.flatMap(({ event }) => event._tag === "prompt" ? [readPrompt(event)] : []) }))
   // The turns that wrote to another thread of the crew. That message says more than that they ended.
   const wrote = new Set(read.flatMap(({ prompts }) => prompts.flatMap((asked) => asked._tag === "Notes" ? asked.notes.map(({ thread, turn }) => `${thread} ${turn}`) : [])))
+  /** The messages that reached a thread, each by its sender, its time and that thread. */
+  const readBy = new Set(read.flatMap(({ id, prompts }) => prompts.flatMap((asked) => asked._tag === "Notes" ? asked.notes.map(({ thread, at }) => `${thread} ${at} ${id}`) : [])))
   const events = read.flatMap(({ id, entries, prompts }) => {
     const found: Array<CrewEvent> = []
     let turn = 0
@@ -59,16 +61,20 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
             : add(0, { kind: asking ? "answered" : "asked", to: [about ?? id], text: text.slice(0, 400) })),
           Match.tag("Notes", ({ notes }) => {
             if (turn === 1 && id !== lead) return
-            for (const { thread, at = start, text, yours, asks, answers } of notes)
+            for (const { thread, at = start, text, yours, asks, answers, missed } of notes)
               if (thread !== undefined && at !== undefined && ids.has(thread))
-                found.push({ kind: yours ? "passed" : asks ? "question" : answers !== undefined ? "reply" : fell && thread === lead ? "back" : "wrote", by: thread, to: [id], at, open: { thread: id, turn }, text: text.slice(0, 400) })
+                found.push({ kind: yours ? "passed" : asks ? "question" : missed ? "missed" : answers !== undefined ? "reply" : fell && thread === lead ? "back" : "wrote", by: thread, to: [id], at, open: { thread: id, turn }, text: text.slice(0, 400) })
           }),
           Match.orElse(() => undefined),
         )
         asking = false
         waiting = false
       }),
-      Match.tag("asked", () => { waiting = true }),
+      Match.tag("asked", ({ thread, at, text }) => {
+        waiting = true
+        // A busy thread reads it later, and then its own log tells of it.
+        if (ids.has(thread) && !readBy.has(`${id} ${at} ${thread}`)) found.push({ kind: "question", by: id, to: [thread], at, open: { thread: id, turn }, text: text?.slice(0, 400) })
+      }),
       Match.tag("child", ({ thread }) => ids.has(thread) ? add(at, { kind: "started", by: id, to: [thread] }) : undefined),
       Match.tag("text-start", () => { text = "" }),
       Match.tag("text", (part) => { text += part.text }),
@@ -189,8 +195,8 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, live: Rea
       if (!known && by !== lead) continue
       const span = spanOf(thread, row, by === lead)
       span.to = row
-      // The answer ends the wait of the one that asked.
-      if (kind === "reply") span.dots.set(row, "event")
+      // The answer, or that none comes, ends the wait of the one that asked.
+      if (kind === "reply" || kind === "missed") span.dots.set(row, "event")
       if (known && by === lead) arrows.set(row, span)
     }
   })

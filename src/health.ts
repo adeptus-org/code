@@ -1,6 +1,7 @@
 import { Match, Option, Schema } from "effect"
 import { checkCommands, lowContext, quietAfter, sameErrors } from "./health.settings"
 import { shellCommand } from "./step"
+import type { Notice } from "./prompt"
 import type { Goal, Pulse, ThreadSummary } from "./threads"
 import type { Entry } from "./turn"
 
@@ -142,6 +143,15 @@ export const circlesIn = (actions: ReadonlyArray<Action>) => {
   return found && { check: found[0], ...found[1] }
 }
 
+/** The newest that a thread's log says of what its model's context can hold. A later turn can run on
+ * another model, so the model is the one of the turn that said it. */
+export const limitIn = (entries: ReadonlyArray<Entry>) => {
+  const index = entries.findLastIndex(({ event }) => event._tag === "done" && event.limit !== undefined)
+  const done = entries[index]?.event
+  const start = entries.slice(0, Math.max(0, index)).findLast(({ event }) => event._tag === "start")?.event
+  return done?._tag === "done" && done.limit !== undefined && start?._tag === "start" ? { model: start.model, limit: done.limit } : undefined
+}
+
 /** How much of its context a thread has used, if its agent says. `limits` has what each model can hold,
  * since Claude Code tells that only when a turn ends. */
 export const contextOf = (entries: ReadonlyArray<Entry>, limits: ReadonlyMap<string, number>) => {
@@ -152,23 +162,47 @@ export const contextOf = (entries: ReadonlyArray<Entry>, limits: ReadonlyMap<str
   return limit === undefined ? undefined : event.used / limit
 }
 
+const newestOf = (entries: ReadonlyArray<Entry>) => {
+  const last = entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "goal")
+  const began = entries.findLast(({ event }) => event._tag === "prompt")?.began
+  return { last, at: began === undefined || last === undefined ? undefined : began + last.at * 1000 }
+}
+
+/** Everything that a commander has to know of its helper at `now`, the worst first. The helper's health
+ * names only one of these. */
+export const troublesIn = (
+  { state, waiting, worktree }: Pick<ThreadSummary, "state" | "waiting" | "worktree">,
+  entries: ReadonlyArray<Entry>, now: number, limits: ReadonlyMap<string, number> = new Map(), actions = actionsOf(entries),
+): ReadonlyArray<Pulse["health"] & Pick<Notice, "word">> => {
+  const circles = circlesIn(actions)
+  const strayed = strayedIn(entries)
+  const { last, at } = newestOf(entries)
+  const running = state === "running" && worktree?.state !== "merging"
+  // A command that takes long is still an action.
+  const idle = running && !waiting && last?.event._tag !== "prompt" && actions.at(-1)?.ok !== undefined && at !== undefined && now - at >= quietAfter
+  const used = running ? contextOf(entries, limits) ?? 0 : 0
+  return [
+    ...(circles ? [{ word: "In circles" as const, reason: `Same error ${circles.count} times` }] : []),
+    ...(strayed.length ? [{ word: "Off its brief" as const, reason: "Changed " + (strayed.length === 1 ? strayed[0]! : `${strayed.length} files outside it`) }] : []),
+    ...(idle ? [{ word: "Quiet" as const, reason: "No action", at }] : []),
+    ...(used >= lowContext ? [{ word: "Running low" as const, reason: `${Math.round(used * 100)}% of memory used` }] : []),
+  ]
+}
+
 /** The health of a thread at `now`. The first that applies wins. */
 export const healthOf = (
-  { state, waiting, worktree, failure, ask, waitsFor }: Pick<ThreadSummary, "state" | "waiting" | "worktree" | "failure" | "ask"> & {
+  thread: Pick<ThreadSummary, "state" | "waiting" | "worktree" | "failure" | "ask"> & {
     /** The name of the thread that it asked something and that hasn't answered. */
     readonly waitsFor?: string | undefined
   },
   entries: ReadonlyArray<Entry>, now: number, limits: ReadonlyMap<string, number> = new Map(), actions = actionsOf(entries),
 ): Pulse["health"] => {
-  const circles = circlesIn(actions)
-  const strayed = strayedIn(entries)
-  const last = entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "goal")
-  const began = entries.findLast(({ event }) => event._tag === "prompt")?.began
-  const at = began === undefined || last === undefined ? undefined : began + last.at * 1000
+  const { state, waiting, worktree, failure, ask, waitsFor } = thread
+  const { last, at } = newestOf(entries)
   const running = state === "running" && worktree?.state !== "merging"
-  // A command that takes long is still an action.
-  const idle = running && !waiting && last?.event._tag !== "prompt" && actions.at(-1)?.ok !== undefined && at !== undefined && now - at >= quietAfter
-  const used = running ? contextOf(entries, limits) ?? 0 : 0
+  const troubles = troublesIn(thread, entries, now, limits, actions)
+  const low = troubles.find(({ word }) => word === "Running low")
+  const wrong = troubles.find((trouble) => trouble !== low)
   return Match.value({ state, merge: worktree?.state }).pipe(
     Match.withReturnType<Pulse["health"]>(),
     // Its work can be in while a command still waits. The person has to see that one.
@@ -176,14 +210,12 @@ export const healthOf = (
     Match.when({ merge: "merged" }, () => ({ word: "Done", reason: "Merged", at })),
     // What stopped it is what someone has to see to, also when it went in circles before.
     Match.when({ state: "failed" }, () => ({ word: "Failed", reason: failure ?? "", at })),
-    Match.when(() => circles !== undefined, () => ({ word: "In circles", reason: `Same error ${circles!.count} times` })),
-    Match.when(() => strayed.length > 0, () => ({ word: "Off its brief", reason: "Changed " + (strayed.length === 1 ? strayed[0]! : `${strayed.length} files outside it`) })),
-    Match.when(() => idle, () => ({ word: "Quiet", reason: "No action", at })),
+    Match.when(() => wrong !== undefined, () => wrong!),
     Match.when({ merge: "merging" }, () => ({ word: "Waiting", reason: "For the checks", at })),
     Match.when(() => running && waiting === true, () => ({ word: "Waiting", reason: "For background commands", at })),
     Match.when(() => running && last?.event._tag === "prompt", () => ({ word: "Waiting", reason: "To start", at })),
     Match.when(() => state === "done" && waitsFor !== undefined, () => ({ word: "Waiting", reason: "For " + waitsFor, at })),
-    Match.when(() => used >= lowContext, () => ({ word: "Running low", reason: `${Math.round(used * 100)}% of memory used` })),
+    Match.when(() => low !== undefined, () => low!),
     Match.when({ state: "running" }, () => ({ word: "Steady", reason: "Last action", at: actions.at(-1)?.at ?? at })),
     Match.when({ state: "stopped" }, () => ({ word: "Stopped", reason: "", at })),
     Match.when({ merge: "held" }, () => ({ word: "Not merged", reason: worktree?.detail ?? "", at })),

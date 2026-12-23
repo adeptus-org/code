@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { actionsOf, circlesIn, goalsOf, healthOf, pulseOf, strayedIn } from "./health"
+import { actionsOf, circlesIn, goalsOf, healthOf, pulseOf, strayedIn, limitIn, troublesIn } from "./health"
 import type { ThreadSummary } from "./threads"
 import type { Entry, TurnEvent } from "./turn"
 
@@ -105,6 +105,13 @@ it("runs low once most of what its model can hold is used, as far as anyone told
   expect(health([using(79, 100)]).word).toBe("Steady")
   expect(health([using(81)]).word).toBe("Steady")
   expect(health([using(81)], new Map([["opus", 100]])).word).toBe("Running low")
+  // Its commander hears of each trouble, also of those that its health doesn't name.
+  const strayed = at(2, { _tag: "tool", id: "s", name: "Edit", detail: "src/b.ts", input: "" })
+  const brief: Entry = { at: 0, began, event: { _tag: "prompt", text: "Go", mode: "build", model: "default", from: [{ thread: "lead", turn: 1, at: began, text: "Job", files: ["src/a.ts"] }] } }
+  expect(troublesIn({ state: "running" }, [brief, start, strayed, using(85, 100)], began + 4000).map(({ word }) => word)).toEqual(["Off its brief", "Running low"])
+  // What a turn said counts for the model it ran on, not for the one that runs since.
+  const ended = at(4, { _tag: "done", ok: true, ms: 1, limit: 200 })
+  expect(limitIn([prompt, start, ended, prompt, at(0, { _tag: "start", provider: "claude", model: "haiku", session: "s" })])).toEqual({ model: "opus", limit: 200 })
   // Its context was summed up since.
   expect(health([using(90, 100), using(20, 100)]).word).toBe("Steady")
   expect(health([using(90, 100)], new Map(), { state: "done" }).word).toBe("Finished")

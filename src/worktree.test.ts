@@ -395,8 +395,19 @@ live("runs a created builder in its worktree, and tells the lead how the merge w
     expect(yield* text(dir, "new.txt")).toBe("built")
     expect((yield* call("Results from")).prompt).toContain("merged as " + merged.worktree!.detail)
 
-    // A person can stop the checks. Its commander is gone, so it takes their messages.
+    // Its commander can stop the checks, and gets no result for that.
     yield* Effect.promise(() => rm(gate))
+    const told = yield* call("Results from")
+    yield* after.turns.message(told.token, builder.id, "BUILD more.txt")
+    yield* reaches(after.turns, "merging")
+    expect(yield* after.turns.stopHelper(told.token, builder.id)).toContain("Its work isn't merged")
+    expect((yield* reaches(after.turns, "held")).worktree?.detail).toContain("The commander stopped it")
+    yield* Effect.promise(() => writeFile(calls + told.token, ""))
+    yield* summary(after.turns, lead).pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ state }) => state === "done" }), Effect.timeout("30 seconds"))
+    yield* Effect.sleep("300 millis")
+    expect((yield* Effect.promise(() => readFile(calls, "utf8"))).split("\n").filter((line) => line.includes("Results from"))).toHaveLength(1)
+
+    // A person can stop the checks. Its commander is gone, so it takes their messages.
     yield* after.turns.remove(lead)
     yield* after.turns.reply(builder.id, "BUILD again.txt", build)
     yield* reaches(after.turns, "merging")

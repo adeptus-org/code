@@ -192,8 +192,8 @@ export const CrewEvent = Schema.Struct({
   /** The person `asked`, `answered`, `approved` or `refused`, and then nobody is `by`. A helper `asks`
    * the person something or `wants` to run a command. The commander `started` helpers, sent one `back`
    * after its work came to nothing, or `passed` on what the person wrote. Threads send each other
-   * a `question` and its `reply`. */
-  kind: Schema.Literals(["question", "reply", "asked", "answered", "approved", "refused", "started", "wrote", "back", "passed", "asks", "wants", "held", "merged", "finished", "failed", "stopped"]),
+   * a `question` and its `reply`, or one `missed` to answer. */
+  kind: Schema.Literals(["question", "reply", "missed", "asked", "answered", "approved", "refused", "started", "wrote", "back", "passed", "asks", "wants", "held", "merged", "finished", "failed", "stopped"]),
   by: Schema.optional(Schema.String),
   to: Schema.Array(Schema.String),
   at: Schema.Number,

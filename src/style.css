@@ -297,6 +297,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .card-body > :is(strong, p) { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .card-body > p { margin-top: 3px; }
 .card-body > .pulse { margin: 12px 0 2px; }
+.card-body > .goals { margin-top: 11px; }
 .card-body > :not(.fact) + .fact { margin-top: 10px; }
 .fact { display: flex; align-items: center; gap: 10px; min-height: 24px; }
 .fact > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -895,14 +896,14 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
   .bar p { justify-content: center; }
   .bar p > :last-child { flex: none; max-width: calc(100% - 27px); }
   .bar .who { display: none; }
-  .bar-acts > .main { flex: 1; justify-content: center; }
-  .bar-acts > .halt { flex: 0 1 33%; justify-content: center; }
+  .bar-acts > .main { flex: 1; min-width: 0; justify-content: center; }
+  .bar-acts > .halt { flex: 0 1 33%; min-width: 0; justify-content: center; }
 }
 @container thread (max-width: 340px) {
   .bar p > .cut-name { display: block; }
   .bar p > :last-child, .bar .cut-name > * { white-space: normal; }
   .bar-acts { flex-wrap: wrap; }
-  .bar-acts > :is(.main, .halt) { flex: 1 0 auto; }
+  .bar-acts > :is(.main, .halt) { flex: 1 1 auto; height: auto; padding-block: 6px; white-space: normal; }
   .strip:has(.stop) :is(.glyph, code, .spacer) { display: none; }
   .strip:has(.stop) { height: auto; min-height: 38px; padding-block: 8px; }
   .strip:has(.stop) strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -969,7 +970,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .crew-top > .glyph { margin-top: 2px; }
 .crew-top .title { flex: 1; min-width: 5em; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .crew-done { border-top: 1px solid var(--line); }
-:is(.crew-done, .steps-done) > summary { display: flex; align-items: center; gap: 12px; min-height: 44px; color: var(--text2); font-weight: 500; list-style: none; cursor: pointer; }
+:is(.crew-done, .steps-done) > summary { display: flex; align-items: center; gap: 12px; min-height: 44px; border-radius: var(--inner); color: var(--text2); font-weight: 500; list-style: none; cursor: pointer; }
 :is(.crew-done, .steps-done) > summary::-webkit-details-marker { display: none; }
 :is(.crew-done, .steps-done) > summary:hover { color: var(--text); }
 :is(.crew-done, .steps-done)[open] > summary .octicon { rotate: 90deg; }
@@ -983,10 +984,10 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .crew-report { padding: 4px 0 18px; border-bottom: 1px solid var(--line); }
 .report-head { display: flex; align-items: center; gap: 8px; color: var(--text3); font-size: 11px; line-height: 16px; }
 .report { overflow-wrap: anywhere; color: var(--text); font-weight: 500; }
-.crew-report .report { margin-top: 8px; line-height: 20px; }
+.crew-report .report { margin-top: 8px; font-size: 14px; line-height: 1.4; }
 
 /* How many of its goals a helper reached. */
-.goals { display: flex; align-items: center; gap: 9px; min-width: 0; color: var(--text2); font-size: 12px; line-height: 16px; white-space: nowrap; }
+.goals { display: flex; align-items: center; gap: 9px; min-width: 0; color: var(--text2); font-size: 11px; line-height: 16px; white-space: nowrap; }
 .goal-marks { display: flex; flex: none; gap: 3px; }
 .goal-marks i { width: 14px; height: 6px; border-radius: 3px; background: var(--line); }
 .goal-marks i[data-done] { background: var(--accent); }
@@ -1005,8 +1006,8 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 :is(.goals-box, .all-goals) li > i { flex: none; width: 12px; height: 12px; margin: 4px 1px 0; border: 1px solid var(--text3); border-radius: 50%; }
 :is(.goals-box, .all-goals) li[data-state="now"] { color: var(--text); }
 :is(.goals-box, .all-goals) li[data-state="now"] > i { width: 6px; height: 6px; margin: 7px 4px 0; border: 0; background: var(--accent); }
-.goals-box a { display: inline-block; padding: 1px 0; margin-left: 23px; border-radius: 4px; color: var(--text); font-weight: 500; line-height: 20px; text-decoration: none; }
-.goals-box ul:empty + a { margin-left: 0; }
+.goals-box a { display: inline-block; justify-self: start; padding: 1px 0; border-radius: 4px; color: var(--text); font-weight: 500; line-height: 20px; text-decoration: none; }
+.goals-box ul + a { margin-left: 23px; }
 .goals-box a:hover { text-decoration: underline; }
 .all-goals { display: grid; gap: 8px; }
 .crew-top .health { max-width: 60%; text-align: end; }
@@ -1037,7 +1038,7 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .crew-now[data-plan] .steps-now > li { grid-template-columns: 16px minmax(180px, 270px) 356px minmax(130px, 1fr) 164px; }
 .crew-now[data-long] .steps-now > li { padding: 9px 0; }
 .crew-now[data-long] .step-told { margin-top: 6px; }
-.crew-now[data-long] .step-of > span { font-size: 11px; line-height: 16px; }
+.crew-now[data-long] .step-of > span { color: var(--text3); font-size: 11px; line-height: 16px; }
 .crew-now[data-long] .steps-done > summary { min-height: 40px; }
 .steps-done > summary small { color: var(--text3); font-size: 11px; font-weight: 400; }
 .crew-now[data-plan] .steps-done > summary { gap: 28px; }
@@ -1151,10 +1152,13 @@ button.goals:hover { color: var(--text); background: var(--raised); }
   .crew-history .title { max-width: none; }
   .crew-history .when { grid-column: 2; grid-row: 1; }
   .crew-history .said { grid-column: 1; }
+  .crew-history .took { text-align: end; }
+  /* Three dots for a line of words, so that they go on evenly from row to row. */
+  .rail [data-line="dotted"] { stroke-dasharray: 0.01 6.66; }
   .crew-history .said:has(+ .took:empty), .crew-history q { grid-column: 1 / -1; }
 }
 @container thread (max-width: 360px) {
-  .crew-history :is(.said, .took) { grid-column: 1 / -1; }
+  .crew-history :is(.said, .took) { grid-column: 1 / -1; text-align: start; }
   /* The lines of many helpers would leave no room for the words, which say the same. */
   .crew-history [data-crowded] .rail { display: none; }
   .crew-history [data-crowded] li > a { padding-left: 0; }
@@ -1164,6 +1168,18 @@ button.goals:hover { color: var(--text); background: var(--raised); }
   .thread:has(> :is(.crew-now, .crew-history)) { overflow-y: auto; }
   .thread > :is(.crew-now, .crew-history) { flex: none; overflow: visible; }
   .thread:has(> :is(.crew-now, .crew-history)) > .composer-area { flex: none; overflow: visible; }
+  /* The changes button doesn't scroll with the thread, so its toolbar stays below it. */
+  .thread:has(> :is(.crew-now, .crew-history)) > .thread-head { position: sticky; z-index: 3; top: 0; background: var(--bg); }
+}
+@media (max-height: 480px) and (min-width: 761px) and (pointer: coarse) {
+  /* As far down as a finger can hit that button. */
+  .thread:has(> :is(.crew-now, .crew-history)) > .thread-head { min-height: 54px; padding-bottom: 15px; }
+}
+@media (pointer: coarse) {
+  /* Larger than they look, so that the rows keep their height. */
+  button.goals { min-height: 44px; margin-block: -8px; }
+  .goals-box a { padding-block: 12px; margin-block: -11px; }
+  .crew-now[data-long] .steps-done > summary { min-height: 44px; }
 }
 @media (prefers-reduced-motion: no-preference) { .live { animation: pulse 1s ease-in-out infinite alternate; } }
 @keyframes pulse { from { opacity: 0.35; } }
@@ -1372,6 +1388,7 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .sheet .crew-tabs .picker { border-block: 8px solid transparent; border-radius: 23px; background-clip: padding-box; }
   .sheet[data-size="tall"]:has(.crew-tabs) { height: calc(100% - 64px); max-height: calc(100% - 64px); }
   .sheet .crew-history { padding: 4px 16px 0; }
+  .sheet .crew-report .report { font-size: 15px; }
   .sheet .crew-row[aria-current] { background: var(--sunken); }
   .sheet .commit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 16px 16px; border: 0; }
   .sheet .commit input { background: var(--page); width: 100%; height: 48px; margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--inner); outline-offset: 0; }

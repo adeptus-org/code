@@ -695,7 +695,8 @@ const unwell: ReadonlyArray<Pulse["health"]["word"]> = ["In circles", "Off its b
  * that ended says more than its health, unless the helper goes in circles. */
 const healthEnd = (ui: Page.TemplateUI, thread: ThreadSummary, pulse: Pulse) => {
   const bad = unwell.includes(pulse.health.word)
-  if (!bad && (thread.state !== "running" || thread.worktree?.state === "merging")) return cardEnd(ui, thread)
+  const waits = pulse.health.word === "Waiting" && thread.state === "done" && troubleOf(thread) === undefined
+  if (!bad && !waits && (thread.state !== "running" || thread.worktree?.state === "merging")) return cardEnd(ui, thread)
   return [ui.el("div", { class: "card-end", "data-tone": bad ? "fault" : "plain" }, ui.el("div", {}, ui.el("strong", {}, healthLine(pulse)),
     ...(pulse.told ? [ui.el("span", {}, "The commander wrote: " + pulse.told.text)] : [])))]
 }
@@ -863,6 +864,26 @@ interface ThreadsProps {
   readonly threads: ReadonlyArray<{ readonly thread: ThreadSummary; readonly href: string; readonly details: string; readonly beside?: string; readonly files?: ReadonlyArray<FileChange> }>
 }
 
+/** Moves the focus of an element that goes away to the one that `find` names for it. */
+const followFocus = (find: (list: HTMLElement, last: Element) => HTMLElement | null) => Page.ref<HTMLElement>()((list, _, signal) => Effect.acquireRelease(Effect.sync(() => {
+  let last: Element | undefined
+  list.addEventListener("focusin", ({ target }) => { last = target instanceof Element ? target : undefined }, { signal })
+  // A browser can blur a row as it is removed, which isn't leaving it.
+  list.addEventListener("focusout", () => queueMicrotask(() => { if (last?.isConnected && !list.contains(document.activeElement)) last = undefined }), { signal })
+  const changed = new MutationObserver(() => {
+    if (last === undefined || last.isConnected || document.activeElement !== document.body) return
+    find(list, last)?.focus({ preventScroll: true })
+  })
+  changed.observe(list, { childList: true, subtree: true })
+  return changed
+}), (changed) => Effect.sync(() => changed.disconnect())).pipe(Effect.asVoid))
+/** From a row such as what a helper does now to the newest row of the same thread. */
+const keepRow = followFocus((list, last) =>
+  list.querySelector<HTMLElement>(`li[data-by="${CSS.escape(last.closest("li")?.dataset.by ?? "")}"] > a`) ?? list.querySelector<HTMLElement>("li > a"))
+/** From a thread to its own row in another group of the sidebar, such as Recent once its crew is done. */
+const keepThread = followFocus((list, last) =>
+  last.id ? list.querySelector<HTMLElement>("#" + CSS.escape(last.id)) : list.querySelector<HTMLElement>(`[href="${CSS.escape(last.getAttribute("href") ?? "")}"]`))
+
 const crewsKey = "adeptus-code:crews"
 const decodeCrews = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Boolean)))
 
@@ -872,11 +893,14 @@ class Crews extends Context.Service<Crews, {
   readonly chosen: SubscriptionRef.SubscriptionRef<Readonly<Record<string, boolean>>>
   readonly remember: Effect.Effect<void>
   readonly choose: (lead: string, open: boolean) => Effect.Effect<void>
+  /** The helper whose row has keyboard focus. Its crew's rows are drawn anew in another group. */
+  readonly held: SubscriptionRef.SubscriptionRef<string | undefined>
 }>()("harness/Crews") {
   static readonly layer = Layer.effect(Crews, Effect.gen(function* () {
     const chosen = yield* SubscriptionRef.make<Readonly<Record<string, boolean>>>({})
     return {
       chosen,
+      held: yield* SubscriptionRef.make<string | undefined>(undefined),
       remember: Effect.suspend(() => Option.match(Option.flatMap(readStored(crewsKey), decodeCrews), {
         onNone: () => Effect.void,
         onSome: (saved) => SubscriptionRef.set(chosen, saved),
@@ -893,22 +917,21 @@ class Crews extends Context.Service<Crews, {
 const CrewRows = Page.component(
   {
     uses: { crews: Crews, status: RouterStatus, feed: LiveFeed },
-    follows: ({ crews, status, feed }) => ({ chosen: crews.chosen, page: status.page, live: feed.pulses }),
+    follows: ({ crews, status, feed }) => ({ chosen: crews.chosen, held: crews.held, page: status.page, live: feed.pulses }),
     state: ({ crew }: { readonly crew: Crew<ThreadsProps["threads"][number]> }) => ({
       fold: Button.local({ id: "fold-" + crew.lead.thread.id }), done: Button.local({ id: "done-" + crew.lead.thread.id }),
-      held: undefined as string | undefined,
     }),
   },
-  ({ crew: { lead, helpers, need, from, group } }: { readonly crew: Crew<ThreadsProps["threads"][number]> }, { crews }, ui, { chosen, page, live }) => {
+  ({ crew: { lead, helpers, need, from, group } }: { readonly crew: Crew<ThreadsProps["threads"][number]> }, { crews }, ui, { chosen, held, page, live }) => {
     const { id, title } = lead.thread
     const busy = group === "needs" || group === "working"
     // A helper on screen is never hidden from the list by itself.
     const shown = ({ href }: typeof lead) => href === page.href.split("?")[0]
     // Neither is one with keyboard focus, which closing the list would drop.
-    const open = chosen[id] ?? (busy || helpers.some(shown) || ui.state.value.held !== undefined)
+    const open = chosen[id] ?? (busy || helpers.some(shown) || helpers.some(({ thread }) => thread.id === held))
     const doneOpen = chosen[id + ":done"] ?? false
     // Nobody leaves the list of those that are done while it is open, or rows would jump under the pointer.
-    const { listed, done } = foldedOf(helpers, ({ thread }) => newest(thread, live)?.health.word, (helper) => !doneOpen && (shown(helper) || helper.thread.id === ui.state.value.held))
+    const { listed, done } = foldedOf(helpers, ({ thread }) => newest(thread, live)?.health.word, (helper) => !doneOpen && (shown(helper) || helper.thread.id === held))
     const list = "crew-" + id
     const row = (member: typeof lead, leads: RowProps["leads"], commander?: string) =>
       ui.el("div", { class: "row" },
@@ -923,7 +946,7 @@ const CrewRows = Page.component(
     if (helpers.length === 0) return ui.el("div", {}, row(lead, "no"))
     return ui.el("div", { class: "crew" },
       row(lead, open ? "open" : "closed"),
-      ui.el("ul", { id: list, class: "helpers", "aria-label": "Helpers of " + titleOf(title), ...(!open && { "data-closed": "" }), on: holding((held) => ui.state.update((s) => ({ ...s, held }))) },
+      ui.el("ul", { id: list, class: "helpers", "aria-label": "Helpers of " + titleOf(title), ...(!open && { "data-closed": "" }), on: holding((helper) => SubscriptionRef.set(crews.held, helper)) },
         ...listed.map((helper) => ui.el("li", { key: helper.thread.id, "data-helper": helper.thread.id }, row(helper, "no", title))),
         ...(done.length === 0 ? [] : [ui.el("li", { key: "done", class: "js-only" }, ui.state.value.done.render({}, () =>
           Button.Root(ui, ui.state.value.done, {
@@ -951,7 +974,7 @@ const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps, ...end: ReadonlyAr
   const groups = groupsOf(props.threads)
   const rows = (crews: (typeof groups)[number]["crews"]) =>
     ui.el("ul", {}, ...crews.map((crew) => ui.el("li", { key: crew.lead.thread.id }, CrewRows(ui, { crew }))))
-  return ui.el("div", { class: "threads" },
+  return ui.el("div", { class: "threads", ref: keepThread() },
     ...(groups.length ? [] : [ui.el("p", { class: "empty" }, "No threads yet.")]),
     ...groups.map(({ name, crews }) => name === "inactive"
       ? ui.el("details", { key: name }, ui.el("summary", { class: "group" }, icon(ui, "chevronRight", { size: 12 }), groupNames[name], ui.el("small", {}, String(crews.length))), rows(crews))
@@ -966,12 +989,12 @@ const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps, ...end: ReadonlyAr
 
 /** What a link opened over the page: at the window's side, or on a phone as a sheet
  * from its bottom, which a finger drags down to close. */
-const overlay = <R, C>(ui: Page.TemplateUI, drawer: ReturnType<typeof Drawer.local>, { phone, title, finalFocus, size }: { readonly phone: boolean; readonly title: string; readonly finalFocus: string; readonly size?: "tall" }, ...content: ReadonlyArray<Page.TemplateNode<R, C>>) => [
+const overlay = <R, C>(ui: Page.TemplateUI, drawer: ReturnType<typeof Drawer.local>, { phone, title, initialFocus, finalFocus, size }: { readonly phone: boolean; readonly title: string; readonly initialFocus?: string; readonly finalFocus: string; readonly size?: "tall" }, ...content: ReadonlyArray<Page.TemplateNode<R, C>>) => [
   // The mouse press that a tap ends with would move the focus to the page, after it went back to what
   // opened the panel.
   Drawer.Backdrop(ui, drawer, { attrs: { class: phone ? "drawer-backdrop sheet-backdrop" : "drawer-backdrop", on: { mousedown: (event: Event) => Effect.sync(() => event.preventDefault()) } } }),
   Drawer.Viewport(ui, drawer, { attrs: { class: "drawer-viewport" } },
-    Drawer.Content(ui, drawer, { slotProps: { finalFocus }, attrs: { class: phone ? "sheet" : "drawer changes", ...(phone && size && { "data-size": size }) } },
+    Drawer.Content(ui, drawer, { slotProps: { finalFocus, ...(initialFocus !== undefined && { initialFocus }) }, attrs: { class: phone ? "sheet" : "drawer changes", ...(phone && size && { "data-size": size }) } },
       ...(phone ? [ui.el("span", { class: "grabber", "aria-hidden": "true" })] : []),
       Drawer.Title(ui, drawer, { as: "h2", attrs: { class: "visually-hidden" } }, title),
       ...content)),
@@ -1239,7 +1262,7 @@ const drawNote = (ui: Page.TemplateUI, { thread: id, name, turn, at, text, yours
   return ui.el("section", { class: lead && !exchange ? "note plain" : "note", "aria-label": (exchange ? "Exchange with " : "Message from ") + title, ...(thread && thread.state !== "running" && { "data-resting": "" }) },
     thread ? ui.el("a", { class: "note-head", href: threadHref(thread.id, { turn }) }, ...head, ui.el("small", { class: "go" }, ...(yours ? ["From your message"] : lead && !exchange ? [] : ["Open", icon(ui, "chevronRight", { size: 12 })]))) : ui.el("div", { class: "note-head" }, ...head),
     ...(exchange === undefined ? [said(text)]
-      : [ui.el("dl", {}, ui.el("dt", {}, exchange.asks ? "Asked" : "Sent"), ui.el("dd", {}, said(exchange.sent)), ui.el("dt", {}, exchange.asks ? "Answered" : "Replied"), ui.el("dd", {}, said(exchange.replied)))]))
+      : [ui.el("dl", {}, ui.el("dt", {}, exchange.asks ? "Asked" : "Sent"), ui.el("dd", {}, said(exchange.sent)), ui.el("dt", {}, exchange.missed ? "No answer" : exchange.asks ? "Answered" : "Replied"), ui.el("dd", {}, said(exchange.replied)))]))
 }
 
 /** What came of a helper's turn. A log from before that was kept says nothing. */
@@ -2868,7 +2891,7 @@ const CrewPanel = Page.component(
         ui.el("span", { class: "crew-top" }, glyph(ui, helper), ui.el("span", { class: "title" }, titleOf(helper.title)), ...(pulse ? [healthWords(ui, pulse)] : [])),
         ...(pulse ? pulseStrip(ui, pulse, "panel") : []), ...goalsLine(ui, helper)))
     }
-    return ui.el("div", { class: "panel-body", on: holding((held) => ui.state.update((s) => ({ ...s, held }))) },
+    return ui.el("div", { class: "panel-body", ref: keepPlace({ at: "crew " + crew.lead.id, busy: false }), on: holding((held) => ui.state.update((s) => ({ ...s, held }))) },
       ...(crew.report ? [ui.el("div", { class: "crew-report" }, ...reportOf(ui, crew, "p"))] : []),
       ui.el("ul", { class: "crew-list", "aria-label": "Helpers" }, ...byHealth(listed, (helper) => newest(helper, live)?.health.word).map(row)),
       ...(done.length ? [ui.el("details", { class: "crew-done", key: "done", ...(done.some(({ id }) => id === shown) && { open: true }) }, ui.el("summary", {}, icon(ui, "chevronRight", { size: 12 }), `${done.length} done`),
@@ -2880,14 +2903,16 @@ let tabbed = false
 const tabClicked = { click: () => Effect.sync(() => { tabbed = true }) }
 /** Gives the tab that was opened the focus of the one that was clicked, which went with its view. */
 const takeTabFocus = Page.ref<HTMLElement>()((tab) => Effect.sync(() => {
+  // A phone's page also draws the view that its sheet shows, out of sight.
+  if (!tab.checkVisibility()) return
   if (tabbed) tab.focus()
   tabbed = false
 }))
-/** The crew view's two tabs. Each view on the page brings its own. A phone's sheet keeps them. */
+/** The crew view's two tabs. Each view on the page brings its own. */
 type CrewTabs = Readonly<Record<"now" | "history", string>>
-const crewTabs = (ui: Page.TemplateUI, shown: keyof CrewTabs, hrefs: CrewTabs, sheet = false) =>
+const crewTabs = (ui: Page.TemplateUI, shown: keyof CrewTabs, hrefs: CrewTabs) =>
   ui.el("nav", { class: "crew-tabs", "aria-label": "Crew view" }, ...(["now", "history"] as const).map((name) =>
-    ui.el("a", { key: name, class: "picker", href: hrefs[name], "data-router-history": "replace", ...(name === shown && { "aria-current": "true" }), ...(!sheet && { on: tabClicked, ...(name === shown && { ref: takeTabFocus() }) }) }, tx(ui, name === "now" ? "Now" : "History"))))
+    ui.el("a", { key: name, class: "picker", href: hrefs[name], "data-router-history": "replace", ...(name === shown && { "aria-current": "true" }), on: tabClicked, ...(name === shown && { ref: takeTabFocus() }) }, tx(ui, name === "now" ? "Now" : "History"))))
 
 /** How many steps the crew view lists before it folds the ones that are done or haven't started. */
 const unfoldedSteps = 7
@@ -2902,27 +2927,14 @@ const places = new Map<string, number>()
 /** Back and Forward show the crew view where the reader left it. A link to it starts at the top. While
  * the crew is `busy`, it reads it again. */
 const keepPlace = Page.ref<HTMLElement, { readonly at: string; readonly busy: boolean }>()((element, { at, busy }, _, signal) => Effect.suspend(() => {
-  if (returning) element.scrollTop = places.get(at) ?? 0
-  returning = false
+  // The page of a phone also has the view that its sheet shows, out of sight.
+  if (element.checkVisibility()) {
+    if (returning) element.scrollTop = places.get(at) ?? 0
+    returning = false
+  }
   element.addEventListener("scroll", () => places.set(at, element.scrollTop), { signal, passive: true })
   return busy ? readAgain(element) : Effect.void
 }))
-
-/** Moves the focus of a row that goes away, such as what a helper does now, to the newest row of the
- * same thread. */
-const keepRow = Page.ref<HTMLElement>()((list, _, signal) => Effect.acquireRelease(Effect.sync(() => {
-  let last: Element | undefined
-  list.addEventListener("focusin", ({ target }) => { last = target instanceof Element ? target : undefined }, { signal })
-  // A browser can blur a row as it is removed, which isn't leaving it.
-  list.addEventListener("focusout", () => queueMicrotask(() => { if (last?.isConnected && !list.contains(document.activeElement)) last = undefined }), { signal })
-  const changed = new MutationObserver(() => {
-    if (last === undefined || last.isConnected || document.activeElement !== document.body) return
-    const thread = last.closest("li")?.dataset.by
-    ;(list.querySelector<HTMLElement>(`li[data-by="${CSS.escape(thread ?? "")}"] > a`) ?? list.querySelector<HTMLElement>("li > a"))?.focus({ preventScroll: true })
-  })
-  changed.observe(list, { childList: true })
-  return changed
-}), (changed) => Effect.sync(() => changed.disconnect())).pipe(Effect.asVoid))
 
 /** The goals around the one a helper works on, under its step. The rest are in its thread. */
 const goalsBox = (ui: Page.TemplateUI, id: string, { id: thread, title, goals = [], state }: ThreadSummary, waits: boolean) => {
@@ -2931,7 +2943,7 @@ const goalsBox = (ui: Page.TemplateUI, id: string, { id: thread, title, goals = 
   const works = state === "running" || waits
   const ahead = works || now === undefined ? next : [now, ...next].slice(0, 3)
   const part = (name: string, items: ReadonlyArray<Page.TemplateNode>, ...end: ReadonlyArray<Page.TemplateNode>) =>
-    items.length + end.length === 0 ? [] : [ui.el("div", {}, ui.el("h3", {}, name), ui.el("ul", {}, ...items), ...end)]
+    items.length === 0 ? end : [ui.el("div", {}, ui.el("h3", {}, name), ui.el("ul", {}, ...items), ...end)]
   return ui.el("section", { class: "goals-box", id, "aria-label": "Goals of " + titleOf(title) },
     ...(works && now ? part("Now, goal " + now.number, [goalItem(ui, now.text, "now")]) : []),
     ...part(works ? "Next" : "Not done", ahead.map(({ text }) => goalItem(ui, text, "next"))),
@@ -2954,7 +2966,9 @@ const CrewNow = Page.component(
     const long = steps.length > unfoldedSteps
     const { held, goals: opened } = ui.state.value
     const inState = (state: PlannedStep["state"]) => long ? steps.filter((step) => step.state === state && !step.helpers.some(({ id }) => id === held)) : []
-    const [done, ahead] = [inState("done"), inState("ahead")]
+    // A helper that still needs someone stays in view, also when the commander calls its step done.
+    const settled = ({ helpers }: PlannedStep) => helpers.every((helper) => isDone(helper) || wordOf(helper) === "Stopped")
+    const [done, ahead] = [inState("done").filter(settled), inState("ahead")]
     const overs = new Set(steps.flatMap(({ number, state }) => state === "done" && number !== undefined ? [number] : []))
     const row = ({ number, title, based, state }: PlannedStep, thread: ThreadSummary | undefined, first: boolean) => {
       const pulse = thread && pulses.get(thread.id)
@@ -3030,8 +3044,10 @@ const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs }
   const open = new Set([lead, ...helpers].filter(({ state, ask, pulse }) => state === "running" || ask || pulse?.health.word === "Waiting").map(({ id }) => id))
   const { rows, columns } = railOf(events, lead.id, live.map(({ id, waiting, worktree }) => ({ id, waits: waiting === true || worktree?.state === "merging" })), open)
   // Many helpers side by side stand closer together, but leave room for an arrow from the commander.
-  const pitch = Math.max(7, Math.min(20, 80 / Math.max(1, columns - 2)))
-  const x = (column: number) => column === 0 ? 10 : 30 + (column - 1) * pitch
+  // A phone has less room for them.
+  const [apart, end] = tabs ? [20, 26] : [16, 18]
+  const pitch = Math.max(7, Math.min(apart, apart * 4 / Math.max(1, columns - 2)))
+  const x = (column: number) => column === 0 ? 10 : 10 + apart + (column - 1) * pitch
   const line = (d: string, attrs: Record<string, string> = {}) => ui.svg("path", { d, ...attrs })
   // Rows are as high as their words, so what goes to a row's end is a line with its end in percent.
   const upright = (at: number, y1: string, y2: string, kind: string) => ui.svg("line", { x1: String(at), x2: String(at), y1, y2, "data-line": kind })
@@ -3068,6 +3084,7 @@ const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs }
       Match.when("started", () => [mark("gitBranch"), ["Started " + all]]),
       Match.when("question", () => [mark("question"), ["Asked " + other], text]),
       Match.when("reply", () => [mark("comment"), ["Answered " + other], text]),
+      Match.when("missed", () => [mark("x"), ["Didn't answer " + other], text]),
       Match.when("wrote", () => [mark("comment"), ["Wrote to " + other], text]),
       Match.when("back", () => [mark("reply"), [`Sent ${other} back`], text]),
       Match.when("passed", () => [mark("reply"), ["Passed on your message to " + other], text]),
@@ -3086,7 +3103,7 @@ const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs }
   return ui.el("section", { class: tabs ? "crew-history" : "crew-history panel-body", "aria-label": "Crew history", ref: keepPlace({ at: "history " + lead.id, busy: isBusy(crew) }) },
     ...(tabs ? [ui.el("header", {}, ui.el("h2", {}, "History"), crewTabs(ui, "history", tabs))] : []),
     ...(events.length + live.length === 0 ? [ui.el("p", {}, "This crew worked before the app kept times, so it has no history.")] : []),
-    ui.el("ol", { "aria-label": "What happened, newest first", ref: keepRow(), ...(columns > 7 && { "data-crowded": "" }), style: `--rail: ${x(columns - 1) + 26}px` },
+    ui.el("ol", { "aria-label": "What happened, newest first", ref: keepRow(), ...(columns > 7 && { "data-crowded": "" }), style: `--rail: ${x(columns - 1) + end}px` },
       ...live.map((thread, index) => row("now " + thread.id, thread.id, threadHref(thread.id), titleOf(thread.title), [], [crewLine(thread, crew.doing[thread.id])],
         { took: thread.began === undefined ? "" : ageOf(now - thread.began) + " so far", when: "Now" }, rows[events.length + index]!)).reverse(),
       ...events.map((event, index) => told(event, rows[index]!)).reverse()))
@@ -3107,8 +3124,8 @@ const CrewDrawer = Page.component(
     const tab = props.view ?? "now"
     return drawer.render({ open, side: phone ? "bottom" : "end", onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)) }, () =>
       ui.el("div", { class: "drawer-host" },
-        ...overlay(ui, drawer, { phone, title: "Crew", finalFocus: ".crew-button", size: "tall" },
-          panelHead(ui, { shown: "crew", ...(phone ? { beside: crewTabs(ui, tab, props.tabs, true) } : { crew: props.open, changes: panelHref(props.closed, "changes") }) },
+        ...overlay(ui, drawer, { phone, title: "Crew", ...(phone && { initialFocus: ".sheet .crew-tabs [aria-current]" }), finalFocus: ".crew-button", size: "tall" },
+          panelHead(ui, { shown: "crew", ...(phone ? { beside: crewTabs(ui, tab, props.tabs) } : { crew: props.open, changes: panelHref(props.closed, "changes") }) },
             // The title opens this sheet, so the way to the thread's own details is here.
             ...(phone ? [ui.el("a", { class: "icon-button", href: withField(props.closed, "details", props.thread), "data-router-history": "replace", "aria-label": "Details of this thread" }, icon(ui, "kebab", { alone: true }))] : [viewLink(ui, props.tabs.now)]),
             Drawer.Close(ui, drawer, { attrs: { class: "icon-button", "aria-label": "Close the crew" } }, icon(ui, "x"))),
