@@ -584,6 +584,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 /* The whole row opens the helper. */
 .stops li { position: relative; }
 .stops li a::after { position: absolute; inset: 0; border-radius: var(--inner); content: ""; }
+.stops li:last-child a::after { border-radius: var(--inner) var(--inner) calc(var(--outer) - 1px) calc(var(--outer) - 1px); }
 .stops li a:focus-visible { outline: none; }
 .stops li a:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -3px; }
 .results .glyph { margin-top: 2px; }
