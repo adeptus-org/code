@@ -1,5 +1,5 @@
 .menu { z-index: 40; min-width: 180px; padding: 8px; border: 1px solid var(--line); border-radius: var(--outer); color: var(--text); background: var(--raised); box-shadow: var(--shadow); outline: none; }
-:is(.menu :is(a, button, [role="option"]), .choice) {
+:is(.menu :is(a, button), [role="option"], .choice) {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -15,8 +15,8 @@
   text-decoration: none;
   cursor: pointer;
 }
-:is(.menu :is(a, button, [role="option"]), .choice):is(:hover, :focus-visible) { background: var(--sunken); outline: none; }
-.menu [aria-current] { background: var(--sunken); }
+:is(.menu :is(a, button), [role="option"], .choice):is(:hover, :focus-visible) { background: var(--sunken); outline: none; }
+:is(.menu [aria-current], [role="option"]:is([data-highlighted], [aria-selected="true"])) { background: var(--sunken); }
 .menu .octicon { color: var(--text3); }
 .menu .danger { color: var(--fault); }
 .menu .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -40,5 +40,5 @@
 .actions[open] > summary { color: var(--text2); background: var(--raised); }
 
 @media (max-width: 760px), (pointer: coarse) {
-  :is(.menu :is(a, button, [role="option"]), .choice) { min-height: 44px; }
+  :is(.menu :is(a, button), [role="option"], .choice) { min-height: 44px; }
 }

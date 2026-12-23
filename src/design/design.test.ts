@@ -1,6 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { dirname, join, normalize } from "node:path"
+import { Testing } from "@adeptus/core/testing"
+import { App, Page } from "@adeptus/core/web"
 import { expect, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { Button, choice, choices, Dialog, disclosure, Drawer, IconButton, notice, tabs, TextField, TextInput } from "./index"
 
 const files = (dir: string) => readdirSync(dir, { recursive: true, encoding: "utf8" })
   .filter((name) => /\.(css|ts)$/.test(name) && !/^\.adeptus|\.(server|test|fake)\.ts$/.test(name)).map((name) => join(dir, name))
@@ -26,3 +30,77 @@ it("is used only through its entry", () => {
     .flatMap((file) => imports(file).filter((path) => path.startsWith("src/design/") && path !== "src/design/index.css").map((path) => `${file} imports ${path}`))
   expect(around).toEqual([])
 })
+
+// A screen that needs one of these takes the library's part, or gives the library what it lacks.
+it("is where the headless controls get their looks", () => {
+  const wrapped = /from "@adeptus\/ui\/(?:button|field|input|dialog|alert-dialog|drawer|tooltip|hover-card)"/
+  const around = files("src").filter((file) => !file.startsWith("src/design/") && file.endsWith(".ts"))
+  expect(around).toContain("src/app.ts")
+  expect(around.filter((file) => wrapped.test(readFileSync(file, "utf8")))).toEqual([])
+})
+
+/** The HTML of what `draw` gives, as the server sends it. */
+const html = (draw: (ui: Page.TemplateUI) => Page.TemplateRoot) => Effect.gen(function* () {
+  const page = Page.define({ path: "/", view: (_, ui) => ui.el("main", {}, draw(ui)) })
+  const server = yield* Testing.server(App.define({ pages: [page] }))
+  const text = yield* Effect.flatMap(server.fetch("/"), (response) => Effect.promise(() => response.text()))
+  return text.slice(text.indexOf("<body"))
+})
+/** The tag of the first element with `mark` in it. */
+const tag = (text: string, mark: string) => text.match(new RegExp(`<[^>]*${mark}[^>]*>`))?.[0] ?? ""
+const nothing = () => Effect.void
+
+it.effect("sends a form only from a button that says so, and keeps a busy one in reach", () => Effect.gen(function* () {
+  const text = yield* html((ui) => ui.el("form", {},
+    Button(ui, { id: "a", text: "More", attrs: { name: "more" } }),
+    Button(ui, { id: "b", text: "Save", submit: true, busy: true, attrs: { name: "save" } }),
+    Button(ui, { id: "c", text: "Send", submit: true, disabled: true, attrs: { name: "send" } }),
+    IconButton(ui, { id: "d", icon: "x", label: "Close", attrs: { name: "close" } })))
+  expect(tag(text, 'name="more"')).toContain('type="button"')
+  expect(tag(text, 'name="save"')).toContain('type="submit"')
+  expect(tag(text, 'name="save"')).toContain('aria-disabled="true"')
+  expect(tag(text, 'name="save"')).not.toMatch(/\sdisabled/)
+  expect(tag(text, 'name="send"')).toMatch(/\sdisabled/)
+  expect(tag(text, 'name="close"')).toContain('aria-label="Close"')
+}))
+
+it.effect("names each field, and says what is wrong with it", () => Effect.gen(function* () {
+  const text = yield* html((ui) => ui.el("div", {},
+    TextField(ui, { id: "title", name: "title", label: "Name", look: "boxed", error: "Too long" }),
+    TextInput(ui, { id: "code", label: "Code", look: "boxed", attrs: { name: "code" } })))
+  const field = tag(text, 'name="title"')
+  expect(tag(text, `for="${field.match(/ id="([^"]+)"/)?.[1]}"`)).toMatch(/^<label/)
+  expect(text).toContain("Too long")
+  expect(tag(text, 'name="code"')).toContain('aria-label="Code"')
+}))
+
+it.effect("opens dialogs and drawers under their name, and draws none that is closed", () => Effect.gen(function* () {
+  const draw = (open: boolean) => html((ui) => ui.el("div", {},
+    Dialog(ui, { id: "rename", title: "Rename", open, onOpenChange: nothing, content: [ui.el("p", {}, "In the dialog")] }),
+    Drawer(ui, { id: "crew", title: "Crew", look: "side", open, onOpenChange: nothing, content: ({ close }) => [close("Close the crew")] })))
+  const text = yield* draw(true)
+  for (const [id, title] of [["rename", "Rename"], ["crew", "Crew"]]) {
+    expect(tag(text, `id="${id}-content"`)).toContain('role="dialog"')
+    expect(tag(text, `id="${id}-content"`)).toContain(`aria-labelledby="${id}-title"`)
+    expect(text).toMatch(new RegExp(`id="${id}-title"[^>]*>${title}<`))
+  }
+  expect(text).toContain('aria-label="Close the crew"')
+  expect(yield* draw(false)).not.toMatch(/In the dialog|Close the crew/)
+}))
+
+it.effect("has menus, tabs, folds and messages that work without JavaScript", () => Effect.gen(function* () {
+  const text = yield* html((ui) => ui.el("div", {},
+    choices(ui, { look: "flat", text: ["Effort"], group: "Effort" },
+      ...["low", "high"].map((value) => choice(ui, { id: "effort", name: "effort", value, chosen: value === "high", label: value, onChoose: nothing }))),
+    disclosure(ui, { words: ["2 done"], open: true }, ui.el("p", {}, "Both")),
+    tabs(ui, { label: "Views", items: [{ href: "/now", text: "Now", current: true }, { href: "/history", text: "History", current: false }] }),
+    notice(ui, ""), notice(ui, "Saved", { tone: "ok" })))
+  expect(text).toMatch(/<details[^>]*class="choices"[^>]*><summary/)
+  expect(tag(text, 'value="high"')).toMatch(/type="radio".*\schecked/)
+  expect(tag(text, 'value="low"')).not.toMatch(/\schecked/)
+  expect(tag(text, 'class="disclosure"')).toMatch(/^<details.*\sopen/)
+  expect(tag(text, 'href="/now"')).toContain('aria-current="true"')
+  expect(tag(text, 'href="/history"')).not.toContain("aria-current")
+  // It is there before it has something to say, so that a screen reader hears it.
+  expect(text.match(/role="status"/g)).toHaveLength(2)
+}))

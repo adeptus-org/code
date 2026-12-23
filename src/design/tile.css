@@ -1,9 +1,3 @@
-/* The parts every screen shares: buttons, tiles, the dock, the panel, sheets and the hover card.
- * Values and formulas come from design/redesign/redesign.css. */
-
-/* ---------------------------------------------------------------- Tiles and states */
-
-/* A tile means that the thread needs the person. The dock also has neutral ones. */
 .tile { display: flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 8px; color: var(--text2); background: var(--line); }
 .tile[data-tone="moss"] { color: var(--accent-text); background: var(--accent-soft); }
 .tile[data-tone="rose"] { color: var(--fault); background: var(--fault-soft); }
@@ -12,10 +6,5 @@
 /* A branch with a cross at its corner. The cross covers what is behind it. */
 .not-merged { position: relative; display: block; flex: none; width: 14px; height: 14px; color: var(--fault); }
 .not-merged > .octicon { display: block; width: 100%; height: 100%; }
-:is(.card-end, .result-end) > .not-merged { width: 16px; height: 16px; }
 .not-merged > span { position: absolute; right: -4px; bottom: -4px; padding: 1px; border-radius: 50%; background: var(--behind, var(--bg)); }
 .tile > .not-merged { --behind: var(--fault-soft); transform: translate(-1.93px, -1.64px); }
-
-/* ---------------------------------------------------------------- Surfaces */
-
-.dock { border: 1px solid var(--line); border-radius: var(--outer); background: var(--raised); box-shadow: var(--shadow); }

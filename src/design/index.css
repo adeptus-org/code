@@ -6,4 +6,7 @@
 @import "./dialog.css";
 @import "./drawer.css";
 @import "./float.css";
-@import "./parts.css";
+@import "./panel.css";
+@import "./disclosure.css";
+@import "./tile.css";
+@import "./text.css";

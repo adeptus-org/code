@@ -3,15 +3,14 @@
  * the list of threads is a menu here. */
 
 /* What only this layout draws, until it shows. */
-.bar-top, .thread-head.jobs-head, .new-words { display: none; }
+.bar-top, .toolbar.jobs-head, .new-words { display: none; }
 .jobs-button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 0; border: 0; color: inherit; background: none; font: inherit; pointer-events: none; }
 .jobs-button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jobs-button > .octicon { display: none; }
 .side-state { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin: 6px 24px 0; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 .side-state .health { text-align: end; }
 .side-top { flex: none; }
-.side-top > .refused { padding: 0 24px; }
-.side-top > .refused:empty { display: none; }
+.side-top > .notice { padding: 0 24px; }
 .side-stop { flex: none; margin: 0; }
 .thread-title > .side-back { flex: none; max-width: 45%; margin-right: 8px; }
 .side-back .tx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -37,7 +36,6 @@
     .project-tab small { flex: none; color: var(--text3); font-size: 11px; font-weight: 400; line-height: 16px; }
     .project-tab:has(.tile) { padding-right: 6px; }
     .bar-top > .part-switch { display: none; flex: none; }
-    .part-switch .picker[aria-current] { color: var(--text); background: var(--raised); }
     .part-switch .picker .tile { margin-block: -2px; }
     > .search-host { grid-area: bar; align-self: center; margin: 0 14px 0 0; }
 
@@ -46,12 +44,11 @@
     .panes > [data-pane="main"] { border-right: 1px solid var(--line); }
     .panes:has(> :is(.crew-part, [data-pane="side"])) > [data-pane="main"] { flex: 0 0 var(--left); }
     .panes > [data-pane="side"] { border-left: 0; }
-    .thread-head { padding-right: 10px !important; }
-    .crew-part > .thread-head { padding-left: 12px; }
-    > .changes > .thread-head { padding-left: 24px; }
-    > .changes > .thread-head:has(.crew-tabs, .side-back) { padding-left: 12px; }
-    .changes > .thread-head h2 { font-size: 13px; font-weight: 600; line-height: 20px; }
-    .crew-tabs .picker[aria-current] { background: var(--raised); }
+    .toolbar { padding-right: 10px !important; }
+    .crew-part > .toolbar { padding-left: 12px; }
+    > .changes > .toolbar { padding-left: 24px; }
+    > .changes > .toolbar:has(.tabs, .side-back) { padding-left: 12px; }
+    .changes > .toolbar h2 { font-size: 13px; font-weight: 600; line-height: 20px; }
     .conversation { padding-inline: max(20px, (100% - 680px) / 2); }
     [data-helper] > [data-pane="side"] > .conversation { padding-inline: 24px; }
     [data-helper] > [data-pane="side"] > .conversation > * { margin-left: 0; margin-right: auto; }
@@ -70,12 +67,12 @@
     .changes-toggle > .changes-button { background: none; }
     .changes-toggle > .changes-button > .ico, .changes-toggle > .changes-button:not(:has(.tx)) { display: none; }
     &:not(:has(> .changes)):has(.side-stop) > .changes-toggle { margin-right: 80px !important; }
-    [data-pane="side"] .thread-head { padding-right: 20px !important; }
+    [data-pane="side"] .toolbar { padding-right: 20px !important; }
     [data-pane="side"] .thread-title { padding-right: calc(var(--toggle) - 42px + 16px); }
     [data-pane="side"] .side-stop { margin-right: -8px; }
 
     /* ---- The title, and the list of threads under it */
-    :is(.thread-head.jobs-head, .new-words) { display: flex; }
+    :is(.toolbar.jobs-head, .new-words) { display: flex; }
     .fresh:has(> .jobs-head) { position: relative; }
     .jobs-head { position: absolute; inset: 0 0 auto; }
     .jobs-head > p { min-width: 0; margin-left: -6px; font-weight: 600; }
@@ -103,9 +100,8 @@
     .crew-now[data-part] { padding: 10px 24px 24px; }
     .crew-now[data-part] > header { padding-bottom: 16px; }
     .crew-now[data-part] h2 { max-width: 720px; font-size: 17px; line-height: 1.42; }
-    .crew-now[data-part] .steps-now > li { padding: 12px 0; }
+    .crew-now[data-part] .steps-now > li { padding: 12px 0; box-shadow: none; }
     .crew-now[data-part] .step-of > span { color: var(--text3); font-size: 11px; line-height: 16px; }
-    .crew-now[data-part] .steps-now > li { box-shadow: none; }
     .crew-history { padding-top: 10px; }
     .crew-part > .crew-history > * { margin-inline: 0 auto; }
   }

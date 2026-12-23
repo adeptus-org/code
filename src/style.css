@@ -31,7 +31,7 @@ main {
 
 /* The page and the panel beside it share one frame. */
 .app > .sidebar { grid-area: side; }
-.app > [data-router-outlet] { grid-area: main; margin: 8px 8px 8px 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--outer); background: var(--bg); }
+.app > [data-router-outlet] { --toggle: calc(42px + min(var(--counts), 1) * 8.3px + max(var(--counts) - 1, 0) * 5px + var(--digits) * 6.7px); grid-area: main; margin: 8px 8px 8px 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--outer); background: var(--bg); }
 .app > .changes { grid-area: changes; width: 372px; margin: 8px 8px 8px 0; overflow: hidden; border: 1px solid var(--line); border-radius: 0 var(--outer) var(--outer) 0; }
 
 /* The panel's button sits at the end of the page's toolbar, which leaves it room. */
@@ -39,7 +39,6 @@ main {
 .changes-button .tx { display: flex; gap: 5px; }
 :is(.changes-button, .crew-button)[aria-current] { background: var(--raised); }
 :is(.changes-button, .chip, .file) :is(.add, .del) { font: 11px/16px var(--mono); }
-.app > [data-router-outlet] { --toggle: calc(42px + min(var(--counts), 1) * 8.3px + max(var(--counts) - 1, 0) * 5px + var(--digits) * 6.7px); }
 
 /* Only a phone has them: its way back to the threads, and what its home screen and its new thread add. */
 :is(.topbar, .start-head, .home-links, .start-thread, .details-button, .head-line, .list-title) { display: none; }
@@ -49,8 +48,6 @@ main {
 .inspector-body h3 { margin: 12px 0 0; color: var(--text3); font: 500 11px/16px var(--sans); }
 .inspector-meta { margin: 0; color: var(--text2); overflow-wrap: anywhere; }
 .inspector-meta[data-state="failed"] { color: var(--fault); }
-.inspector-text { margin: 0; padding: 10px 12px; border-radius: var(--inner); background: var(--sunken); font: 12px/1.6 var(--mono); font-variant-ligatures: none; white-space: pre-wrap; overflow-wrap: anywhere; }
-.inspector-text[data-state="failed"] { background: var(--fault-soft); }
 .inspector-note { color: var(--text3); }
 
 /* ui.outlet() draws the active page inside a <div data-router-outlet>: it is the grid cell. */
@@ -90,7 +87,6 @@ main {
 .group a:hover { color: var(--text2); text-decoration: underline; }
 summary.group { margin-top: 8px; border-radius: var(--inner); }
 summary.group:hover { color: var(--text2); }
-details[open] > summary.group .octicon { rotate: 90deg; }
 
 .row { display: flex; align-items: center; border-radius: var(--inner); }
 .row:hover, .row:has([aria-current="page"]) { background: var(--raised); }
@@ -287,17 +283,16 @@ details[open] > summary.group .octicon { rotate: 90deg; }
   .pane-tabs[data-shown="main"] ~ [data-pane="side"] { display: flex; }
 }
 
-.thread-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 48px; padding: 9px 10px 9px 20px; }
 .thread-title { display: flex; flex: 1 1 0; align-items: center; gap: 4px; min-width: 0; }
 .thread-title > .octicon { flex: none; color: var(--text3); }
 .thread-title > .lead-link { flex: 0 0.3 auto; max-width: 45%; margin-left: -8px; }
 .lead-link + .octicon + h1 { margin-left: 6px; }
 .lead-link .tx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crew-button { flex: none; }
-.thread-head > :is(h1, h2) { flex: 1; }
-:is(.thread-head, .thread-title) > :is(h1, h2) { min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.toolbar > :is(h1, h2) { flex: 1; }
+:is(.toolbar, .thread-title) > :is(h1, h2) { min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
 /* The last thing in the row leaves room for the button that opens Changes. */
-.panes:not([data-split]) .thread-head, .panes[data-split] > [data-pane="side"] > .thread-head { padding-right: var(--toggle); }
+.panes:not([data-split]) .toolbar, .panes[data-split] > [data-pane="side"] > .toolbar { padding-right: var(--toggle); }
 
 /* Its buttons sit in the header's row; a refusal wraps onto a line of its own below it. */
 .thread-actions { display: contents; }
@@ -305,14 +300,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .thread-actions button,
 .thread-actions a { flex: none; }
 
-.thread-said {
-  flex-basis: 100%;
-  order: 10;
-  color: var(--fault);
-  font-size: 13px;
-}
-
-.thread-said:empty { display: none; }
+.thread-actions > .notice { flex-basis: 100%; order: 10; }
 
 @media (scripting: none) {
   /* A step comes with the live log, so its drawer would never fill or close. */
@@ -333,10 +321,9 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .palette [role="listbox"] { padding: 8px; overflow-y: auto; max-height: 58dvh; }
 .palette .no-results { padding: 12px; }
 .palette .no-results:not(:only-child) { display: none; }
-.palette [role="option"] { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 32px; padding: 6px 10px; border-radius: var(--inner); color: var(--text); cursor: pointer; }
+.palette [role="option"] { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .palette [role="option"] span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .palette small { margin-left: auto; color: var(--text3); font-size: 11px; }
-.palette [role="option"]:is([data-highlighted], [aria-selected="true"], :hover) { background: var(--sunken); }
 .palette footer { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 12px 16px; border-top: 1px solid var(--line); color: var(--text3); font-size: 11px; }
 .palette footer span { white-space: nowrap; }
 
@@ -499,7 +486,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 }
 
 .reply hr {
-  margin: 14px 0;
+  margin: 16px 0;
   border: 0;
   border-top: 1px solid var(--line);
 }
@@ -507,7 +494,6 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .reply a { color: var(--accent-text); }
 
 .reply .table { overflow-x: auto; }
-.reply hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .insight { margin-block: 12px; padding: 12px 16px; background: var(--accent-soft); border-left: 2px solid var(--accent-text); }
 .insight > strong { display: block; margin-bottom: 6px; color: var(--accent-text); font: 600 11px var(--mono); }
 .insight > :last-child { margin-bottom: 0; }
@@ -521,13 +507,6 @@ details[open] > summary.group .octicon { rotate: 90deg; }
  * the way to its answer. */
 .notes { margin-bottom: 14px; }
 .turn-tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-/* A sentence of two lines keeps its chevron and its time on the first. */
-:is(.trace, .notes) > summary { display: flex; align-items: baseline; gap: 8px; width: fit-content; max-width: 100%; padding-block: 2.25px; border-radius: 5px; color: var(--text3); }
-:is(.trace, .notes) > summary:hover { color: var(--text2); }
-:is(.trace, .notes) > summary > .octicon { flex: none; align-self: flex-start; margin-top: 3.75px; }
-:is(.trace, .notes) > summary small { flex: none; font-size: 11px; }
-:is(.trace, .notes)[open] > summary > .octicon { rotate: 90deg; }
-:is(.trace, .notes)[open] > summary { margin-bottom: 8px; }
 .turn-facts { padding: 8px 0 0 20px; color: var(--text3); font-size: 11px; }
 .halted { display: flex; align-items: center; gap: 11px; color: var(--text3); }
 .outcome { color: var(--fault); overflow-wrap: anywhere; }
@@ -635,6 +614,8 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 
 /* ---------------------------------------------------------------- Dock */
 
+/* The box at the end of a thread, and the one that starts it. */
+.dock { border: 1px solid var(--line); border-radius: var(--outer); background: var(--raised); box-shadow: var(--shadow); }
 .dock form { margin: 0; }
 .composer textarea { display: block; min-height: 46px; max-height: 16rem; padding: 14px 16px 6px; outline: none; resize: none; }
 .dock:focus-within:has(textarea:focus-visible) { border-color: var(--accent); }
@@ -656,14 +637,10 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .about .helper-chip a:hover { color: var(--text); }
 .composer:has(.mentions) { position: relative; }
 .mentions { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 220px; max-width: min(320px, 100%); max-height: min(300px, 50vh); overflow-y: auto; }
-.mentions [aria-selected="true"] { background: var(--sunken); }
 .composer:has(textarea:placeholder-shown) .controls > .send { display: none; }
 .composer [data-slot="field-error"] { padding: 0 16px 8px; }
-.refused { padding: 0 16px 8px; color: var(--fault); overflow-wrap: anywhere; }
-.refused:empty { display: none; }
-/* Nothing failed: it only asks for one more Enter. */
-.refused[data-tone="note"] { color: var(--text2); }
-.composer-area > .refused { padding: 0 2px 8px; }
+.dock .notice { padding: 0 16px 8px; }
+.composer-area > .notice { padding: 0 2px 8px; }
 /* In a narrow thread the send button goes below the model, so both keep all of their words. */
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 8px 8px; }
 .controls > :is(.split, .button) { flex: none; margin-left: auto; }
@@ -700,8 +677,8 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .option.main small { font-weight: 400; }
 .option.main .key { border-color: transparent; color: var(--accent-text); }
 .option[aria-disabled="true"] { opacity: 0.55; cursor: default; }
-/* All of the command, since approving it approves every line. It never scrolls in its box. */
-.command { margin: 12px 16px; padding: 10px 12px; border-radius: var(--inner); color: var(--text); background: var(--sunken); font: 12px/1.6 var(--mono); font-variant-ligatures: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* All of the command, since approving it approves every line. */
+.dock > .code-block { margin: 12px 16px; }
 /* Side by side while both answers fit beside their keys. */
 .decide { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; padding: 0 16px 14px; }
 .decide .button { width: 100%; }
@@ -711,7 +688,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .own input { height: 30px; outline: none; text-overflow: ellipsis; }
 .own:has(input:focus-visible) { box-shadow: inset 0 0 0 1px var(--accent); border-radius: 0 0 calc(var(--outer) - 1px) calc(var(--outer) - 1px); }
 
-.command .whole { display: inline-block; max-width: 100%; }
+.code-block .whole { display: inline-block; max-width: 100%; }
 .dock-head .more { flex: none; padding-top: 4px; color: var(--text3); font-size: 11px; line-height: 16px; }
 .composer-area section > .strip + .dock-head { padding-top: 12px; }
 
@@ -750,6 +727,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .landed { display: flex; align-items: center; gap: 9px; color: var(--text2); }
 .landed .octicon { color: var(--accent-text); }
 .landed code { color: var(--text3); font: 11px var(--mono); }
+:is(.card-end, .result-end) > .not-merged { width: 16px; height: 16px; }
 .merge-card { border: 1px solid var(--line); border-radius: var(--outer); }
 .merge-card > .dock-head:last-child { padding-bottom: 14px; }
 .merge-card .not-merged { width: 16px; height: 16px; margin: 2px 4px 0; }
@@ -761,7 +739,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .merge-steps small { flex: none; color: var(--text3); font-size: 11px; }
 .merge-steps code { font: 12px/19.5px var(--mono); }
 [aria-label="Merge"] > .merge-steps:last-child { padding-block: 6px 10px; }
-.merge-steps .command { margin: 8px 0 0 35px; font-size: 11px; }
+.merge-steps .code-block { margin: 8px 0 0 35px; font-size: 11px; }
 .merge-steps .quiet { color: var(--text3); }
 .step-mark { display: flex; flex: none; justify-content: center; width: 24px; color: var(--accent-text); }
 .step-mark:has(+ .quiet) { color: var(--text3); }
@@ -779,7 +757,8 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
   .about .helper-chip a::after { position: absolute; inset: -11px; content: ""; }
   .dock-head > .text-button { margin-block: -10px; }
   .option { min-height: 48px; padding-inline: 14px; }
-  .command { margin: 12px 8px 8px; padding: 12px 14px; }
+  .dock > .code-block { margin: 12px 8px 8px; }
+  :is(.dock, .merge-steps li) > .code-block { padding: 12px 14px; }
   .decide { padding: 0 8px 8px; }
   .own input { height: 44px; }
   .bar-acts > :is(.main, .halt) { min-height: 44px; }
@@ -796,7 +775,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 @media (min-width: 1181px) { .app:has(.panes:not([data-split]) > .crew-panel) > .changes-toggle { margin-right: 391px; } }
 .crew-list { margin: 0; padding: 0; list-style: none; }
 .crew-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; margin-inline: -8px; padding: 13px 8px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
-.crew-list li + li, .crew-done .crew-list { border-top: 1px solid var(--line); }
+.crew-list li + li, .disclosure > .crew-list { border-top: 1px solid var(--line); }
 .crew-row:is(:hover, :has(> [aria-current])) { background: var(--raised); }
 .crew-top { display: flex; align-items: flex-start; gap: 8px; color: inherit; text-decoration: none; outline: none; }
 /* The whole row opens the helper. */
@@ -807,10 +786,6 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .bars:not(:has(> a)) { pointer-events: none; }
 .crew-top > .glyph { margin-top: 2px; }
 .crew-top .title { flex: 1; min-width: 5em; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.crew-done { border-top: 1px solid var(--line); }
-:is(.crew-done, .steps-done) > summary { display: flex; align-items: center; gap: 12px; min-height: 44px; border-radius: var(--inner); color: var(--text2); font-weight: 500; }
-:is(.crew-done, .steps-done) > summary:hover { color: var(--text); }
-:is(.crew-done, .steps-done)[open] > summary .octicon { rotate: 90deg; }
 .health { min-width: 0; }
 .health :is(b, small) { display: block; }
 .health b { color: var(--text2); font-weight: 600; }
@@ -834,7 +809,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 button.goals { position: relative; z-index: 2; justify-self: start; min-height: 28px; margin-left: -8px; padding: 0 8px; border: 0; border-radius: var(--inner); background: none; font-family: inherit; cursor: pointer; }
 button.goals:hover { color: var(--text); background: var(--raised); }
 @media (scripting: none) { button.goals { pointer-events: none; } }
-.goals-box { position: relative; z-index: 2; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; margin-top: 12px; padding: 10px 14px; border-radius: var(--inner); background: var(--raised); }
+.goals-box { position: relative; z-index: 2; display: grid; grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; margin-top: 12px; padding: 10px 14px; border-radius: var(--inner); background: var(--raised); }
 .goals-box h3 { margin: 0; color: var(--text3); font-size: 11px; font-weight: 400; line-height: 16px; }
 :is(.goals-box ul, .all-goals ol) { margin: 0; padding: 0; list-style: none; }
 :is(.goals-box, .all-goals) li { display: flex; align-items: flex-start; gap: 9px; padding: 1px 0; color: var(--text2); line-height: 20px; }
@@ -863,10 +838,7 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .crew-now h2 { margin: 8px 0 0; color: var(--text); font-size: 20px; font-weight: 500; line-height: 1.4; letter-spacing: -0.01em; }
 .crew-now h2.report { max-width: 760px; }
 .crew-now h2:not(.report)::first-letter { text-transform: uppercase; }
-.crew-tabs { display: flex; flex: none; gap: 2px; }
-.crew-tabs .picker[aria-current] { color: var(--text); background: var(--line); }
 .steps-now { margin: 0; padding: 0; border-bottom: 1px solid var(--line); list-style: none; }
-.steps-done { border-top: 1px solid var(--line); }
 .steps-done .steps-now { border-bottom: 0; }
 .steps-now > li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 356px 164px 54px; align-items: center; gap: 0 20px; padding: 14px 0; border-top: 1px solid var(--line); }
 .crew-now[data-goals] .steps-now > li { grid-template-columns: minmax(180px, 1fr) 356px minmax(130px, 158px) 164px 54px; }
@@ -880,14 +852,12 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .crew-now[data-long] .step-told { margin-top: 6px; }
 .crew-now[data-long] .step-of > span { color: var(--text3); font-size: 11px; line-height: 16px; }
 .crew-now[data-long] .steps-done > summary { min-height: 40px; }
-.steps-done > summary small { color: var(--text3); font-size: 11px; font-weight: 400; }
 .crew-now[data-plan] .steps-done > summary { gap: 28px; }
 .crew-now[data-plan] .steps-done > summary small { margin-left: -4px; }
 /* Beside the step's first line. */
 .step-number { align-self: start; color: var(--text3); font-variant-numeric: tabular-nums; line-height: 20px; }
 .step-of > small { display: block; margin-top: 2px; color: var(--text3); font-size: 11px; line-height: 16px; }
 .crew-now[data-plan] :is(.step-told, .goals-box) { grid-column: 2 / -1; }
-.goals-box { grid-column: 1 / -1; }
 .steps-now + .steps-done { border-top: 0; border-bottom: 1px solid var(--line); }
 .steps-now + .steps-done .steps-now { border-top: 0; }
 .steps-now > li[data-shown] { box-shadow: -24px 0 var(--bg), -26px 0 var(--accent); }
@@ -1011,11 +981,11 @@ button.goals:hover { color: var(--text); background: var(--raised); }
   .thread > :is(.crew-now, .crew-history) { flex: none; overflow: visible; }
   .thread:has(> :is(.crew-now, .crew-history)) > .composer-area { flex: none; overflow: visible; }
   /* The changes button doesn't scroll with the thread, so its toolbar stays below it. */
-  .thread:has(> :is(.crew-now, .crew-history)) > .thread-head { position: sticky; z-index: 3; top: 0; background: var(--bg); }
+  .thread:has(> :is(.crew-now, .crew-history)) > .toolbar { position: sticky; z-index: 3; top: 0; background: var(--bg); }
 }
 @media (max-height: 480px) and (min-width: 761px) and (pointer: coarse) {
   /* As far down as a finger can hit that button. */
-  .thread:has(> :is(.crew-now, .crew-history)) > .thread-head { min-height: 54px; padding-bottom: 15px; }
+  .thread:has(> :is(.crew-now, .crew-history)) > .toolbar { min-height: 54px; padding-bottom: 15px; }
 }
 @media (pointer: coarse) {
   /* Larger than they look, so that the rows keep their height. */
@@ -1029,12 +999,6 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 /* ---------------------------------------------------------------- Changes */
 
 .changes { display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
-.panel-head { display: flex; flex: none; align-items: center; gap: 8px; height: 48px; padding: 0 10px 0 20px; color: var(--text3); }
-.panel-head h2 { color: var(--text); font-size: 13px; font-weight: 600; }
-.panel-head[data-tabs] { padding-left: 12px; }
-.panel-head nav { display: flex; gap: 2px; }
-.panel-head nav a { outline-offset: -2px; }
-.panel-head nav [aria-current] { color: var(--text); background: var(--raised); }
 .panel-body { flex: 1; min-height: 0; padding: 0 10px 10px; overflow-y: auto; }
 .panel-body > p { padding: 8px 10px; color: var(--text3); }
 .panel-body:has(> .crew-list) { padding-inline: 18px; }
@@ -1060,25 +1024,13 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 
 .commit { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 0 8px 8px 20px; border-top: 1px solid var(--line); }
 .commit > small { color: var(--text3); font-size: 11px; }
-.commit .merge-said { flex: 1 1 100%; padding: 12px 12px 8px 0; }
 
 .commit-field { flex: 1 0 100%; }
 .commit input:not(.boxed) { width: calc(100% + 28px); height: 44px; margin: 0 -8px 0 -20px; padding: 0 20px; outline-offset: -3px; }
 
-.commit-said {
-  flex: 1 0 100%;
-  margin: 0;
-  font-size: 13px;
-}
-
-.commit-said:empty {
-  display: none;
-}
-
-.commit-said[data-tone="ok"] { color: var(--accent-text); }
-.commit-said[data-tone="bad"] { color: var(--fault); }
+.commit > .notice { flex: 1 0 100%; }
 /* Why a builder's work was held back can be the end of a test run. */
-.merge-said { max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.commit > .merge-said { max-height: 40vh; padding: 12px 12px 8px 0; overflow: auto; white-space: pre-wrap; }
 
 /* ---------------------------------------------------------------- Narrow screens */
 
@@ -1094,7 +1046,7 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   /* The panel has its own way out. */
   .app:has(.crew-panel, > .changes) > :is(.topbar, .changes-toggle) { display: none !important; }
   /* Without tabs, the first of two threads starts beside the way back. */
-  .panes[data-split] > [data-pane="main"] > .thread-head { padding-inline: 76px !important; }
+  .panes[data-split] > [data-pane="main"] > .toolbar { padding-inline: 76px !important; }
 }
 @media (min-width: 761px) and (max-width: 1180px) and (scripting: none) {
   .app:has(.panes > .crew-panel) > .changes-toggle { margin-right: 391px; }
@@ -1108,13 +1060,9 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .reply-end .icon-button { margin-right: -8px; }
   .changes-button { min-width: 44px; justify-content: center; }
   .pane-tabs button { min-height: 44px; }
-  /* Tall enough for a finger, in the room that the gaps around it already leave. */
-  :is(.trace, .notes) > summary { margin-block: -10px; padding-block: 12.25px; }
-  :is(.trace, .notes) > summary > .octicon { margin-top: 3.75px; }
-  :is(.trace, .notes)[open] > summary { margin-bottom: -2px; }
   .app > [data-router-outlet] { margin: 0; border: 0; border-radius: 0; --toggle: 10px; }
   /* One 16px edge for the title, the messages and the composer. */
-  .panes[data-split] .thread-head { padding-inline: 16px 6px !important; }
+  .panes[data-split] .toolbar { padding-inline: 16px 6px !important; }
   .panes > [data-pane="side"] > .empty { padding-inline: 16px; }
   .conversation, .composer-area { padding-inline: 16px; }
   .conversation { padding-block: 16px; }
@@ -1167,15 +1115,15 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .changes-button > .ico:not(:only-child) { display: none; }
   .changes-button:has(.tx) { justify-content: flex-end; padding-right: 10px; }
   .changes-button > .tx { --edge: 0px; }
-  .panes:not([data-split]) .thread-head { position: relative; flex-direction: column; flex-wrap: nowrap; justify-content: center; gap: 0; min-height: 60px; padding: 4px 76px 0 !important; }
+  .panes:not([data-split]) .toolbar { position: relative; flex-direction: column; flex-wrap: nowrap; justify-content: center; gap: 0; min-height: 60px; padding: 4px 76px 0 !important; }
   .panes:not([data-split]) .thread-title { flex: none; max-width: 100%; }
-  .panes:not([data-split]) .thread-title > h1, .thread-head > h1 { flex: none; max-width: 100%; font-size: 14px; line-height: 19px; }
-  .panes:not([data-split]) .thread-title > :not(h1), .panes:not([data-split]) .thread-head > .icon-button { display: none; }
+  .panes:not([data-split]) .thread-title > h1, .toolbar > h1 { flex: none; max-width: 100%; font-size: 14px; line-height: 19px; }
+  .panes:not([data-split]) .thread-title > :not(h1), .panes:not([data-split]) .toolbar > .icon-button { display: none; }
   .panes:not([data-split]) .head-line { display: block; max-width: 100%; overflow: hidden; color: var(--text3); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
-  .panes:not([data-split]) .thread-head > :is(.crew-button, .details-button) { position: absolute; inset: 8px 76px 4px; display: block; height: auto; border-radius: var(--inner); background: none; }
+  .panes:not([data-split]) .toolbar > :is(.crew-button, .details-button) { position: absolute; inset: 8px 76px 4px; display: block; height: auto; border-radius: var(--inner); background: none; }
   .crew-button > * { visibility: hidden; }
   .panes[data-split] .crew-button > * { visibility: visible; }
-  .thread-said:not(:empty) { flex-basis: auto; padding: 4px 0 8px; text-align: center; }
+  .thread-actions > .notice:not(:empty) { flex-basis: auto; padding: 4px 0 8px; text-align: center; }
   /* The other pages start below the way back. */
   .fresh:not(.start) { padding-top: 60px; }
 
@@ -1202,22 +1150,18 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .models { padding: 8px 0; }
   .models .choice { min-height: 48px; padding: 0 16px; gap: 12px; border-radius: 0; color: var(--text); text-decoration: none; }
   .models .choice:has(input:checked) .choice-words { font-weight: 600; }
-  .setup > .refused { padding: 8px 16px 0; }
+  .setup > .notice { padding: 8px 16px 0; }
   .setup-end { display: flex; flex: none; gap: 10px; padding: 8px 16px max(16px, env(safe-area-inset-bottom)); }
   .setup-end .button.main { flex: 1; }
   .setup-end summary.button { font-weight: 500; }
   .setup-end summary small { margin-left: 6px; color: var(--text3); font-size: inherit; font-weight: 400; }
 
   /* Sheets. */
-  .sheet .panel-head { height: 52px; padding: 4px 8px 4px 16px; }
-  .sheet .panel-head h2 { font-size: 16px; }
   .sheet .panel-body { padding-inline: 6px; }
   .sheet .panel-body:has(> .crew-list) { padding-inline: 16px; }
   .sheet { container: thread / inline-size; }
-  .sheet .panel-head .crew-tabs { margin-left: 4px; }
-  /* A tab looks lower than what a finger can hit. */
-  .sheet .crew-tabs .picker { border-block: 8px solid transparent; border-radius: 23px; background-clip: padding-box; }
-  .sheet[data-size="tall"]:has(.crew-tabs) { height: calc(100% - 64px); max-height: calc(100% - 64px); }
+  .sheet .panel-head .tabs { margin-left: 4px; }
+  .sheet[data-size="tall"]:has(.tabs) { height: calc(100% - 64px); max-height: calc(100% - 64px); }
   .sheet .crew-history { padding: 4px 16px 0; }
   .sheet .crew-report .report { font-size: 15px; }
   .sheet .crew-row:has(> [aria-current]) { background: var(--sunken); }
@@ -1239,14 +1183,13 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 /* Details need JavaScript, so without it the menu beside the title stays. */
 @media (max-width: 760px) and (scripting: none) {
   .panes:not([data-split]) .thread-title > .actions { display: block; }
-  .thread-head > .details-button { display: none !important; }
-  .panes:not([data-split]) .thread-head > .crew-button { right: 120px; }
+  .toolbar > .details-button { display: none !important; }
+  .panes:not([data-split]) .toolbar > .crew-button { right: 120px; }
 }
 
 /* A phone on its side is wider than 760px, so this goes by touch as well as by width. */
 @media (max-width: 760px), (pointer: coarse) {
   .palette input { height: 53px; }
-  .palette [role="option"] { min-height: 44px; }
   /* Its keys need a keyboard. */
   .palette footer { display: none; }
 }
@@ -1281,9 +1224,7 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   gap: 8px;
 }
 
-.send-over:not(:has(button)) .send-said:empty { display: none; }
-.send-over:not(:has(button)):not(:has(.send-said:not(:empty))) { display: none; }
-.send-said { color: var(--fault); font-size: 13px; }
+.send-over:not(:has(button)):not(:has(.notice:not(:empty))) { display: none; }
 
 /* The page that connects the agents to the user's plans. */
 /* Centred while it fits, and scrolled from its top when it doesn't. */
@@ -1303,8 +1244,6 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 .plan[data-state="connected"] .plan-state { color: var(--accent-text); }
 .plan[data-state="connecting"] .plan-state { color: var(--accent-text); }
 .plan .device-code { color: var(--text); font: 600 16px var(--mono); letter-spacing: 0.08em; user-select: all; }
-.plan .plan-error { color: var(--fault); overflow-wrap: anywhere; }
-.plan-error:empty { display: none; }
 .connect-link { justify-self: start; }
 
 /* The inbox: what waits for the user, each with the answers its agent offers. */
@@ -1312,9 +1251,6 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 .ask h2 a { min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
 .ask .plan-state { flex: none; color: var(--accent-text); }
 .ask .ask-text { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
-/* All of the command, since approving it approves every line. It never scrolls in its box: phones and
- * Macs hide the scrollbar, so nothing would show that there is more. */
-.ask .ask-command { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--inner); color: var(--text); background: var(--bg); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask .ask-label { margin-bottom: -6px; color: var(--text2); font-size: 11px; }
 .answer { display: flex; gap: 8px; }
 /* An answer can be a sentence, so its button grows instead of cutting it. */

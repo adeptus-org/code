@@ -1,0 +1,19 @@
+.disclosure[open] > summary > .octicon { rotate: 90deg; }
+
+/* A sentence of two lines keeps its chevron and its time on the first. */
+.disclosure[data-look="line"] > summary { display: flex; align-items: baseline; gap: 8px; width: fit-content; max-width: 100%; padding-block: 2.25px; border-radius: 5px; color: var(--text3); }
+.disclosure[data-look="line"] > summary:hover { color: var(--text2); }
+.disclosure[data-look="line"] > summary > .octicon { align-self: flex-start; margin-top: 3.75px; }
+.disclosure[data-look="line"] > summary small { flex: none; font-size: 11px; }
+.disclosure[data-look="line"][open] > summary { margin-bottom: 8px; }
+
+.disclosure[data-look="row"] { border-top: 1px solid var(--line); }
+.disclosure[data-look="row"] > summary { display: flex; align-items: center; gap: 12px; min-height: 44px; border-radius: var(--inner); color: var(--text2); font-weight: 500; }
+.disclosure[data-look="row"] > summary:hover { color: var(--text); }
+.disclosure[data-look="row"] > summary small { color: var(--text3); font-size: 11px; font-weight: 400; }
+
+@media (max-width: 760px) {
+  /* Tall enough for a finger, in the room that the gaps around it already leave. */
+  .disclosure[data-look="line"] > summary { margin-block: -10px; padding-block: 12.25px; }
+  .disclosure[data-look="line"][open] > summary { margin-bottom: -2px; }
+}

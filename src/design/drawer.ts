@@ -26,8 +26,6 @@ interface DrawerProps<N, C> {
   /** `side` is at the window's end, and `wide` is one with room for code. `sheet` comes up from the
    * bottom of a phone, as high as its content, and a `tall` one always as high as it can be. */
   readonly look: "side" | "wide" | "sheet" | "tall"
-  /** Whether a finger can drag it away. */
-  readonly drag?: boolean | undefined
   readonly initialFocus?: string | undefined
   /** What takes the focus when it closes, unless that is what had it before. */
   readonly finalFocus?: string | undefined
@@ -36,12 +34,19 @@ interface DrawerProps<N, C> {
   readonly content: (parts: DrawerParts) => ReadonlyArray<Page.TemplateNode<N, C>>
 }
 
+const isSheet = (look: DrawerProps<never, never>["look"]) => look === "sheet" || look === "tall"
+const sideOf = (look: DrawerProps<never, never>["look"]) => (isSheet(look) ? "bottom" : "end")
+
 const Base = Page.component(
-  { state: ({ id, drag }: DrawerProps<never, never>) => ({ control: Control.local({ id, ...(drag && { driver: "pointer" }) }) }) },
+  {
+    // The side given here is the one its attributes keep. A drawer that turns out to be a sheet once the
+    // window's width is known can't name one yet: `render` gives it.
+    state: ({ id, look }: DrawerProps<never, never>) => ({ control: Control.local({ id, driver: "pointer", ...(look === "wide" && { side: "end" as const }) }) }),
+  },
   ({ title, titled = false, open, onOpenChange, onOpenChangeComplete, look, initialFocus, finalFocus, host = {}, content }: DrawerProps<never, never>, _services, ui) => {
     const { control } = ui.state.value
-    const sheet = look === "sheet" || look === "tall"
-    return control.render({ open, side: sheet ? "bottom" : "end", onOpenChange, ...(onOpenChangeComplete && { onOpenChangeComplete }) }, () => {
+    const sheet = isSheet(look)
+    return control.render({ open, side: sideOf(look), onOpenChange, ...(onOpenChangeComplete && { onOpenChangeComplete }) }, () => {
       const heading = Control.Title(ui, control, { as: "h2", attrs: titled ? { title } : { class: "visually-hidden" } }, title)
       return ui.el("div", host,
         // The mouse press that a tap ends with would move the focus to the page, after it went back to what

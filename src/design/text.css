@@ -1,0 +1,9 @@
+/* Its place, and the room around it, are the screen's. */
+.notice { overflow-wrap: anywhere; }
+.notice:empty { display: none; }
+.notice[data-tone="fault"] { color: var(--fault); }
+.notice[data-tone="note"] { color: var(--text2); }
+.notice[data-tone="ok"] { color: var(--accent-text); }
+
+.code-block { margin: 0; padding: 10px 12px; border-radius: var(--inner); color: var(--text); background: var(--sunken); font: 12px/1.6 var(--mono); font-variant-ligatures: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-block[data-tone="fault"] { background: var(--fault-soft); }

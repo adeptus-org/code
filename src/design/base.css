@@ -77,10 +77,6 @@ summary::-webkit-details-marker { display: none; }
   white-space: nowrap;
 }
 
-.spacer {
-  flex: 1;
-}
-
 /* What needs JavaScript, and what stands in for it. */
 .no-js-only { display: none; }
 @media (scripting: none) {

@@ -3,7 +3,7 @@ import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { railOf, type Row } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, requestsOf, tabOf, troubleOf, type Crew, type Group, type Need } from "./groups"
-import { actions, Button, buttonLink, choice, choices, ConfirmDialog, Dialog, dialogForm, Drawer, hint, HoverCard, icon, IconButton, iconLink, keycap, menuGroup, notMerged, Press, radio, split, TextField, TextInput, tile, Tooltip, unseen, type IconName, type TileKind } from "./design"
+import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
 import { Palette, PickBeside } from "./palette"
@@ -380,7 +380,7 @@ const Composer = Page.component(
       event.preventDefault()
       return act.value
     }
-    const said = ui.el("p", { class: "refused", role: "status" }, ...linked(ui, refused || (props.providers[provider] ? "" : setup(provider))))
+    const said = notice(ui, linked(ui, refused || (props.providers[provider] ? "" : setup(provider))))
     const send = { id: props.at + "send", submit: true, busy: pending || !props.providers[provider], class: "send" }
     return ui.el(
       "div",
@@ -447,7 +447,7 @@ const Composer = Page.component(
         "div",
         { class: "controls", key: "controls" },
         modelPicker(ui, { at: props.at, model, effort, providers: props.providers, onModel: choose.model, onEffort: choose.effort }),
-        ui.el("span", { class: "spacer" }),
+        spacer(ui),
         ...(props.stop !== undefined ? [
           ui.el("input", { key: "mode", type: "hidden", name: "mode", value: mode }),
           // Only once there is something to send.
@@ -718,9 +718,25 @@ const PulseBars = Page.component(
   },
 )
 
+const tiles = {
+  question: { tone: "moss", mark: "question", label: "Question" },
+  approval: { tone: "moss", mark: "terminal", label: "Approval" },
+  failed: { tone: "rose", mark: "alert", label: "Turn failed" },
+  held: { tone: "rose", mark: "notMerged", label: "Not merged" },
+  checking: { tone: "neutral", mark: "gitMergeQueue", label: "Checking" },
+  merged: { tone: "merged", mark: "gitMerge", label: "Merged" },
+} as const satisfies Record<string, { readonly tone: TileWords["tone"]; readonly mark: IconName | "notMerged"; readonly label: string }>
+type TileKind = keyof typeof tiles
+
+/** The tile of a thread's state. `named` when no word beside it says the same. */
+const stateTile = (ui: Page.TemplateUI, kind: TileKind, named = false) => {
+  const { tone, mark, label } = tiles[kind]
+  return tile(ui, { tone, mark: mark === "notMerged" ? notMerged(ui) : mark, label: named ? label : undefined })
+}
+
 /** The end of a row: what the thread is doing, or when it last did something. */
 const rowState = (ui: Page.TemplateUI, thread: ThreadSummary, need: Need | undefined, pulse?: Pulse) => {
-  if (need) return tile(ui, need, true)
+  if (need) return stateTile(ui, need, true)
   // A helper in trouble isn't done with, also between its turns.
   const strip = pulse && (thread.state === "running" || pulse.health.word === "Waiting" || (thread.state === "done" && unwell.includes(pulse.health.word))) ? pulseStrip(ui, pulse, "row") : []
   if (strip.length) return strip[0]!
@@ -1048,7 +1064,7 @@ const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps, ...end: ReadonlyAr
   return ui.el("div", { class: "threads", ref: keepThread() },
     ...(groups.length ? [] : [ui.el("p", { class: "empty" }, "No threads yet.")]),
     ...groups.map(({ name, crews }) => name === "inactive"
-      ? ui.el("details", { key: name }, ui.el("summary", { class: "group" }, icon(ui, "chevronRight", { size: 12 }), groupNames[name], ui.el("small", {}, String(crews.length))), rows(crews))
+      ? disclosure(ui, { key: name, head: "group", words: [groupNames[name], ui.el("small", {}, String(crews.length))] }, rows(crews))
       : ui.el("section", { key: name, "aria-label": groupNames[name] },
         ui.el("h2", { class: "group" },
           groupNames[name],
@@ -1073,7 +1089,7 @@ const mergeStatus = (ui: Page.TemplateUI, { branch, state, detail }: Worktree) =
   ui.el(
     "div",
     { class: "commit" },
-    ui.el("p", { class: "commit-said merge-said", role: "status", "data-tone": state === "held" ? "bad" : "ok" },
+    notice(ui,
       Match.value(state).pipe(
         Match.when("working", () => `On ${branch}. Its commits are merged when a turn finishes and the checks pass.`),
         Match.when("merging", () => "Running the checks, then merging…"),
@@ -1081,7 +1097,8 @@ const mergeStatus = (ui: Page.TemplateUI, { branch, state, detail }: Worktree) =
         Match.when("held", () => `Not merged. ${detail ?? ""}`),
         Match.when("unchanged", () => "Finished with nothing to merge."),
         Match.exhaustive,
-      )),
+      ),
+      { tone: state === "held" ? "fault" : "ok", class: "merge-said" }),
   )
 
 const fileCount = (files: ReadonlyArray<FileChange>) => (files.length ? plural(files.length, "file") : "")
@@ -1103,16 +1120,15 @@ const panelHref = (href: string, panel: "crew" | "changes") => withField(href, "
 
 /** The top of the panel beside a page. A thread without a crew has only its changes, and a sheet shows
  * one panel, so neither has tabs. */
-const panelHead = (ui: Page.TemplateUI, { shown, count = "", beside, ...tabs }: { readonly shown: "crew" | "changes"; readonly count?: string; readonly beside?: Page.TemplateNode; readonly crew?: string; readonly changes?: string }, ...end: ReadonlyArray<Page.TemplateNode>) =>
-  ui.el("div", { class: "panel-head", ...(tabs.crew !== undefined && { "data-tabs": "" }) },
-    ...(tabs.crew === undefined ? [ui.el("h2", {}, shown === "crew" ? "Crew" : "Changes"), beside ?? ui.el("span", {}, count)]
-      : [ui.el("nav", { "aria-label": "Panels" }, ...(["crew", "changes"] as const).map((name) =>
-        buttonLink(ui, { look: "flat", href: tabs[name]!, text: name === "crew" ? "Crew" : "Changes", attrs: {
-          key: name, ...(name === shown && { "aria-current": "true" }),
+const sidePanelHead = (ui: Page.TemplateUI, { shown, count = "", beside, ...hrefs }: { readonly shown: "crew" | "changes"; readonly count?: string; readonly beside?: Page.TemplateNode; readonly crew?: string; readonly changes?: string }, ...end: ReadonlyArray<Page.TemplateNode>) =>
+  panelHead(ui, hrefs.crew === undefined ? [ui.el("h2", {}, shown === "crew" ? "Crew" : "Changes"), beside ?? ui.el("span", {}, count)]
+    : [tabs(ui, { label: "Panels", items: (["crew", "changes"] as const).map((name) => ({
+        href: hrefs[name]!, text: name === "crew" ? "Crew" : "Changes", current: name === shown, attrs: {
+          key: name,
           // The other panel brings its own tabs, so focus moves to its button in the toolbar.
           on: { click: () => Effect.sync(() => document.querySelector<HTMLElement>(`.${name}-button`)?.focus()) },
-        } })))]),
-    ui.el("span", { class: "spacer" }), ...end)
+        },
+      })) })], ...end)
 
 const changesLabel = (files: ReadonlyArray<FileChange>) => "Changes" + (files.length ? ", " + fileCount(files) : "")
 
@@ -1127,11 +1143,11 @@ const ChangesDrawer = Page.component(
     const phone = room === "phone"
     const open = props.shown && room !== undefined && (!props.sides || phone) && (room !== "wide" || (beside !== null && beside !== props.thread))
     return Drawer(ui, {
-      id: "changes-drawer", title: "Changes", look: phone ? "tall" : "side", drag: true, open, finalFocus: ".changes-button",
+      id: "changes-drawer", title: "Changes", look: phone ? "tall" : "side", open, finalFocus: ".changes-button",
       onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)),
       host: { ref: followRoom() },
       content: ({ close }) => [
-        panelHead(ui, { shown: "changes", count: fileCount(props.files), changes: panelHref(props.closed, "changes"), ...(props.crewed && !phone && { crew: panelHref(props.closed, "crew") }) },
+        sidePanelHead(ui, { shown: "changes", count: fileCount(props.files), changes: panelHref(props.closed, "changes"), ...(props.crewed && !phone && { crew: panelHref(props.closed, "crew") }) },
           close("Close changes")),
         ChangesPanel(ui, { at: "drawer-", files: props.files, unread: props.unread }),
         props.worktree ? mergeStatus(ui, props.worktree) : DrawerCommit(ui, { intent: props.intent, branch: props.branch, files: props.files.length, phone }),
@@ -1156,7 +1172,7 @@ const DetailsSheet = Page.component(
     const manage = (name: "rename" | "delete") => ({ href: `${shown?.href}?manage=${name}`, "data-router-history": "replace" as const })
     const { thread, href } = shown ?? { thread: undefined, href: "" }
     return Drawer(ui, {
-      id: "details", title: "Details of " + titleOf(thread?.title ?? ""), look: "sheet", drag: true, open: row !== undefined && room === "phone",
+      id: "details", title: "Details of " + titleOf(thread?.title ?? ""), look: "sheet", open: row !== undefined && room === "phone",
       finalFocus: current ? ".details-button, .crew-button" : `.sidebar [href="${href}"]`,
       onOpenChange: (next) => (next ? Effect.void : close()),
       onOpenChangeComplete: (next) => next ? Effect.void : Effect.andThen(ui.state.update((s) => ({ ...s, leaving: undefined, after: Effect.void })), after),
@@ -1237,8 +1253,7 @@ const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, busy: bool
   return ui.el(
     "div",
     { class: "reply", "aria-busy": busy ? "true" : "false" },
-    ...(notes.length ? [ui.el("details", { class: "notes" },
-      ui.el("summary", {}, icon(ui, "chevronRight", { size: 12 }), `${notes.length} ${notes.length === 1 ? "note" : "notes"} while working`), ...notes)] : []),
+    ...(notes.length ? [disclosure(ui, { look: "line", class: "notes", words: [`${notes.length} ${notes.length === 1 ? "note" : "notes"} while working`] }, ...notes)] : []),
     ...parts.slice(answer),
   )
 }
@@ -1280,7 +1295,7 @@ const drawPassed = (ui: Page.TemplateUI, { crewed, passed }: Known, turn: number
     const [said, mark] = passedStates[state]
     return [ui.el("section", { class: "note plain", key: `passed-${thread}-${at}`, "aria-label": "Passed on to " + titleOf(helper.title) },
       ui.el("a", { class: "note-head", href: threadHref(thread) },
-        ui.el("small", {}, "Passed on to"), glyph(ui, helper, true), ui.el("strong", {}, titleOf(helper.title)), ui.el("small", {}, sentAt(at)), ui.el("span", { class: "spacer" }),
+        ui.el("small", {}, "Passed on to"), glyph(ui, helper, true), ui.el("strong", {}, titleOf(helper.title)), ui.el("small", {}, sentAt(at)), spacer(ui),
         ui.el("small", { class: "passed", "data-state": state }, icon(ui, mark, { size: 14 }), said)),
       ui.el("div", { class: "reply" }, ...markdown(ui, text)))]
   })
@@ -1316,7 +1331,7 @@ const drawNote = (ui: Page.TemplateUI, { thread: id, name, turn, at, text, yours
     ...(thread ? [glyph(ui, thread, true)] : [ui.el("span", { class: "glyph" })]),
     ui.el("strong", {}, title),
     ui.el("small", {}, sentAt(at ?? began)),
-    ui.el("span", { class: "spacer" }),
+    spacer(ui),
   ]
   return ui.el("section", { class: lead && !exchange ? "note plain" : "note", "aria-label": (exchange ? "Exchange with " : "Message from ") + title, ...(thread && thread.state !== "running" && { "data-resting": "" }) },
     thread ? ui.el("a", { class: "note-head", href: threadHref(thread.id, { turn }) }, ...head, ui.el("small", { class: "go" }, ...(yours ? ["From your message"] : lead && !exchange ? [] : ["Open", icon(ui, "chevronRight", { size: 12 })]))) : ui.el("div", { class: "note-head" }, ...head),
@@ -1513,14 +1528,12 @@ const drawTrace = (
   const chips = [...edits].map(([path, { step, added, removed }]) =>
     ui.el("li", { key: path }, buttonLink(ui, { look: "chip", href: links.href(step), icon: "fileDiff", text: [fileName(ui, path), ...counted(ui, added, removed)], attrs: { title: path } })))
   return ui.el("div", { class: "turn-tools", "data-status": status._tag },
-    ...(steps.length ? [ui.el("details", { class: "trace", key: steps[0]!.id },
-      ui.el("summary", {}, icon(ui, "chevronRight", { size: 12 }), ui.el("span", {}, stepsSentence(steps)), ...(over ? [ui.el("small", {}, took(elapsed))] : [])),
+    ...(steps.length ? [disclosure(ui, { key: steps[0]!.id, look: "line", class: "trace", words: [ui.el("span", {}, stepsSentence(steps)), ...(over ? [ui.el("small", {}, took(elapsed))] : [])] },
       ui.el("ol", { class: "steps" }, ...steps.map((step) => traceRow(ui, step, total, links))),
       ui.el("p", { class: "turn-facts" }, turnFacts({ ...ran, effort: ran.effort, status })))] : []),
     // A few files show at once. More would push the answer away.
     ...(chips.length === 0 ? [] : chips.length <= 3 ? [ui.el("ul", { class: "chips", key: "edits" }, ...chips)]
-      : [ui.el("details", { class: "trace", key: "edits" },
-        ui.el("summary", {}, icon(ui, "chevronRight", { size: 12 }), ui.el("span", {}, `${chips.length} files changed`)),
+      : [disclosure(ui, { key: "edits", look: "line", class: "trace", words: [ui.el("span", {}, `${chips.length} files changed`)] },
         ui.el("ul", { class: "chips" }, ...chips))]),
     ...said)
 }
@@ -1568,7 +1581,7 @@ const StepInspector = Page.component(
       onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)),
       host: { class: "inspector-host" },
       content: ({ heading, close }) => [
-        ui.el("div", { class: "panel-head" }, heading, ui.el("span", { class: "spacer" }), close("Close step")),
+        panelHead(ui, [heading], close("Close step")),
         step === undefined ? ui.el("p", { class: "inspector-body inspector-note" }, reading ? "Reading this thread…" : "This thread has no such step.")
           : ui.el("div", { class: "inspector-body" },
             ui.el("p", { class: "inspector-meta" }, `${step.name} · ${main ? props.main : props.side}`),
@@ -1576,11 +1589,11 @@ const StepInspector = Page.component(
               step.state === "running" ? `Running, started at ${seconds(step.at)}`
                 : `${step.state === "failed" ? "Failed" : "Done"} in ${seconds((step.ended ?? step.at) - step.at)}, at ${seconds(step.at)} into the turn`),
             ui.el("h3", {}, "Input"),
-            ui.el("pre", { class: "inspector-text" }, step.input || "Not recorded for this step."),
+            codeBlock(ui, step.input || "Not recorded for this step."),
             ui.el("h3", {}, step.state === "failed" ? "Error" : "Result"),
             // Logs from before results were kept read as empty, and the CLI words a tool's
             // empty answer itself, so an empty result was never recorded.
-            ui.el("pre", { class: "inspector-text", "data-state": step.state }, step.state === "running" && !step.output ? "The tool hasn't answered yet." : info?.output || "Not recorded for this step.")),
+            codeBlock(ui, step.state === "running" && !step.output ? "The tool hasn't answered yet." : info?.output || "Not recorded for this step.", step.state === "failed")),
       ],
     })
   },
@@ -1646,7 +1659,7 @@ const ThreadActions = Page.component(
         about: "Its turns and their traces are deleted from this machine. A running turn is stopped first. Files the agent changed stay as they are, and a builder's unmerged work stays on its branch.",
         content: [dialogForm(ui, { action: props.post }, [],
           cancel(), Button(ui, { id: "delete-confirm", submit: true, look: "danger", text: removed._tag === "Pending" ? "Deleting…" : "Delete", busy: removed._tag === "Pending", attrs: props.remove }))] }),
-      ui.el("span", { class: "thread-said", role: "status" }, said),
+      notice(ui, said),
     )
   },
 )
@@ -1699,7 +1712,7 @@ const sendOver = (pane: Pane) =>
               Button(ui, { id: pane + "-send-over", submit: true, text: pending ? "Sending…" : "Send this reply to the thread beside", busy: pending, attrs: props.intent }),
             ]
           : []),
-        ui.el("span", { class: "send-said", role: "status" }, said),
+        notice(ui, said),
       )
     },
   )
@@ -1897,7 +1910,7 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
       if (event.key === "Escape") return dock.querySelector<HTMLButtonElement>("button:is(.stop, .halt)")?.click()
       if (active?.matches("input:not([type='hidden']), textarea, select, [contenteditable]")) return
       const answer = dock.querySelector<HTMLButtonElement>(`button[data-digit="${CSS.escape(event.key)}"]`)
-      const command = dock.querySelector(".command")
+      const command = dock.querySelector(".code-block")
       // The answer was on screen long enough to be read, and all of what it approves is.
       if (answer && rested && inView(answer) && (command === null || inView(command))) answer.click()
     }, { signal })
@@ -1918,7 +1931,7 @@ const ownWords = (ui: Page.TemplateUI, { id, placeholder, busy, intent }: { read
 
 /** What the dock says about its thread, beside the tile of its state. */
 const dockHead = (ui: Page.TemplateUI, kind: TileKind, title: string, about: string, ...end: ReadonlyArray<Page.TemplateNode>) =>
-  ui.el("div", { class: "dock-head" }, tile(ui, kind),
+  ui.el("div", { class: "dock-head" }, stateTile(ui, kind),
     ui.el("div", {}, ui.el("h3", {}, title), ...(about ? [ui.el("p", {}, ...linked(ui, about))] : [])), ...end)
 
 /** The first sentence of `text`, and the rest. An agent writes a question and its reasons as one text. */
@@ -1998,9 +2011,10 @@ const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: Threa
     ...strip,
     command === undefined ? dockHead(ui, "question", title, [helper && helper + " asks this.", about].filter(Boolean).join(" "), ...waiting)
       : dockHead(ui, "approval", helper ? `Run this command for ${helper}?` : "Run this command?", question, ...waiting),
-    ...(command === undefined ? [] : [ui.el("pre", { class: "command" }, ...unbroken(ui, command))]),
+    ...(command === undefined ? [] : [codeBlock(ui, unbroken(ui, command))]),
     ui.el("div", { class: command === undefined ? "options" : "decide" }, ...answers),
-    ui.el("p", { class: "refused", role: "status", ...(said === heldEnter && { "data-tone": "note" }) }, said),
+    // Nothing failed: it only asks for one more Enter.
+    notice(ui, said, said === heldEnter ? { tone: "note" } : {}),
     form("own", ownWords(ui, { id: pane + "-own-answer", placeholder: command === undefined ? "Or write your own" : "Or say what to do instead", busy, intent: answer })))
 }
 
@@ -2025,7 +2039,7 @@ const FailedDock = Page.component(
             onModel: (model) => ui.state.update((s) => ({ ...s, model })),
             onEffort: (effort) => ui.state.update((s) => ({ ...s, effort })),
           })),
-        ui.el("p", { class: "refused", role: "status" }, said),
+        notice(ui, said),
         ownWords(ui, { id: pane + "-own-reply", placeholder: "Or write your own", busy, intent: props.reply })))
   },
 )
@@ -2053,7 +2067,7 @@ const mergeSteps = (ui: Page.TemplateUI, { detail = "", target, checks = [], wor
     ...ran.map(({ command, ok, error }) => step(command,
       ok === undefined ? ui.el("span", { class: "dot" }) : ui.el("span", { ...(ok === false && { "data-bad": "" }) }, icon(ui, ok ? "check" : "x")),
       ui.el("code", {}, command), ok === undefined ? "" : ok ? "Passed" : "Failed",
-      ...(error ? [ui.el("pre", { class: "command" }, error)] : []))),
+      ...(error ? [codeBlock(ui, error)] : []))),
     step("merge", icon(ui, "gitMerge"), ui.el("span", { class: "quiet" }, target ? "Merge into " + target : "Merge"), merging ? "Next" : "Blocked"))
 }
 
@@ -2122,7 +2136,7 @@ const heldDock = (ui: Page.TemplateUI, { pane, thread, retry, reply, changes }: 
       ui.el("div", { class: "dock-acts" },
         Button(ui, { id: pane + "-fix", submit: true, look: "main", text: fixable(detail) ? "Fix it and merge" : "Try the merge again", busy, attrs: { ...retry, form: pane + "-retry-form" } }),
         buttonLink(ui, { href: changes, text: "View changes" })),
-      ui.el("p", { class: "refused", role: "status" }, said),
+      notice(ui, said),
       ownWords(ui, { id: pane + "-own-fix", placeholder: "Or say what to do instead", busy, intent: reply })))
 }
 
@@ -2150,7 +2164,7 @@ const HelperBar = Page.component({ uses: { nav: Navigator } }, ({ thread, lead, 
 /** Above a message about one helper, what else the commander needs from the person. That doesn't take
  * the message box's place meanwhile: what is written would answer it. */
 const setAside = (ui: Page.TemplateUI, mark: IconName, said: ReadonlyArray<Page.TemplateNode | string>, link: string, href: string) =>
-  ui.el("div", { class: "strip", key: "aside" }, icon(ui, mark), ui.el("strong", { class: "cut-name" }, ...said), ui.el("span", { class: "spacer" }),
+  ui.el("div", { class: "strip", key: "aside" }, icon(ui, mark), ui.el("strong", { class: "cut-name" }, ...said), spacer(ui),
     buttonLink(ui, { look: "text", href, text: link, attrs: { "data-router-history": "replace" } }))
 
 /** The bottom of a thread: the message box, or what the thread needs instead. Until the turn's log
@@ -2223,16 +2237,16 @@ const Dock = Page.component(
       ? [ui.el("div", { class: "strip", key: "strip" }, glyph(ui, { ...thread, state: "running", waiting: left !== "" }),
         ui.el("strong", {}, left ? "Waiting for " + left : step?.state === "running" ? doing(step.name) : "Working"), ...(step?.state === "running" ? [ui.el("code", {}, describeStep(step).detail)] : []),
         // The message box has its own.
-        ...(shows === "ask" ? [ui.el("span", { class: "spacer" }), stopButton("text", "stop")] : []))]
-      : waiting ? [ui.el("div", { class: "strip", key: "strip" }, icon(ui, "hourglass"), ui.el("strong", {}, waiting), ui.el("span", { class: "spacer" }), stopButton("text", "stop"))]
+        ...(shows === "ask" ? [spacer(ui), stopButton("text", "stop")] : []))]
+      : waiting ? [ui.el("div", { class: "strip", key: "strip" }, icon(ui, "hourglass"), ui.el("strong", {}, waiting), spacer(ui), stopButton("text", "stop"))]
       : thread.worktree?.state === "merged" ? [ui.el("div", { class: "strip", key: "strip", "data-tone": "merged" }, icon(ui, "gitMerge"),
-        ui.el("strong", {}, thread.worktree.target ? "Merged into " + thread.worktree.target : "Merged"), ui.el("span", { class: "spacer" }), ui.el("code", {}, thread.worktree.detail ?? ""))]
+        ui.el("strong", {}, thread.worktree.target ? "Merged into " + thread.worktree.target : "Merged"), spacer(ui), ui.el("code", {}, thread.worktree.detail ?? ""))]
       : []
     return ui.el("div", { class: "composer-area", ref: dockKeys({ pane, shows: asks, hold: ui.state.set }) },
       unseen(ui, announced, true),
       ui.el("form", { id: stopping.form, method: "post", hidden: true }, ...(pane === "side" ? [threadField(ui, thread.id)] : []),
         ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) })),
-      ui.el("p", { class: "refused", role: "status" }, [notStopped && "Not stopped: " + notStopped, late].filter(Boolean).join(" ")),
+      notice(ui, [notStopped && "Not stopped: " + notStopped, late].filter(Boolean).join(" ")),
       Match.value(shows).pipe(
         Match.when("bar", () => HelperBar(ui, { key: "bar", thread, lead: props.lead!, asks: trouble === "question" || trouble === "approval",
           stop: stoppable ? stopButton("plain", "halt") : undefined })),
@@ -2279,7 +2293,7 @@ const ChangedFile = Page.component(
         id, attrs: { class: "file", title: file.path, "aria-expanded": String(open), "aria-controls": id + "-diff", on: { click: () => ui.state.set(!open) } },
         content: [
           ui.el("span", { class: "file-mark", ...(file.created && { "data-new": "" }) }, icon(ui, file.created ? "fileAdded" : file.deleted ? "fileRemoved" : "fileDiff", { label: file.created ? "New file" : file.deleted ? "Deleted file" : "Changed file" })),
-          fileName(ui, file.path), ui.el("span", { class: "spacer" }), ...counted(ui, file.added, file.removed),
+          fileName(ui, file.path), spacer(ui), ...counted(ui, file.added, file.removed),
           icon(ui, open ? "chevronDown" : "chevronRight", { size: 12 })],
       }),
       ui.el("div", { id: id + "-diff", class: "diff", role: "group", "aria-label": "Diff of " + file.path, hidden: !open }, ...(!open ? [] : [
@@ -2337,7 +2351,7 @@ const commitForm = (place: "panel" | "drawer") =>
           text: pending ? "Committing…" : !props.phone ? "Commit" : props.files === 0 ? "Nothing to commit" : "Commit " + plural(props.files, "file"),
           attrs: { ref: Form.resetOnSuccess(), ...props.intent },
         }),
-        ui.el("p", { class: "commit-said", role: "status", "data-tone": run._tag === "Succeeded" ? "ok" : "bad" }, said),
+        notice(ui, said, { tone: run._tag === "Succeeded" ? "ok" : "fault" }),
       )
     },
   )
@@ -2542,7 +2556,7 @@ const planCard = (provider: Provider) =>
         ui.el("h2", { id: provider + "-plan", tabindex: "-1" }, name, ui.el("span", { class: "plan-state", role: "status" },
           { missing: "Not installed", disconnected: "Not connected", connecting: "Waiting for you", connected: "Connected" }[account.state])),
         ...steps,
-        ui.el("p", { class: "plan-error", role: "status" }, refusal || unsent || account.error || ""),
+        notice(ui, refusal || unsent || account.error || ""),
       )
     },
   )
@@ -2559,7 +2573,7 @@ export const connectPage = Page.define({
     const intents = { connect: page.intent("connect"), finish: page.intent("finish"), cancel: page.intent("cancel") }
     return ui.el("div", { class: "thread fresh" },
       // Only the layout without a sidebar shows it.
-      ui.el("header", { class: "thread-head jobs-head" }, ui.el("p", {}, JobsButton(ui, { title: "Connect your plans" }))),
+      toolbar(ui, { class: "jobs-head" }, ui.el("p", {}, JobsButton(ui, { title: "Connect your plans" }))),
       ui.el("div", { class: "welcome plans" },
         ui.el("h1", focusHere, "Connect your plans"),
         ui.el("p", {}, "Agents run on your own Claude and ChatGPT plans, never on API billing. You sign in on their pages, and this app never sees your password."),
@@ -2590,7 +2604,7 @@ const InboxItem = Page.component(
     return ui.el("section", { class: "plan ask", "aria-labelledby": "ask-" + thread.id },
       ui.el("h2", { id: "ask-" + thread.id }, ui.el("a", { href }, titleOf(thread.title)), ui.el("span", { class: "plan-state" }, command !== undefined ? "Approval" : thread.ask ? "Question" : "Turn failed")),
       ui.el("p", { class: "ask-text" }, question || thread.preview || "The agent stopped with an error. Open the thread to see it."),
-      ...(command === undefined ? [] : [ui.el("pre", { class: "ask-command" }, command)]),
+      ...(command === undefined ? [] : [codeBlock(ui, command)]),
       ...(thread.state === "running" ? [ui.el("p", { role: "status" }, "Still working. You can answer when this turn ends.")] : []),
       // The server can't know whether to recommend a command it held back.
       ...(command === undefined ? [ui.el("p", { class: "ask-label" }, "Recommended")] : []),
@@ -2603,7 +2617,7 @@ const InboxItem = Page.component(
           placeholder: command === undefined ? "Or write your own" : "Or say what to do",
         } }),
         button("send", "plain", "Send")),
-      ui.el("p", { class: "plan-error", role: "status" }, said),
+      notice(ui, said),
     )
   },
 )
@@ -2649,7 +2663,7 @@ export const newThread = Page.define({
       ui.el("header", { class: "start-head" },
         iconLink(ui, { href: page.hrefSelf({ search: {} }), icon: "x", size: 20, label: "Close" }),
         ui.el("span", {}, page.data.project)),
-      ...(page.data.layout === "sides" ? [ui.el("header", { class: "thread-head jobs-head" }, ui.el("p", {}, JobsButton(ui, { title: "New thread" })))] : []),
+      ...(page.data.layout === "sides" ? [toolbar(ui, { class: "jobs-head" }, ui.el("p", {}, JobsButton(ui, { title: "New thread" })))] : []),
       ui.el(
         "div",
         { class: "welcome" },
@@ -2766,11 +2780,12 @@ const TopBar = Page.component(
         ui.el("a", { class: "project-tab", href: (at?.lead ?? lead)?.href ?? newHref, "aria-current": "true", title: project },
           ...(lead ? [glyph(ui, { model: lead.thread.model, state: works ? "running" : "done" })] : []),
           ui.el("span", { class: "title" }, project),
-          ...(need ? [tile(ui, need, true)] : words ? [ui.el("small", {}, words)] : []))),
-      ui.el("span", { class: "spacer" }),
-      ...(parts ? [ui.el("nav", { class: "part-switch", "aria-label": "Shown part" },
-        buttonLink(ui, { look: "flat", href: parts.left, text: parts.crew ? "Commander" : "Thread", end: asks && shown === "right" ? [tile(ui, own!.need!, true)] : [], attrs: shown === "left" ? { "aria-current": "true" } : {} }),
-        buttonLink(ui, { look: "flat", href: parts.right, text: parts.crew ? "Crew" : "Changes", attrs: shown === "right" ? { "aria-current": "true" } : {} }))] : []))
+          ...(need ? [stateTile(ui, need, true)] : words ? [ui.el("small", {}, words)] : []))),
+      spacer(ui),
+      ...(parts ? [tabs(ui, { label: "Shown part", class: "part-switch", items: [
+        { href: parts.left, text: parts.crew ? "Commander" : "Thread", current: shown === "left", end: asks && shown === "right" ? [stateTile(ui, own!.need!, true)] : [] },
+        { href: parts.right, text: parts.crew ? "Crew" : "Changes", current: shown === "right" },
+      ] })] : []))
   },
 )
 
@@ -2801,9 +2816,7 @@ const sideHead = (
   ui: Page.TemplateUI,
   props: { readonly title: string; readonly lead?: ReadonlyArray<Page.TemplateNode>; readonly close: string; readonly open?: string; readonly swap?: string },
 ) =>
-  ui.el(
-    "header",
-    { class: "thread-head" },
+  toolbar(ui, {},
     ui.el("div", { class: "thread-title" },
       ...(props.lead ?? []),
       ui.el("h2", { tabindex: "-1" }, props.title),
@@ -2889,7 +2902,7 @@ const CrewPanel = Page.component(
     return ui.el("div", { class: "panel-body", ref: keepPlace({ at: "crew " + crew.lead.id, busy: false }), on: holding((held) => ui.state.update((s) => ({ ...s, held }))) },
       ...(crew.report ? [ui.el("div", { class: "crew-report" }, ...reportOf(ui, crew, "p"))] : []),
       ui.el("ul", { class: "crew-list", "aria-label": "Helpers" }, ...byHealth(listed, (helper) => newest(helper, live)?.health.word).map(row)),
-      ...(done.length ? [ui.el("details", { class: "crew-done", key: "done", ...(done.some(({ id }) => id === shown) && { open: true }) }, ui.el("summary", {}, icon(ui, "chevronRight", { size: 12 }), `${done.length} done`),
+      ...(done.length ? [disclosure(ui, { key: "done", look: "row", words: [`${done.length} done`], open: done.some(({ id }) => id === shown) },
         ui.el("ul", { class: "crew-list", "aria-label": "Helpers that are done" }, ...done.map(row)))] : []))
   },
 )
@@ -2906,9 +2919,10 @@ const takeTabFocus = Page.ref<HTMLElement>()((tab) => Effect.sync(() => {
 /** The crew view's two tabs. Each view on the page brings its own. */
 type CrewTabs = Readonly<Record<"now" | "history", string>> & { readonly changes?: string }
 const crewTabs = (ui: Page.TemplateUI, shown: keyof CrewTabs, hrefs: CrewTabs) =>
-  ui.el("nav", { class: "crew-tabs", "aria-label": "Crew view" }, ...(["now", "history", "changes"] as const).filter((name) => hrefs[name] !== undefined).map((name) =>
-    buttonLink(ui, { look: "flat", href: hrefs[name]!, text: name === "now" ? "Now" : name === "history" ? "History" : "Changes",
-      attrs: { key: name, "data-router-history": "replace", ...(name === shown && { "aria-current": "true", ref: takeTabFocus() }), on: tabClicked } })))
+  tabs(ui, { label: "Crew view", items: (["now", "history", "changes"] as const).filter((name) => hrefs[name] !== undefined).map((name) => ({
+    href: hrefs[name]!, text: name === "now" ? "Now" : name === "history" ? "History" : "Changes", current: name === shown,
+    attrs: { key: name, "data-router-history": "replace", ...(name === shown && { ref: takeTabFocus() }), on: tabClicked },
+  })) })
 
 /** How many steps the crew view lists before it folds the ones that are done or haven't started. */
 const unfoldedSteps = 7
@@ -3018,10 +3032,10 @@ const CrewNow = Page.component(
           Button(ui, { id: "stop-" + thread.id, submit: true, text: "Stop", attrs: { ...stop, "aria-label": "Stop " + name } }))] : []))
     }
     const rows = (steps: ReadonlyArray<PlannedStep>) => steps.flatMap((step) => step.helpers.length ? step.helpers.map((helper, index) => row(step, helper, index === 0)) : [row(step, undefined, true)])
-    const fold = (key: string, steps: ReadonlyArray<PlannedStep>, words: string) => {
+    const foldSteps = (key: string, steps: ReadonlyArray<PlannedStep>, words: string) => {
       const numbers = steps.flatMap(({ number }) => number ?? [])
       const named = numbers.length === steps.length && isRun(numbers) ? stepNames(numbers) : ""
-      return steps.length === 0 ? [] : [ui.el("details", { class: "steps-done", key }, ui.el("summary", {}, icon(ui, "chevronRight", { size: 12 }), words, ...(named ? [ui.el("small", {}, named[0]!.toUpperCase() + named.slice(1))] : [])),
+      return steps.length === 0 ? [] : [disclosure(ui, { key, look: "row", class: "steps-done", words: [words, ...(named ? [ui.el("small", {}, named[0]!.toUpperCase() + named.slice(1))] : [])] },
         ui.el("ol", { class: "steps-now" }, ...rows(steps)))]
     }
     const key = (kind: string, words: string) => ui.el("span", {}, ui.svg("svg", { class: "pulse", width: kind === "wait" ? "15" : "3", height: "14", viewBox: `0 0 ${kind === "wait" ? 15 : 3} 14`, "aria-hidden": "true" },
@@ -3032,11 +3046,11 @@ const CrewNow = Page.component(
         ui.el("div", {}, ...(crew.report ? reportOf(ui, crew, "h2") : [ui.el("p", { class: "report-head" }, glyph(ui, crew.lead), `Crew, ${plural(crew.helpers.length, "helper")}`),
           ui.el("h2", {}, [...words].map(([word, { length }]) => `${length} ${word.toLowerCase()}`).join(", "))])),
         ...(tabs ? [crewTabs(ui, "now", tabs)] : [])),
-      ui.el("p", { class: "refused", role: "status" }, notStopped && "Not stopped: " + notStopped),
-      ...fold("done", done, planned ? `${plural(done.length, "step")} done` : `${plural(done.length, "helper")} done`),
+      notice(ui, notStopped && "Not stopped: " + notStopped),
+      ...foldSteps("done", done, planned ? `${plural(done.length, "step")} done` : `${plural(done.length, "helper")} done`),
       ui.el("ol", { class: "steps-now", "aria-label": planned ? "Steps" : "Helpers" }, ...rows(steps.filter((step) => !done.includes(step) && !ahead.includes(step)))),
-      ...fold("ahead", ahead, `${plural(ahead.length, "step")} not started`),
-      ui.el("p", { class: "legend" }, ui.el("span", {}, "One bar per action, newest on the right. Point at one to see what it was"), ui.el("span", { class: "spacer" }),
+      ...foldSteps("ahead", ahead, `${plural(ahead.length, "step")} not started`),
+      ui.el("p", { class: "legend" }, ui.el("span", {}, "One bar per action, newest on the right. Point at one to see what it was"), spacer(ui),
         key("r", "Read"), key("c", "Changed"), ...([...pulses.values()].some((pulse) => pulse?.bars.includes("o")) ? [key("o", "Changed outside its brief")] : []), key("p", "Check passed"), key("f", "Check failed"), key("wait", "Waiting")))
   },
 )
@@ -3135,10 +3149,10 @@ const CrewDrawer = Page.component(
     const open = phone ? props.shown || props.view !== undefined : !props.sides && props.shown && room !== undefined && (room !== "wide" || props.split)
     const tab = props.view ?? "now"
     return Drawer(ui, {
-      id: "crew-drawer", title: "Crew", look: phone ? "tall" : "side", drag: true, open, initialFocus: phone ? ".sheet .crew-tabs [aria-current]" : undefined, finalFocus: ".crew-button",
+      id: "crew-drawer", title: "Crew", look: phone ? "tall" : "side", open, initialFocus: phone ? ".sheet .tabs [aria-current]" : undefined, finalFocus: ".crew-button",
       onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)),
       content: ({ close }) => [
-        panelHead(ui, { shown: "crew", ...(phone ? { beside: crewTabs(ui, tab, props.tabs) } : { crew: props.open, changes: panelHref(props.closed, "changes") }) },
+        sidePanelHead(ui, { shown: "crew", ...(phone ? { beside: crewTabs(ui, tab, props.tabs) } : { crew: props.open, changes: panelHref(props.closed, "changes") }) },
           // The title opens this sheet, so the way to the thread's own details is here.
           ...(phone ? [iconLink(ui, { href: withField(props.closed, "details", props.thread), icon: "kebab", label: "Details of this thread", attrs: { "data-router-history": "replace" } })] : [viewLink(ui, props.tabs.now)]),
           close("Close the crew")),
@@ -3230,7 +3244,7 @@ const SideTop = Page.component(
       if (target instanceof Element && target.contains(document.activeElement)) target.closest("header")?.querySelector("h2")?.focus()
     })
     return ui.el("div", { class: "side-top", ...(helps && { ref: aloneOnPhone({ id: thread.id }) }) },
-      ui.el("header", { class: "thread-head", key: thread.id, ref: takeFocus() },
+      toolbar(ui, { key: thread.id, ref: takeFocus() },
         ui.el("div", { class: "thread-title" },
           buttonLink(ui, { look: "flat", class: "side-back", href: back.href, icon: "chevronLeft", text: back.words }),
           glyph(ui, thread, true),
@@ -3245,10 +3259,10 @@ const SideTop = Page.component(
         ...(stops ? [ui.el("form", { method: "post", class: "side-stop", key: "stop", on: { submit: keepFocus } },
           threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) }),
           Button(ui, { id: "side-stop-" + thread.id, submit: true, text: "Stop", attrs: { name: "intent", value: stop, "aria-label": "Stop " + title } }))] : [])),
-      ui.el("p", { class: "refused", role: "status" }, notStopped && "Not stopped: " + notStopped),
+      notice(ui, notStopped && "Not stopped: " + notStopped),
       ...(helps && pulse ? [ui.el("div", { class: "side-state" },
         ...(stripOf(pulse, "now").slots ? [PulseBars(ui, { key: "pulse " + thread.id, id: thread.id, title, pulse, size: "now" })] : []),
-        ...goalsLine(ui, thread), ui.el("span", { class: "spacer" }), healthWords(ui, pulse))] : []))
+        ...goalsLine(ui, thread), spacer(ui), healthWords(ui, pulse))] : []))
   },
 )
 
@@ -3312,7 +3326,7 @@ const missingPane = (ui: Page.TemplateUI, id: string, close?: string, sides = fa
     "section",
     close === undefined ? { class: "thread", "data-pane": "main", "aria-label": "Thread" } : sideAttrs,
     close === undefined
-      ? ui.el("header", { class: "thread-head" }, sides
+      ? toolbar(ui, {}, sides
         ? ui.el("div", { class: "thread-title" }, ui.el("h1", focusHere, JobsButton(ui, { title: "Thread not found" })))
         : ui.el("h1", focusHere, "Thread not found"))
       : sideHead(ui, { title: "Thread not found", close }),
@@ -3416,9 +3430,7 @@ export const threadPage = Page.define({
     const main = page.data.id === null ? missingPane(ui, page.params.id, undefined, sides) : ui.el(
       "section",
       { class: "thread", key: "main", "data-pane": "main", "aria-label": sides && leads ? "Commander" : "Thread", ref: watch({ pane: "main", id: page.params.id, turns: page.data.turns }) },
-      ui.el(
-        "header",
-        { class: "thread-head" },
+      toolbar(ui, {},
         ui.el("div", { class: "thread-title" },
         ...(crew && !leads ? leadLink(ui, crew.lead, threadHref(crew.lead.id)) : []),
         ui.el("h1", writes || (sides && side !== undefined) ? { tabindex: "-1" } : focusHere, sides ? JobsButton(ui, { title: titleOf(page.data.title) }) : titleOf(page.data.title)),
@@ -3479,7 +3491,7 @@ export const threadPage = Page.define({
         ref: rememberPair({ id: page.params.id, with: page.search.with, pair: page.data.id !== null && page.data.beside !== null }) },
       ...(side === undefined
         ? [main, ...(crew && part ? [ui.el("section", { class: "thread crew-part", key: "crew", "aria-label": "Crew" },
-            ui.el("header", { class: "thread-head", ref: takeFocus() }, crewTabs(ui, part, tabs)),
+            toolbar(ui, { ref: takeFocus() }, crewTabs(ui, part, tabs)),
             part === "now" ? CrewNow(ui, { key: "now", crew, shown: page.data.id ?? "", stop: page.intent("stopBeside") })
               : CrewHistory(ui, { key: "history", crew, part: true, ...(leads && { leadHref: tabs.history }) }))] : [])]
         : [
@@ -3505,7 +3517,7 @@ export const threadPage = Page.define({
           ]),
       ...(crew && crewShown && !sides ? [
         ui.el("aside", { class: "crew-panel", "aria-label": "Crew" },
-          panelHead(ui, { shown: "crew", crew: closed, changes: panelHref(unpanelled, "changes") },
+          sidePanelHead(ui, { shown: "crew", crew: closed, changes: panelHref(unpanelled, "changes") },
             viewLink(ui, tabs.now),
             iconLink(ui, { href: unpanelled, icon: "x", label: "Close the crew", attrs: { on: toCrewButton } })),
           CrewPanel(ui, { crew, shown: page.params.id, panel: "crew" })),
@@ -3659,10 +3671,10 @@ export const shell = App.layout({
       ...(shown ? [ui.el(
         "aside",
         { class: "changes", "aria-label": "Changes", ...(!asked && listed && { ref: stayOnChanges({ href: partTabs[2]![1] }) }) },
-        sides ? ui.el("header", { class: "thread-head" },
+        sides ? toolbar(ui, {},
           ...(side !== undefined ? [buttonLink(ui, { look: "flat", class: "side-back", href: closed, icon: "chevronLeft", text: titleOf(sideTitle ?? "Thread") }), ui.el("h2", {}, "Changes")]
             : crewed ? [crewTabs(ui, "changes", Object.fromEntries(partTabs) as Record<(typeof partTabs)[number][0], string>)] : [ui.el("h2", {}, "Changes")]))
-        : panelHead(ui, { shown: "changes", count: fileCount(files), changes: panelHref(closed, "changes"), ...(crewed && { crew: panelHref(closed, "crew") }) },
+        : sidePanelHead(ui, { shown: "changes", count: fileCount(files), changes: panelHref(closed, "changes"), ...(crewed && { crew: panelHref(closed, "crew") }) },
           // The panel goes with its button, so focus moves to the one that opens it.
           iconLink(ui, { href: closed, icon: "x", label: "Close changes", attrs: { on: { click: () => Effect.sync(() => document.querySelector<HTMLElement>(".changes-button")?.focus()) } } })),
         // The diff scrolls; the commit form stays below it.

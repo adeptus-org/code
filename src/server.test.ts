@@ -27,7 +27,7 @@ it.effect("says why a Stop was refused, above the message box of the pane it was
     const said = (response: Response) =>
       Effect.map(Effect.promise(() => response.text()), (html) =>
         [...html.matchAll(/<section[^>]*data-pane="(?:main|side)".*?<\/section>/gs)].map(([pane]) =>
-          [...pane.matchAll(/class="refused" role="status"[^>]*>([^<]+)</g)].map(([, text]) => text)))
+          [...pane.matchAll(/class="notice" role="status"[^>]*>([^<]+)</g)].map(([, text]) => text)))
     const main = yield* server.submit(pair, "stop", {})
     expect(main.status).toBe(422)
     expect(yield* said(main)).toEqual([["Not stopped: The main turn is gone."], []])
