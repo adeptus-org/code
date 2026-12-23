@@ -3778,7 +3778,8 @@ export const threadPage = Page.define({
             part === "now" ? CrewNow(ui, { key: "now", crew, shown: page.data.id ?? "", stop: page.intent("stopBeside") })
               : CrewHistory(ui, { key: "history", crew, part: true, ...(leads && { leadHref: tabs.history }) }))] : [])]
         : [
-            PaneTabs(ui, { key: "tabs:" + side, ...(sides && { first: "side" as const }) }),
+            // A window that gets as narrow as a phone goes on with the part that showed.
+            PaneTabs(ui, { key: `tabs:${side}${panel === "thread" ? ":thread" : ""}`, ...(sides && panel !== "thread" && { first: "side" as const }) }),
             main,
             page.data.beside === null
               ? missingPane(ui, side, alone)

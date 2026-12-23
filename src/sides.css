@@ -59,9 +59,10 @@
 
     /* The shell draws the changes, so the page before them is the left part alone. */
     &:has(> .changes) { grid-template-columns: calc(var(--left) + 8px) minmax(0, 1fr); }
-    &:has(> .changes) > [data-router-outlet] { margin-right: 0; border-radius: var(--outer) 0 0 var(--outer); }
+    &:has(> .changes) > [data-router-outlet] { margin-right: 0; border-right: 0; border-radius: var(--outer) 0 0 var(--outer); }
     &:has(> .changes) .panes > [data-pane="main"] { flex: 1 1 0; border-right: 0; }
-    &:has(> .changes) > .changes { display: flex; width: auto; margin: 0 8px 8px 0; }
+    /* Also beside a second thread, where the layout with the sidebar has no room for them. */
+    &[data-layout]:has(> .changes) > .changes { display: flex; width: auto; margin: 0 8px 8px 0; }
     &:has(> .changes) .panes > :is(.crew-part, [data-pane="side"]) { display: none; }
 
     /* The counts stand at the end of the right part's first row, before a helper's Stop. */
@@ -126,12 +127,12 @@
 @media (min-width: 761px) and (max-width: 1199px) and (scripting: enabled) {
   .app[data-layout="sides"] {
     .bar-top > .part-switch { display: flex; }
-    &[data-part="left"] > .changes, &[data-part="left"] .panes > :is(.crew-part, [data-pane="side"]), &[data-part="left"] > .changes-toggle { display: none; }
+    &[data-layout][data-part="left"] > .changes, &[data-part="left"] .panes > :is(.crew-part, [data-pane="side"]), &[data-part="left"] > .changes-toggle { display: none; }
     &:has(> .changes) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "bar" "main"; }
     &[data-part="left"] .panes > [data-pane="main"] { flex: 1 1 0; border: 0; }
-    &[data-part="left"] > [data-router-outlet] { margin-right: 8px; border-radius: var(--outer); }
+    &[data-part="left"] > [data-router-outlet] { margin-right: 8px; border-right: 1px solid var(--line); border-radius: var(--outer); }
     &[data-part="right"] .panes > [data-pane="main"] { display: none; }
     &[data-part="right"]:has(> .changes) > [data-router-outlet] { display: none; }
-    &[data-part="right"] > .changes { grid-area: main; margin: 0 8px 8px; border-left: 1px solid var(--line); border-radius: var(--outer); }
+    &[data-layout][data-part="right"]:has(> .changes) > .changes { grid-area: main; margin: 0 8px 8px; border-left: 1px solid var(--line); border-radius: var(--outer); }
   }
 }
