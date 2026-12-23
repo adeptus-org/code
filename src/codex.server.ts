@@ -64,12 +64,14 @@ const askEvent = ({ questions, text }: typeof Item.Type): ({ readonly _tag: "ask
 }
 
 /** `.codex/rules` lets some commands out of the sandbox, whatever the turn's mode. Codex reads a
- * project's rules only if it trusts the folder, so a plan runs as if it didn't. */
-const appServer = ({ mode }: Choice, cwd: string, guard: ReadonlyArray<string>): ReadonlyArray<string> => [
+ * project's rules only if it trusts the folder, so a plan runs as if it didn't. Codex also tells its
+ * agent to start no others unless the user asks, which would undo what a turn that `leads` is told. */
+const appServer = ({ mode }: Choice, cwd: string, guard: ReadonlyArray<string>, leads: boolean): ReadonlyArray<string> => [
   "codex",
   // A worktree can get its trust from the main checkout, so a plan there names both.
   ...(mode === "plan" ? ["-c", `projects={${[...new Set([process.cwd(), cwd])].map((dir) => `${JSON.stringify(dir)}={trust_level="untrusted"}`).join(",")}}`] : []),
   ...guard,
+  ...(leads ? ["-c", `features.multi_agent_v2.multi_agent_mode_hint_text=${JSON.stringify("Follow the developer instructions about helpers. Start them with create_thread of the adeptus-code server, not with sub-agents of your own.")}`] : []),
   "app-server", "--listen", "stdio://",
 ]
 
@@ -119,7 +121,9 @@ export const codexTurn = (
   delete env.OPENAI_API_KEY
   delete env.CODEX_API_KEY
   const guard = command === undefined && messaging ? codexGuard(yield* guardHash(cwd, env)) : []
-  const child = yield* agentProcess(command ?? appServer(choice, cwd, guard), cwd, grace, env)
+  const available = toolsFor(choice.mode, messaging?.helper ?? false)
+  const tools = available.has
+  const child = yield* agentProcess(command ?? appServer(choice, cwd, guard, messaging !== undefined && tools.includes("create_thread")), cwd, grace, env)
   const send = rpcTo(child)
   let finished = false
   let accepted = false
@@ -147,7 +151,6 @@ export const codexTurn = (
   child.on("close", () => fail("Codex closed before the turn finished. Check your Codex installation and login."))
   const plan = choice.mode === "plan"
   const { ask, confirmed } = permissions[choice.mode]
-  const tools = toolsFor(choice.mode, messaging?.helper ?? false).has
   // Codex's reasoning efforts stop at xhigh, so a turn asked to run at max runs at xhigh.
   const effort = choice.effort === "max" ? "xhigh" : choice.effort
   const startTurn = () => send("turn/start", 4, { threadId, input: [{ type: "text", text: prompt, text_elements: [] }], effort })
@@ -159,7 +162,7 @@ export const codexTurn = (
     } }) } }
     send(Option.isSome(session) ? "thread/resume" : "thread/start", 3, {
       threadId: Option.getOrUndefined(session), cwd, model: choice.model, modelProvider: "openai",
-      ...ask, config, ...(messaging && { developerInstructions: standingInstructions }),
+      ...ask, config, ...(messaging && { developerInstructions: standingInstructions(available) }),
     })
   }
   createInterface({ input: child.stdout }).on("line", (line) => {

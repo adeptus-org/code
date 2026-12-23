@@ -34,7 +34,7 @@ const CreateThread = Tool.make("create_thread", {
     "Create a thread of this Adeptus Code workspace and give it a job, such as planning, building or checking one thing. " +
     "It works on its own while you do, with a separate context. Its final reply comes back to you as your next prompt. " +
     "In build mode it gets its own git worktree, made from the last commit: it can't see uncommitted edits, so commit what it needs first. " +
-    "What it commits is merged into the main checkout when its turn ends, if the checks pass. Otherwise its result says why not. " +
+    "What it commits is merged into the main checkout when its turn ends, if the checks pass. Otherwise its result says why not. With tests_only nothing is merged. " +
     "To give the same thread more work, such as a failed check to fix, use send_message with its id. " +
     "Before you start more than one, write the plan with set_plan.",
   parameters: Schema.Struct({
@@ -48,6 +48,7 @@ const CreateThread = Tool.make("create_thread", {
     files: Schema.Array(Schema.String).annotate({
       description: "The files and folders it may change, from the repository's root, such as [\"src/theme.ts\", \"docs\"]. You are told when it changes another. Leave the list empty when you can't know them.",
     }),
+    tests_only: Schema.Boolean.annotate({ description: "true for a job that only tests or reviews: nothing it changes is ever merged, so it can check out any commit to test it. false for a job whose changes you want." }),
     step: Schema.optionalKey(Schema.Number).annotate({ description: "The number of the step in your plan that it does." }),
     model: Schema.optionalKey(Model).annotate({ description: "The model to use: claude-opus-5-6, sonnet and haiku are Claude, the gpt- models are Codex. Leave it out to use yours." }),
     effort: Schema.optionalKey(Effort).annotate({ description: "How hard the thread thinks, from low to max. Codex runs max as xhigh. Leave it out to use yours." }),
@@ -168,11 +169,11 @@ const handlers = Messaging.toLayer(
           const turns = yield* Turns
           return yield* turns.message(token, thread, text, needs_reply).pipe(Effect.provideService(ServerOrigin, origin))
         }),
-      create_thread: (job) =>
+      create_thread: ({ tests_only: testsOnly, ...job }) =>
         Effect.gen(function* () {
           const { token, origin } = yield* calling
           const turns = yield* Turns
-          return yield* turns.create(token, job).pipe(Effect.provideService(ServerOrigin, origin))
+          return yield* turns.create(token, { ...job, testsOnly }).pipe(Effect.provideService(ServerOrigin, origin))
         }),
       set_plan: ({ steps }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.setPlan(token, steps))),
       report: ({ text }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.report(token, text))),

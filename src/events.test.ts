@@ -72,6 +72,12 @@ it("tells what happened in a crew from its threads' logs", () => {
   ])
   expect(more.filter(({ kind }) => kind === "finished")).toMatchObject([{ by: "a", open: { turn: 1 } }])
   expect(more.filter(({ kind }) => kind === "refused").map(({ text }) => text)).toEqual(["Push a branch", "deploy"])
+  // Nothing of a helper that only tests is merged, so each of its turns ends by itself.
+  const tests = { ...tree, from: [{ thread: "lead", turn: 1, at: 0, text: "Test it", testsOnly: true }] }
+  expect(eventsOf([
+    { id: "lead", entries: turn(0, "Go", [[1, child("t")]]) },
+    { id: "t", entries: [...turn(1, "Job", [[30, done]], tests), ...turn(3, "Again", [[30, done]], from("lead", 1, 2, "Again"))] },
+  ]).filter(({ kind }) => kind === "finished").map(({ open }) => open.turn)).toEqual([1, 2])
   // A question isn't the end of the work, and its answer goes to who asked.
   const asked = (thread: string, more: object): Partial<Prompt> => ({ forwarded: true, from: [{ thread, turn: 1, at: 2 * minute, text: "The field?", ...more }] })
   const questions = eventsOf([

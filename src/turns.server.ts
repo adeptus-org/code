@@ -151,11 +151,12 @@ const mergedOf = (entries: ReadonlyArray<Entry>) => {
   return event?._tag === "landed" ? event : undefined
 }
 /** Whether the newest turn built something in its worktree that hasn't been merged or held back
- * yet. The log alone says so, so a restart in the middle of a merge starts it again. */
-const unlanded = (entries: ReadonlyArray<Entry>) => {
+ * yet. The log alone says so, so a restart in the middle of a merge starts it again. A turn given
+ * alone needs its thread's `brief`, which says whether that only tests. */
+const unlanded = (entries: ReadonlyArray<Entry>, brief = briefOf(entries)) => {
   const asked = promptsOf(entries).at(-1)
   const last = lastTurnEntry(entries)?.event
-  return asked?.worktree === true && asked.mode !== "plan" && last?._tag === "done" && last.ok && landedOf(entries) === undefined
+  return asked?.worktree === true && asked.mode !== "plan" && !brief?.testsOnly && last?._tag === "done" && last.ok && landedOf(entries) === undefined
 }
 const landedNote = (entries: ReadonlyArray<Entry>) => {
   const landed = landedOf(entries)
@@ -239,15 +240,16 @@ const approvedPrompt = "The user approved this in the Adeptus Code inbox."
 /** Without it, a lead asks the user about the same command, and that answer approves nothing. */
 const heldNote = "\n\nIt waits for the user to approve a command, and that request is already in their inbox. Don't ask them about it or run it yourself: once they decide, the thread goes on and its next result comes to you."
 
-/** How the newest turn itself went, or a turn given alone, whoever stopped the thread since. */
-const turnState = ({ entries, over }: Log): ThreadState => {
+/** How the newest turn itself went, or a turn given alone with its thread's `brief`, whoever stopped
+ * the thread since. */
+const turnState = ({ entries, over, brief }: Log & { readonly brief?: Message | undefined }): ThreadState => {
   const last = lastTurnEntry(entries)?.event
-  if (last?._tag === "prompt" || unlanded(entries)) return "running"
+  if (last?._tag === "prompt" || unlanded(entries, brief)) return "running"
   if (last?._tag === "done") return last.ok ? "done" : "failed"
   if (last?._tag === "failed") return last.reason.startsWith("Stopped") ? "stopped" : "failed"
   return over ? "failed" : "running"
 }
-const stateOf = (log: Log): ThreadState => {
+const stateOf = (log: Parameters<typeof turnState>[0]): ThreadState => {
   const state = turnState(log)
   // A thread of its own whose merge the person stopped has work that waits for them.
   return state !== "running" && haltOf(log.entries) !== undefined && landedOf(log.entries)?.reason !== stoppedMerge ? "stopped" : state
@@ -318,15 +320,15 @@ const maxHops = 3
 const maxJobs = 12
 
 /** The CLI flags that connect a turn to the messaging tools, as the thread holding `token`. */
-const messagingArgs = (origin: string, token: string, { has, lacks }: ReturnType<typeof toolsFor>): ReadonlyArray<string> => [
+const messagingArgs = (origin: string, token: string, tools: ReturnType<typeof toolsFor>): ReadonlyArray<string> => [
   "--mcp-config",
   JSON.stringify({ mcpServers: { "adeptus-code": { type: "http", url: origin + "/api/mcp", headers: { Authorization: "Bearer " + token } } } }),
   "--allowedTools",
-  has.map((name) => "mcp__adeptus-code__" + name).join(","),
+  tools.has.map((name) => "mcp__adeptus-code__" + name).join(","),
   "--disallowedTools",
-  lacks.map((name) => "mcp__adeptus-code__" + name).join(","),
+  tools.lacks.map((name) => "mcp__adeptus-code__" + name).join(","),
   "--append-system-prompt",
-  standingInstructions,
+  standingInstructions(tools),
 ]
 
 const fileName = /^([\w-]+)\.jsonl$/
@@ -517,7 +519,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       }
       return (yield* childrenOf(entries)).flatMap(({ id: thread, log }) =>
         turnsOf(log.entries).flatMap((turn, index) => {
-          const state = turnState({ entries: turn, over: false })
+          const state = turnState({ entries: turn, over: false, brief: briefOf(log.entries) })
           const asked = promptsOf(turn)[0]
           const landed = landedOf(turn)
           const quiet = asked !== undefined && isAside(asked, id) && state === "done" && landed?.commit === undefined && landed?.ok !== false
@@ -627,7 +629,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       if (turn === undefined && at < started) return [{ ...none, thread, at, missed: true, text: "The server restarted before it read the question." }]
       // A busy thread can be about to read it.
       if (turn === undefined) return other.claimed || other.halting ? [] : [{ ...none, thread, at, missed: true, text: "It was stopped before it read the question." }]
-      if (other.halting || turnState({ entries: turn, over: false }) === "running") return []
+      if (other.halting || turnState({ entries: turn, over: false, brief: briefOf(entries) }) === "running") return []
       // It can wait for an answer itself, and then still give this one. Only what it asked after it read
       // this counts: two threads that waited for each other's older questions would wait for ever.
       const open = turn.some(({ event }) => event._tag === "asked" || event._tag === "ask")
@@ -638,7 +640,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const ended = turnsOf(entries)[last]!
       // Stopped while it waited itself, it had no last word.
       const halt = open && haltOf(ended) !== undefined && !isCut(ended)
-      const finished = !halt && turnState({ entries: ended, over: true }) === "done"
+      const finished = !halt && turnState({ entries: ended, over: true, brief: briefOf(entries) }) === "done"
       const reply = finished ? clip(lastReply({ entries: ended, over: true })) : ""
       const why = halt ? "It was stopped before it could answer." : finished ? "It ended its turn without an answer." : "It didn't finish: " + (reasonOf(ended) ?? "its agent reported an error.")
       return [{ question, thread, at, hops: other.hops ?? 0, turn: last + 1, missed: reply === "" ? true : undefined, text: reply || why }]
@@ -798,6 +800,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           yield* home.open(id)
           // It can't edit, so it hears what happened, not what to do about it.
           return reason === undefined ? [] : [`${note}${reason.replace(resolveMarkers, "")} This turn only plans, so leave that for a build turn.`]
+        }
+        // It tests the code as it is, so a conflict with what it committed itself isn't its to resolve.
+        if (briefOf(before)?.testsOnly) {
+          yield* home.open(id)
+          return []
         }
         const left = yield* home.unfinishedMerge(id)
         yield* home.open(id, true)
@@ -1136,7 +1143,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const parent = prompts[0]?.parent
         const askedOf = state === "done" && !isStopped(log.entries) ? waitsOf(log.entries).flatMap(({ thread }) => runs.get(thread) ?? [])[0] : undefined
         const waitsFor = askedOf && (yield* readable(current(askedOf))).map(({ entries }) => nameOf(entries))[0]
-        const worktree: Worktree | undefined = prompts[0]?.worktree ? {
+        const worktree: Worktree | undefined = prompts[0]?.worktree && !briefOf(log.entries)?.testsOnly ? {
           branch: branchOf(id),
           target: (yield* worktrees?.target(id) ?? Effect.succeed("")) || undefined,
           checks: merging ? worktrees?.checks.map((command) => ({ command })) : landed?.checks,
@@ -1228,7 +1235,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const { thread, turn, at, text } = event
         const same = (message: Message) => message.thread === id && message.at === at && message.text === text
         const reading = turnsOf(helper.log.entries).find((turn) => promptsOf(turn)[0]?.from?.some(same))
-        const state = reading && stateOf({ entries: reading, over: false })
+        const state = reading && stateOf({ entries: reading, over: false, brief: briefOf(helper.log.entries) })
         return [{ thread, turn, at, text, state: reading === undefined || state === undefined ? (helper.run.inbox?.some(({ message }) => same(message)) ? "waiting" : "lost")
           : state !== "running" ? (state === "done" && landedOf(reading)?.ok === false ? "held" : state)
           : reading.some(({ event }) => event._tag === "start") ? "working" : "waiting" }]
@@ -1268,10 +1275,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       }))
     })
 
-    const jobPrompt = (from: string, text: string, worktree = false, { goals = [], files = [] }: Pick<Message, "goals" | "files"> = {}) =>
+    const jobPrompt = (from: string, text: string, worktree = false, { goals = [], files = [], testsOnly = false }: Pick<Message, "goals" | "files" | "testsOnly"> = {}) =>
       `${agentHeader}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message.` +
       (worktree
-        ? " You work in your own git worktree, on your own branch. Commit your work with git add and git commit before your turn ends. The server then merges it, runs the checks and moves the main branch, so don't merge or push yourself. Don't add or upgrade packages: node_modules is shared. If you start a dev server, give it a free port of its own, since the usual one belongs to the main checkout. Start it as a command by itself, with nothing chained, piped or set in front, or a sandbox can crash it with EMFILE. Run it with your shell tool's own background option or session, never with nohup or &, which the server can't stop. Stop it before your turn ends: your work isn't merged while it runs."
+        ? (testsOnly
+          ? " You work in your own git worktree, made from the main branch. First check with git log that it has the commit to test, and check that commit out if it doesn't. Test or review what the job names, and report what you find with the steps and what you saw. Leave the code as it is, also when you know the fix: whoever built it fixes it. Nothing you change here is merged."
+          : " You work in your own git worktree, on your own branch. Commit your work with git add and git commit before your turn ends. The server then merges it, runs the checks and moves the main branch, so don't merge or push yourself.") +
+          " Don't add or upgrade packages: node_modules is shared. If you start a dev server, give it a free port of its own, since the usual one belongs to the main checkout. Start it as a command by itself, with nothing chained, piped or set in front, or a sandbox can crash it with EMFILE. Run it with your shell tool's own background option or session, never with nohup or &, which the server can't stop. Stop it before your turn ends: your turn isn't over while it runs."
         : "") + `\n\n${text}` +
       (goals.length ? `\n\nGoals:\n${goals.map((goal, index) => `${index + 1}. ${goal}`).join("\n")}\nOnce you have checked that one is reached, call goal_done with its number. Leave the others, and say in your final reply what is missing.` : "") +
       (files.length ? `\n\nChange only these files and folders: ${files.join(", ")}. If the job needs a change elsewhere, ask the sender first, with send_message and needs_reply.` : "")
@@ -1324,6 +1334,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         Option.match(get(id), { onNone: () => Effect.fail("That thread is not on the server any more."), onSome: (read) => read })
       const sender = yield* summaryOf(from)
       const receiver = yield* summaryOf(to)
+      const { entries: before } = yield* current(runs.get(to)!)
       const name = sender.title.split("\n")[0]!.trim()
       // More work for a thread the sender created. Its result comes back on its own.
       const job = by === "agent" && receiver.parent === from
@@ -1350,7 +1361,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           "agent",
           () =>
             job
-              ? jobPrompt(from, text, receiver.worktree !== undefined)
+              ? jobPrompt(from, text, promptsOf(before)[0]?.worktree, { testsOnly: briefOf(before)?.testsOnly })
               : `${agentHeader}${from}\n${asks ? "The sender can't go on without your answer. Send it with send_message, with thread set to the sender ID: your reply alone doesn't reach it."
                 : answers !== undefined ? "This answers what you asked. Go on with your work." + (owes ? " The sender still waits for your answer to its own question: send it with send_message, with thread set to the sender ID." : "")
                 : "If asked to reply, use send_message with thread set to the sender ID."}\n\n${text}`,
@@ -1393,7 +1404,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** Creates a thread for the agent of a running turn, holding `token`, and gives it `brief`. */
     const create = Effect.fn("Turns.create")(function* (
       token: string,
-      { title, brief, step, goals, files, model, mode, effort }: { readonly title: string; readonly brief: string; readonly step?: number } & Pick<Message, "goals" | "files"> & Partial<Choice>,
+      { title, brief, step, goals, files, testsOnly, model, mode, effort }: { readonly title: string; readonly brief: string; readonly step?: number } & Pick<Message, "goals" | "files" | "testsOnly"> & Partial<Choice>,
     ) {
       const from = yield* caller(token)
       const run = runs.get(from)!
@@ -1414,12 +1425,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const child = yield* fresh([])
       yield* append(id, child, { _tag: "title", text: title })
       yield* begin(id, child, {
-        prompt: jobPrompt(from, brief, worktree, { goals, files }),
+        prompt: jobPrompt(from, brief, worktree, { goals, files, testsOnly }),
         worktree,
         choice: { model: model ?? asked.model, mode: mode ?? asked.mode, effort: effort ?? asked.effort ?? defaultEffort },
         hops: run.hops ?? 0,
         forwarded: true,
-        from: [{ thread: from, turn: promptsOf(entries).length, at: yield* stamp, text: brief, step: step === undefined ? undefined : plan[step - 1]!.title, goals, files }],
+        from: [{ thread: from, turn: promptsOf(entries).length, at: yield* stamp, text: brief, step: step === undefined ? undefined : plan[step - 1]!.title, goals, files, ...(testsOnly && { testsOnly }) }],
         parent: from,
       })
       return { id, note: worktree ? jobSent + " It started from the last commit, so it can't see uncommitted edits." : jobSent }
