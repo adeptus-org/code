@@ -289,28 +289,18 @@ live("delivers after a restart what was still owed, and not what was already act
     yield* four.shutdown
   }))
 
-live("limits who can create threads and how much work they give out before a person writes", () =>
+live("limits who can create threads", () =>
   Effect.gen(function* () {
-    const { server, turn, finish } = yield* setup()
+    const { server, turn } = yield* setup()
     const turns = yield* server
     const job = { title: "Job", brief: "Do a job" }
     yield* turns.start("Only plan", { ...build, mode: "plan" })
     expect(yield* Effect.flip(turns.create((yield* turn("Only plan")).token, job))).toContain("Plan mode")
 
-    const id = yield* turns.start("Lead", build)
+    yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
-    const helper = yield* turns.create(lead.token, job)
+    yield* turns.create(lead.token, job)
     expect(yield* Effect.flip(turns.create((yield* turn("Do a job")).token, job))).toContain("can't create its own")
-    for (let n = 2; n <= 12; n++) yield* turns.create(lead.token, job)
-    expect(yield* Effect.flip(turns.create(lead.token, job))).toContain("given out 12 jobs")
-    expect(yield* Effect.flip(turns.message(lead.token, helper.id, "More"))).toContain("given out 12 jobs")
-
-    // A person's next message allows more.
-    yield* turns.stop(id)
-    yield* turns.reply(id, "Go on", build)
-    const next = yield* turn("Go on")
-    yield* turns.create(next.token, { title: "After", brief: "Do one more" })
-    yield* finish(next, "Fine")
   }))
 
 live("keeps what a person writes to a busy thread, and has its commander pass on what is about a helper", () =>

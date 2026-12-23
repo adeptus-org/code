@@ -382,9 +382,6 @@ export const ServerOrigin = Context.Reference<string>("harness/ServerOrigin", { 
 /** How many messages agents may pass between threads before a person has to step in, so two
  * agents can't keep each other busy for ever. */
 const maxHops = 3
-/** How many jobs an agent may give the threads it creates before a person writes to it again.
- * Results come back without spending a hop, so this is what bounds that loop. */
-const maxJobs = 12
 
 /** The CLI flags that connect a turn to the messaging tools, as the thread holding `token`. */
 const messagingArgs = (origin: string, token: string, tools: ReturnType<typeof toolsFor>): ReadonlyArray<string> => [
@@ -1366,18 +1363,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       (files.length ? `\n\nChange only these files and folders: ${files.join(", ")}. If the job needs a change elsewhere, ask the sender first, with send_message and needs_reply.` : "")
     const jobSent = "The thread is working. Its result arrives as your next prompt, so end your turn when you have nothing else to do. Don't wait or poll."
 
-    /** Refuses thread `id` more work for its helpers once it has given `maxJobs` since a person wrote. */
-    const allowJob = Effect.fnUntraced(function* (id: string) {
-      const run = runs.get(id)
-      if (run === undefined) return
-      const { entries } = yield* current(run)
-      const since = entries.findLast(({ event }) => event._tag === "prompt" && !event.forwarded)?.began ?? 0
-      const given = (yield* childrenOf(entries)).flatMap(({ log }) =>
-        log.entries.filter(({ began = 0, event }) => event._tag === "prompt" && event.parent === id && !isAside(event, id) && began >= since))
-      if (given.length >= maxJobs)
-        return yield* Effect.fail(`This thread has given out ${maxJobs} jobs since the user last wrote. Report where the work stands and let them continue it.`)
-    })
-
     /** What `to` asked `from`, which has read it and hasn't answered. What its newest turn read comes first,
      * then the oldest. */
     const questionTo = Effect.fnUntraced(function* (to: string, from: string) {
@@ -1418,7 +1403,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       // More work for a thread the sender created. Its result comes back on its own.
       const job = by === "agent" && receiver.parent === from
       const sent = runs.get(from)?.hops ?? 0
-      if (job) yield* allowJob(from)
       const question = by === "agent" ? yield* questionTo(to, from) : undefined
       // A question back is no answer, so the first one stays open.
       const answers = needsReply ? undefined : question
@@ -1494,7 +1478,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const plan = planOf(entries)
       if (step !== undefined && plan[step - 1] === undefined)
         return yield* Effect.fail(plan.length ? `Your plan has steps 1 to ${plan.length}, not ${step}. Name one of those, or set the plan again with set_plan.` : "You have no plan yet, so there is no step to name. Call set_plan first, or leave step out.")
-      yield* allowJob(from)
       const id = crypto.randomUUID()
       // Only builders need one: a thread that just reads works from the main checkout.
       const worktree = worktrees !== undefined && mode !== "plan"

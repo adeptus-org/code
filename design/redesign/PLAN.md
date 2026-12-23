@@ -181,7 +181,7 @@ The second version settled some of these. Their numbers stay, because commits an
 46. **An action that is none of read, change or check**, such as `git commit`, has no bar in the design. It gets the small bar of a read, and the legend says "Read or other". In real logs that is most shell commands.
 47. **"Same error" ignores the line number and the time**, since an edit above an error moves it. Another error of the same check starts the count again.
 48. **The checks before a merge count as the helper's**, so work that is held back 3 times by one error is In circles. Checks that passed there have no bar, since a merge doesn't record them.
-49. **Any number of helpers work at once.** Felipe removed the limit of 3. A commander can still give 12 jobs before the person writes again, so that a crew can't go on for ever by itself.
+49. **Any number of helpers work at once, and a commander can give them any number of jobs.** Felipe removed both limits, 3 and 12. The person ends a crew with Stop.
 50. **A helper that ran out of its plan can't be moved to another model.** "Try again" on another model leaves with its message box, so its commander starts a new helper.
 
 51. **A helper that waits for an approval says so in its bar**, with "See the request" in the place of "Message the commander". Its own thread doesn't show the command, since only the commander's can answer it.
