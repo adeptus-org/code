@@ -272,7 +272,7 @@ summary.group:hover { color: var(--text2); }
     background: transparent;
     font: 500 13px var(--sans);
   }
-  .pane-tabs button[aria-pressed="true"] { color: var(--text); background: var(--raised); }
+  .pane-tabs button[aria-pressed="true"] { color: var(--text); background: var(--line); }
   .pane-tabs[data-shown="main"] ~ [data-pane="side"],
   .pane-tabs[data-shown="side"] ~ [data-pane="main"] { display: none; }
 }

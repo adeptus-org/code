@@ -234,15 +234,6 @@ The second version settled some of these. Their numbers stay, because commits an
 98. **A bar's card names an action that failed by what it tried**, "Tried to change src/a.ts". The spec has no words for one that isn't a check. It shows no lines then, since none changed.
 99. **A wait without another thread keeps its own words**, such as "Waiting for an approval" or "Waiting to start". The spec only has "Waiting for" and the thread.
 100. **An action that isn't a command says what the agent did**, such as "Sent a message". The log has only the ID of the thread it went to, so the card leaves that out.
-101. **In History a helper waits when its health says so**, also for the checks before a merge, for commands in the background or for a free slot. Now says Waiting for the same ones. Such a wait has no event, so the helper keeps a row of its own on top of Earlier, with the ring and "29 min so far". Any other wait has the ring at its own event.
-102. **A wait that ended keeps a dot of 7px instead of its ring**, like the question of Theme switch on the board. A ring is only for who waits now.
-103. **A helper that waits after its work was merged or held back has both marks.** Its line goes on in dots, since it isn't over.
-104. **History's key counts helpers by their newest mark**, so one that was merged before and works again counts once, as working. NoSideHistoryYours says "4 done" for a crew of five with three at work, which counts the marks in view. By the spec it is "2 done". A helper that failed last counts only among the failures.
-105. **A failure that is folded into one row counts once in the key**, also when it came 3 times, as on the board. The key says "failed" instead of "failed checks" when one of them is a turn that didn't finish, and on a phone always.
-106. **The commander's own failure, stop and open question get their mark on its line**, which stays grey. The key counts only helpers, but every failure.
-107. **"Asked" keeps its words and its icon** while it waits. The board says "Waiting for Saved preferences" there, but the update leaves the words of the rows as they are.
-108. **With more than 5 lines side by side the marks shrink with the room between them**, so that one never covers the next line.
-109. **On a phone a wait's dots are 6.7px apart instead of 6**, three to a line of words, so that they go on evenly from row to row.
 101. **An action of less than half a second says "under 1 s"**, not "0 s".
 102. **A check before a merge opens the turn it belongs to**, not a step. The server ran it, so the thread lists no step for it.
 103. **In the panel the link of a row covers the row, and the pulse lies on top of it**, because a link can't hold another link. The row still opens the helper anywhere else.
@@ -250,6 +241,15 @@ The second version settled some of these. Their numbers stay, because commits an
 105. **The hover card of a stopped helper says "Stopped, by you at 11:27"**, also when its work wasn't merged. The spec keeps the button out of the card, not the word.
 106. **A command that failed says "failed" on its card, but not in rose**, since its bar isn't rose either. Only a check's failure says something about the work. One that was cut short says "didn't finish".
 107. **A helper that a server restart stopped says "By a server restart"** and the time under Stopped.
+108. **In History a helper waits when its health says so**, also for the checks before a merge, for commands in the background or for a free slot. Now says Waiting for the same ones. Such a wait has no event, so the helper keeps a row of its own on top of Earlier, with the ring and "29 min so far". Any other wait has the ring at its own event.
+109. **A wait that ended keeps a dot of 7px instead of its ring**, like the question of Theme switch on the board. A ring is only for who waits now.
+110. **A helper that waits after its work was merged or held back has both marks.** Its line goes on in dots, since it isn't over.
+111. **History's key counts helpers by their newest mark**, so one that was merged before and works again counts once, as working. NoSideHistoryYours says "4 done" for a crew of five with three at work, which counts the marks in view. By the spec it is "2 done". A helper that failed last counts only among the failures.
+112. **A failure that is folded into one row counts once in the key**, also when it came 3 times, as on the board. The key says "failed" instead of "failed checks" when one of them is a turn that didn't finish, and on a phone always.
+113. **The commander's own failure, stop and open question get their mark on its line**, which stays grey. The key counts only helpers, but every failure.
+114. **"Asked" keeps its words and its icon** while it waits. The board says "Waiting for Saved preferences" there, but the update leaves the words of the rows as they are.
+115. **With more than 5 lines side by side the marks shrink with the room between them**, so that one never covers the next line.
+116. **On a phone a wait's dots are 6.7px apart instead of 6**, three to a line of words, so that they go on evenly from row to row.
 
 ## Approving a command
 

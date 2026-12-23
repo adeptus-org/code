@@ -50,6 +50,47 @@ it.effect("refreshes either deleted pane in place even with a stale sidebar", ()
   }),
 )
 
+it.effect("knows since when the server can't be heard, until it can again", () =>
+  Effect.gen(function* () {
+    const opened: Source[] = []
+    class Source extends EventTarget {
+      static readonly CLOSED = 2
+      readyState = 0
+      onerror?: () => void
+      constructor() { super(); opened.push(this) }
+      close() {}
+      fail(readyState: number) {
+        this.readyState = readyState
+        this.onerror!()
+        this.dispatchEvent(new Event("error"))
+      }
+    }
+    yield* Effect.acquireRelease(Effect.sync(() => vi.stubGlobal("EventSource", Source)), () => Effect.sync(() => vi.unstubAllGlobals()))
+    const services = fakeThreads()
+    const router = yield* Testing.router(app, { services })
+    const feed = yield* Layer.build(LiveFeed.layer.pipe(Layer.provide(services))).pipe(
+      Effect.map((context) => Context.get(context, LiveFeed)), Store.provide(router.store))
+    yield* feed.watch({ threads: 0, tree: 0, accounts: 0 }, yield* SubscriptionRef.make<RefreshStatus>({ _tag: "Idle" }))
+    const lostAfter = (millis: number) => Effect.andThen(TestClock.adjust(millis), SubscriptionRef.get(feed.lost))
+    expect(yield* lostAfter(1000)).toBeUndefined()
+    // The browser connects again by itself. Later failures don't move the time.
+    opened[0]!.fail(0)
+    expect(yield* lostAfter(3000)).toBe(1000)
+    opened[0]!.fail(0)
+    expect(yield* lostAfter(1000)).toBe(1000)
+    // It is back once what changed meanwhile has been read, not as soon as it connects.
+    opened[0]!.dispatchEvent(new Event("open"))
+    expect(yield* lostAfter(0)).toBe(1000)
+    opened[0]!.dispatchEvent(new MessageEvent("threads", { data: "1" }))
+    expect(yield* lostAfter(0)).toBeUndefined()
+    // It gives up, and the feed opens another connection.
+    opened[0]!.fail(Source.CLOSED)
+    expect(yield* lostAfter(500)).toBe(5000)
+    opened[1]!.dispatchEvent(new MessageEvent("threads", { data: "1" }))
+    expect(yield* lostAfter(0)).toBeUndefined()
+  }),
+)
+
 it.effect("shows a deletion the feed announced once, whichever of its reads failed", () =>
   Effect.gen(function* () {
     const opened: Source[] = []

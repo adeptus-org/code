@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { foldedOf, groupsOf, heldReason, spentBy, tabOf, tokenWords, untilNext, workedBy, workTime } from "./groups"
+import { foldedOf, groupsOf, heldReason, spentBy, tabOf, tokenWords, took, untilNext, workedBy, workTime } from "./groups"
 import type { ThreadSummary } from "./threads"
 import { thread } from "./threads.fake"
 
@@ -99,9 +99,16 @@ it("tells work time from a second to many hours", () => {
   }
 })
 
-it("tells tokens from none to hundreds of millions", () => {
+it("rounds how long a turn lasted as it does its work", () => {
+  expect([0.7, 59.9, 60, 200.4, 599.6, 600, 4500].map(took)).toEqual(["1 s", "59 s", "1 min", "3 min 20 s", "9 min 59 s", "10 min", "1 h 15 min"])
+  expect(workTime(599_600)).toBe("9 min")
+})
+
+it("tells tokens from none to billions", () => {
   expect([0, 1, 999, 1000, 12_400, 999_499, 999_500, 1_000_000, 1_240_000, 99_940_000, 99_960_000, 148_300_000].map((tokens) => tokenWords(tokens)))
     .toEqual(["0 tokens", "1 token", "999 tokens", "1k tokens", "12k tokens", "999k tokens", "1M tokens", "1M tokens", "1.2M tokens", "99.9M tokens", "100M tokens", "148M tokens"])
+  expect([999_499_999, 999_500_000, 2_451_000_000].map((tokens) => tokenWords(tokens))).toEqual(["999M tokens", "1B tokens", "2.5B tokens"])
+  expect(tokenWords(2_451_000_000, true)).toBe("2.5 billion tokens")
   expect([940, 12_400, 1_240_000].map((tokens) => tokenWords(tokens, true))).toEqual(["940 tokens", "12 thousand tokens", "1.2 million tokens"])
 })
 
