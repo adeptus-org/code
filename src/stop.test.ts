@@ -1,35 +1,49 @@
-import { Effect } from "effect"
+import { Effect, Layer, Option } from "effect"
 import { expect, it } from "@effect/vitest"
-import { ServerActions } from "@adeptus/core/server"
 import { Testing } from "@adeptus/core/testing"
-import { app, stop, stopBeside, threadPage } from "./app"
+import { Accounts } from "./accounts.server"
+import { app } from "./app"
 import { options } from "./app.server"
 import type { ThreadSummary } from "./threads"
 import { fakeThreads, thread } from "./threads.fake"
+import { WorkingTree } from "./tree.server"
+import actions from "./turn.actions.server"
+import { Turns } from "./turns.server"
 
 // A thread whose own turn is over can still be stopped, so its refusals have to show too.
-const waiting: ReadonlyArray<readonly [string, Partial<ThreadSummary>]> = [
+const stoppable: ReadonlyArray<readonly [string, Partial<ThreadSummary>]> = [
+  ["it works", { state: "running" }],
   ["its helpers work", { helpers: 1 }],
   ["its work is checked", { worktree: { branch: "builder/a1", state: "merging" } }],
 ]
 
-for (const [while_, extra] of waiting) {
-  it.effect(`says why a Stop was refused on a finished turn while ${while_}`, () =>
+for (const [while_, extra] of stoppable) {
+  it.effect(`says why a Stop was refused while ${while_}, only on the turn and thread it was for`, () =>
     Effect.gen(function* () {
       const server = yield* Testing.server(app, {
         ...options,
-        services: fakeThreads(new Set(), { ...thread, state: "done", ...extra }),
-        actions: [
-          ServerActions.bind(threadPage, "stop", stop, () => Effect.fail("Main refused."), { fields: ["turns"] }),
-          ServerActions.bind(threadPage, "stopBeside", stopBeside, () => Effect.fail("Beside refused."), { fields: ["thread", "turns"] }),
-        ],
+        services: Layer.mergeAll(
+          fakeThreads(new Set(), { ...thread, turns: 2, ...extra }),
+          Layer.mock(Turns, { stop: (id) => Effect.fail(id + " refused."), read: Option.none, get: Option.none, open: Option.none }),
+          Layer.mock(Accounts, {}),
+          Layer.mock(WorkingTree, { edited: () => 0 }),
+        ),
+        // The server's own list: the page hears back only the fields that it names for each form.
+        actions,
       })
-      const pair = "/t/a1?with=b2"
-      const said = (response: Response) =>
-        Effect.map(Effect.promise(() => response.text()), (html) => [...html.matchAll(/>(Not stopped: [^<]+)</g)].map(([, text]) => text))
-      expect(yield* said(yield* server.submit(pair, "stop", { turns: "1" }))).toEqual(["Not stopped: Main refused."])
-      expect(yield* said(yield* server.submit(pair, "stopBeside", { thread: "b2", turns: "1" }))).toEqual(["Not stopped: Beside refused."])
-      expect(yield* said(yield* server.submit(pair, "stop", { turns: "0" }))).toEqual([])
+      const said = (intent: string, fields: Record<string, string>) =>
+        Effect.gen(function* () {
+          const response = yield* server.submit("/t/a1?with=b2", intent, fields)
+          expect(response.status).toBe(422)
+          const html = yield* Effect.promise(() => response.text())
+          return [...html.matchAll(/<section[^>]*data-pane="(main|side)".*?<\/section>/gs)].flatMap(([pane, name]) =>
+            [...pane.matchAll(/>Not stopped: ([^<]+)</g)].map(([, reason]) => name + ": " + reason))
+        })
+      expect(yield* said("stop", { turns: "2" })).toEqual(["main: a1 refused."])
+      expect(yield* said("stop", { turns: "1" })).toEqual([])
+      expect(yield* said("stopBeside", { thread: "b2", turns: "2" })).toEqual(["side: b2 refused."])
+      expect(yield* said("stopBeside", { thread: "b2", turns: "1" })).toEqual([])
+      expect(yield* said("stopBeside", { thread: "c3", turns: "2" })).toEqual([])
     }),
   )
 }

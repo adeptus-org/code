@@ -4,17 +4,20 @@ import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Layer } from "effect"
-import { expect, it } from "@effect/vitest"
+import { expect } from "@effect/vitest"
 import { Testing } from "@adeptus/core/testing"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { Accounts, makeAccounts } from "./accounts.server"
 import { app } from "./app"
 import { options } from "./app.server"
+import { live } from "./live.fake"
 import { threadServices } from "./threads.server"
 import { makeWorkingTree, WorkingTree } from "./tree.server"
 import { makeTurns, Turns } from "./turns.server"
 import { makeWorktrees } from "./worktree.server"
 
 // The page's real reads, over real threads on disk. The stand-in CLI notes its token and never ends.
-it.live("reads a deleted thread as missing in its own pane, and never one that is only old", () =>
+live("reads a deleted thread as missing in its own pane, and never one that is only old", () =>
   Effect.gen(function* () {
     const root = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
@@ -50,9 +53,11 @@ it.live("reads a deleted thread as missing in its own pane, and never one that i
     const worktrees = yield* makeWorktrees({ root, checks: [] })
     const turns = yield* makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir, messages: true, worktrees })
     const tree = Layer.effect(WorkingTree, makeWorkingTree({ cwd: root }))
+    // A program that only fails stands in for each agent's sign-in.
+    const accounts = Layer.effect(Accounts, makeAccounts({ commands: { claude: ["false"], codex: ["false"] } }))
     const server = yield* Testing.server(app, {
       ...options,
-      services: threadServices.pipe(Layer.provide(Layer.mergeAll(Layer.succeed(Turns, turns), tree))),
+      services: threadServices.pipe(Layer.provide(Layer.mergeAll(Layer.succeed(Turns, turns), tree, accounts)), Layer.provide(NodeServices.layer)),
     })
     /** The status, whether the sidebar links to "old", and the title in each pane. */
     const page = (path: string) =>
