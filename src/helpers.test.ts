@@ -74,7 +74,10 @@ const setup = (idleAfter: Duration.Input = "5 minutes", land?: Worktrees["land"]
       { type: "assistant", message: { content: [{ type: "tool_use", id: "act" + ++acts, name, input }] } },
       { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "act" + acts, is_error: error !== undefined, content: error ?? "ok" }] } },
     ].map((line) => JSON.stringify(line) + "\n").join("")))
-  return { server, received, turn, finish, act }
+  /** Has the CLI of a turn write `lines`. */
+  const write = ({ token }: Call, ...lines: ReadonlyArray<object>) =>
+    Effect.promise(() => appendFile(join(dir, token + ".acts"), lines.map((line) => JSON.stringify(line) + "\n").join("")))
+  return { dir, server, received, turn, finish, act, write }
 })
 type Turns = Effect.Success<ReturnType<typeof makeTurns>>
 
@@ -937,3 +940,81 @@ live("frees a thread whose sender left while it waited for a turn to end", () =>
     yield* turns.reply(id, "Again", build)
     yield* turn("Again")
   }), 60_000)
+
+live("totals what a helper worked and used, while it runs and however its turns end", () =>
+  Effect.gen(function* () {
+    const { dir, server, turn, finish, write } = yield* setup()
+    const start = Effect.gen(function* () {
+      const scope = yield* Scope.make()
+      return { turns: yield* Scope.provide(server, scope), shutdown: Scope.close(scope, Exit.void) }
+    })
+    const one = yield* start
+    const lead = yield* one.turns.start("Lead", build)
+    const first = yield* turn("Lead")
+    const { id } = yield* one.turns.create(first.token, { title: "Form", brief: "Do the form" })
+    const read = (turns: Turns) => Option.getOrThrow(turns.get(id))
+    const until = (turns: Turns, reached: (thread: Effect.Success<ReturnType<typeof read>>) => boolean) =>
+      read(turns).pipe(Effect.delay("10 millis"), Effect.repeat({ until: reached }), Effect.timeout("30 seconds"))
+    /** One message, twice. */
+    const uses = (id: string, input: number, cached: number) => {
+      const line = { type: "assistant", message: { id, content: [], usage: { input_tokens: input, cache_read_input_tokens: cached, output_tokens: 0 } } }
+      return [line, line]
+    }
+
+    // It runs.
+    const job = yield* turn("Do the form")
+    yield* write(job, ...uses("a", 10, 100))
+    const running = yield* until(one.turns, ({ tokens }) => tokens === 110)
+    expect(running).toMatchObject({ state: "running", cached: 100, worked: 0, pulse: { tokens: 110, cached: 100 } })
+    expect(running.workingSince).toBeGreaterThanOrEqual(running.began!)
+    // It only waits for a background command, and then goes on.
+    yield* write(job, { type: "system", subtype: "background_tasks_changed", tasks: [{}] }, { type: "result", duration_ms: 1, usage: { input_tokens: 10, cache_read_input_tokens: 100, output_tokens: 0 } })
+    const waiting = yield* until(one.turns, ({ waiting }) => waiting === true)
+    expect(waiting.workingSince).toBeUndefined()
+    expect(waiting.worked).toBeGreaterThan(0)
+    yield* write(job, { type: "system", subtype: "background_tasks_changed", tasks: [] }, { type: "system", subtype: "init", model: "m", session_id: "s" }, ...uses("b", 1, 110))
+    const again = yield* until(one.turns, ({ tokens }) => tokens === 221)
+    expect(again.worked).toBe(waiting.worked)
+    expect(again.workingSince).toBeGreaterThan(running.workingSince!)
+
+    // It is stopped, and keeps both.
+    yield* one.turns.stop(lead)
+    const stopped = yield* read(one.turns)
+    expect(stopped).toMatchObject({ state: "stopped", tokens: 221, cached: 210, workingSince: undefined })
+    expect(stopped.worked).toBeGreaterThan(again.worked!)
+
+    // The server restarts in its next turn.
+    yield* one.turns.reply(lead, "Go on", build)
+    yield* one.turns.message((yield* turn("Go on")).token, id, "Finish the form")
+    yield* write(yield* turn("Finish the form"), ...uses("c", 5, 0))
+    yield* until(one.turns, ({ tokens }) => tokens === 226)
+    yield* one.shutdown
+    const two = yield* start
+    const restarted = yield* read(two.turns)
+    expect(restarted).toMatchObject({ state: "stopped", tokens: 226, cached: 210, workingSince: undefined })
+
+    // One that ends counts what the agent says it took. Its result doesn't tell its tokens.
+    yield* two.turns.reply(lead, "Once more", build)
+    yield* two.turns.message((yield* turn("Once more")).token, id, "Now really")
+    const last = yield* turn("Now really")
+    yield* write(last, ...uses("d", 4, 0))
+    yield* finish(last, "Done")
+    yield* settled(two.turns, id, "done")
+    expect(yield* read(two.turns)).toMatchObject({ tokens: 230, cached: 210, worked: restarted.worked! + 1, workingSince: undefined })
+    yield* two.shutdown
+
+    // A log from before turns kept a count: a result, a failure, and a result that says nothing.
+    const log = (...entries: ReadonlyArray<readonly [number, object]>) => entries.map(([at, event]) => JSON.stringify({ at, event }) + "\n").join("")
+    const [prompt, began] = [{ _tag: "prompt", text: "Old" }, { _tag: "start", model: "m", session: "s" }]
+    yield* Effect.promise(() => writeFile(join(dir, "old.jsonl"), log(
+      [0, prompt], [2, began], [9, { _tag: "done", ok: true, ms: 6000, tokens: 50 }],
+      [0, prompt], [3, began], [7, { _tag: "failed", reason: "Stopped." }],
+      [0, prompt], [1, began], [3, { _tag: "done", ok: true, ms: 0 }],
+      [0, prompt], [8, { _tag: "failed", reason: "It never started." }],
+    )))
+    const three = yield* start
+    const old = yield* Option.getOrThrow(three.turns.get("old"))
+    expect(old).toMatchObject({ turns: 4, worked: 12_000, tokens: 50, workingSince: undefined, cached: undefined })
+    yield* three.shutdown
+  }),
+)

@@ -13,6 +13,7 @@ const Item = Schema.Struct({
   result: Schema.optional(Schema.Unknown), changes: Schema.optional(Schema.Unknown), error: Schema.optional(Schema.Unknown),
   questions: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ title: Schema.String, options: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))) })))),
 })
+const Usage = Schema.Struct({ totalTokens: Schema.Number, cachedInputTokens: Schema.optional(Schema.Number) })
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   id: Schema.optional(Schema.Union([Schema.Number, Schema.String])),
   method: Schema.optional(Schema.String),
@@ -28,7 +29,7 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   params: Schema.optional(Schema.Struct({
     threadId: optionalText, itemId: optionalText, delta: optionalText, item: Schema.optional(Item),
     tokenUsage: Schema.optional(Schema.Struct({
-      total: Schema.Struct({ totalTokens: Schema.Number }), last: Schema.Struct({ totalTokens: Schema.Number }),
+      total: Usage, last: Usage,
       modelContextWindow: Schema.optional(Schema.NullOr(Schema.Number)),
     })),
     turn: Schema.optional(Schema.Struct({
@@ -129,8 +130,9 @@ export const codexTurn = (
   let accepted = false
   let threadId: string | undefined
   let messageId: string | undefined
-  let priorTokens: number | undefined
-  let tokens: number | undefined
+  // What the session had used before this turn, and what this turn has used.
+  let prior: { readonly tokens: number; readonly cached: number } | undefined
+  let spent: { readonly tokens: number; readonly cached?: number } | undefined
   // The newest answer's tokens are all that the model had in its context.
   let context: { readonly used: number; readonly limit?: number } | undefined
   const emit = (event: TurnEvent) => {
@@ -202,8 +204,12 @@ export const codexTurn = (
       const { item, turn } = params
       if (method === "thread/tokenUsage/updated" && params.tokenUsage && accepted) {
         const { total, last } = params.tokenUsage
-        priorTokens ??= total.totalTokens - last.totalTokens
-        tokens = total.totalTokens - priorTokens
+        prior ??= { tokens: total.totalTokens - last.totalTokens, cached: (total.cachedInputTokens ?? 0) - (last.cachedInputTokens ?? 0) }
+        const tokens = total.totalTokens - prior.tokens
+        if (tokens !== spent?.tokens) {
+          spent = { tokens, ...(total.cachedInputTokens !== undefined && { cached: total.cachedInputTokens - prior.cached }) }
+          emit({ _tag: "spent", ...spent })
+        }
         const limit = params.tokenUsage.modelContextWindow
         context = { used: last.totalTokens, ...(limit && { limit }) }
       } else if (method === "item/agentMessage/delta" && params.delta) {
@@ -221,7 +227,7 @@ export const codexTurn = (
         if (ask) emit(ask)
       } else if (method === "turn/completed" && turn) {
         if (turn.status !== "completed") return fail(clip(turn.error?.message ?? "Codex interrupted the turn."))
-        emit({ _tag: "done", ok: true, ms: turn.durationMs ?? 0, tokens })
+        emit({ _tag: "done", ok: true, ms: turn.durationMs ?? 0, ...spent })
       }
     }
   })

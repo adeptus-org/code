@@ -125,7 +125,41 @@ const askedAtOf = (entries: ReadonlyArray<Entry>) => {
 }
 
 /** The newest entry of a turn, past any rename and what became of its work. */
-const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed" && event._tag !== "queued" && event._tag !== "passed" && event._tag !== "goal" && event._tag !== "halted")
+const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed" && event._tag !== "queued" && event._tag !== "passed" && event._tag !== "goal" && event._tag !== "halted" && event._tag !== "spent")
+
+/** What a thread's agent worked and used over all its turns, as `ThreadSummary` tells it. */
+const effortOf = (entries: ReadonlyArray<Entry>): Pick<ThreadSummary, "worked" | "workingSince" | "tokens" | "cached"> => {
+  const turns = turnsOf(entries).map((turn) => {
+    let worked = 0
+    // When it began to work, in seconds since the turn's start.
+    let since: number | undefined
+    let spent: { readonly tokens?: number | undefined; readonly cached?: number | undefined } = {}
+    const rest = (at: number) => {
+      worked += since === undefined ? 0 : (at - since) * 1000
+      since = undefined
+    }
+    for (const { at, event } of turn) Match.value(event).pipe(
+      Match.tag("start", () => { since ??= at }),
+      Match.tag("waiting", "failed", () => rest(at)),
+      Match.tag("spent", (now) => { spent = now }),
+      Match.tag("done", (done) => {
+        rest(at)
+        // The agent's own count leaves out what the server took to notice. Codex doesn't always give one.
+        worked = done.ms || worked
+        if (done.tokens !== undefined) spent = done
+      }),
+      Match.orElse(() => undefined),
+    )
+    return { worked, since: since === undefined || turn[0]?.began === undefined ? undefined : turn[0].began + since * 1000, ...spent }
+  })
+  const told = turns.filter(({ tokens }) => tokens)
+  return {
+    worked: turns.reduce((sum, { worked }) => sum + worked, 0),
+    workingSince: turns.at(-1)?.since,
+    tokens: told.reduce((sum, { tokens = 0 }) => sum + tokens, 0),
+    cached: told.length === 0 || told.some(({ cached }) => cached === undefined) ? undefined : told.reduce((sum, { cached = 0 }) => sum + cached, 0),
+  }
+}
 
 /** Who stopped the thread since its newest prompt, and when. */
 const haltOf = (entries: ReadonlyArray<Entry>) => {
@@ -469,10 +503,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       yield* save(id, entry)
       yield* SubscriptionRef.update(log, (was) => ({ ...was, entries: [...was.entries, entry] }))
       if (event._tag === "done") learn([...entries, entry])
-      // The thread list says when a turn waits, and when it works again. A commander's thread says when
-      // a helper reads what the person had it pass on.
-      const read = event._tag === "start" && promptsOf(entries).at(-1)?.from?.some(({ yours }) => yours)
-      if (event._tag === "waiting" || read || lastTurnEntry(entries)?.event._tag === "waiting") yield* changed
+      // The thread list says since when a turn works, when it waits, and when it works again. A
+      // commander's thread says when a helper reads what the person had it pass on.
+      if (event._tag === "start" || event._tag === "waiting" || (event._tag !== "spent" && lastTurnEntry(entries)?.event._tag === "waiting")) yield* changed
     }, Effect.uninterruptible)
 
     /** Puts a question from thread `id`'s agent in the user's inbox. A helper's goes to its lead,
@@ -1129,8 +1162,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const began = log.entries[index]?.began ?? run.modified
         const state = stateOf(log)
         const last = lastTurnEntry(log.entries)
-        const ends = log.entries.filter(({ event }) => event._tag === "done" || event._tag === "failed")
-        const total = (of: (entry: Entry) => number) => ends.reduce((sum, entry) => sum + of(entry), 0)
+        const effort = effortOf(log.entries)
         const updated = began === undefined ? undefined : began + (last?.at ?? 0) * 1000
         const now = yield* Clock.currentTimeMillis
         const reply = log.entries.slice(index + 1).map(({ event }) =>
@@ -1166,16 +1198,17 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           created: log.entries.find(({ event }) => event._tag === "prompt")?.began,
           began,
           updated,
-          // Codex doesn't always say how long it took.
-          worked: total(({ at, event }) => (event._tag === "done" && event.ms) || at * 1000),
-          tokens: total(({ event }) => (event._tag === "done" && event.tokens) || 0),
+          ...effort,
           turns: prompts.length,
           state,
           waiting,
           stopped,
           failure,
           parent,
-          pulse: parent === undefined ? undefined : pulseOf({ state, waiting, failure, worktree, ask, waitsFor, stopped }, log.entries, now, limits, told && { text: told.text.slice(0, 400), at: told.at }),
+          pulse: parent === undefined ? undefined : {
+            ...pulseOf({ state, waiting, failure, worktree, ask, waitsFor, stopped }, log.entries, now, limits, told && { text: told.text.slice(0, 400), at: told.at }),
+            tokens: effort.tokens, cached: effort.cached,
+          },
           goals: goalsOf(log.entries),
           step: briefOf(log.entries)?.step,
           helpers: (yield* working(id, log.entries)).length,

@@ -22,9 +22,13 @@ The project prepare script links the installed skills into `.agents/skills/` and
 
 When you hit a bug or missing capability in the Adeptus framework, do not stop to ask the owner. Add a minimal workaround so you can keep going, with a comment that starts with `ADEPTUS-WORKAROUND:` and a short description of the problem, such as `// ADEPTUS-WORKAROUND: Link drops search params on redirect`.
 
+This app exists to try out Adeptus in a real product, so every workaround is a possible improvement to the framework. In the same commit, add it to `docs/adeptus-feedback/README.md` as an open item: what you expected, what happened, a minimal reproduction, the Adeptus version, where the workaround is, and the change to Adeptus you suggest. Add an item too when the framework made you write the same code again and again, or when its guides led you wrong, even without a workaround. First check that the fault isn't in this app.
+
 Then report it with send_thread_message to the Adeptus intake thread, https://ampcode.com/threads/T-01a28e6a-7769-73b4-9a5f-c02ba11c33d6. Include what you expected, what happened, a minimal reproduction, the Adeptus version (`node -p "require('@adeptus/core/package.json').version"`), and your own thread URL.
 
-When the intake thread reports that a fix has landed, update Adeptus, remove the matching `ADEPTUS-WORKAROUND` (find them with `rg ADEPTUS-WORKAROUND`), and run `npm run typecheck` and `npm test`.
+It is an Amp thread: from a thread in Adeptus Code you can't reach it, so the feedback file is the report. Name the new items in your reply.
+
+When the intake thread reports that a fix has landed, update Adeptus, remove the matching `ADEPTUS-WORKAROUND` (find them with `rg ADEPTUS-WORKAROUND`), mark its item in the feedback file as fixed, and run `npm run typecheck` and `npm test`.
 
 ## Visual QA
 

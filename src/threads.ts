@@ -84,6 +84,10 @@ export const Pulse = Schema.Struct({
   circles: Schema.optional(Schema.Number),
   /** What its commander last wrote to it, after its job. */
   told: Schema.optional(Schema.Struct({ text: Schema.String, at: Schema.Number })),
+  /** The thread's `tokens` and `cached` by then. They grow while it works, which its summary on screen
+   * only shows once that is read again. */
+  tokens: Schema.optional(Schema.Number),
+  cached: Schema.optional(Schema.Number),
 })
 export type Pulse = typeof Pulse.Type
 export const Pulses = Schema.Record(Schema.String, Pulse)
@@ -140,9 +144,18 @@ export const ThreadSummary = Schema.Struct({
   created: Schema.optional(Schema.Number),
   began: Schema.optional(Schema.Number),
   updated: Schema.optional(Schema.Number),
-  /** Milliseconds its agent worked and tokens it used, over the turns that ended. */
+  /** Milliseconds its agent worked, over all turns, up to `workingSince` if that is set. An agent works
+   * from when its CLI starts until it has answered, tools included. Waiting for a free slot, for
+   * background commands it left running, and for the merge and its checks is not work. */
   worked: Schema.optional(Schema.Number),
+  /** Since when it works without a break. Only set while it does, so at any time `now` its total is
+   * `worked + (workingSince === undefined ? 0 : now - workingSince)`. */
+  workingSince: Schema.optional(Schema.Number),
+  /** Tokens it used over all turns, the running one included. Each call to the model counts everything
+   * it read, so most of them are usually `cached`: read again from the cache. A turn that was cut short
+   * before logs kept a running count adds none. `cached` is missing when a turn's log doesn't tell it. */
   tokens: Schema.optional(Schema.Number),
+  cached: Schema.optional(Schema.Number),
   turns: Schema.Number,
   state: ThreadState,
   /** The thread whose agent created this one. */
