@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Match, Option, Schema, Stream, SubscriptionRef } from "effect"
+import { Context, Effect, Layer, Match, Option, Queue, Schema, Stream, SubscriptionRef } from "effect"
 import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
@@ -389,14 +389,15 @@ const Composer = Page.component(
       "div",
       {
         class: "composer",
-        ...(props.thread && { ref: keepDraft({
-          id: props.thread.id, turns: props.thread.turns, latest: props.thread.latest, queued: props.thread.queued, mode, model, effort,
+        ref: keepDraft({
+          id: props.thread?.id ?? newDraft, turns: props.thread?.turns ?? 0, latest: props.thread?.latest ?? "", queued: props.thread?.queued ?? [], mode, model, effort,
           accepted: run._tag === "Succeeded" ? run.input.prompt : undefined,
+          refused: run._tag === "Refused",
           // The one that is open keeps its name, for the next message about it.
           sent: Effect.andThen(name(props.about?.open), chosen && !props.about?.stays ? address() : Effect.void),
           about: named?.id,
           restore: ({ about, ...choice }) => ui.state.update((s) => ({ ...s, ...choice, named: props.about?.helpers.find(({ id }) => id === about) })),
-        }) }),
+        }),
       },
       ui.el("div", { class: "write", id: props.at + "write", ...(props.about && { ref: nameOpen({ draft: props.thread?.id, opened }) }) },
       ui.el("div", { class: "about" }, ...(helper ? [
@@ -2419,6 +2420,14 @@ const decodeDraft = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Stru
   about: Schema.optional(Schema.String),
 })))
 
+type Draft = Option.Option.Value<ReturnType<typeof decodeDraft>>
+/** The place of New thread's draft, where a thread's has its ID. */
+const newDraft = "new"
+/** What stays of New thread's draft once `thread` is open: what was typed after it was sent, if this is the
+ * thread that it started. Undefined if the draft has nothing to do with it. */
+export const leftOf = ({ text, submitted }: Pick<Draft, "text" | "submitted">, { turns, latest }: Pick<OpenThread, "turns" | "latest">): string | undefined =>
+  submitted?.trim() && turns === 1 && latest.trim() === submitted.trim() ? text.slice(text.startsWith(submitted) ? submitted.length : text.length).trim() : undefined
+
 // If session storage is unavailable, still let the reader copy a draft on deletion.
 const unsavedDrafts = new Map<string, string>()
 const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "latest" | "queued"> & Choice & {
@@ -2427,14 +2436,23 @@ const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "lates
   /** The last message that the server took, which can be a moment before the page has read it. Until
    * the text goes, the next message would repeat it. */
   accepted: string | undefined
+  /** Whether the server didn't take the last message, so the draft wasn't sent after all. */
+  refused: boolean
   /** Runs once the server has the message. */
   sent: Effect.Effect<void>
 }>()(
-  (composer, { id, turns, latest, queued, mode, model, effort, about, restore, accepted, sent }, _, signal) => Effect.gen(function* () {
+  (composer, { id, turns, latest, queued, mode, model, effort, about, restore, accepted, refused, sent }, _, signal) => Effect.gen(function* () {
     const key = "adeptus-code:draft:" + id
     const field = composer.querySelector<HTMLTextAreaElement>('textarea[name="prompt"]')!
     const saved = Option.getOrUndefined(Option.flatMap(readStored(key), decodeDraft))
-    let submitted = saved?.submitted
+    let submitted = refused ? undefined : saved?.submitted
+    if (saved?.submitted !== submitted) saveStored(key, JSON.stringify({ ...saved, submitted }))
+    // A start leaves New thread before its message box hears that it worked.
+    if (id !== newDraft) {
+      const begun = Option.getOrUndefined(Option.flatMap(readStored("adeptus-code:draft:" + newDraft), decodeDraft))
+      const left = begun && leftOf(begun, { turns, latest })
+      if (left !== undefined) saveStored("adeptus-code:draft:" + newDraft, left && JSON.stringify({ ...begun, text: left, submitted: undefined }))
+    }
     let known = saved?.known
     const write = () => {
       if (submitted && !field.value.startsWith(submitted)) submitted = undefined
@@ -2796,6 +2814,23 @@ const jobsKeys = Page.ref<HTMLElement>()((mark, _, signal) => Effect.flatMap(Job
 const JobsOpen = Page.component({ uses: { jobs: Jobs }, follows: ({ jobs }) => ({ open: jobs }) }, (_: {}, _services, ui, { open }) =>
   open ? ui.el("span", { key: "open", class: "jobs-open", hidden: true, ref: jobsKeys() }) : ui.el("span", { key: "closed", hidden: true }))
 
+/** What a strip of tabs hides past one of its edges: whether anything, how many of those tabs need the
+ * person, and the nearest of them. */
+interface Edge { readonly more: boolean; readonly needs: number; readonly nearest?: string | undefined }
+interface Edges { readonly left: Edge; readonly right: Edge }
+/** How far the fade at an edge reaches with its button. The styles scroll a tab clear of it. */
+const fade = 56
+/** `before` and `after` are how far the strip scrolls each way. `signs` are the signs of the tabs that need
+ * the person, in order: a tab whose sign can be seen isn't hidden. */
+export const edgesOf = ({ left, right, before, after }: { readonly left: number; readonly right: number; readonly before: number; readonly after: number },
+  signs: ReadonlyArray<{ readonly id: string; readonly left: number; readonly right: number }>): Edges => {
+  // The strip's own padding hides nothing.
+  const [back, on] = [before > 4, after > 4]
+  const past = back ? signs.filter((sign) => sign.left < left + fade) : []
+  const ahead = on ? signs.filter((sign) => sign.right > right - fade) : []
+  return { left: { more: back, needs: past.length, nearest: past.at(-1)?.id }, right: { more: on, needs: ahead.length, nearest: ahead[0]?.id } }
+}
+
 /** The tabs of the layout without a sidebar. This browser remembers them. */
 class Tabs extends Context.Service<Tabs, {
   /** The threads with a tab, in order, once the browser has read its cookie. The first page has them too. */
@@ -2807,10 +2842,14 @@ class Tabs extends Context.Service<Tabs, {
   /** What commanders last reported, by thread, for the cards of their tabs. */
   readonly reports: SubscriptionRef.SubscriptionRef<Readonly<Record<string, string>>>
   readonly readReport: (id: string) => Effect.Effect<void>
+  /** What of the strip is out of sight, once it was measured. */
+  readonly edges: SubscriptionRef.SubscriptionRef<Edges | undefined>
+  readonly measure: (strip: HTMLElement) => Effect.Effect<void>
 }>()("harness/Tabs") {
   static readonly layer = Layer.effect(Tabs, Effect.gen(function* () {
     const kept = yield* SubscriptionRef.make<ReadonlyArray<string> | undefined>(undefined)
     const reports = yield* SubscriptionRef.make<Readonly<Record<string, string>>>({})
+    const edges = yield* SubscriptionRef.make<Edges | undefined>(undefined)
     const threads = Effect.ignore(Workspace.invalidate({}))
     const read = (id: string) => Thread.get({ id })
     const reads = yield* Effect.context<Effect.Services<typeof threads> | Effect.Services<ReturnType<typeof read>>>()
@@ -2826,6 +2865,16 @@ class Tabs extends Context.Service<Tabs, {
       close: (id) => change((tabs) => tabs.filter((tab) => tab !== id)),
       readThreads: Effect.provideContext(threads, reads),
       reports,
+      edges,
+      measure: (strip) => Effect.flatMap(SubscriptionRef.get(edges), (was) => {
+        const { left, right } = strip.getBoundingClientRect()
+        const now = edgesOf({ left, right, before: strip.scrollLeft, after: strip.scrollWidth - strip.clientWidth - strip.scrollLeft },
+          Array.from(strip.querySelectorAll<HTMLElement>('[data-state="need"]'), (tab) => {
+            const { left, right } = tab.querySelector(".tile")!.getBoundingClientRect()
+            return { id: tab.dataset.thread!, left, right }
+          }))
+        return JSON.stringify(now) === JSON.stringify(was) ? Effect.void : SubscriptionRef.set(edges, now)
+      }),
       // A card shows without the report if it can't be read.
       readReport: (id) => read(id).pipe(
         Effect.flatMap(({ crew }) => SubscriptionRef.update(reports, (all) => ({ ...all, [id]: crew?.report?.text ?? "" }))), Effect.ignore, Effect.provideContext(reads)),
@@ -2841,14 +2890,50 @@ const rememberTabs = Page.ref<HTMLElement, { readonly needed: string; readonly k
     Effect.andThen(Stream.fromEventListener(window, "focus").pipe(Stream.runForEach(() => sync))),
   )
 }))
-/** Keeps the open tab in sight in a strip that scrolls. `tabs` are the ones in it. */
+/** Keeps the open tab in sight in a strip that scrolls. The styles put it there in the first page. `tabs`
+ * are the ones in it. */
 const showTab = Page.ref<HTMLElement, { readonly tabs: string; readonly open: string }>()((strip, _, __, signal) => Effect.sync(() => {
-  const show = () => strip.querySelector('[aria-current="page"]')?.closest("li")?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  const show = () => {
+    const tab = strip.querySelector('[aria-current="page"]')?.closest("li")
+    const before = tab?.previousElementSibling
+    // Where the styles still hold the tab at the edge it counts as in sight. Its place is after the one before.
+    if (tab && before && getComputedStyle(tab).position === "sticky") {
+      strip.scrollLeft += Math.max(0, before.getBoundingClientRect().right + tab.offsetWidth - strip.getBoundingClientRect().right + parseFloat(getComputedStyle(strip).scrollPaddingInlineEnd))
+    }
+    tab?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  }
   // It also tells the first size.
   const sized = new ResizeObserver(show)
   sized.observe(strip)
   signal.addEventListener("abort", () => sized.disconnect())
 }))
+/** Looks again at what the strip hides when a tab comes, goes, needs the person or changes its width.
+ * The strip itself hears when it scrolls. */
+const watchEdges = Page.ref<HTMLElement, { readonly tabs: string; readonly needs: string }>()((nav) => Effect.flatMap(Tabs, ({ measure }) => {
+  const strip = nav.querySelector<HTMLElement>(".tab-strip")!
+  return Stream.callback<void>((queue) => Effect.acquireRelease(
+    Effect.sync(() => {
+      const sized = new ResizeObserver(() => Queue.offerUnsafe(queue, undefined))
+      for (const part of [strip, ...strip.children]) sized.observe(part)
+      return sized
+    }),
+    (sized) => Effect.sync(() => sized.disconnect()),
+  )).pipe(Stream.runForEach(() => measure(strip)))
+}))
+/** At an edge of the strip: how many tabs past it need the person. It scrolls to the nearest one. */
+const edgeButton = (ui: Page.TemplateUI, side: "left" | "right", { needs, nearest }: Edge) => {
+  const label = `${plural(needs, "tab")} on the ${side} ${needs === 1 ? "needs" : "need"} you. Show the nearest`
+  const arrow = icon(ui, side === "left" ? "chevronLeft" : "chevronRight", { size: 12 })
+  return Press(ui, { id: "tabs-" + side, content: side === "left" ? [arrow, String(needs)] : [String(needs), arrow], attrs: {
+    class: "tab-edge", "data-side": side, "aria-label": label, title: label,
+    on: { click: (event: MouseEvent) => Effect.sync(() => {
+      const tab = document.querySelector<HTMLElement>(`.tab[data-thread="${CSS.escape(nearest!)}"]`)
+      tab?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
+      // Pressed with a key, it can go away with the focus.
+      if (event.detail === 0) tab?.querySelector<HTMLElement>(".tab-link")?.focus({ preventScroll: true })
+    }) },
+  } })
+}
 
 type TabCrew = Crew<ThreadsProps["threads"][number]>
 /** What the thread of a tab asks, with the whole command, or what it last said, and its commander's report. */
@@ -2908,7 +2993,7 @@ const closeTab = (ui: Page.TemplateUI, id: string, title: string, close: Effect.
 /** The top of the window in the layout without a sidebar: a tab for each open thread, and on a narrow
  * window which of the two parts shows. `fresh` while New thread is open, which then has the last tab. */
 const TopBar = Page.component(
-  { uses: { feed: LiveFeed, tabs: Tabs, nav: Navigator }, follows: ({ feed, tabs }) => ({ live: feed.pulses, kept: tabs.kept }) },
+  { uses: { feed: LiveFeed, tabs: Tabs, nav: Navigator }, follows: ({ feed, tabs }) => ({ live: feed.pulses, kept: tabs.kept, edges: tabs.edges }) },
   ({ threads, newHref, open, fresh, parts, shown, ...props }: Pick<ThreadsProps, "threads" | "newHref"> & {
     /** The tabs that the server read. */
     readonly tabs: ReadonlyArray<string>
@@ -2916,7 +3001,7 @@ const TopBar = Page.component(
     readonly fresh: boolean
     readonly parts: { readonly left: string; readonly right: string; readonly crew: boolean } | undefined
     readonly shown: "left" | "right"
-  }, { tabs: { close }, nav }, ui, { live, kept }) => {
+  }, { tabs: { close, measure }, nav }, ui, { live, kept, edges }) => {
     const groups = groupsOf(threads)
     const crews = tabsOf(groups, kept ?? props.tabs, open)
     const ids = crews.map(({ lead }) => lead.thread.id)
@@ -2940,12 +3025,15 @@ const TopBar = Page.component(
     return ui.el("header", { class: "bar-top", ref: rememberTabs({
       needed: neededTabs(groups, open).join("."), known: threads.map(({ thread }) => thread.id).join("."), unlisted: threads.some(({ thread }) => thread.id === open) ? undefined : open }) },
       ui.el("span", { class: "mark", "aria-hidden": "true" }),
-      ui.el("nav", { "aria-label": "Open threads" },
-        ui.el("ul", { class: "tab-strip", ref: showTab({ tabs: ids.join("."), open: fresh ? "new" : own?.lead.thread.id ?? "" }) },
+      ui.el("nav", { "aria-label": "Open threads", ...(edges && { "data-measured": "" }), ...(edges?.left.more && { "data-before": edges.left.needs ? "needs" : "more" }), ...(edges?.right.more && { "data-after": edges.right.needs ? "needs" : "more" }),
+        ref: watchEdges({ tabs: ids.join(".") + (fresh ? ".new" : ""), needs: crews.map(({ need = "" }) => need).join(".") }) },
+        ...(edges?.left.needs ? [edgeButton(ui, "left", edges.left)] : []),
+        ui.el("ul", { class: "tab-strip", key: "strip", ref: showTab({ tabs: ids.join("."), open: fresh ? "new" : own?.lead.thread.id ?? "" }), on: { scroll: ({ currentTarget }: Event) => measure(currentTarget as HTMLElement) } },
           ...crews.map((crew) => ThreadTab(ui, { key: crew.lead.thread.id, crew, words: tabState(crew, (thread) => newest(thread, live)?.health.word).words, current: crew === own, close: leave(crew.lead.thread.id) })),
           ...(fresh ? [ui.el("li", { key: "new", class: "tab", "data-state": "none" },
             ui.el("a", { class: "tab-link", href: newHref, "aria-current": "page" }, icon(ui, "pencil"), ui.el("span", { class: "title" }, "New thread")),
-            ...(ids.length ? [closeTab(ui, "tab-close-new", "New thread", leave("new"))] : []))] : []))),
+            ...(ids.length ? [closeTab(ui, "tab-close-new", "New thread", leave("new"))] : []))] : [])),
+        ...(edges?.right.needs ? [edgeButton(ui, "right", edges.right)] : [])),
       iconLink(ui, { class: "tab-new", href: newHref, icon: "plus", label: "New thread", attrs: { title: "New thread" } }),
       spacer(ui),
       ...(parts ? [tabs(ui, { label: "Shown part", class: "part-switch", items: [

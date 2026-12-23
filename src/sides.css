@@ -30,9 +30,25 @@
     /* ---- The top bar */
     .bar-top { display: flex; grid-area: bar; align-items: center; gap: 4px; min-width: 0; padding: 0 50px 0 16px; }
     .bar-top > .mark { flex: none; width: 16px; height: 16px; margin-right: 8px; border-radius: 5px; background: var(--accent); }
-    .bar-top > nav { display: flex; min-width: 0; }
+    .bar-top > nav { position: relative; display: flex; min-width: 0; }
     /* Room for the focus rings, which a strip that scrolls would cut. */
-    .tab-strip { display: flex; gap: 4px; min-width: 0; margin: -4px; padding: 4px; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline: 4px; scrollbar-width: none; list-style: none; }
+    .tab-strip { display: flex; gap: 4px; min-width: 0; margin: -4px; padding: 4px; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline: 64px; scrollbar-width: none; list-style: none; }
+    /* The first page starts with the open tab in sight, before any script. A browser that can't do that holds
+     * the tab at the edge until the script has scrolled to it. */
+    .tab:has([aria-current="page"]) { scroll-initial-target: nearest; }
+    @supports not (scroll-initial-target: nearest) {
+      nav:not([data-measured]) .tab:has([aria-current="page"]) { position: sticky; z-index: 1; inset-inline: 64px; }
+      nav:not([data-measured]) .tab:has([aria-current="page"]):last-child { right: 4px; }
+    }
+    /* Where more tabs follow, the strip fades into the bar. */
+    .bar-top > nav[data-before]::before, .bar-top > nav[data-after]::after { content: ""; position: absolute; z-index: 1; inset-block: -4px; width: 32px; pointer-events: none; }
+    .bar-top > nav[data-before]::before { left: -4px; background: linear-gradient(to right, var(--sunken), transparent); }
+    .bar-top > nav[data-after]::after { right: -4px; background: linear-gradient(to left, var(--sunken), transparent); }
+    .bar-top > nav[data-before="needs"]::before { width: 64px; background: linear-gradient(to right, var(--sunken) 60%, transparent); }
+    .bar-top > nav[data-after="needs"]::after { width: 64px; background: linear-gradient(to left, var(--sunken) 60%, transparent); }
+    .tab-edge { position: absolute; z-index: 2; top: 5px; display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 36px; height: 24px; padding: 0 6px; border: 0; border-radius: 8px; color: var(--accent-text); background: var(--accent-soft); font: 600 11px/16px var(--sans); cursor: pointer; }
+    .tab-edge[data-side="left"] { left: 0; }
+    .tab-edge[data-side="right"] { right: 0; }
     /* Tabs share what room there is, down to where a name still says something. */
     .tab { position: relative; flex: 0 1 auto; min-width: 124px; max-width: 280px; }
     .tab[data-state="words"] { min-width: 188px; }
@@ -43,11 +59,14 @@
     .tab-link .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tab-link small { flex: none; color: var(--text3); font-size: 11px; font-weight: 400; line-height: 16px; }
     .tab-link:has(.tile) { padding-right: 8px; color: var(--text); }
-    .tab-link[aria-current] { color: var(--text); background: var(--raised); }
-    .tab:hover > .tab-host > .tab-link { background: var(--raised); }
+    .tab-link[aria-current] { color: var(--text); background: var(--plain); }
+    /* The open tab is filled, and the one under the pointer only has an edge. */
+    .tab:hover > .tab-host > .tab-link:not([aria-current]) { color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
     /* The button lies over the tab's end, so the tabs keep their width under the pointer. */
-    .tab-close { position: absolute; top: 5px; right: 5px; min-width: 24px; height: 24px; border-radius: 6px; background: var(--raised); opacity: 0; pointer-events: none; }
-    .tab-close:hover { color: var(--text); background: var(--sunken); }
+    .tab-close { position: absolute; top: 5px; right: 5px; min-width: 24px; height: 24px; border-radius: 6px; background: var(--sunken); opacity: 0; pointer-events: none; }
+    .tab > .tab-close:hover { color: var(--text); background: var(--line); }
+    .tab:has([aria-current="page"]) > .tab-close { background: var(--plain); }
+    .tab:has([aria-current="page"]) > .tab-close:hover { background: var(--sunken); }
     .tab:is(:hover, :has(:focus-visible)) > .tab-close { opacity: 1; pointer-events: auto; }
     .tab:is(:hover, :has(:focus-visible)):has(> .tab-close) small { opacity: 0; }
     .tab:is(:hover, :has(:focus-visible)):has(> .tab-close) .tab-link:not(:has(small)) .title { margin-right: 14px; }

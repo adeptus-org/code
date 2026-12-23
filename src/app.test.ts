@@ -8,7 +8,7 @@ import { TestClock } from "effect/testing"
 import { keepTabs, layoutIn, Thread, tabsIn } from "./threads"
 import { vi } from "vitest"
 import { LiveFeed, Turn } from "./turn"
-import { app, noticeFor, trackPaneFocus } from "./app"
+import { app, edgesOf, leftOf, noticeFor, trackPaneFocus } from "./app"
 import { fakeThreads, thread } from "./threads.fake"
 
 // The router runs without a browser: in-memory history, no session, no cache and
@@ -236,4 +236,25 @@ it("remembers the tabs of threads that it doesn't know, unless there are too man
   // First the ones that may be gone, then the oldest, and never one that has to be there.
   expect(keepTabs(many, ["new"], many.filter((id) => id !== "t7"))).toEqual([...many.filter((id) => id !== "t7"), "new"])
   expect(keepTabs(many, ["t0", "new"], [...many, "new"])).toEqual([...many.filter((id) => id !== "t1"), "new"])
+})
+
+it("counts the tabs past each edge of the strip whose sign can't be seen, and finds the nearest", () => {
+  const sign = (id: string, left: number) => ({ id, left, right: left + 24 })
+  const signs = [sign("a", -300), sign("b", 20), sign("c", 500), sign("d", 960), sign("e", 1400)]
+  const strip = { left: 0, right: 1000 }
+  expect(edgesOf({ ...strip, before: 400, after: 600 }, signs)).toEqual({ left: { more: true, needs: 2, nearest: "b" }, right: { more: true, needs: 2, nearest: "d" } })
+  // Nothing fades at an end of the strip, so a sign there is in sight. Its own padding is no more tabs.
+  expect(edgesOf({ ...strip, before: 4, after: 4 }, signs.slice(1, 4))).toEqual({ left: { more: false, needs: 0, nearest: undefined }, right: { more: false, needs: 0, nearest: undefined } })
+  expect(edgesOf({ ...strip, before: 400, after: 600 }, [])).toMatchObject({ left: { more: true, needs: 0 }, right: { more: true, needs: 0 } })
+})
+
+it("drops New thread's draft only for the thread that it started", () => {
+  const draft = { text: "Build it\n", submitted: "Build it\n" }
+  expect(leftOf(draft, { turns: 1, latest: "Build it" })).toBe("")
+  // Typed on while the thread started.
+  expect(leftOf({ ...draft, text: "Build it\nThen test it" }, { turns: 1, latest: "Build it" })).toBe("Then test it")
+  expect(leftOf(draft, { turns: 1, latest: "Something else" })).toBeUndefined()
+  expect(leftOf(draft, { turns: 2, latest: "Build it" })).toBeUndefined()
+  // Never sent, or refused.
+  expect(leftOf({ text: "Build it", submitted: undefined }, { turns: 1, latest: "Build it" })).toBeUndefined()
 })
