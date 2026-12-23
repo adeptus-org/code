@@ -701,6 +701,8 @@ const healthEnd = (ui: Page.TemplateUI, thread: ThreadSummary, pulse: Pulse) => 
 /** Remembers the helper whose row has keyboard focus. Its list doesn't fold it once it is done, which
  * would drop the focus. One in a list of done helpers is there already. */
 const holding = (hold: (id: string | undefined) => Effect.Effect<void>) => ({
+  focusout: ({ relatedTarget }: FocusEvent) =>
+    relatedTarget instanceof Element && !relatedTarget.closest("li[data-helper]") ? hold(undefined) : Effect.void,
   focusin: ({ target }: Event) => Effect.suspend(() => {
     if (!(target instanceof HTMLElement) || !target.matches(":focus-visible")) return Effect.void
     return hold(target.closest("details, [data-done]") ? undefined : target.closest<HTMLElement>("li[data-helper]")?.dataset.helper)
@@ -884,7 +886,8 @@ const CrewRows = Page.component(
     const busy = group === "needs" || group === "working"
     // A helper on screen is never hidden from the list by itself.
     const shown = ({ href }: typeof lead) => href === page.href.split("?")[0]
-    const open = chosen[id] ?? (busy || helpers.some(shown))
+    // Neither is one with keyboard focus, which closing the list would drop.
+    const open = chosen[id] ?? (busy || helpers.some(shown) || ui.state.value.held !== undefined)
     const doneOpen = chosen[id + ":done"] ?? false
     // Nobody leaves the list of those that are done while it is open, or rows would jump under the pointer.
     const { listed, done } = foldedOf(helpers, ({ thread }) => newest(thread, live)?.health.word, (helper) => !doneOpen && (shown(helper) || helper.thread.id === ui.state.value.held))
@@ -1684,13 +1687,17 @@ const SendBack = sendOver("side")
 
 // Removing a focused control can leave focus on the body before the replacement ref runs.
 const focused = new WeakMap<TurnState, Element>()
+/** The controls of a dock that have had focus. */
+const docked = new WeakSet<Element>()
 /** When a key was last pressed in a pane. */
 const typedAt = new WeakMap<TurnState, number>()
 export const trackPaneFocus = (element: HTMLElement, turn: TurnState, signal: AbortSignal) => {
   const remember = () => {
     const active = element.ownerDocument.activeElement
-    if (active && element.contains(active)) focused.set(turn, active)
-    else focused.delete(turn)
+    if (active && element.contains(active)) {
+      focused.set(turn, active)
+      if (active.closest(".composer-area")) docked.add(active)
+    } else focused.delete(turn)
   }
   remember()
   element.ownerDocument.addEventListener("focusin", remember, { signal })
@@ -1824,7 +1831,8 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
     const section = dock.closest("section.thread")!
     // A helper's bar has no field, only the way to its commander.
     const field = dock.querySelector<HTMLElement>("textarea, input[name='prompt']:not([type='hidden']), .bar .main")
-    const moved = focused.get(turn)?.isConnected === false && doc.activeElement === doc.body
+    const last = focused.get(turn)
+    const moved = last?.isConnected === false && docked.has(last) && doc.activeElement === doc.body
     if (moved) field?.focus({ preventScroll: true })
     let since = performance.now()
     // Someone may still be typing a message when a request takes its place. Until they pause, the first
@@ -2763,10 +2771,10 @@ const HelperSwitch = (ui: Page.TemplateUI, { helpers }: CrewView, shown: string)
 /** Whether anyone in the crew does something that the panel shows as it changes. */
 const isBusy = ({ lead, helpers }: CrewView) => [lead, ...helpers].some(({ state }) => state === "running")
 
-/** Reads a crew again while its panel is open. The feed tells when a turn starts or ends, not what
+/** Reads a crew again while `element` shows it. The feed tells when a turn starts or ends, not what
  * an agent does in between. */
-const refreshCrew = Page.ref<HTMLElement>()((element) => Effect.flatMap(LiveFeed, ({ readThreads }) =>
-  Effect.suspend(() => element.ownerDocument.hidden || !element.checkVisibility() ? Effect.void : readThreads).pipe(Effect.delay("3 seconds"), Effect.forever)))
+const readAgain = (element: HTMLElement) => Effect.flatMap(LiveFeed, ({ readThreads }) =>
+  Effect.suspend(() => element.ownerDocument.hidden || !element.checkVisibility() ? Effect.void : readThreads).pipe(Effect.delay("3 seconds"), Effect.forever))
 
 /** One line about what a thread of the crew does, or how it stands. */
 const crewLine = (thread: ThreadSummary, doing: string | undefined) =>
@@ -2829,15 +2837,53 @@ const CrewPanel = Page.component(
   },
 )
 
-/** The crew view's two tabs. A click on the page moves the focus to the crew's button, since the other
- * tab brings its own links. A phone's sheet keeps them. */
+let tabbed = false
+const tabClicked = { click: () => Effect.sync(() => { tabbed = true }) }
+/** Gives the tab that was opened the focus of the one that was clicked, which went with its view. */
+const takeTabFocus = Page.ref<HTMLElement>()((tab) => Effect.sync(() => {
+  if (tabbed) tab.focus()
+  tabbed = false
+}))
+/** The crew view's two tabs. Each view on the page brings its own. A phone's sheet keeps them. */
 type CrewTabs = Readonly<Record<"now" | "history", string>>
 const crewTabs = (ui: Page.TemplateUI, shown: keyof CrewTabs, hrefs: CrewTabs, sheet = false) =>
   ui.el("nav", { class: "crew-tabs", "aria-label": "Crew view" }, ...(["now", "history"] as const).map((name) =>
-    ui.el("a", { key: name, class: "picker", href: hrefs[name], "data-router-history": "replace", ...(name === shown && { "aria-current": "true" }), ...(!sheet && { on: toCrewButton }) }, tx(ui, name === "now" ? "Now" : "History"))))
+    ui.el("a", { key: name, class: "picker", href: hrefs[name], "data-router-history": "replace", ...(name === shown && { "aria-current": "true" }), ...(!sheet && { on: tabClicked, ...(name === shown && { ref: takeTabFocus() }) }) }, tx(ui, name === "now" ? "Now" : "History"))))
 
 /** How many helpers the crew view lists before it folds the ones that are done. */
 const unfoldedSteps = 7
+
+/** Whether the page on its way was asked for with Back or Forward. */
+let returning = false
+const noticeReturn = (signal: AbortSignal) => Effect.sync(() => {
+  window.addEventListener("popstate", () => { returning = true }, { signal })
+  document.addEventListener("click", () => { returning = false }, { signal, capture: true })
+})
+const places = new Map<string, number>()
+/** Back and Forward show the crew view where the reader left it. A link to it starts at the top. While
+ * the crew is `busy`, it reads it again. */
+const keepPlace = Page.ref<HTMLElement, { readonly at: string; readonly busy: boolean }>()((element, { at, busy }, _, signal) => Effect.suspend(() => {
+  if (returning) element.scrollTop = places.get(at) ?? 0
+  returning = false
+  element.addEventListener("scroll", () => places.set(at, element.scrollTop), { signal, passive: true })
+  return busy ? readAgain(element) : Effect.void
+}))
+
+/** Moves the focus of a row that goes away, such as what a helper does now, to the newest row of the
+ * same thread. */
+const keepRow = Page.ref<HTMLElement>()((list, _, signal) => Effect.acquireRelease(Effect.sync(() => {
+  let last: Element | undefined
+  list.addEventListener("focusin", ({ target }) => { last = target instanceof Element ? target : undefined }, { signal })
+  // A browser can blur a row as it is removed, which isn't leaving it.
+  list.addEventListener("focusout", () => queueMicrotask(() => { if (last?.isConnected && !list.contains(document.activeElement)) last = undefined }), { signal })
+  const changed = new MutationObserver(() => {
+    if (last === undefined || last.isConnected || document.activeElement !== document.body) return
+    const thread = last.closest("li")?.dataset.by
+    ;(list.querySelector<HTMLElement>(`li[data-by="${CSS.escape(thread ?? "")}"] > a`) ?? list.querySelector<HTMLElement>("li > a"))?.focus({ preventScroll: true })
+  })
+  changed.observe(list, { childList: true })
+  return changed
+}), (changed) => Effect.sync(() => changed.disconnect())).pipe(Effect.asVoid))
 
 /** What each helper was started for, what it did and how it is doing, in the order they were started.
  * It takes the conversation's place. */
@@ -2867,7 +2913,7 @@ const CrewNow = Page.component(
     const key = (kind: string, words: string) => ui.el("span", {}, ui.svg("svg", { class: "pulse", width: kind === "wait" ? "15" : "3", height: "14", viewBox: `0 0 ${kind === "wait" ? 15 : 3} 14`, "aria-hidden": "true" },
       ...(kind === "wait" ? [1.5, 7.5, 13.5].map((cx) => ui.svg("circle", { cx: String(cx), cy: "7", r: "1.3" }))
         : [ui.svg("rect", { "data-bar": kind, y: String(7 - barHeights[kind]! * 7), width: "3", height: String(barHeights[kind]! * 14), rx: "1.5" })])), words)
-    return ui.el("section", { class: "crew-now", "aria-label": "Crew", on: holding((held) => ui.state.update((s) => ({ ...s, held }))) },
+    return ui.el("section", { class: "crew-now", "aria-label": "Crew", ref: keepPlace({ at: "now " + shown, busy: false }), on: holding((held) => ui.state.update((s) => ({ ...s, held }))) },
       ui.el("header", {},
         ui.el("div", {}, ui.el("p", {}, glyph(ui, crew.lead), `Crew, ${plural(helpers.length, "helper")}`),
           ui.el("h2", {}, [...words].map(([word, { length }]) => `${length} ${word.toLowerCase()}`).join(", "))),
@@ -2913,8 +2959,8 @@ const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs }
     ...(arrow === undefined ? [] : [line(`M10 18H${x(arrow) - 6}M${x(arrow) - 10} 14L${x(arrow) - 5} 18L${x(arrow) - 10} 22`, { class: "arrow" })]),
     ...cells.flatMap(({ thread, column, dot }) => dot === undefined ? []
       : [ui.svg("circle", { "data-dot": dot, "data-provider": providerOf(threads.get(thread)?.model ?? "default"), ...(dot === "live" && { class: "live" }), cx: String(x(column)), cy: "18", r: dot === "live" ? "5.5" : "4.5" })]))
-  const row = (key: string, href: string, name: string, mark: ReadonlyArray<Page.TemplateNode>, said: ReadonlyArray<Page.TemplateNode | string>, { took = "", when, quote, tone }: { readonly took?: string; readonly when: string; readonly quote?: string | undefined; readonly tone?: "fault" | "merged" | undefined }, drawn: Row) =>
-    ui.el("li", { key }, rail(drawn), ui.el("a", { href },
+  const row = (key: string, by: string | undefined, href: string, name: string, mark: ReadonlyArray<Page.TemplateNode>, said: ReadonlyArray<Page.TemplateNode | string>, { took = "", when, quote, tone }: { readonly took?: string; readonly when: string; readonly quote?: string | undefined; readonly tone?: "fault" | "merged" | undefined }, drawn: Row) =>
+    ui.el("li", { key, ...(by && { "data-by": by }) }, rail(drawn), ui.el("a", { href },
       ui.el("b", { class: "title" }, name),
       ui.el("span", { class: "said", ...(tone && { "data-tone": tone }) }, ...mark, ui.el("span", {}, ...said)),
       ui.el("small", { class: "took" }, took), ui.el("small", { class: "when" }, when),
@@ -2944,13 +2990,14 @@ const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs }
       Match.when("stopped", () => [[], ["Stopped"]]),
       Match.exhaustive,
     )
-    return row(`${at} ${kind} ${by} ${to}`, threadHref(open.thread, { turn: open.turn }), nameOf(by), marks, said,
+    return row(`${at} ${kind} ${by} ${to}`, by, threadHref(open.thread, { turn: open.turn }), nameOf(by), marks, said,
       { took: took === undefined ? "" : more ? `after ${ageOf(took).replace(" ", " more ")}` : "after " + ageOf(took), when: sentAt(at), quote, tone: kind === "merged" ? kind : kind === "failed" || (kind === "held" && times > 1) ? "fault" : undefined }, drawn)
   }
-  return ui.el("section", { class: tabs ? "crew-history" : "crew-history panel-body", "aria-label": "Crew history", ...(isBusy(crew) && { ref: refreshCrew() }) },
+  return ui.el("section", { class: tabs ? "crew-history" : "crew-history panel-body", "aria-label": "Crew history", ref: keepPlace({ at: "history " + lead.id, busy: isBusy(crew) }) },
     ...(tabs ? [ui.el("header", {}, ui.el("h2", {}, "History"), crewTabs(ui, "history", tabs))] : []),
-    ui.el("ol", { "aria-label": "What happened, newest first", ...(columns > 7 && { "data-crowded": "" }), style: `--rail: ${x(columns - 1) + 26}px` },
-      ...live.map((thread, index) => row("now " + thread.id, threadHref(thread.id), titleOf(thread.title), [], [crewLine(thread, crew.doing[thread.id])],
+    ...(events.length + live.length === 0 ? [ui.el("p", {}, "This crew worked before the app kept times, so it has no history.")] : []),
+    ui.el("ol", { "aria-label": "What happened, newest first", ref: keepRow(), ...(columns > 7 && { "data-crowded": "" }), style: `--rail: ${x(columns - 1) + 26}px` },
+      ...live.map((thread, index) => row("now " + thread.id, thread.id, threadHref(thread.id), titleOf(thread.title), [], [crewLine(thread, crew.doing[thread.id])],
         { took: thread.began === undefined ? "" : ageOf(now - thread.began) + " so far", when: "Now" }, rows[events.length + index]!)).reverse(),
       ...events.map((event, index) => told(event, rows[index]!)).reverse()))
 })
@@ -3259,7 +3306,7 @@ export const threadPage = Page.define({
 
 /** Reads which crews this browser opened or closed. The server can't know, so it draws them all as
  * they open by themselves. */
-const rememberCrews = Page.ref<HTMLElement>()(() => Effect.flatMap(Crews, ({ remember }) => remember))
+const rememberCrews = Page.ref<HTMLElement>()((_, __, signal) => Effect.andThen(noticeReturn(signal), Effect.flatMap(Crews, ({ remember }) => remember)))
 
 // Starts the layout's change feed once the shell is in the browser.
 const followServer = Page.ref<HTMLElement, Versions>()((_, versions) =>

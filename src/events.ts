@@ -27,6 +27,10 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
     let lands = false
     let asking = false
     let text = ""
+    /** Whether it did something since it last wrote to another thread. */
+    let acted = false
+    /** The answers it offered with its last question. */
+    let offered: ReadonlyArray<string> = []
     /** Its last work came to nothing, so what the commander writes next sends it back. */
     let fell = false
     let again = false
@@ -36,7 +40,7 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
     const ended = (at: number) => ({ by: id, to: [], took: at * 1000, ...(again && { more: true }) })
     const finish = (at: number) => {
       fell = false
-      if (id !== lead && !asking && !wrote.has(`${id} ${turn}`)) add(at, { kind: "finished", ...ended(at), text: lastSentence(text) })
+      if (id !== lead && !asking && (acted || !wrote.has(`${id} ${turn}`))) add(at, { kind: "finished", ...ended(at), text: lastSentence(text) })
     }
     for (const { at, began: start, event } of entries) Match.value(event).pipe(
       Match.tag("prompt", (prompt) => {
@@ -44,9 +48,10 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
         again = fell
         lands = prompt.worktree === true && prompt.mode === "build"
         text = ""
+        acted = false
         const asked = prompts[turn++]!
         Match.value(asked).pipe(
-          Match.tag("Decision", ({ command, approved }) => add(0, { kind: approved ? "approved" : "refused", to: [id], text: command })),
+          Match.tag("Decision", ({ command, approved, text }) => add(0, { kind: approved ? "approved" : "refused", to: [id], text: approved || text === "" || offered.includes(text) ? command : text.slice(0, 400) })),
           // A helper's first message is its job, which its start already says.
           Match.tag("Words", ({ text, about }) => turn === 1 && id !== lead ? undefined
             : add(0, { kind: asking ? "answered" : "asked", to: [about ?? id], text: text.slice(0, 400) })),
@@ -63,8 +68,10 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
       Match.tag("child", ({ thread }) => ids.has(thread) ? add(at, { kind: "started", by: id, to: [thread] }) : undefined),
       Match.tag("text-start", () => { text = "" }),
       Match.tag("text", (part) => { text += part.text }),
-      Match.tag("ask", ({ question, command }) => {
+      Match.tag("tool", ({ name }) => { acted = !name.endsWith("send_message") }),
+      Match.tag("ask", ({ question, command, others }) => {
         asking = true
+        offered = others
         add(at, { kind: command === undefined ? "asks" : "wants", ...ended(at), text: command ?? question })
       }),
       Match.tag("done", ({ ok }) => {
@@ -129,6 +136,9 @@ interface Span {
   readonly dots: Map<number, NonNullable<Cell["dot"]>>
 }
 
+/** Whether the helper waits below row `below`. That its work wasn't merged doesn't end the wait. */
+const waits = ({ dots }: Span, below: number) => [...dots].findLast(([at, dot]) => at < below && dot !== "fault")?.[1] === "waits"
+
 const ends = (kind: CrewEvent["kind"]) => kind === "merged" || kind === "finished"
 
 /** The lines beside `events`, a row for each and then for each thread of `live`, which
@@ -149,7 +159,7 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, live: Rea
   }
   const arrows = new Map<number, Span>()
   events.forEach(({ kind, by, to }, row) => {
-    const dot = Match.value(kind).pipe(
+    const mark = Match.value(kind).pipe(
       Match.whenOr("held", "failed", () => "fault" as const),
       Match.whenOr("asks", "wants", () => "waits" as const),
       Match.orElse(() => "event" as const),
@@ -157,15 +167,17 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, live: Rea
     // What the person writes shows on the line of the thread that gets it.
     const at = by ?? to[0]!
     const helpers = to.filter((thread) => thread !== lead)
-    if (at === lead) own.dots.set(row, dot)
+    if (at === lead) own.dots.set(row, mark)
     else {
       const span = spanOf(at, row, false)
       span.to = row
-      if (ends(kind)) {
+      // A command can wait for the person after the work of its turn is in, and then the line goes on.
+      if (ends(kind) && waits(span, row)) own.dots.set(row, "event")
+      else if (ends(kind)) {
         span.returns = true
         own.dots.set(row, "event")
         now.delete(at)
-      } else span.dots.set(row, dot)
+      } else span.dots.set(row, mark)
     }
     if (by !== undefined) for (const thread of helpers) {
       const known = now.has(thread)
@@ -176,7 +188,7 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, live: Rea
       if (known && by === lead) arrows.set(row, span)
     }
   })
-  live.forEach(({ id, waits }, index) => spanOf(id, events.length + index, false).dots.set(events.length + index, waits ? "waits" : "live"))
+  live.forEach((thread, index) => spanOf(thread.id, events.length + index, false).dots.set(events.length + index, thread.waits ? "waits" : "live"))
   for (const [thread, span] of now) if (open.has(thread)) span.to = count - 1
 
   // A line takes the first column that is free again.
@@ -193,8 +205,7 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, live: Rea
       cells: placed.flatMap(({ span, column }): ReadonlyArray<Cell> => {
         const { thread, from, to, leaves, returns, dots } = span
         if (row < from || row > to) return []
-        // That its work wasn't merged doesn't end the wait for an answer.
-        const line = (below: number): Line => [...dots].findLast(([at, dot]) => at < below && dot !== "fault")?.[1] === "waits" ? "dotted" : "solid"
+        const line = (below: number): Line => waits(span, below) ? "dotted" : "solid"
         const top = to === count - 1 && (thread === lead ? open.size > 0 : open.has(thread) && now.get(thread) === span) && dots.get(row) !== "live"
         return [{
           thread, column, dot: dots.get(row),

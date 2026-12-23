@@ -61,6 +61,17 @@ it("tells what happened in a crew from its threads' logs", () => {
   expect(events.find(({ kind }) => kind === "finished")).toMatchObject({ text: "All of it.", took: 60_000, open: { thread: "c", turn: 2 } })
   // A message opens the turn it started.
   expect(events.find(({ kind }) => kind === "wrote")!.open).toEqual({ thread: "c", turn: 3 })
+  // Work after a message has an end of its own, and an answer in the person's words is quoted.
+  const edit: TurnEvent = { _tag: "tool", id: "1", name: "Edit", detail: "", input: "" }
+  const asks: TurnEvent = { _tag: "ask", question: "This deploys.", command: "deploy", recommended: "Yes", others: ["No"] }
+  const more = eventsOf([
+    { id: "lead", entries: turn(0, "Go", [[1, child("a")], [1, child("b")]]) },
+    { id: "a", entries: [...turn(1, "Job", [[5, { ...edit, name: "mcp__adeptus-code__send_message" }], [6, edit], [9, done]], { forwarded: true }), ...turn(3, "Job", [[5, asks], [6, done]], { forwarded: true }),
+      ...turn(4, "Refused", [[5, asks], [6, done]], { decision: { command: "deploy", approved: false, text: "Push a branch" } }), ...turn(5, "Refused", [], { decision: { command: "deploy", approved: false, text: "No" } })] },
+    { id: "b", entries: [...turn(1, "Job", [], { forwarded: true }), ...turn(2, "Hi", [], from("a", 1, 1.1, "Hi"))] },
+  ])
+  expect(more.filter(({ kind }) => kind === "finished")).toMatchObject([{ by: "a", open: { turn: 1 } }])
+  expect(more.filter(({ kind }) => kind === "refused").map(({ text }) => text)).toEqual(["Push a branch", "deploy"])
   // Without the time a turn began, nobody knows when anything in it happened.
   expect(eventsOf([{ id: "lead", entries: [{ at: 0, event: { _tag: "prompt", text: "Old", mode: "build", model: "default" } }, { at: 3, event: child("lead") }] }])).toEqual([])
 })
@@ -85,7 +96,9 @@ it("draws a line per helper that leaves the commander's and returns to it", () =
   // Work that isn't merged doesn't end the wait for an answer, and a message after the end draws nothing.
   const held = { kind: "held", by: "c", to: [], at: 0, open: { thread: "c", turn: 1 } } as const
   const wrote = { kind: "wrote", by: "c", to: ["a"], at: 0, open: { thread: "a", turn: 2 } } as const
-  const later = railOf([open("started", "lead", "a", "c"), open("merged", "a"), open("wants", "c"), held, wrote], "lead", [], new Set(["c"]))
+  const later = railOf([open("started", "lead", "a", "c"), open("merged", "a"), open("wants", "c"), held, open("merged", "c"), open("approved", undefined, "c"), wrote], "lead", [], new Set(["c"]))
   const lineOf = (row: number, thread: string) => later.rows[row]!.cells.find((cell) => cell.thread === thread)
-  expect([lineOf(3, "c")?.up, lineOf(4, "a")]).toEqual(["dotted", undefined])
+  expect([lineOf(3, "c")?.up, lineOf(6, "a")]).toEqual(["dotted", undefined])
+  // Nor does work that is in.
+  expect([lineOf(4, "c"), lineOf(5, "c")]).toMatchObject([{ up: "dotted", bend: undefined }, { down: "dotted", up: "solid", dot: "event" }])
 })

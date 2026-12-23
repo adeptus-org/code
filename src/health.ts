@@ -121,6 +121,8 @@ export const healthOf = (
   const used = running ? contextOf(entries, limits) ?? 0 : 0
   return Match.value({ state, merge: worktree?.state }).pipe(
     Match.withReturnType<Pulse["health"]>(),
+    // Its work can be in while a command still waits. The person has to see that one.
+    Match.when(() => state === "done" && ask !== undefined, () => ({ word: "Waiting", reason: ask!.command === undefined ? "For an answer" : "For an approval", at })),
     Match.when({ merge: "merged" }, () => ({ word: "Done", reason: "Merged", at })),
     // What stopped it is what someone has to see to, also when it went in circles before.
     Match.when({ state: "failed" }, () => ({ word: "Failed", reason: failure ?? "", at })),
@@ -129,7 +131,6 @@ export const healthOf = (
     Match.when({ merge: "merging" }, () => ({ word: "Waiting", reason: "For the checks", at })),
     Match.when(() => running && waiting === true, () => ({ word: "Waiting", reason: "For background commands", at })),
     Match.when(() => running && last?.event._tag === "prompt", () => ({ word: "Waiting", reason: "To start", at })),
-    Match.when(() => state === "done" && ask !== undefined, () => ({ word: "Waiting", reason: ask!.command === undefined ? "For an answer" : "For an approval", at })),
     Match.when(() => used >= lowContext, () => ({ word: "Running low", reason: `${Math.round(used * 100)}% of memory used` })),
     Match.when({ state: "running" }, () => ({ word: "Steady", reason: "Last action", at: actions.at(-1)?.at ?? at })),
     Match.when({ state: "stopped" }, () => ({ word: "Stopped", reason: "", at })),

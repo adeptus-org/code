@@ -846,7 +846,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         } : undefined
         const ask = askOf(log.entries)
         const waiting = last?.event._tag === "waiting"
-        const failure = state === "failed" ? reasonOf(log.entries) : undefined
+        const failure = state === "failed" ? reasonOf(log.entries) ?? "The agent reported an error." : undefined
         // Its first message is its job.
         const told = prompts.slice(1).flatMap((prompt) => prompt.from ?? []).findLast(({ thread }) => thread === parent)
         return {

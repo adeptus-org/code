@@ -53,6 +53,7 @@ it("names a helper's health by the first thing that applies", () => {
   const circles = [2, 4, 6].flatMap((seconds) => failing(seconds, 41))
   const read = call(2, "Read", {}, true)
   expect(health({ state: "done", ...tree("merged") }, circles)).toBe("Done")
+  expect(health({ state: "done", ...tree("merged"), ask: { question: "This deploys.", command: "deploy", recommended: "Yes", others: [] } }, read)).toBe("Waiting")
   expect(health({}, circles, 60)).toBe("In circles")
   expect(health({}, [start, ...read], 6)).toBe("Quiet")
   expect(health({}, [start, ...read], 5)).toBe("Steady")
