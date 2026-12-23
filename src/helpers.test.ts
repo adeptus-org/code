@@ -158,6 +158,8 @@ live("reports a helper that failed, and tells of one that a person stopped, whic
     const halted = yield* turns.create(lead.token, { title: "Halted", brief: "Job two" })
     yield* finish(yield* turn("Job one"), "Half of it", false)
     yield* turn("Job two")
+    // Written before the stop below, and read after it.
+    yield* turns.reply(id, "Hurry Halted up", build)
     // Only the commander gives a helper instructions, whether it works or has ended.
     const theirs = "Only its commander"
     expect(yield* Effect.flip(turns.reply(halted.id, "Do it my way", build))).toContain(theirs)
@@ -168,6 +170,9 @@ live("reports a helper that failed, and tells of one that a person stopped, whic
     // It can't start again what the person stopped, not even in the turn that ran then.
     expect(yield* Effect.flip(turns.message(lead.token, halted.id, "Go on"))).toContain("The user stopped this helper")
     yield* finish(lead, "Waiting")
+    const hurry = yield* turn("Hurry Halted up")
+    expect(yield* Effect.flip(turns.message(hurry.token, halted.id, "Hurry"))).toContain("The user stopped this helper")
+    yield* finish(hurry, "It is stopped")
     const told = yield* turn("the user stopped")
     expect(told.prompt).toContain(`the user stopped "Halted" (thread ${halted.id}). Leave it stopped`)
     expect((yield* Option.getOrThrow(turns.open(id))).asked).toEqual({ _tag: "Stops", stops: [{ thread: halted.id, at: expect.any(Number) }] })
@@ -178,9 +183,8 @@ live("reports a helper that failed, and tells of one that a person stopped, whic
     expect(rest.prompt).toContain(`"Failing" (thread ${failing.id}) did not finish: the agent reported an error.\n\nHalf of it`)
     expect(rest.prompt).not.toContain("Halted")
     // Once the person has written again, it may.
-    yield* finish(rest, "Failed")
-    yield* settled(turns, id, "done")
     yield* turns.reply(id, "Take Halted up again", build)
+    yield* finish(rest, "Failed")
     yield* turns.message((yield* turn("Take Halted up again")).token, halted.id, "Go on now")
     yield* turn("Go on now")
     expect(yield* state(turns, halted.id)).toBe("running")

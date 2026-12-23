@@ -228,7 +228,7 @@ export const healthOf = (
     Match.when(() => state === "done" && waitsFor !== undefined, () => ({ word: "Waiting", reason: "For " + waitsFor, at })),
     Match.when(() => low !== undefined, () => low!),
     Match.when({ state: "running" }, () => ({ word: "Steady", reason: "Last action", at: actions.at(-1)?.at ?? at })),
-    Match.when({ state: "stopped" }, () => ({ word: "Stopped", reason: "", at })),
+    Match.when({ state: "stopped" }, () => ({ word: "Stopped", reason: last?.event._tag === "failed" && last.event.reason.includes("server restarted") ? "By a server restart" : "", at })),
     Match.when({ merge: "held" }, () => ({ word: "Not merged", reason: worktree?.detail ?? "", at })),
     Match.orElse(() => ({ word: "Finished", reason: "", at })),
   )
@@ -236,6 +236,8 @@ export const healthOf = (
 
 /** How many of its newest actions a pulse has at most. */
 const longest = 40
+/** A pulse on screen can be two seconds old, and its oldest bars still need their words. */
+const spare = 20
 const barOf = ({ kind, ok, outside }: Action) => kind === "change" ? (outside ? "o" : "c") : kind === "check" && ok !== undefined ? (ok ? "p" : "f") : "r"
 
 const changes = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
@@ -258,7 +260,7 @@ const wordsOf = ({ check, ok, step }: Action): Pick<Act, "verb" | "code"> => {
   )
 }
 
-/** The actions that a pulse shows a bar for, each in words. */
+/** The actions that a pulse shows a bar for, each in words, and some that just left it. */
 export const actsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Act> => {
   const actions = actionsOf(entries)
   const runs = new Map<string, { readonly error: string; readonly count: number }>()
@@ -269,7 +271,7 @@ export const actsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Act> => {
     else runs.delete(check)
     return count
   })
-  const from = Math.max(0, actions.length - longest)
+  const from = Math.max(0, actions.length - longest - spare)
   return actions.slice(from).map((action, index): Act => {
     const { kind, at, ok, outside, line, turn, step } = action
     const { verb, code } = wordsOf(action)

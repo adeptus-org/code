@@ -676,7 +676,9 @@ const actWords = ({ kind, ok, verb = "", code, at, took: lasted, added = 0, remo
   ].join(", ")
   return {
     verb, code, error, file: kind === "change" || /\bread(?:ing)?$/i.test(verb),
-    end: kind !== "check" || ok === undefined ? undefined : { word: ok ? "passed" : "failed", bad: !ok },
+    end: ok === undefined ? undefined : kind === "check" ? { word: ok ? "passed" : "failed", bad: !ok }
+      // Its bar isn't rose either. One that its turn's end cut short has no end of its own.
+      : !ok && !verb && code ? { word: lasted === undefined ? "didn't finish" : "failed", bad: false } : undefined,
     lines: added || removed ? { added, removed } : undefined,
     when: [time, ...(times > 1 ? [ordinal(times) + " time with this error"] : []), ...(outside ? [`Its brief doesn't name ${outside === 1 ? "this file" : `${outside} of these files`}`] : [])].filter(Boolean),
   }
@@ -737,7 +739,7 @@ const PulseBars = Page.component(
     // One that left the strip takes its card with it.
     const shown = index >= 0 && index < slots
     const acts = read?.id === id ? read.acts : []
-    const act = typeof at === "number" ? acts.find(({ number }) => number === at) : undefined
+    const act = shown && typeof at === "number" ? acts.find(({ number }) => number === at) : undefined
     const words = !shown ? undefined : at === "tail" ? tailWords(pulse, acts.at(-1)) : act && actWords(act, read!.now)
     const place = `${id}-${size}-bar`
     const set = (at: number | "tail" | undefined, more: { readonly open?: boolean; readonly moved?: boolean } = {}) => ui.state.update((s) => ({ ...s, at, ...more }))

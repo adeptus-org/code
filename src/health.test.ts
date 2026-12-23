@@ -66,6 +66,7 @@ it("names a helper's health by the first thing that applies", () => {
   expect(health({ state: "failed" }, read)).toBe("Failed")
   expect(health({ state: "failed" }, circles)).toBe("Failed")
   expect(health({ state: "stopped" }, read)).toBe("Stopped")
+  expect(healthOf({ state: "stopped" }, [prompt, ...read, at(5, { _tag: "failed", reason: "Stopped when the server restarted." })], began).reason).toBe("By a server restart")
   expect(health({ state: "done", ...tree("held") }, read)).toBe("Not merged")
   expect(health({ state: "done" }, read)).toBe("Finished")
 })
@@ -155,6 +156,7 @@ it("says what each bar was, from the log alone", () => {
   expect(acts[9]).toMatchObject({ kind: "check", code: "npm run typecheck", ok: false, times: 1, turn: 1, step: undefined })
   expect(acts[10]).toMatchObject({ verb: "Running", code: "npm test", ok: undefined, at: began + 61_000, turn: 2 })
   // The numbers count everything, so a bar keeps its number as it moves left.
-  const many = actsOf([prompt, ...Array.from({ length: 50 }, (_, i) => call(i + 2, "Read", {}, true)).flat()])
-  expect([many.length, many[0]!.number, many.at(-1)!.number]).toEqual([40, 10, 49])
+  // They reach past the 40 bars, since the strip on screen can be a little older.
+  const many = actsOf([prompt, ...Array.from({ length: 70 }, (_, i) => call(i + 2, "Read", {}, true)).flat()])
+  expect([many.length, many[0]!.number, many.at(-1)!.number]).toEqual([60, 10, 69])
 })

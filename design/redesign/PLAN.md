@@ -226,7 +226,7 @@ The second version settled some of these. Their numbers stay, because commits an
 90. **A turn that one helper starts in another belongs to their commander's crew.** It hears of trouble in it, and of its result when that was merged, held back or failed. A turn that only answered gives it nothing to do.
 91. **An answer goes through after the last of the 3 messages**, since its question was let through. A new question with it doesn't. Two threads that each owe an answer both get to give it.
 92. **"Stopped" wins over every kind of health**, also Off its brief. The design of December 23 reversed what stood here.
-93. **A helper that the person stopped starts again only once they write to the commander.** The server refuses it before that, also in the turn the commander is in. A message from any other thread is refused too, and that thread is told to go on without it.
+93. **A helper that the person stopped starts again only once they write to the commander.** The server refuses it before that, also in the turn the commander is in. What they wrote before the stop doesn't count, also when the commander reads it later. A message from any other thread is refused too, and that thread is told to go on without it.
 94. **The commander hears of a stop before results and other news**, in a turn of its own once it is free. Stops that came before that turn share one card.
 95. **What the person wrote to a commander while it worked still goes on after Stop**, as before. Stop ends the work, not their next message.
 96. **A merge that is about to be recorded finishes**, since it can't be taken back halfway. The helper then says "Stopped", and its result says that the work was merged.
@@ -239,6 +239,8 @@ The second version settled some of these. Their numbers stay, because commits an
 103. **In the panel the link of a row covers the row, and the pulse lies on top of it**, because a link can't hold another link. The row still opens the helper anywhere else.
 104. **A bar's card shows the whole path of a file**, on more lines when it needs them. The two-line limit is for commands, whose start says the most. A path's end does.
 105. **The hover card of a stopped helper says "Stopped, by you at 11:27"**, also when its work wasn't merged. The spec keeps the button out of the card, not the word.
+106. **A command that failed says "failed" on its card, but not in rose**, since its bar isn't rose either. Only a check's failure says something about the work. One that was cut short says "didn't finish".
+107. **A helper that a server restart stopped says "By a server restart"** and the time under Stopped.
 
 ## Approving a command
 

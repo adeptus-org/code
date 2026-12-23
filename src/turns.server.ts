@@ -97,6 +97,16 @@ const queuedOf = (entries: ReadonlyArray<Entry>) => {
   return entries.flatMap(({ event }) => (event._tag === "queued" && !read.has(event.id) ? [event] : []))
 }
 
+/** When the person last wrote what the thread has read. What they wrote while it worked is older than
+ * the turn that reads it. */
+const writtenAt = (entries: ReadonlyArray<Entry>) => {
+  const prompt = entries.findLast(({ event }) => event._tag === "prompt" && !event.forwarded)
+  const id = prompt?.event._tag === "prompt" ? prompt.event.queued : undefined
+  const index = id === undefined ? -1 : entries.findIndex(({ event }) => event._tag === "queued" && event.id === id)
+  const began = entries.slice(0, Math.max(0, index)).findLast(({ event }) => event._tag === "prompt")?.began
+  return began === undefined ? prompt?.began ?? 0 : began + entries[index]!.at * 1000
+}
+
 /** The question that waits for the user. Only their own prompt answers it: a helper's result can
  * start another turn meanwhile. So can what they wrote before it was asked, or about a helper. */
 const askOf = (entries: ReadonlyArray<Entry>): Ask | undefined => {
@@ -1301,8 +1311,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const halt = haltOf((yield* current(receiver)).entries)
       if (halt === undefined) return
       if (!job) return yield* Effect.fail("That thread was stopped, so it can't read this. Only its commander can start it again. Go on without it.")
-      const asked = (yield* current(sender)).entries.findLast(({ event }) => event._tag === "prompt" && !event.forwarded)?.began ?? 0
-      if (halt.by === "person" && asked < halt.at)
+      if (halt.by === "person" && writtenAt((yield* current(sender)).entries) < halt.at)
         return yield* Effect.fail("The user stopped this helper. Leave it stopped until they ask for it again, and go on with the work that doesn't need it.")
     })
 
