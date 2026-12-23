@@ -73,7 +73,7 @@ Opus 5.6, Haiku, GPT-6.3 Astra and GPT-6.2 Sol were tried with stand-ins for the
 3. **Pulse** in the sidebar and the hover card, with health, and folding past 5 helpers. Context used is recorded here. Built.
 4. **Crew panel and Now.** Until there is a plan, Now lists the helpers by their job, without step numbers, goals or a report. Older crews always look like this. Built.
 5. **History**, then the crew map goes. Built.
-6. **Phone**: the bar, and Crew with Now and History.
+6. **Phone**: the bar, and Crew with Now and History. Built.
 7. **Plan, goals, files, report and notices**, as far as Felipe agrees: the tools, then goals, steps and long plans on screen.
 
 ## How the app works today
@@ -206,6 +206,8 @@ The second version settled some of these. Their numbers stay, because commits an
 70. **Waiting, Running low and Steady share a place in the order**, and keep the order in which they were started. The spec puts them one after another, but a healthy helper goes from one to the other all the time, and its row would swap under the pointer.
 71. **A failed turn comes before In circles.** A helper that ran out of its plan after three failures needs the plan back first.
 72. **A row with keyboard focus isn't folded** when its helper finishes, until the focus is on another row.
+73. **The phone's Crew sheet keeps the ⋯ button**, which opens the details of the thread on screen. The board has no other way to them, since the title opens the crew.
+74. **Without JavaScript a phone shows the crew view as a page**, since a sheet needs JavaScript.
 
 ## Approving a command
 

@@ -945,7 +945,7 @@ const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps, ...end: ReadonlyAr
 
 /** What a link opened over the page: at the window's side, or on a phone as a sheet
  * from its bottom, which a finger drags down to close. */
-const overlay = <R>(ui: Page.TemplateUI, drawer: ReturnType<typeof Drawer.local>, { phone, title, finalFocus, size }: { readonly phone: boolean; readonly title: string; readonly finalFocus: string; readonly size?: "tall" }, ...content: ReadonlyArray<Page.TemplateNode<R>>) => [
+const overlay = <R, C>(ui: Page.TemplateUI, drawer: ReturnType<typeof Drawer.local>, { phone, title, finalFocus, size }: { readonly phone: boolean; readonly title: string; readonly finalFocus: string; readonly size?: "tall" }, ...content: ReadonlyArray<Page.TemplateNode<R, C>>) => [
   // The mouse press that a tap ends with would move the focus to the page, after it went back to what
   // opened the panel.
   Drawer.Backdrop(ui, drawer, { attrs: { class: phone ? "drawer-backdrop sheet-backdrop" : "drawer-backdrop", on: { mousedown: (event: Event) => Effect.sync(() => event.preventDefault()) } } }),
@@ -998,9 +998,9 @@ const panelHref = (href: string, panel: "crew" | "changes") => withField(href, "
 
 /** The top of the panel beside a page. A thread without a crew has only its changes, and a sheet shows
  * one panel, so neither has tabs. */
-const panelHead = (ui: Page.TemplateUI, { shown, count = "", ...tabs }: { readonly shown: "crew" | "changes"; readonly count?: string; readonly crew?: string; readonly changes?: string }, ...end: ReadonlyArray<Page.TemplateNode>) =>
+const panelHead = (ui: Page.TemplateUI, { shown, count = "", beside, ...tabs }: { readonly shown: "crew" | "changes"; readonly count?: string; readonly beside?: Page.TemplateNode; readonly crew?: string; readonly changes?: string }, ...end: ReadonlyArray<Page.TemplateNode>) =>
   ui.el("div", { class: "panel-head", ...(tabs.crew !== undefined && { "data-tabs": "" }) },
-    ...(tabs.crew === undefined ? [ui.el("h2", {}, shown === "crew" ? "Crew" : "Changes"), ui.el("span", {}, count)]
+    ...(tabs.crew === undefined ? [ui.el("h2", {}, shown === "crew" ? "Crew" : "Changes"), beside ?? ui.el("span", {}, count)]
       : [ui.el("nav", { "aria-label": "Panels" }, ...(["crew", "changes"] as const).map((name) =>
         ui.el("a", {
           key: name, class: "picker", href: tabs[name]!, ...(name === shown && { "aria-current": "true" }),
@@ -2766,7 +2766,7 @@ const isBusy = ({ lead, helpers }: CrewView) => [lead, ...helpers].some(({ state
 /** Reads a crew again while its panel is open. The feed tells when a turn starts or ends, not what
  * an agent does in between. */
 const refreshCrew = Page.ref<HTMLElement>()((element) => Effect.flatMap(LiveFeed, ({ readThreads }) =>
-  Effect.suspend(() => element.ownerDocument.hidden ? Effect.void : readThreads).pipe(Effect.delay("3 seconds"), Effect.forever)))
+  Effect.suspend(() => element.ownerDocument.hidden || !element.checkVisibility() ? Effect.void : readThreads).pipe(Effect.delay("3 seconds"), Effect.forever)))
 
 /** One line about what a thread of the crew does, or how it stands. */
 const crewLine = (thread: ThreadSummary, doing: string | undefined) =>
@@ -2829,11 +2829,12 @@ const CrewPanel = Page.component(
   },
 )
 
-/** The crew view's two tabs. They stay on the page they are on, whose focus the click keeps. */
+/** The crew view's two tabs. A click on the page moves the focus to the crew's button, since the other
+ * tab brings its own links. A phone's sheet keeps them. */
 type CrewTabs = Readonly<Record<"now" | "history", string>>
-const crewTabs = (ui: Page.TemplateUI, shown: keyof CrewTabs, hrefs: CrewTabs) =>
+const crewTabs = (ui: Page.TemplateUI, shown: keyof CrewTabs, hrefs: CrewTabs, sheet = false) =>
   ui.el("nav", { class: "crew-tabs", "aria-label": "Crew view" }, ...(["now", "history"] as const).map((name) =>
-    ui.el("a", { key: name, class: "picker", href: hrefs[name], "data-router-history": "replace", ...(name === shown && { "aria-current": "true" }), on: toCrewButton }, tx(ui, name === "now" ? "Now" : "History"))))
+    ui.el("a", { key: name, class: "picker", href: hrefs[name], "data-router-history": "replace", ...(name === shown && { "aria-current": "true" }), ...(!sheet && { on: toCrewButton }) }, tx(ui, name === "now" ? "Now" : "History"))))
 
 /** How many helpers the crew view lists before it folds the ones that are done. */
 const unfoldedSteps = 7
@@ -2884,8 +2885,9 @@ const viewLink = (ui: Page.TemplateUI, href: string) =>
   ui.el("a", { class: "icon-button", href, title: "Open the crew view", "aria-label": "Open the crew view", on: toCrewButton }, icon(ui, "screenFull"))
 
 /** What the crew does now, then what happened in it, newest first. Beside it, each helper has a line
- * that leaves the commander's where it was started. It takes the conversation's place. */
-const CrewHistory = (ui: Page.TemplateUI, { crew, tabs }: { readonly crew: CrewView; readonly tabs: CrewTabs }) => {
+ * that leaves the commander's where it was started. With `tabs` it takes the conversation's place. A
+ * phone's sheet has its own. */
+const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs }: { readonly crew: CrewView; readonly tabs?: CrewTabs }, _services, ui) => {
   const { lead, helpers, events, now } = crew
   const threads = new Map([lead, ...helpers].map((thread) => [thread.id, thread]))
   const nameOf = (id: string | undefined) => id === undefined ? "You" : id === lead.id ? "Commander" : titleOf(threads.get(id)?.title ?? "A deleted thread")
@@ -2944,13 +2946,13 @@ const CrewHistory = (ui: Page.TemplateUI, { crew, tabs }: { readonly crew: CrewV
     return row(`${at} ${kind} ${by} ${to}`, threadHref(open.thread, { turn: open.turn }), nameOf(by), marks, said,
       { took: took === undefined ? "" : more ? `after ${ageOf(took).replace(" ", " more ")}` : "after " + ageOf(took), when: sentAt(at), quote, tone: kind === "merged" ? kind : kind === "failed" || (kind === "held" && times > 1) ? "fault" : undefined }, drawn)
   }
-  return ui.el("section", { class: "crew-history", key: "history", "aria-label": "Crew history", ...(isBusy(crew) && { ref: refreshCrew() }) },
-    ui.el("header", {}, ui.el("h2", {}, "History"), crewTabs(ui, "history", tabs)),
+  return ui.el("section", { class: tabs ? "crew-history" : "crew-history panel-body", "aria-label": "Crew history", ...(isBusy(crew) && { ref: refreshCrew() }) },
+    ...(tabs ? [ui.el("header", {}, ui.el("h2", {}, "History"), crewTabs(ui, "history", tabs))] : []),
     ui.el("ol", { "aria-label": "What happened, newest first", style: `--rail: ${x(columns - 1) + 26}px` },
       ...live.map((thread, index) => row("now " + thread.id, threadHref(thread.id), titleOf(thread.title), [], [crewLine(thread, crew.doing[thread.id])],
         { took: thread.began === undefined ? "" : ageOf(now - thread.began) + " so far", when: "Now" }, rows[events.length + index]!)).reverse(),
       ...events.map((event, index) => told(event, rows[index]!)).reverse()))
-}
+})
 
 /** The crew where its panel has no room beside the page. */
 const CrewDrawer = Page.component(
@@ -2959,19 +2961,21 @@ const CrewDrawer = Page.component(
     follows: ({ room }) => ({ room }),
     state: () => ({ drawer: Drawer.local({ id: "crew-drawer", driver: "pointer" }) }),
   },
-  (props: { readonly crew: CrewView; readonly thread: string; readonly split: boolean; readonly shown: boolean; readonly open: string; readonly closed: string; readonly view: string }, { nav }, ui, { room }) => {
+  (props: { readonly crew: CrewView; readonly thread: string; readonly split: boolean; readonly shown: boolean; readonly open: string; readonly closed: string; readonly view: keyof CrewTabs | undefined; readonly tabs: CrewTabs }, { nav }, ui, { room }) => {
     const { drawer } = ui.state.value
     const phone = room === "phone"
-    const open = props.shown && room !== undefined && (room !== "wide" || props.split)
+    // A phone has no page for the crew view: both of its tabs are in the sheet.
+    const open = phone ? props.shown || props.view !== undefined : props.shown && room !== undefined && (room !== "wide" || props.split)
+    const tab = props.view ?? "now"
     return drawer.render({ open, side: phone ? "bottom" : "end", onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)) }, () =>
       ui.el("div", { class: "drawer-host" },
         ...overlay(ui, drawer, { phone, title: "Crew", finalFocus: ".crew-button", size: "tall" },
-          panelHead(ui, { shown: "crew", count: plural(props.crew.helpers.length, "helper"), ...(!phone && { crew: props.open, changes: panelHref(props.closed, "changes") }) },
+          panelHead(ui, { shown: "crew", ...(phone ? { beside: crewTabs(ui, tab, props.tabs, true) } : { crew: props.open, changes: panelHref(props.closed, "changes") }) },
             // The title opens this sheet, so the way to the thread's own details is here.
-            ...(phone ? [ui.el("a", { class: "icon-button", href: withField(props.closed, "details", props.thread), "data-router-history": "replace", "aria-label": "Details of this thread" }, icon(ui, "kebab", { alone: true }))] : []),
-            viewLink(ui, props.view),
+            ...(phone ? [ui.el("a", { class: "icon-button", href: withField(props.closed, "details", props.thread), "data-router-history": "replace", "aria-label": "Details of this thread" }, icon(ui, "kebab", { alone: true }))] : [viewLink(ui, props.tabs.now)]),
             Drawer.Close(ui, drawer, { attrs: { class: "icon-button", "aria-label": "Close the crew" } }, icon(ui, "x"))),
-          CrewPanel(ui, { crew: props.crew, shown: props.thread }))))
+          ...(phone && tab === "history" ? [CrewHistory(ui, { key: "history", crew: props.crew })] : []),
+          ...(phone && tab === "history" ? [] : [CrewPanel(ui, { key: "now", crew: props.crew, shown: props.thread })]))))
   },
 )
 
@@ -3088,7 +3092,7 @@ const missingPane = (ui: Page.TemplateUI, id: string, close?: string) =>
   )
 
 /** The panel open beside the page. The shell draws the changes, and a thread's page its crew. The crew
- * view, `now` or `history`, takes the conversation's place. `map` was its address before. */
+ * view, `now` or `history`, takes the conversation's place, or is a sheet on a phone. `map` was its address before. */
 const Panel = Schema.optional(Schema.Literals(["crew", "changes", "now", "history", "map"]))
 
 export const threadPage = Page.define({
@@ -3192,8 +3196,10 @@ export const threadPage = Page.define({
           remove: page.intent("remove"),
         }),
       ),
-      crew && view === "now" ? CrewNow(ui, { key: "now", crew, shown: page.data.id, tabs })
-        : crew && view === "history" ? CrewHistory(ui, { crew, tabs }) : ui.el(
+      ...(crew && view === "now" ? [CrewNow(ui, { key: "now", crew, shown: page.data.id, tabs })]
+        : crew && view === "history" ? [CrewHistory(ui, { key: "history", crew, tabs })] : []),
+      // The styles hide it where the crew view takes its place, which isn't so on a phone.
+      ui.el(
         "div",
         { class: "conversation", key: "conversation", "data-turns": String(page.data.turns), ref: followNewest({ id: page.params.id }) },
         History(ui, { ...links("main"), known: knownOf(page.data), target: page.data.worktree?.target }),
@@ -3244,7 +3250,7 @@ export const threadPage = Page.define({
             ui.el("a", { class: "icon-button", href: unpanelled, "aria-label": "Close the crew", on: toCrewButton }, icon(ui, "x"))),
           CrewPanel(ui, { crew, shown: page.params.id, panel: "crew" })),
       ] : []),
-      ...(crew ? [CrewDrawer(ui, { crew, thread: page.params.id, split: side !== undefined, shown: crewShown, open: crewHref, closed: unpanelled, view: tabs.now })] : []),
+      ...(crew ? [CrewDrawer(ui, { crew, thread: page.params.id, split: side !== undefined, shown: crewShown, open: crewHref, closed: unpanelled, view, tabs })] : []),
       StepInspector(ui, { open: page.search.step, closed, main: page.params.id, side }),
     )
   },
