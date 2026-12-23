@@ -404,7 +404,8 @@ const Composer = Page.component(
     const textarea = () => document.getElementById(props.at + "write")?.querySelector("textarea")
     const { named } = ui.state.value
     const chosen = ui.state.value.sent ? undefined : props.about?.helper
-    const helper = chosen ?? named
+    // By its name now: it can be renamed while it is named here.
+    const helper = chosen ?? props.about?.helpers.find(({ id }) => id === named?.id) ?? named
     // `nameOpen` runs on every draw, and a new state draws again, so both keep the state when nothing changed.
     const name = (named: HelperName | undefined) => ui.state.update((s) => s.named?.id === named?.id ? s : { ...s, named })
     const opened = (writing: boolean) => ui.state.update((s) => {
@@ -1758,6 +1759,8 @@ const ThreadActions = Page.component(
       /** The dialog the URL opens, and the hrefs that open and close it. */
       readonly manage: "rename" | "delete" | undefined
       readonly closed: string
+      /** Where its forms are posted. */
+      readonly post: string
       readonly rename: Intent<"rename">
       readonly remove: Intent<"remove">
     },
@@ -1807,7 +1810,7 @@ const ThreadActions = Page.component(
             Dialog.Title(ui, naming, {}, "Rename thread"),
             ui.el(
               "form",
-              { method: "post", action: props.closed, class: "dialog-form", on: { submit: () => close } },
+              { method: "post", action: props.post, class: "dialog-form", on: { submit: () => close } },
               field.render({}, () =>
                 Field.Root(
                   ui,
@@ -1849,7 +1852,7 @@ const ThreadActions = Page.component(
             ),
             ui.el(
               "form",
-              { method: "post", action: props.closed, class: "dialog-buttons" },
+              { method: "post", action: props.post, class: "dialog-buttons" },
               cancel(),
               erase.render({ disabled: removed._tag === "Pending", focusableWhenDisabled: true }, () =>
                 Button.Root(ui, erase, { attrs: { class: "button main danger", ...props.remove } }, tx(ui, removed._tag === "Pending" ? "Deleting…" : "Delete")),
@@ -3593,10 +3596,14 @@ const missingPane = (ui: Page.TemplateUI, id: string, close?: string) =>
  * view, `now` or `history`, takes the conversation's place, or is a sheet on a phone. `map` was its address before. */
 const Panel = Schema.optional(Schema.Literals(["crew", "changes", "now", "history", "map"]))
 
+/** Whether the server answers a posted form. The browser never says so. */
+export const Posted = Context.Reference<boolean>("harness/Posted", { defaultValue: () => false })
+
 /** Without a sidebar a helper opens beside its commander, whichever link led to it. Its dialogs belong to
- * its own page, and a phone shows one thread at a time. */
+ * its own page, and a phone shows one thread at a time. A redirect would lose a posted form: the guard
+ * also runs before an action. */
 const besideLead = ({ params, search, url }: { readonly params: { readonly id: string }; readonly search: { readonly manage?: string | undefined; readonly panel?: string | undefined }; readonly url: URL }) => Effect.gen(function* () {
-  if (search.manage !== undefined || globalThis.matchMedia?.("(max-width: 760px)").matches) return
+  if (search.manage !== undefined || globalThis.matchMedia?.("(max-width: 760px)").matches || (yield* Posted)) return
   const known = yield* Effect.option(Workspace.get({}))
   if (Option.isNone(known) || known.value.layout !== "sides") return
   const { threads } = known.value
@@ -3710,6 +3717,8 @@ export const threadPage = Page.define({
           title: page.data.title,
           manage: page.search.manage,
           closed,
+          // The page without the dialog leads a helper to its commander, which can't take these forms.
+          post: sides && lead ? page.hrefSelf({ search: { ...keep, manage: page.search.manage } }) : closed,
           rename: page.intent("rename"),
           remove: page.intent("remove"),
         }),

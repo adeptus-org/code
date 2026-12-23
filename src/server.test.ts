@@ -1,10 +1,10 @@
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { expect, it } from "@effect/vitest"
 import { ServerActions } from "@adeptus/core/server"
 import { Testing } from "@adeptus/core/testing"
 import { options } from "./app.server"
 import { App, Page } from "@adeptus/core/web"
-import { app, missingContent, stop, stopBeside, threadPage } from "./app"
+import { app, missingContent, Posted, stop, stopBeside, threadPage } from "./app"
 import { fakeThreads, thread } from "./threads.fake"
 
 it.effect("says why a Stop was refused, above the message box of the pane it was pressed in", () =>
@@ -142,5 +142,20 @@ it.effect("draws a confirmed deletion and its draft together on every render", (
       expect(html).toContain("Unsent draft\n\nKeep &lt;this&gt; text")
       expect(html).not.toContain("link is incorrect")
     }
+  }),
+)
+
+it.effect("leads a helper to its commander without a sidebar, but never a form posted to it", () =>
+  Effect.gen(function* () {
+    const helper = { ...thread, id: "b2", parent: "a1" }
+    const services = fakeThreads(new Set(), helper, () => false, { layout: "sides", threads: [thread, helper] })
+    const stopped: string[] = []
+    const actions = [ServerActions.bind(threadPage, "stop", stop, ({ params }) => Effect.sync(() => void stopped.push(params.id)), { fields: ["turns"] })]
+    const opened = yield* Effect.flatMap(Testing.server(app, { ...options, services, actions }), (server) => server.fetch("/t/b2"))
+    expect([opened.status, opened.headers.get("location")]).toEqual([302, expect.stringContaining("/t/a1?with=b2")])
+    // What app.server.ts says of a POST.
+    const posting = yield* Testing.server(app, { ...options, services: Layer.merge(services, Layer.succeed(Posted, true)), actions })
+    yield* posting.submit("/t/b2", "stop", {})
+    expect(stopped).toEqual(["b2"])
   }),
 )

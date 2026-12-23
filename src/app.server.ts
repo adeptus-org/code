@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Accounts } from "./accounts.server"
+import { Posted } from "./app"
 import { threadServices } from "./threads.server"
 import { MissingThread } from "./threads"
 import { Effect, Layer, Option, Schema } from "effect"
@@ -15,10 +16,10 @@ export const appLayer = threadServices.pipe(Layer.provideMerge(Layer.mergeAll(Tu
 // resumes work a restart left waiting. Any page can send that one, so only its port is trusted.
 export const services = (request: Request) => {
   const { origin, port } = new URL(request.url)
-  return Layer.effect(ServerOrigin, Effect.flatMap(Turns, (turns) => turns.resume).pipe(
+  return Layer.merge(Layer.succeed(Posted, request.method === "POST"), Layer.effect(ServerOrigin, Effect.flatMap(Turns, (turns) => turns.resume).pipe(
     Effect.provideService(ServerOrigin, "http://localhost:" + port),
     Effect.as(origin),
-  ))
+  )))
 }
 // Extra HTTP endpoints, served by the generated entry under /api: the turns' events, and what each
 // turn's CLI calls: the messaging tools, and the check before a shell command.
