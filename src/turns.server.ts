@@ -144,8 +144,9 @@ const effortOf = (entries: ReadonlyArray<Entry>): Pick<ThreadSummary, "worked" |
       Match.tag("spent", (now) => { spent = now }),
       Match.tag("done", (done) => {
         rest(at)
-        // The agent's own count leaves out what the server took to notice. Codex doesn't always give one.
-        worked = done.ms || worked
+        // The agent's own count is often a bit less than the log's, which was on screen until now. The
+        // total must not go back, so the longer one counts.
+        worked = Math.max(worked, done.ms)
         if (done.tokens !== undefined) spent = done
       }),
       Match.orElse(() => undefined),
@@ -492,20 +493,30 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** For lists: a thread that can't be read is left out, not a reason to lose the others. */
     const readable = <A>(read: Effect.Effect<A, string>) => Effect.map(Effect.option(read), Option.toArray)
 
-    /** Adds an event to thread `id`'s log, timed from the start of its newest turn. A Stop doesn't come
-     * between the file and what is in memory, or the turn would end twice. */
+    /** Adds an entry to a thread's log, first to its file by `write`. One at a time, so that both have the
+     * entries in the same order: of two plans set at once, a restart must keep the same one. */
+    const record = (log: SubscriptionRef.SubscriptionRef<Log>, entryAfter: (entries: ReadonlyArray<Entry>) => Entry, write: (entry: Entry) => Effect.Effect<void>, over?: boolean) =>
+      SubscriptionRef.modifyEffect(log, (was) => {
+        const entry = entryAfter(was.entries)
+        const now: Log = { over: over ?? was.over, entries: [...was.entries, entry] }
+        return Effect.as(write(entry), [{ before: was.entries, entries: now.entries }, now] as const)
+      })
+
+    /** Adds an event to thread `id`'s log, timed from the start of its newest turn, and answers with the
+     * entries up to it. A Stop doesn't come between the file and what is in memory, or the turn would
+     * end twice. */
     const append = Effect.fnUntraced(function* (id: string, run: Run, event: TurnEvent) {
       const log = yield* run.log
       const now = yield* Clock.currentTimeMillis
-      const { entries } = yield* SubscriptionRef.get(log)
-      const began = entries.findLast(({ event }) => event._tag === "prompt")?.began ?? now
-      const entry: Entry = { at: (now - began) / 1000, event }
-      yield* save(id, entry)
-      yield* SubscriptionRef.update(log, (was) => ({ ...was, entries: [...was.entries, entry] }))
-      if (event._tag === "done") learn([...entries, entry])
+      const { before, entries } = yield* record(log, (entries) => {
+        const began = entries.findLast(({ event }) => event._tag === "prompt")?.began ?? now
+        return { at: (now - began) / 1000, event }
+      }, (entry) => save(id, entry))
+      if (event._tag === "done") learn(entries)
       // The thread list says since when a turn works, when it waits, and when it works again. A
       // commander's thread says when a helper reads what the person had it pass on.
-      if (event._tag === "start" || event._tag === "waiting" || (event._tag !== "spent" && lastTurnEntry(entries)?.event._tag === "waiting")) yield* changed
+      if (event._tag === "start" || event._tag === "waiting" || (event._tag !== "spent" && lastTurnEntry(before)?.event._tag === "waiting")) yield* changed
+      return entries
     }, Effect.uninterruptible)
 
     /** Puts a question from thread `id`'s agent in the user's inbox. A helper's goes to its lead,
@@ -778,8 +789,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const cwd = home?.path(id) ?? process.cwd()
       const began = yield* Clock.currentTimeMillis
       const asked: Entry = { at: 0, began, event: { _tag: "prompt", text: prompt, forwarded, from, parent, results, notices, stops, decision, queued, about, worktree: home && true, ...choice } }
-      yield* save(id, asked)
-      yield* SubscriptionRef.update(log, (was) => ({ entries: [...was.entries, asked], over: false }))
+      yield* record(log, () => asked, (entry) => save(id, entry), false)
       // The wait for background commands has a limit of its own, so it counts as attended.
       const attended = Stream.zipLatestWith(SubscriptionRef.changes(readers), SubscriptionRef.changes(log),
         (count, { entries }) => count > 0 || lastTurnEntry(entries)?.event._tag === "waiting")
@@ -1125,13 +1135,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const entry: Entry = { at: 0, event: { _tag: "title", text: title } }
       const log = yield* run.log
       // A rename isn't activity: the file keeps its time, so the thread keeps its place after a restart.
-      yield* disk("rename thread " + id, (dir) => Effect.gen(function* () {
+      yield* record(log, () => entry, () => disk("rename thread " + id, (dir) => Effect.gen(function* () {
         const file = join(dir, id + ".jsonl")
         const { atime, mtime } = yield* timesOf(file)
         yield* files.writeFileString(file, encodeEntry(entry) + "\n", { flag: "a" })
         yield* files.utimes(file, atime, mtime)
-      }))
-      yield* SubscriptionRef.update(log, (was) => ({ ...was, entries: [...was.entries, entry] }))
+      }))).pipe(Effect.uninterruptible)
       yield* changed
       return title
     })
@@ -1486,14 +1495,14 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
 
     /** Sets the plan of the running turn's thread. */
     const setPlan = Effect.fn("Turns.setPlan")(function* (token: string, steps: ReadonlyArray<PlanStep>) {
-      const { id, run, entries } = yield* commander(token)
+      const { id, run } = yield* commander(token)
       if (steps.some(({ title }) => title.trim() === "")) return yield* Effect.fail("Each step needs a title. The plan wasn't changed.")
       const wrong = steps.findIndex(({ based_on }, index) => based_on.some((step) => !Number.isInteger(step) || step < 1 || step > index))
       if (wrong >= 0) return yield* Effect.fail(`Step ${wrong + 1} can only be based on steps before it, counted from 1. Put the steps in the order in which they can be done. The plan wasn't changed.`)
       const titles = steps.map(({ title }) => sameStep(title))
       const twice = titles.findIndex((title, index) => titles.indexOf(title) !== index)
       if (twice >= 0) return yield* Effect.fail(`Two steps are called "${steps[twice]!.title}". Give each a title of its own. The plan wasn't changed.`)
-      yield* append(id, run, { _tag: "plan", steps })
+      const entries = yield* append(id, run, { _tag: "plan", steps })
       yield* changed
       const lost = (yield* childrenOf(entries)).flatMap(({ log }) => {
         const step = briefOf(log.entries)?.step
@@ -1519,9 +1528,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const run = runs.get(id)!
       const goals = goalsOf((yield* current(run)).entries) ?? []
       if (goals[goal - 1] === undefined) return yield* Effect.fail(goals.length ? `Your goals are numbered 1 to ${goals.length}.` : "You were given no goals to mark. Say in your final reply what you reached.")
-      yield* append(id, run, { _tag: "goal", goal, done: true })
+      // An agent can mark several at once, so only the log after this one says what is left.
+      const after = yield* append(id, run, { _tag: "goal", goal, done: true })
       yield* changed
-      const left = goals.flatMap(({ done }, index) => done === undefined && index !== goal - 1 ? [index + 1] : [])
+      const left = (goalsOf(after) ?? []).flatMap(({ done }, index) => done === undefined ? [index + 1] : [])
       return `Goal ${goal} is marked as done. ` + (left.length ? "Not done yet: " + left.join(", ") + "." : "All of your goals are.")
     })
 

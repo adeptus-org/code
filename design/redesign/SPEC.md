@@ -147,7 +147,25 @@ Every icon that carries meaning has a word beside it or an accessible label.
 **Crew view.** Two tabs, Now and History.
 - *Now* starts with the commander's report: two sentences at most, on who is fine, who isn't, and what it already did about it. It is rewritten when someone's health changes, not on every action. Below are the steps of the plan in order: the step, who has it, what it is based on, the pulse, the goals and the health. When the commander stepped in, its action is a line under that step. A step opens its helper.
 - *Stop in Now* is the plain 32px button with the word Stop, at the right end of the row, centered on the pulse. It shows while the pointer is on the row, and while the row or the button has keyboard focus. Its place, 54px wide, is always kept, so nothing moves and no text is covered. For that, the rows are up to 1110px wide, in the columns 16, 264, 356, the rest, 164 and 54, with 20px between them. In the keyboard order it is the last stop of its row, and its label names the helper: "Stop Theme switch". While it is hidden it can't be clicked. On a screen without hover it isn't shown, so the person opens the helper and stops it there. After Stop, focus goes to the step in the same row.
-- *History* has one row per event, newest at the top: started, asked, answered, not merged, sent back, merged, waiting. What runs now is above the rest. Each helper has a line that leaves the commander where it started and returns where it merged. A dotted line is waiting. A row says how long the work took and opens the turn behind it. The same failure several times in a row is one row with a count.
+- *History* has one row per event, newest at the top: started, asked, answered, not merged, sent back, merged, finished, waiting, stopped. A row says how long the work took and opens the turn behind it. The same failure several times in a row is one row with a count. See "History's lines".
+
+**History's lines.** The color of a line is the state of the work, never the agent. What ended turns grey, so moss is only what works right now.
+
+| State | Line | Mark at its newest end |
+|---|---|---|
+| Working | `accent`, 2.5px | A breathing dot, 9.5px, on a 17px disc of `accent` at 24% |
+| Waiting, for anything | `text2`, 2.5px up to where the wait began, then dots, 2px with 6px between, to the top | A 13px ring, `text2` |
+| Not merged, or failed | `fault`, 2.5px, from the failure until the commander sends the work back or the helper starts again. To the top when nobody has | A 15px disc, `fault`, with a cross |
+| Merged, or finished | `text3` at 50%, 2px, and back to the commander | A 15px disc, `accent`, with a check |
+| Stopped | `text3` at 50%, 2px. No way back to the commander | A 15px disc, `text3`, with a square |
+
+- *One helper, several colors.* Each stretch keeps its own state. Once the work is sent back, the new stretch has the new state and everything before it turns grey, except a failure's rose. When the helper is done, only the marks and the rose stretches keep a color.
+- *The commander's line* is `text3` at 80%, 2px. It is never moss, also while the commander works. Its dots, and those for a question or an answer, are 7px, `text3`.
+- *A running line ends at its own dot.* It doesn't continue above it.
+- *Two groups.* "Working" holds a row for each helper that works now, with its name, "47 min so far" in `accent-text`, and what it does on a second line. Everything else is under "Earlier". Without a helper at work, there are no group names.
+- *The key* is one line above the list: the mark, a count and a word for each state that appears, such as "3 working, 4 done". It counts helpers, except "2 failed checks", which counts failures. Leave out a state with none.
+- *Rows.* An outcome's mark is on the line, so the row only has the word. "Not merged" is in `fault`. Rows of the commander are in `text2`, weight 500, so what the helpers did stands out. A quote is one line, `text3`, then "…".
+- Columns are 22px apart, 18 on a phone. A mark cuts the line under it with a 2px gap in the color of the surface.
 
 **Pulse.** One bar per action, newest on the right, 4px wide with 5px between. All bars are centered on one line. Read: 28% of the height, `text3`. Change: 58%, `text2`. Check passed: 100%, `accent`. Check failed: 100%, `fault`. A change outside the brief: 58%, `text`. Waiting: one 2.6px dot per 20 seconds, `text3`, at most 10. Quiet: a flat `fault` line. Never draw a bar that isn't an action in the log. When the same check fails with the same error 3 times, underline that part and write "Same error 3 times". The strip has a text label with the health and its reason. New bars push the strip left; with Reduce Motion they just appear.
 

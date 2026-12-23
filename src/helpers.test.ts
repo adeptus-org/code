@@ -941,6 +941,36 @@ live("frees a thread whose sender left while it waited for a turn to end", () =>
     yield* turn("Again")
   }), 60_000)
 
+live("answers each of several changes at once from what it left behind, and keeps them all in one order", () =>
+  Effect.gen(function* () {
+    const { dir, server, turn } = yield* setup()
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const goals = ["One", "Two", "Three", "Four", "Five"]
+    const helper = yield* turns.create(lead.token, { title: "Form", brief: "Do the form", goals })
+    const { token } = yield* turn("Do the form")
+    const atOnce = { concurrency: "unbounded" } as const
+    const left = Effect.map(Option.getOrThrow(turns.get(helper.id)), (thread) => thread.goals!.flatMap(({ done }, index) => done === undefined ? [index + 1] : []))
+    const marked = Effect.map(Effect.forEach([1, 2, 3, 4, 5], (goal) => turns.goalDone(token, goal), atOnce), (answers) =>
+      answers.map((answer) => answer.match(/Not done yet: (.*)\./)?.[1]!.split(", ").length ?? 0).sort())
+
+    expect(yield* marked).toEqual([0, 1, 2, 3, 4])
+    expect(yield* left).toEqual([])
+    yield* Effect.forEach([1, 2, 3, 4, 5], (goal) => turns.reopenGoal(lead.token, helper.id, goal), atOnce)
+    expect(yield* left).toEqual([1, 2, 3, 4, 5])
+    expect(yield* marked).toEqual([0, 1, 2, 3, 4])
+
+    // The file has the changes in the order they count in, or a restart would let another one win.
+    const plans = Array.from({ length: 20 }, (_, index) => `Plan ${index}`)
+    yield* Effect.forEach(plans, (title) => turns.setPlan(lead.token, [{ title, based_on: [] }]), atOnce)
+    const written = (yield* Effect.promise(() => readFile(join(dir, id + ".jsonl"), "utf8"))).trim().split("\n")
+      .flatMap((line) => { const { event } = JSON.parse(line); return event._tag === "plan" ? [event.steps[0].title] : [] })
+    expect([...written].sort()).toEqual([...plans].sort())
+    expect((yield* Effect.map(turns.crew(id), Option.getOrThrow)).plan[0]!.title).toBe(written.at(-1))
+  }),
+)
+
 live("totals what a helper worked and used, while it runs and however its turns end", () =>
   Effect.gen(function* () {
     const { dir, server, turn, finish, write } = yield* setup()
@@ -993,28 +1023,34 @@ live("totals what a helper worked and used, while it runs and however its turns 
     const restarted = yield* read(two.turns)
     expect(restarted).toMatchObject({ state: "stopped", tokens: 226, cached: 210, workingSince: undefined })
 
-    // One that ends counts what the agent says it took. Its result doesn't tell its tokens.
+    // One that ends keeps the time it had, though its agent says it took less. Its result doesn't tell its tokens.
     yield* two.turns.reply(lead, "Once more", build)
     yield* two.turns.message((yield* turn("Once more")).token, id, "Now really")
     const last = yield* turn("Now really")
     yield* write(last, ...uses("d", 4, 0))
+    const before = yield* until(two.turns, ({ tokens }) => tokens === 230)
+    const seen = before.worked! + (yield* Clock.currentTimeMillis) - before.workingSince!
     yield* finish(last, "Done")
     yield* settled(two.turns, id, "done")
-    expect(yield* read(two.turns)).toMatchObject({ tokens: 230, cached: 210, worked: restarted.worked! + 1, workingSince: undefined })
+    const ended = yield* read(two.turns)
+    expect(ended).toMatchObject({ tokens: 230, cached: 210, workingSince: undefined })
+    expect(ended.worked).toBeGreaterThanOrEqual(seen)
     yield* two.shutdown
 
-    // A log from before turns kept a count: a result, a failure, and a result that says nothing.
+    // A log from before turns kept a count: a result that took longer than the log saw, one
+    // that took less, a failure, and a result that says nothing.
     const log = (...entries: ReadonlyArray<readonly [number, object]>) => entries.map(([at, event]) => JSON.stringify({ at, event }) + "\n").join("")
     const [prompt, began] = [{ _tag: "prompt", text: "Old" }, { _tag: "start", model: "m", session: "s" }]
     yield* Effect.promise(() => writeFile(join(dir, "old.jsonl"), log(
-      [0, prompt], [2, began], [9, { _tag: "done", ok: true, ms: 6000, tokens: 50 }],
+      [0, prompt], [2, began], [9, { _tag: "done", ok: true, ms: 8000, tokens: 50 }],
+      [0, prompt], [2, began], [9, { _tag: "done", ok: true, ms: 6500 }],
       [0, prompt], [3, began], [7, { _tag: "failed", reason: "Stopped." }],
       [0, prompt], [1, began], [3, { _tag: "done", ok: true, ms: 0 }],
       [0, prompt], [8, { _tag: "failed", reason: "It never started." }],
     )))
     const three = yield* start
     const old = yield* Option.getOrThrow(three.turns.get("old"))
-    expect(old).toMatchObject({ turns: 4, worked: 12_000, tokens: 50, workingSince: undefined, cached: undefined })
+    expect(old).toMatchObject({ turns: 5, worked: 21_000, tokens: 50, workingSince: undefined, cached: undefined })
     yield* three.shutdown
   }),
 )
