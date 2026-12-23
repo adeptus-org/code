@@ -656,6 +656,8 @@ const pulseStrip = (ui: Page.TemplateUI, pulse: Pulse, size: keyof typeof strips
 interface BarWords {
   readonly verb: string
   readonly code: string
+  /** Whether `code` is a file, whose name at its end matters most. */
+  readonly file?: boolean
   readonly name?: string
   readonly end?: { readonly word: string; readonly bad: boolean } | undefined
   readonly lines?: { readonly added: number; readonly removed: number } | undefined
@@ -673,7 +675,7 @@ const actWords = ({ kind, ok, verb = "", code, at, took: lasted, added = 0, remo
     ...(ok === undefined ? (at === undefined ? [] : [`${ageOf(now - at)} so far`]) : lasted === undefined ? [] : [lasted < 0.5 ? "under 1 s" : took(lasted)]),
   ].join(", ")
   return {
-    verb, code, error,
+    verb, code, error, file: kind === "change" || /\bread(?:ing)?$/i.test(verb),
     end: kind !== "check" || ok === undefined ? undefined : { word: ok ? "passed" : "failed", bad: !ok },
     lines: added || removed ? { added, removed } : undefined,
     when: [time, ...(times > 1 ? [ordinal(times) + " time with this error"] : []), ...(outside ? [`Its brief doesn't name ${outside === 1 ? "this file" : `${outside} of these files`}`] : [])].filter(Boolean),
@@ -699,16 +701,16 @@ const tailWords = ({ now, health: { word, reason, at } }: Pulse, last: Act | und
   )
 }
 
-const barCard = (ui: Page.TemplateUI, { verb, code, name, end, lines, error, when, after }: BarWords) => {
-  const what = [...(verb ? [verb] : []), ...(code ? [ui.el("code", {}, code)] : []), ...(name ? [ui.el("b", {}, name)] : []), ...(end ? [ui.el("span", { ...(end.bad && { "data-bad": "" }) }, end.word)] : [])]
+const barCard = (ui: Page.TemplateUI, { verb, code, file, name, end, lines, error, when, after }: BarWords) => {
+  const what = [...(verb ? [verb] : []), ...(code ? [ui.el("code", {}, ...(file ? code.split(/(?<=\/)/).flatMap((part, index) => index ? [ui.el("wbr", {}), part] : [part]) : [code]))] : []), ...(name ? [ui.el("b", {}, name)] : []), ...(end ? [ui.el("span", { ...(end.bad && { "data-bad": "" }) }, end.word)] : [])]
   return [
-    ui.el("span", { class: "bar-what" }, ui.el("span", {}, ...what.flatMap((part, index) => index ? [" ", part] : [part])), ...(lines ? counted(ui, lines.added, lines.removed) : [])),
+    ui.el("span", { class: "bar-what", ...(file && { "data-file": "" }) }, ui.el("span", {}, ...what.flatMap((part, index) => index ? [" ", part] : [part])), ...(lines ? counted(ui, lines.added, lines.removed) : [])),
     ...(error ? [ui.el("code", { class: "bar-error" }, error)] : []),
     ...(when.length ? [ui.el("small", {}, when.join(". "), ...(after ? [" ", ui.el("code", {}, after)] : []))] : []),
   ]
 }
 const barSaid = ({ verb, code, name = "", end, lines, error = "", when, after = "" }: BarWords) => [
-  [verb, code, name, end?.word].filter(Boolean).join(" ") + (lines ? `, ${lines.added} added, ${lines.removed} removed` : ""), error, when.join(". ") + (after && " " + after)].filter(Boolean).join(". ")
+  [verb, code, name, end?.word].filter(Boolean).join(" ") + (lines ? `, ${lines.added} added, ${lines.removed} removed` : ""), error.replace(/\.$/, ""), when.join(". ") + (after && " " + after)].filter(Boolean).join(". ")
 
 /** Reads what the bars were while someone points at one, and again as the helper goes on. */
 const readBars = Page.ref<HTMLElement, { readonly id: string }>()((_, { id }) =>
@@ -831,7 +833,9 @@ const unwell: ReadonlyArray<Pulse["health"]["word"]> = ["In circles", "Off its b
 const healthEnd = (ui: Page.TemplateUI, thread: ThreadSummary, pulse: Pulse) => {
   const bad = unwell.includes(pulse.health.word)
   const waits = pulse.health.word === "Waiting" && thread.state === "done" && troubleOf(thread) === undefined
-  if (!bad && !waits && (thread.state !== "running" || thread.worktree?.state === "merging")) return cardEnd(ui, thread)
+  // Someone chose this, so it says more than what became of the work.
+  const stopped = pulse.health.word === "Stopped"
+  if (!bad && !waits && !stopped && (thread.state !== "running" || thread.worktree?.state === "merging")) return cardEnd(ui, thread)
   return [ui.el("div", { class: "card-end", "data-tone": bad ? "fault" : "plain" }, ui.el("div", {}, ui.el("strong", {}, healthLine(pulse)),
     ...(pulse.told ? [ui.el("span", {}, "The commander wrote: " + pulse.told.text)] : [])))]
 }
@@ -1389,6 +1393,8 @@ const drawNote = (ui: Page.TemplateUI, { thread: id, name, turn, at, text, yours
   const thread = others.find((other) => other.id === id)
   const exchange = exchanges.find((exchange) => exchange.thread === id && exchange.at === at)
   const said = (text: string) => ui.el("div", { class: "reply" }, ...markdown(ui, text))
+  // Why no answer came is written for the one that asked. In the other thread, "it" is that thread.
+  const replied = exchange?.missed && exchange.sent === text ? exchange.replied.replace(/^It\b/, "This thread") : exchange?.replied ?? ""
   const lead = thread !== undefined && id === parent
   const title = lead ? "Commander" : titleOf(thread?.title ?? name ?? "A deleted thread")
   const head = [
@@ -1400,7 +1406,7 @@ const drawNote = (ui: Page.TemplateUI, { thread: id, name, turn, at, text, yours
   return ui.el("section", { class: lead && !exchange ? "note plain" : "note", "aria-label": (exchange ? "Exchange with " : "Message from ") + title, ...(thread && thread.state !== "running" && { "data-resting": "" }) },
     thread ? ui.el("a", { class: "note-head", href: threadHref(thread.id, { turn }) }, ...head, ui.el("small", { class: "go" }, ...(yours ? ["From your message"] : lead && !exchange ? [] : ["Open", icon(ui, "chevronRight", { size: 12 })]))) : ui.el("div", { class: "note-head" }, ...head),
     ...(exchange === undefined ? [said(text)]
-      : [ui.el("dl", {}, ui.el("dt", {}, exchange.asks ? "Asked" : "Sent"), ui.el("dd", {}, said(exchange.sent)), ui.el("dt", {}, exchange.missed ? "No answer" : exchange.asks ? "Answered" : "Replied"), ui.el("dd", {}, said(exchange.replied)))]))
+      : [ui.el("dl", {}, ui.el("dt", {}, exchange.asks ? "Asked" : "Sent"), ui.el("dd", {}, said(exchange.sent)), ui.el("dt", {}, exchange.missed ? "No answer" : exchange.asks ? "Answered" : "Replied"), ui.el("dd", {}, said(replied)))]))
 }
 
 /** What came of a helper's turn. A log from before that was kept says nothing. */
@@ -1446,7 +1452,7 @@ const drawNotices = (ui: Page.TemplateUI, notices: ReadonlyArray<HealthNotice>, 
 
 /** The helpers that the person stopped, as their commander was told. */
 const drawStops = (ui: Page.TemplateUI, stops: ReadonlyArray<Stopped>, others: Others) =>
-  ui.el("section", { class: "results", "aria-label": "Helpers you stopped" },
+  ui.el("section", { class: "results stops", "aria-label": "Helpers you stopped" },
     ui.el("strong", {}, stops.length === 1 ? "You stopped a helper" : `You stopped ${stops.length} helpers`),
     ui.el("ul", {}, ...stops.map(({ thread: id, at }) => {
       const thread = others.find((other) => other.id === id)
@@ -1581,7 +1587,7 @@ const drawTrace = (
 ) => {
   const over = status._tag === "Done" || status._tag === "Failed"
   const wrong = stateOf(status) === elsewhere ? "" : problem(status)
-  const said = wrong ? [ui.el("p", { class: "outcome" }, ...linked(ui, wrong))] : []
+  const said = wrong ? [ui.el("p", { class: "outcome", ...(stateOf(status) === "stopped" && { "data-stopped": "" }) }, ...linked(ui, wrong))] : []
   const edits = new Map<string, { readonly step: string; readonly added: number; readonly removed: number }>()
   for (const step of steps) for (const { path, lines } of editPreviews(step)) {
     const removed = lines.filter((line) => line.startsWith("-")).length
@@ -2026,7 +2032,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string }>()((element) 
 
 /** Whether nothing else is open that a key would be meant for. */
 const nothingOpen = (doc: Document) =>
-  Array.from(doc.querySelectorAll("details[open] > .menu, .hover-card, [role='dialog'], [role='alertdialog']")).every((element) => element.getClientRects().length === 0 || element.closest("[inert]"))
+  Array.from(doc.querySelectorAll("details[open] > .menu, .hover-card, .bar-card, [role='dialog'], [role='alertdialog']")).every((element) => element.getClientRects().length === 0 || element.closest("[inert]"))
 
 /** The dock's keys, and its focus. Escape stops the turn, and a number presses the answer it marks.
  * `shows` changes with what the dock asks: when a control that had focus went away with the last one,
@@ -2284,6 +2290,9 @@ const HelperEnd = Page.component(
     const step = steps.at(-1)
     const waiting = status._tag === "Running" && status.waiting ? "Waiting for " + backgroundCommands(status.waiting) : ""
     const worked = early ? thread.worked && thread.worked / 1000 : elapsed
+    // What it asks the person shows in the commander's thread.
+    const health = thread.pulse?.health
+    const waitsFor = thread.state === "done" && thread.ask === undefined && health?.word === "Waiting" ? health.reason : ""
     return ui.el("div", { class: "helper-end" },
       ...(running ? [ui.el("p", { class: "now", key: "now" }, glyph(ui, { ...thread, state: "running", waiting: waiting !== "" }), waiting || (step?.state === "running" ? doingNow(step) : "Working"))]
         : merging ? [ui.el("section", { class: "merge-card", key: "checking", "aria-label": "Merge" }, dockHead(ui, "checking", "Checking and merging", ""), mergeSteps(ui, { ...worktree, worked }, true))]
@@ -2292,7 +2301,8 @@ const HelperEnd = Page.component(
           // Work from an earlier turn has its card there. A turn that was stopped or failed has none of its own.
           ...(worktree?.state === "held" && mode !== "plan" && ((early ? thread.state : stateOf(status)) === "done" || !history.some(({ landed }) => landed?.ok === false && landed.reason === worktree.detail)) ? landedCard(ui, { ok: false, reason: worktree.detail, checks: worktree.checks }, { ...worktree, worked })
             : worktree?.state === "merged" && !history.some(({ landed }) => landed?.commit === worktree.detail) ? landedCard(ui, { ok: true, commit: worktree.detail }, { ...worktree, worked }) : []),
-          ...((early ? thread.state : stateOf(status)) === "stopped" || thread.stopped ? [ui.el("p", { class: "halted", key: "stopped" }, icon(ui, "squareFill"), haltedWords(thread.stopped))] : [])]))
+          ...((early ? thread.state : stateOf(status)) === "stopped" || thread.stopped ? [ui.el("p", { class: "halted", key: "stopped" }, icon(ui, "squareFill"), haltedWords(thread.stopped))]
+            : waitsFor ? [ui.el("p", { class: "now", key: "waits" }, icon(ui, "hourglass"), "Waiting " + waitsFor[0]!.toLowerCase() + waitsFor.slice(1))] : [])]))
   },
 )
 

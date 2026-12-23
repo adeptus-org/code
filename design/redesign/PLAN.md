@@ -237,6 +237,8 @@ The second version settled some of these. Their numbers stay, because commits an
 101. **An action of less than half a second says "under 1 s"**, not "0 s".
 102. **A check before a merge opens the turn it belongs to**, not a step. The server ran it, so the thread lists no step for it.
 103. **In the panel the link of a row covers the row, and the pulse lies on top of it**, because a link can't hold another link. The row still opens the helper anywhere else.
+104. **A bar's card shows the whole path of a file**, on more lines when it needs them. The two-line limit is for commands, whose start says the most. A path's end does.
+105. **The hover card of a stopped helper says "Stopped, by you at 11:27"**, also when its work wasn't merged. The spec keeps the button out of the card, not the word.
 
 ## Approving a command
 

@@ -277,19 +277,20 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 /* A pulse whose bars can be pointed at. Each answers in its whole step and a little above and below it. */
 .bars { position: relative; display: block; width: fit-content; max-width: 100%; }
 .bars .pulse { max-width: 100%; }
-.bars > a { position: relative; display: block; outline-offset: 5px; border-radius: 4px; }
+.bars > a { position: relative; display: block; outline-offset: 4px; border-radius: 4px; }
 .bars > a::before { position: absolute; inset: -4px -2.5px; content: ""; }
 .bars > a > .pulse { position: relative; z-index: 1; pointer-events: none; }
 .bar-at { position: absolute; top: -4px; bottom: -4px; border-radius: 4.5px; background: var(--line); pointer-events: none; }
-.bar-card { z-index: 50; display: flex; flex-direction: column; gap: 3px; width: max-content; max-width: 320px; margin: 0; padding: 8px 11px; border: 1px solid var(--line); border-radius: var(--inner); color: var(--text); background: var(--raised); box-shadow: var(--shadow-small); font-size: 13px; line-height: 20px; pointer-events: none; }
+.bar-card { z-index: 50; display: flex; flex-direction: column; gap: 3px; width: max-content; max-width: 320px; margin: 0; padding: 8px 11px; border: 1px solid var(--line); border-radius: var(--inner); color: var(--text); background: var(--raised); box-shadow: var(--shadow-small); font-size: 13px; line-height: 19.5px; pointer-events: none; }
 .bar-card[hidden] { display: none; }
-.bar-card code { font: 12px/20px var(--mono); }
+.bar-card code { font: 12px/19.5px var(--mono); }
 .bar-card b { font-weight: 500; }
 .bar-card [data-bad] { color: var(--fault); }
 .bar-what { display: flex; align-items: baseline; gap: 5px; }
 .bar-what > :first-child { display: -webkit-box; overflow: hidden; min-width: 0; margin-right: 3px; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.bar-what[data-file] > :first-child { -webkit-line-clamp: none; }
 .bar-what > :is(.add, .del) { flex: none; font: 11px/16px var(--mono); }
-.bar-card > .bar-error { margin: 1px 0 3px; padding: 8px 10px; border-radius: 7px; background: var(--sunken); overflow-wrap: anywhere; white-space: pre-wrap; font-size: 11px; line-height: 18px; }
+.bar-card > .bar-error { margin: 0; padding: 8px 10px; border-radius: 7px; background: var(--sunken); overflow-wrap: anywhere; white-space: pre-wrap; font-size: 11px; line-height: 17.6px; }
 .bar-card > small { color: var(--text2); font-size: 11px; line-height: 16px; overflow-wrap: anywhere; }
 .bar-card > small code { font-size: 11px; line-height: 16px; }
 
@@ -580,6 +581,11 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .results > strong { display: flex; color: var(--text); align-items: center; height: 38px; padding: 0 14px; font-weight: 500; }
 .results ul { margin: 0; padding: 0; list-style: none; }
 .results li { display: flex; align-items: flex-start; gap: 11px; padding: 11px 14px; border-top: 1px solid var(--line); }
+/* The whole row opens the helper. */
+.stops li { position: relative; }
+.stops li a::after { position: absolute; inset: 0; border-radius: var(--inner); content: ""; }
+.stops li a:focus-visible { outline: none; }
+.stops li a:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -3px; }
 .results .glyph { margin-top: 2px; }
 .results li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .results li :is(a, strong) { color: var(--text); font-weight: 500; text-decoration: none; }
@@ -692,6 +698,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .turn-facts { padding: 8px 0 0 20px; color: var(--text3); font-size: 11px; }
 .halted { display: flex; align-items: center; gap: 11px; color: var(--text3); }
 .outcome { color: var(--fault); overflow-wrap: anywhere; }
+.outcome[data-stopped] { color: var(--text2); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .chips > li { max-width: 100%; }
 .file-chip { --py: 6px; --px: 12px; --rn: 9; --pill: 16; display: flex; align-items: center; gap: max(var(--py), calc(var(--px) - (1lh - 1cap) / 2)); max-width: 100%; padding: var(--py) var(--px); border: 1px solid var(--line); border-radius: var(--inner); line-height: 20px; text-decoration: none; }
@@ -933,8 +940,10 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 }
 
 /* What a helper does now, and what became of its work, at the end of its turn. */
+.helper-end { display: flex; flex-direction: column; gap: 14px; }
 .helper-end:empty { display: none; }
 .now { display: flex; align-items: center; gap: 9px; color: var(--text2); font-weight: 500; overflow-wrap: anywhere; }
+.now > .octicon { flex: none; color: var(--text3); }
 .landed { display: flex; align-items: center; gap: 9px; color: var(--text2); }
 .landed .octicon { color: var(--accent-text); }
 .landed code { color: var(--text3); font: 11px var(--mono); }
@@ -992,6 +1001,8 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .crew-top::after { position: absolute; inset: 0; border-radius: inherit; content: ""; }
 .crew-top:focus-visible::after { border-radius: var(--inner); outline: 2px solid var(--accent); outline-offset: -2px; }
 .crew-row > .bars, .step-pulse > .bars { z-index: 2; }
+/* On a phone it is only a picture, and a tap on it is one on its row. */
+.bars:not(:has(> a)) { pointer-events: none; }
 .crew-top > .glyph { margin-top: 2px; }
 .crew-top .title { flex: 1; min-width: 5em; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .crew-done { border-top: 1px solid var(--line); }
@@ -1089,7 +1100,7 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .step-pulse { position: relative; min-width: 0; }
 .step-pulse:has(> small) { justify-self: start; margin-bottom: 20px; }
 /* Its words can be longer than the line. They then go on to the left, or under a short strip to the right. */
-.step-pulse > small { position: absolute; right: 0; bottom: -20px; display: flex; justify-content: flex-end; padding-top: 3px; border-top: 1px solid var(--fault); color: var(--fault); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.step-pulse > small { position: absolute; z-index: 3; pointer-events: none; right: 0; bottom: -20px; display: flex; justify-content: flex-end; padding-top: 3px; border-top: 1px solid var(--fault); color: var(--fault); font-size: 11px; line-height: 16px; white-space: nowrap; }
 .step-pulse > small[data-short] { justify-content: flex-start; }
 .step-told { display: flex; grid-column: 1 / -1; gap: 8px; margin-top: 12px; padding: 8px 12px; border-radius: var(--inner); color: var(--text2); background: var(--raised); }
 .step-told > .glyph { margin-top: 2px; }
