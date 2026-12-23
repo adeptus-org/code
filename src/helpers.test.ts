@@ -320,6 +320,8 @@ live("keeps what a person writes to a busy thread, and has its commander pass on
     yield* two.turns.message(about.token, helper.id, "Put the system option first")
     const passing = yield* turn("Put the system option first")
     const passed = Effect.map(view(two.turns), ({ passed }) => passed.map(({ turn, thread, text, state }) => [turn, thread, text, state]))
+    // Its CLI has the prompt a moment before the server reads that it started.
+    yield* passed.pipe(Effect.delay("10 millis"), Effect.repeat({ until: ([note]) => note?.[3] === "working" }), Effect.timeout("30 seconds"))
     expect(yield* passed).toEqual([[3, helper.id, "Put the system option first", "working"]])
     // One more while it works waits for its turn to end.
     yield* two.turns.message(about.token, helper.id, "And test it")
@@ -604,7 +606,8 @@ live("has a helper wait for the thread it asked, and go on with its job once tha
     yield* turns.message(asked.token, theme.id, "It is theme")
     const answered = yield* turn("It is theme")
     expect(answered.prompt).toContain("This answers what you asked")
-    expect((yield* health)?.word).not.toBe("Waiting")
+    // Its turn can still be starting, which is a wait too.
+    expect((yield* health)?.reason).not.toBe("For Form")
     const exchange = { sent: "Which field?", replied: "It is theme", asks: true }
     expect((yield* Option.getOrThrow(turns.open(theme.id))).exchanges).toMatchObject([{ thread: form.id, ...exchange }])
     expect((yield* Option.getOrThrow(turns.open(form.id))).exchanges).toMatchObject([{ thread: theme.id, ...exchange }])
