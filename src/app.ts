@@ -4,14 +4,12 @@ import { App, Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { AlertDialog } from "@adeptus/ui/alert-dialog"
 import { Dialog } from "@adeptus/ui/dialog"
 import { Drawer } from "@adeptus/ui/drawer"
-import { Field } from "@adeptus/ui/field"
 import { HoverCard } from "@adeptus/ui/hover-card"
-import { Input, Textarea } from "@adeptus/ui/input"
 import { partEl } from "@adeptus/ui/primitive"
 import { Tooltip } from "@adeptus/ui/tooltip"
 import { railOf, type Row } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, requestsOf, tabOf, troubleOf, type Crew, type Group, type Need } from "./groups"
-import { Button, buttonContent, buttonLink, hint, icon, IconButton, iconLink, keycap, notMerged, opens, Press, split, tile, type IconName, type TileKind } from "./design"
+import { actions, Button, buttonLink, choice, choices, hint, icon, IconButton, iconLink, keycap, menuGroup, notMerged, Press, radio, split, TextField, TextInput, tile, unseen, type IconName, type TileKind } from "./design"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
 import { Palette, PickBeside } from "./palette"
@@ -203,63 +201,13 @@ const effortLabel = (effort: Effort) => effortOptions.find((option) => option.va
 type Asked = Omit<Choice, "effort"> & Pick<ThreadSummary, "effort">
 const modeLabel = (mode: Mode) => ({ plan: "plan mode", build: "build mode", full: "full access" })[mode]
 
-/** A menu of radio buttons in a native disclosure, so that it also works without JavaScript. A choice
- * made with the pointer, Enter and Escape close it. The arrow keys only move the choice. */
-const choiceMenu = Page.ref<HTMLDetailsElement>()((menu, _, signal) => Effect.sync(() => {
-  const close = () => {
-    menu.open = false
-    menu.querySelector("summary")?.focus()
-  }
-  menu.ownerDocument.addEventListener("click", (event) => {
-    if (!(event.target instanceof Element) || menu.querySelector("summary")?.contains(event.target)) return
-    if (!menu.contains(event.target)) menu.open = false
-    else if (event.detail > 0 && event.target.closest("label")) close()
-  }, { signal })
-  menu.addEventListener("keydown", (event) => {
-    if (!menu.open || (event.key !== "Escape" && event.key !== "Enter") || !(event.target instanceof HTMLInputElement || event.key === "Escape")) return
-    // Escape would also stop the turn, and Enter would send the message.
-    event.preventDefault()
-    close()
-  }, { signal })
-  // Pressing a label would move focus to the page, which closes the menu before the click arrives.
-  menu.addEventListener("mousedown", (event) => {
-    if (event.target instanceof Element && event.target.closest("label")) event.preventDefault()
-  }, { signal })
-  menu.addEventListener("focusout", (event) => {
-    if (event.relatedTarget instanceof Node && !menu.contains(event.relatedTarget)) menu.open = false
-  }, { signal })
-  menu.addEventListener("toggle", () => {
-    if (menu.open) menu.querySelector<HTMLInputElement>("input:checked")?.focus()
-  }, { signal })
-}))
-
-/** One choice in such a menu. */
-const choiceItem = <A extends string>(ui: Page.TemplateUI, { id, name, value, chosen, label, about, note, icon: mark, form, onChoose }: {
-  readonly id: string
-  readonly name: string
-  readonly value: A
-  readonly chosen: boolean
-  readonly label: string
-  readonly about?: string
-  readonly note?: string
-  readonly icon?: IconName
-  readonly form?: string | undefined
-  readonly onChoose: (value: A) => Effect.Effect<void>
-}) =>
-  ui.el("label", { key: value, for: `${id}-${value}`, class: "choice" },
-    ui.el("input", { type: "radio", id: `${id}-${value}`, name, value, checked: chosen, ...(form && { form }), on: { change: () => onChoose(value) } }),
-    ...(mark ? [icon(ui, mark)] : []),
-    ui.el("span", { class: "choice-words" }, label, ...(about ? [ui.el("small", {}, about)] : [])),
-    ...(note ? [ui.el("small", {}, note)] : []),
-    icon(ui, "check"))
-
 const setup = (id: Provider) => (id === "claude" ? "Claude Code" : "Codex") + " isn't installed on this computer. Connect your plans to set it up."
 /** Codex has no max, so a max carried over from a Claude thread shows as the xhigh it runs at. */
 const effortOn = (model: Model, effort: Effort): Effort => (providerOf(model) === "codex" && effort === "max" ? "xhigh" : effort)
 
 const effortItems = (ui: Page.TemplateUI, { at, form, model, effort, onEffort }: Pick<Parameters<typeof modelPicker>[1], "at" | "form" | "model" | "effort" | "onEffort">) =>
   effortOptions.filter(({ value }) => providerOf(model) === "claude" || value !== "max").map(({ value, label }) =>
-    choiceItem(ui, { id: at + "effort", name: "effort", value, label, chosen: value === effort, form, onChoose: onEffort, ...(value === defaultEffort && { note: "Default" }) }))
+    choice(ui, { id: at + "effort", name: "effort", value, label, chosen: value === effort, form, onChoose: onEffort, ...(value === defaultEffort && { note: "Default" }) }))
 
 /** The model and how hard it thinks, in one button. */
 const modelPicker = (ui: Page.TemplateUI, { at, form, model, effort, providers, onModel, onEffort }: {
@@ -272,23 +220,16 @@ const modelPicker = (ui: Page.TemplateUI, { at, form, model, effort, providers, 
   readonly onModel: (model: Model) => Effect.Effect<void>
   readonly onEffort: (effort: Effort) => Effect.Effect<void>
 }) =>
-  ui.el("details", { class: "choices", ref: choiceMenu() },
-    ui.el("summary", { class: "picker" },
-      ...buttonContent(ui, { text: [ui.el("span", { class: "visually-hidden" }, "Model: "), modelOptions.find((option) => option.value === model)?.label ?? modelName(model),
-        ui.el("small", {}, ui.el("span", { class: "visually-hidden" }, "Effort: "), effortLabel(effort))], end: [opens(ui)] })),
-    ui.el("div", { class: "menu" },
-      ...(["claude", "codex"] as const).map((id) => {
-        const name = id === "claude" ? "Claude Code" : "Codex"
-        return ui.el("div", { role: "group", "aria-label": name },
-          ui.el("div", { class: "choice-group" }, name),
-          ...(providers[id]
-            ? modelOptions.filter((option) => providerOf(option.value) === id).map(({ value, label }) =>
-              choiceItem(ui, { id: at + "model", name: "model", value, label, chosen: value === model, form, onChoose: onModel, ...(value === defaultOpus && { note: "Default" }) }))
-            : [ui.el("a", { href: "/connect" }, "Set up " + name)]))
-      }),
-      ui.el("div", { role: "group", "aria-label": "Effort" },
-        ui.el("div", { class: "choice-group" }, "Effort"),
-        ...effortItems(ui, { at, ...(form && { form }), model, effort, onEffort }))))
+  choices(ui, { look: "flat", text: [unseen(ui, "Model: "), modelOptions.find((option) => option.value === model)?.label ?? modelName(model),
+    ui.el("small", {}, unseen(ui, "Effort: "), effortLabel(effort))] },
+    ...(["claude", "codex"] as const).map((id) => {
+      const name = id === "claude" ? "Claude Code" : "Codex"
+      return menuGroup(ui, name, ...(providers[id]
+        ? modelOptions.filter((option) => providerOf(option.value) === id).map(({ value, label }) =>
+          choice(ui, { id: at + "model", name: "model", value, label, chosen: value === model, form, onChoose: onModel, ...(value === defaultOpus && { note: "Default" }) }))
+        : [ui.el("a", { href: "/connect" }, "Set up " + name)]))
+    }),
+    menuGroup(ui, "Effort", ...effortItems(ui, { at, ...(form && { form }), model, effort, onEffort })))
 
 /** Enter sends, and Shift+Enter starts a line. A touch keyboard has no Shift+Enter, so there Return
  * starts one. While a turn runs there is no button to send with, so Enter does nothing. */
@@ -336,8 +277,7 @@ const keepInView = Page.ref<HTMLElement, { readonly active: boolean }>()((option
 const helperChip = (ui: Page.TemplateUI, helper: HelperName, ...end: ReadonlyArray<Page.TemplateNode>) =>
   [glyph(ui, helper, true), ui.el("span", {}, titleOf(helper.title)), ...end]
 
-// Each control here belongs to one component, so it lives in that component's state with
-// `local`. The field's error and the button's pending state come from the form's status.
+// The field's error and the button's pending state come from the form's status.
 // The mode and model start from `choice`, the thread's last, until the user picks another;
 // each thread draws its own composer, so a pick never carries over to another thread.
 // `at` prefixes the ids, so two composers can share a page (two threads side by side).
@@ -357,8 +297,6 @@ const Composer = Page.component(
       named: undefined as HelperName | undefined,
       // The open helper that the message box has heard of, so a name that was removed stays away.
       opened: undefined as string | undefined,
-      field: Field.local({ id: at + "prompt-field", name: "prompt" }),
-      prompt: Textarea.local({ id: at + "prompt", autoResize: true }),
     }),
   },
   (
@@ -382,7 +320,6 @@ const Composer = Page.component(
     // The router keeps a result by the page's path, so one from a thread that was beside before is
     // still here.
     const run = "input" in latest && "thread" in latest.input && latest.input.thread !== props.thread?.id ? { _tag: "Idle" as const } : latest
-    const { field, prompt } = ui.state.value
     const mode = ui.state.value.mode ?? props.choice.mode
     // A thread that last ran on "default" or the retired "opus" continues on Opus 5.6.
     const model = pinnedModel(ui.state.value.model ?? props.choice.model)
@@ -476,35 +413,25 @@ const Composer = Page.component(
             }) },
           }, icon(ui, "x", { size: 12 })))),
       ] : [])),
-      // invalid: undefined, not false, so the browser's own "required" message still shows.
-      field.render({ invalid: issues.invalid || undefined }, () =>
-        Field.Root(
-          ui,
-          field,
-          { attrs: { class: "field" } },
-          Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Message"),
-          prompt.render({}, () =>
-            Textarea.Root(ui, prompt, { attrs: { name: "prompt", rows: 1, required: true, placeholder: props.placeholder,
-              // A link that names a helper goes on to what to say about it.
-              ...(chosen && { "data-router-focus": "" }),
-              ...(found.length > 0 && { "aria-autocomplete": "list", "aria-controls": props.at + "mentions", "aria-activedescendant": `${props.at}mention-${active}` }),
-              on: {
-                keydown: keys,
-                ...(props.about?.helpers.length && {
-                  input: (event: Event) => {
-                    const typed = mentionIn(event.currentTarget as HTMLTextAreaElement)
-                    return typed === undefined && mention === null ? Effect.void : offer(typed === undefined ? null : { typed, active: 0 })
-                  },
-                  blur: () => (mention === null ? Effect.void : offer(null)),
-                }),
-              } } }),
-          ),
-          Field.Error(ui, field, { slotProps: { value: "issues" } }, issues.issues.map((issue) => issue.message).join(" ")),
-        ),
-      )),
+      TextField(ui, { id: props.at + "prompt-field", name: "prompt", label: "Message", look: "flat", error: issues.issues.map((issue) => issue.message).join(" "), area: {
+        rows: 1, required: true, placeholder: props.placeholder,
+        // A link that names a helper goes on to what to say about it.
+        ...(chosen && { "data-router-focus": "" }),
+        ...(found.length > 0 && { "aria-autocomplete": "list", "aria-controls": props.at + "mentions", "aria-activedescendant": `${props.at}mention-${active}` }),
+        on: {
+          keydown: keys,
+          ...(props.about?.helpers.length && {
+            input: (event: Event) => {
+              const typed = mentionIn(event.currentTarget as HTMLTextAreaElement)
+              return typed === undefined && mention === null ? Effect.void : offer(typed === undefined ? null : { typed, active: 0 })
+            },
+            blur: () => (mention === null ? Effect.void : offer(null)),
+          }),
+        },
+      } })),
       ...(found.length > 0 ? [ui.el("div", { class: "menu mentions", key: "mentions", id: props.at + "mentions", role: "listbox", "aria-label": "Helpers" }, ...found.map((helper, index) =>
         ui.el("div", {
-          key: helper.id, id: `${props.at}mention-${index}`, class: "choice", role: "option", "aria-selected": String(index === active), ref: keepInView({ active: index === active }),
+          key: helper.id, id: `${props.at}mention-${index}`, role: "option", "aria-selected": String(index === active), ref: keepInView({ active: index === active }),
           // The message box keeps the focus.
           on: { mousedown: (event: MouseEvent) => Effect.sync(() => event.preventDefault()), click: () => pick(helper) },
         }, ...helperChip(ui, helper))))] : []),
@@ -512,21 +439,16 @@ const Composer = Page.component(
       ...(props.thread === undefined && room === "phone" ? [ui.el("div", { class: "setup", key: "setup" },
         ui.el("div", { class: "setup-choices" },
           ui.el("div", { class: "modes", role: "radiogroup", "aria-label": "Mode" }, ...modeOptions.map(({ value, label, icon: mark, short }) =>
-            ui.el("label", { key: value, for: `${props.at}mode-${value}`, class: "choice mode" },
-              ui.el("input", { type: "radio", id: `${props.at}mode-${value}`, name: "mode", value, checked: value === mode, on: { change: () => choose.mode(value) } }),
+            radio(ui, { id: props.at + "mode", name: "mode", value, chosen: value === mode, class: "mode", onChoose: choose.mode },
               icon(ui, mark), ui.el("b", {}, label), ui.el("small", {}, short)))),
           ui.el("div", { class: "models", role: "radiogroup", "aria-label": "Model" },
             ...modelOptions.filter(({ value }) => props.providers[providerOf(value)]).map(({ value, label }) =>
-              ui.el("label", { key: value, for: `${props.at}model-${value}`, class: "choice" },
-                ui.el("input", { type: "radio", id: `${props.at}model-${value}`, name: "model", value, checked: value === model, on: { change: () => choose.model(value) } }),
-                glyph(ui, { model: value, state: "done" }), ui.el("span", { class: "choice-words" }, label), icon(ui, "check"))),
+              choice(ui, { id: props.at + "model", name: "model", value, label, icon: glyph(ui, { model: value, state: "done" }), chosen: value === model, onChoose: choose.model })),
             ...(["claude", "codex"] as const).filter((id) => !props.providers[id]).map((id) =>
               ui.el("a", { key: id, class: "choice", href: "/connect" }, "Set up " + (id === "claude" ? "Claude Code" : "Codex"))))),
         said,
         ui.el("div", { class: "setup-end" },
-          ui.el("details", { class: "choices", ref: choiceMenu() },
-            ui.el("summary", { class: "button" }, ...buttonContent(ui, { text: ["Effort", ui.el("small", {}, effortLabel(effort))], end: [opens(ui)] })),
-            ui.el("div", { class: "menu", role: "group", "aria-label": "Effort" }, ...effortItems(ui, { at: props.at, model, effort, onEffort: choose.effort }))),
+          choices(ui, { look: "plain", text: ["Effort", ui.el("small", {}, effortLabel(effort))], group: "Effort" }, ...effortItems(ui, { at: props.at, model, effort, onEffort: choose.effort })),
           Button(ui, { ...send, look: "main", wide: true, icon: mark, text: pending ? "Starting…" : starts, attrs: props.intent })))] : [ui.el(
         "div",
         { class: "controls", key: "controls" },
@@ -540,11 +462,8 @@ const Composer = Page.component(
           : [split(ui, "send",
             Button(ui, { ...send, look: "split", icon: mark, text: label, end: [hint(ui, "↵", true)],
               attrs: { "aria-label": pending ? "Starting" : `Send in ${label} mode`, ...props.intent } }),
-            ui.el("details", { class: "choices", ref: choiceMenu() },
-              ui.el("summary", { class: "split-part", "aria-label": "Change mode" }, opens(ui, true)),
-              ui.el("div", { class: "menu", role: "group", "aria-label": "Mode" },
-                ...modeOptions.map(({ value, label, icon, about }) =>
-                  choiceItem(ui, { id: props.at + "mode", name: "mode", value, label, about, icon, chosen: value === mode, onChoose: choose.mode })))))]),
+            choices(ui, { look: "split", label: "Change mode", group: "Mode" }, ...modeOptions.map(({ value, label, icon, about }) =>
+              choice(ui, { id: props.at + "mode", name: "mode", value, label, about, icon, chosen: value === mode, onChoose: choose.mode }))))]),
       ), said]),
     )
   },
@@ -802,7 +721,7 @@ const PulseBars = Page.component(
         ...pulseStrip(ui, pulse, size, true)),
       Tooltip.Content(ui, tip, { slotProps: { side: "top", sideOffset: 6, collisionPadding: 8, anchor: `[id="${place}"]` }, attrs: { class: "bar-card" } }, ...(words ? barCard(ui, words) : [])),
       // The tooltip describes the link once. This says what the arrows move to.
-      ui.el("span", { class: "visually-hidden", role: "status" }, moved && words ? barSaid(words) : "")))
+      unseen(ui, moved && words ? barSaid(words) : "", true)))
   },
 )
 
@@ -1738,8 +1657,6 @@ const ThreadActions = Page.component(
     state: () => ({
       naming: Dialog.local({ id: "rename-thread" }),
       confirm: AlertDialog.local({ id: "delete-thread" }),
-      field: Field.local({ id: "rename-field", name: "title" }),
-      name: Input.local({ id: "rename-title" }),
     }),
   },
   (
@@ -1757,12 +1674,12 @@ const ThreadActions = Page.component(
     ui,
     { renamed, removed },
   ) => {
-    const { naming, confirm, field, name } = ui.state.value
+    const { naming, confirm } = ui.state.value
     const close = closeTo(nav, props.closed)
     const openChange = (open: boolean) => (open ? Effect.void : close)
     // What held the link has closed, so focus goes back to what opens it: the menu's button, or on a
     // phone the title.
-    const menuButton = () => ['.pane-actions:not(.helper-switch) summary', ".details-button", ".crew-button"]
+    const menuButton = () => ['.actions:not(.helper-switch) summary', ".details-button", ".crew-button"]
       .map((name) => document.querySelector<HTMLElement>(`[data-pane="main"] ${name}`)).find((button) => button?.checkVisibility())
     // A link, so it also closes the dialog without JavaScript.
     const cancel = () => buttonLink(ui, { href: props.closed, text: "Cancel", attrs: { on: { click: (event) => Effect.suspend(() => {
@@ -1800,17 +1717,7 @@ const ThreadActions = Page.component(
             ui.el(
               "form",
               { method: "post", action: props.post, class: "dialog-form", on: { submit: () => close } },
-              field.render({}, () =>
-                Field.Root(
-                  ui,
-                  field,
-                  { attrs: { class: "dialog-field" } },
-                  Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Name"),
-                  name.render({}, () =>
-                    Input.Root(ui, name, { attrs: { name: "title", value: prefill, required: true, maxlength: 120, autocomplete: "off" } }),
-                  ),
-                ),
-              ),
+              TextField(ui, { id: "rename-field", name: "title", label: "Name", look: "boxed", attrs: { value: prefill, required: true, maxlength: 120, autocomplete: "off" } }),
               ui.el(
                 "div",
                 { class: "dialog-buttons" },
@@ -2111,13 +2018,10 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
 const pressedBy = (digit: number) => ({ "data-digit": String(digit), "aria-keyshortcuts": String(digit) })
 
 /** The dock's last row: words of one's own. */
-const OwnWords = Page.component(
-  { state: ({ id }: { readonly id: string }) => ({ own: Input.local({ id }) }) },
-  ({ id, placeholder, busy, intent }: { readonly id: string; readonly placeholder: string; readonly busy: boolean; readonly intent: Intent<"answer" | "reply" | "replyBeside"> }, _services, ui) =>
-    ui.el("div", { class: "own" },
-      ui.state.value.own.render({}, () => Input.Root(ui, ui.state.value.own, { attrs: { name: "prompt", required: true, autocomplete: "off", placeholder, "aria-label": placeholder } })),
-      Button(ui, { id: id + "-send", submit: true, look: "text", text: "Send", busy, attrs: intent })),
-)
+const ownWords = (ui: Page.TemplateUI, { id, placeholder, busy, intent }: { readonly id: string; readonly placeholder: string; readonly busy: boolean; readonly intent: Intent<"answer" | "reply" | "replyBeside"> }) =>
+  ui.el("div", { class: "own" },
+    TextInput(ui, { id, label: placeholder, look: "flat", attrs: { name: "prompt", required: true, autocomplete: "off", placeholder } }),
+    Button(ui, { id: id + "-send", submit: true, look: "text", text: "Send", busy, attrs: intent }))
 
 /** What the dock says about its thread, beside the tile of its state. */
 const dockHead = (ui: Page.TemplateUI, kind: TileKind, title: string, about: string, ...end: ReadonlyArray<Page.TemplateNode>) =>
@@ -2187,7 +2091,7 @@ const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: Threa
     ui.el("form", { key, method: "post" }, threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "question", value: question }),
       ui.el("input", { type: "hidden", name: "at", value: String(thread.askedAt ?? "") }),
       ...(command === undefined ? [] : [ui.el("input", { type: "hidden", name: "command", value: command })]), ...controls)
-  const choices = [recommended, ...others].map((text, index) =>
+  const answers = [recommended, ...others].map((text, index) =>
 {
     const key = keycap(ui, String(index + 1))
     const button = { id: `${pane}-answer-${index}`, submit: true, busy, attrs: { ...answer, ...pressedBy(index + 1) } }
@@ -2202,9 +2106,9 @@ const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: Threa
     command === undefined ? dockHead(ui, "question", title, [helper && helper + " asks this.", about].filter(Boolean).join(" "), ...waiting)
       : dockHead(ui, "approval", helper ? `Run this command for ${helper}?` : "Run this command?", question, ...waiting),
     ...(command === undefined ? [] : [ui.el("pre", { class: "command" }, ...unbroken(ui, command))]),
-    ui.el("div", { class: command === undefined ? "options" : "decide" }, ...choices),
+    ui.el("div", { class: command === undefined ? "options" : "decide" }, ...answers),
     ui.el("p", { class: "refused", role: "status", ...(said === heldEnter && { "data-tone": "note" }) }, said),
-    form("own", OwnWords(ui, { id: pane + "-own-answer", placeholder: command === undefined ? "Or write your own" : "Or say what to do instead", busy, intent: answer })))
+    form("own", ownWords(ui, { id: pane + "-own-answer", placeholder: command === undefined ? "Or write your own" : "Or say what to do instead", busy, intent: answer })))
 }
 
 /** A turn that failed: try again, on another model if this one ran out, or say something else. */
@@ -2229,7 +2133,7 @@ const FailedDock = Page.component(
             onEffort: (effort) => ui.state.update((s) => ({ ...s, effort })),
           })),
         ui.el("p", { class: "refused", role: "status" }, said),
-        OwnWords(ui, { id: pane + "-own-reply", placeholder: "Or write your own", busy, intent: props.reply })))
+        ownWords(ui, { id: pane + "-own-reply", placeholder: "Or write your own", busy, intent: props.reply })))
   },
 )
 
@@ -2326,7 +2230,7 @@ const heldDock = (ui: Page.TemplateUI, { pane, thread, retry, reply, changes }: 
         Button(ui, { id: pane + "-fix", submit: true, look: "main", text: fixable(detail) ? "Fix it and merge" : "Try the merge again", busy, attrs: { ...retry, form: pane + "-retry-form" } }),
         buttonLink(ui, { href: changes, text: "View changes" })),
       ui.el("p", { class: "refused", role: "status" }, said),
-      OwnWords(ui, { id: pane + "-own-fix", placeholder: "Or say what to do instead", busy, intent: reply })))
+      ownWords(ui, { id: pane + "-own-fix", placeholder: "Or say what to do instead", busy, intent: reply })))
 }
 
 /** A helper's dock. It takes no instructions here, only Stop. */
@@ -2432,7 +2336,7 @@ const Dock = Page.component(
         ui.el("strong", {}, thread.worktree.target ? "Merged into " + thread.worktree.target : "Merged"), ui.el("span", { class: "spacer" }), ui.el("code", {}, thread.worktree.detail ?? ""))]
       : []
     return ui.el("div", { class: "composer-area", ref: dockKeys({ pane, shows: asks, hold: ui.state.set }) },
-      ui.el("p", { class: "visually-hidden", role: "status" }, announced),
+      unseen(ui, announced, true),
       ui.el("form", { id: stopping.form, method: "post", hidden: true }, ...(pane === "side" ? [threadField(ui, thread.id)] : []),
         ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) })),
       ui.el("p", { class: "refused", role: "status" }, [notStopped && "Not stopped: " + notStopped, late].filter(Boolean).join(" ")),
@@ -2509,10 +2413,6 @@ const commitForm = (place: "panel" | "drawer") =>
     {
       uses: { status: RouterStatus },
       follows: ({ status }) => ({ run: status.form(commit) }),
-      state: () => ({
-        field: Field.local({ id: `${place}-commit-field`, name: "message" }),
-        message: Input.local({ id: `${place}-commit-message` }),
-      }),
     },
     (
       props: { readonly intent: Intent<"commit">; readonly branch: string; readonly files: number; readonly phone?: boolean },
@@ -2520,7 +2420,6 @@ const commitForm = (place: "panel" | "drawer") =>
       ui,
       { run },
     ) => {
-      const { field, message } = ui.state.value
       const pending = run._tag === "Pending"
       const issues = Form.field(run, { name: "message", id: `${place}-commit-message` })
       // What a refused post sent, so the server's redraw keeps it; a commit starts empty.
@@ -2536,20 +2435,8 @@ const commitForm = (place: "panel" | "drawer") =>
       return ui.el(
         "form",
         { method: "post", class: "commit" },
-        field.render({ invalid: issues.invalid || undefined }, () =>
-          Field.Root(
-            ui,
-            field,
-            { attrs: { class: "commit-field" } },
-            Field.Label(ui, field, { attrs: { class: "visually-hidden" } }, "Commit message"),
-            message.render({}, () =>
-              Input.Root(ui, message, {
-                attrs: { id: `${place}-commit-field-control`, name: "message", value: typed, required: true, autocomplete: "off", placeholder: "Commit message" },
-              }),
-            ),
-            Field.Error(ui, field, { slotProps: { value: "issues" } }, issues.issues.map((issue) => issue.message).join(" ")),
-          ),
-        ),
+        TextField(ui, { id: `${place}-commit-field`, class: "commit-field", name: "message", label: "Commit message", look: props.phone ? "boxed" : "flat",
+          error: issues.issues.map((issue) => issue.message).join(" "), attrs: { value: typed, required: true, autocomplete: "off", placeholder: "Commit message" } }),
         ...(props.phone ? [] : [ui.el("small", { key: "count" }, props.files === 0 ? "Nothing to commit" : "All " + plural(props.files, "file"))]),
         // Only a clean tree has nothing to commit; the server still says so if another tab got there first.
         Button(ui, {
@@ -2718,7 +2605,6 @@ const planCard = (provider: Provider) =>
       uses: { status: RouterStatus },
       follows: ({ status }) => ({ started: status.form(connect), finished: status.form(finish) }),
       state: () => ({
-        code: Input.local({ id: provider + "-code" }),
         // The answer to a code from an earlier sign-in, which the next one must not show.
         past: undefined as unknown,
       }),
@@ -2729,7 +2615,7 @@ const planCard = (provider: Provider) =>
       ui,
       { started, finished: answered },
     ) => {
-      const { code, past } = ui.state.value
+      const { past } = ui.state.value
       const finished: typeof answered = answered === past ? { _tag: "Idle" } : answered
       const { name, tool, install } = planNames[provider]
       const pending = started._tag === "Pending" && started.input.provider === provider
@@ -2750,8 +2636,7 @@ const planCard = (provider: Provider) =>
               account.code ? " and enter this code:" : ". If it shows a code, paste it here."),
             ...(account.code ? [ui.el("p", { class: "device-code" }, account.code)] : []),
             ...(account.paste ? [ui.el("form", { method: "post", class: "paste" },
-              ui.el("label", { class: "visually-hidden", for: provider + "-code" }, "Code from the sign-in page"),
-              code.render({}, () => Input.Root(ui, code, { attrs: { required: true, autocomplete: "off", placeholder: "Paste the code", ...issues.control } })),
+              TextInput(ui, { id: provider + "-code", label: "Code from the sign-in page", look: "boxed", attrs: { required: true, autocomplete: "off", placeholder: "Paste the code", ...issues.control } }),
               Button(ui, { id: provider + "-finish", submit: true, look: "main", text: "Finish", busy: finished._tag === "Pending", attrs: intents.finish }))] : []),
           ]),
           // Without JavaScript nothing tells the page that the sign-in went through.
@@ -2795,7 +2680,6 @@ const InboxItem = Page.component(
   {
     uses: { status: RouterStatus },
     follows: ({ status }) => ({ run: status.form(answer) }),
-    state: ({ thread }: { readonly thread: ThreadSummary }) => ({ own: Input.local({ id: "answer-" + thread.id }) }),
   },
   ({ thread, href, intent }: { readonly thread: ThreadSummary; readonly href: string; readonly intent: Intent<"answer"> }, _services, ui, { run }) => {
     const { question, recommended, others, command } = thread.ask ?? { question: "", recommended: "Try again from where you stopped.", others: [], command: undefined }
@@ -2808,9 +2692,8 @@ const InboxItem = Page.component(
       ui.el("form", { key, method: "post", class: "answer" }, threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "question", value: question }),
         ...(command === undefined ? [] : [ui.el("input", { type: "hidden", name: "command", value: command })]), ...controls)
     const button = (key: string, look: "main" | "plain", text: string) => Button(ui, { id: `answer-${thread.id}-${key}`, submit: true, look, text, disabled: busy, attrs: intent })
-    const choice = (key: string, look: "main" | "plain", text: string) =>
+    const offer = (key: string, look: "main" | "plain", text: string) =>
       form(key, ui.el("input", { type: "hidden", name: "prompt", value: text }), button(key, look, text))
-    const { own } = ui.state.value
     return ui.el("section", { class: "plan ask", "aria-labelledby": "ask-" + thread.id },
       ui.el("h2", { id: "ask-" + thread.id }, ui.el("a", { href }, titleOf(thread.title)), ui.el("span", { class: "plan-state" }, command !== undefined ? "Approval" : thread.ask ? "Question" : "Turn failed")),
       ui.el("p", { class: "ask-text" }, question || thread.preview || "The agent stopped with an error. Open the thread to see it."),
@@ -2818,15 +2701,14 @@ const InboxItem = Page.component(
       ...(thread.state === "running" ? [ui.el("p", { role: "status" }, "Still working. You can answer when this turn ends.")] : []),
       // The server can't know whether to recommend a command it held back.
       ...(command === undefined ? [ui.el("p", { class: "ask-label" }, "Recommended")] : []),
-      choice("recommended", command === undefined ? "main" : "plain", recommended),
-      ...others.map((text, index) => choice("other-" + index, "plain", text)),
-      form("own", own.render({}, () =>
-        Input.Root(ui, own, { attrs: {
+      offer("recommended", command === undefined ? "main" : "plain", recommended),
+      ...others.map((text, index) => offer("other-" + index, "plain", text)),
+      form("own",
+        TextInput(ui, { id: "answer-" + thread.id, look: "boxed", label: (command === undefined ? "Your answer to " : "What to do instead, for ") + titleOf(thread.title), attrs: {
           name: "prompt", required: true, autocomplete: "off",
           // Nothing but the button's own words approves a command.
           placeholder: command === undefined ? "Or write your own" : "Or say what to do",
-          "aria-label": (command === undefined ? "Your answer to " : "What to do instead, for ") + titleOf(thread.title),
-        } })),
+        } }),
         button("send", "plain", "Send")),
       ui.el("p", { class: "plan-error", role: "status" }, said),
     )
@@ -3012,25 +2894,9 @@ const HeadLine = Page.component(
   },
 )
 
-// Native disclosure keeps links and management forms available before hydration.
-const dismissActions = Page.ref<HTMLDetailsElement>()((menu, _, signal) => Effect.sync(() => {
-  menu.ownerDocument.addEventListener("click", event => {
-    if (event.target instanceof Element && !menu.querySelector("summary")?.contains(event.target)) menu.open = false
-  }, { signal })
-  menu.addEventListener("keydown", event => {
-    if (event.key === "Escape" && menu.open) {
-      // Escape would also stop the turn.
-      event.preventDefault()
-      menu.open = false
-      menu.querySelector("summary")?.focus()
-    }
-  }, { signal })
-}))
+/** What can be done with the thread of a pane. */
 const paneActions = <R, C>(ui: Page.TemplateUI, pane: Pane, ...items: ReadonlyArray<Page.TemplateNode<R, C>>) =>
-  ui.el("details", { class: "pane-actions", ref: dismissActions() },
-    ui.el("summary", { class: "icon-button", "aria-label": pane === "main" ? "Thread actions" : "Beside actions" }, icon(ui, "kebab", { alone: true })),
-    ui.el("div", { class: "menu action-list" }, ...items),
-  )
+  actions(ui, { label: pane === "main" ? "Thread actions" : "Beside actions", icon: "kebab" }, ...items)
 
 /** The commander of a helper, before the helper's title. */
 const leadLink = (ui: Page.TemplateUI, lead: ThreadSummary, href: string) => [
@@ -3057,10 +2923,8 @@ const sideHead = (
 
 /** A helper's title opens a list of the others that its commander started. */
 const HelperSwitch = (ui: Page.TemplateUI, { helpers }: CrewView, shown: string) =>
-  ui.el("details", { class: "pane-actions helper-switch", ref: dismissActions() },
-    ui.el("summary", { class: "icon-button", "aria-label": "Switch to another helper" }, icon(ui, "chevronDown", { size: 12, alone: true })),
-    ui.el("div", { class: "menu action-list" }, ...helpers.map((helper) =>
-      ui.el("a", { key: helper.id, href: threadHref(helper.id), ...(helper.id === shown && { "aria-current": "page" as const }) }, glyph(ui, helper, true), ui.el("span", { class: "title" }, titleOf(helper.title))))))
+  actions(ui, { class: "helper-switch", label: "Switch to another helper", icon: "chevronDown", size: 12 }, ...helpers.map((helper) =>
+    ui.el("a", { key: helper.id, href: threadHref(helper.id), ...(helper.id === shown && { "aria-current": "page" as const }) }, glyph(ui, helper, true), ui.el("span", { class: "title" }, titleOf(helper.title)))))
 
 /** Whether anyone in the crew does something that the panel shows as it changes. */
 const isBusy = ({ lead, helpers }: CrewView) => [lead, ...helpers].some(({ state }) => state === "running")

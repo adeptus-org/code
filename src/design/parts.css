@@ -33,30 +33,5 @@
   outline: none;
 }
 
-.menu, .hover-card { z-index: 40; border: 1px solid var(--line); border-radius: var(--outer); background: var(--raised); box-shadow: var(--shadow); }
-.menu { min-width: 180px; padding: 8px; outline: none; }
-.menu :is(a, button, [role="option"], [role="menuitem"], [role="menuitemradio"]) {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 32px;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: var(--inner);
-  color: var(--text);
-  background: transparent;
-  font: 13px/20px var(--sans);
-  text-align: start;
-  text-decoration: none;
-  cursor: pointer;
-}
-.menu :is(a, button, [role="option"], [role="menuitem"], [role="menuitemradio"]):is(:hover, :focus-visible, [data-highlighted]) { background: var(--sunken); outline: none; }
-.menu .octicon { color: var(--text3); }
-.menu .danger, .menu .danger .octicon { color: var(--fault); }
+.hover-card { z-index: 40; border: 1px solid var(--line); border-radius: var(--outer); background: var(--raised); box-shadow: var(--shadow); }
 .hover-card { width: 320px; overflow: hidden; }
-
-/* A phone on its side is wider than 760px, so this goes by touch as well as by width. */
-@media (max-width: 760px), (pointer: coarse) {
-  .menu :is(a, button, [role="option"], [role="menuitem"], [role="menuitemradio"]) { min-height: 44px; }
-}

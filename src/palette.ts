@@ -41,7 +41,7 @@ export const Palette = Page.component({
   const matches = (label: string) => label.toLowerCase().includes(text)
   const rows = (group: string, items: Array<{ value: string; label: string; hint: string }>) =>
     items.length ? [Command.Group(ui, command, { slotProps: { id: group }, attrs: { key: group } },
-      Command.GroupLabel(ui, command, { slotProps: { id: group, group }, attrs: { class: "group-label" } }, group),
+      Command.GroupLabel(ui, command, { slotProps: { id: group, group }, attrs: { class: "menu-title" } }, group),
       ...items.map(({ value, label, hint }) => Command.Item(ui, command, {
         slotProps: { value, label, group }, attrs: { key: value },
       }, ui.el("span", {}, label), ui.el("small", {}, hint))),
@@ -93,7 +93,7 @@ export const Palette = Page.component({
       command.render({ query, onAction: choose,
         onQueryChange: (next, details) => details.reason === "escape-key" ? show(false) : ui.state.update(s => ({ ...s, query: next })),
       }, () => Command.Root(ui, command, {},
-        Command.Input(ui, command, { attrs: { "aria-label": "Search workspace", placeholder: picking ? "Open a thread beside this one" : "Search threads, files and commands" } }),
+        Command.Input(ui, command, { attrs: { class: "text-input", "aria-label": "Search workspace", placeholder: picking ? "Open a thread beside this one" : "Search threads, files and commands" } }),
         Command.List(ui, command, {},
           ...rows("Threads", /^[@>]/.test(query) ? [] : props.threads.filter(({ thread, beside }) => (!picking || beside !== undefined) && matches(thread.title)).slice(0, 8)
             .map(({ thread, href }) => ({ value: href, label: thread.title.split("\n")[0]!, hint: providerOf(thread.model) === "claude" ? "Claude" : "Codex" }))),
