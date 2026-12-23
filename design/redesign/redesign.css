@@ -537,6 +537,18 @@
 .ph .cmd {
   padding:12px 14px;
 }
+/* Stop in a row of Now. .on only holds a state still for the boards. Leave it out of the app. */
+.ui .stp {
+  opacity:0;
+  grid-column:6;
+}
+.ui .rw:hover .stp,.ui .rw:has(:focus-visible) .stp,.ui .on .stp {
+  opacity:1;
+}
+.rw:not(:hover):not(.on):not(:has(:focus-visible)) .stp {
+  pointer-events:none;
+}
+@media (hover:none){.ui .stp{display:none}.ui .on .stp{display:inline-flex}}
 @keyframes pulse{from{opacity:.35}to{opacity:1}}
 .live{animation:pulse 1s ease-in-out infinite alternate}
 @media (prefers-reduced-motion: reduce){.live{animation:none}.ui .bt:active,.act:active{scale:1}}
