@@ -1868,7 +1868,7 @@ const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: Threa
       : dockHead(ui, "approval", helper ? `Run this command for ${helper}?` : "Run this command?", question, ...waiting),
     ...(command === undefined ? [] : [ui.el("pre", { class: "command" }, command)]),
     ui.el("div", { class: command === undefined ? "options" : "decide" }, ...choices),
-    ui.el("p", { class: "refused", role: "status" }, said),
+    ui.el("p", { class: "refused", role: "status", ...(said === heldEnter && { "data-tone": "note" }) }, said),
     form("own", OwnWords(ui, { id: pane + "-own-answer", placeholder: command === undefined ? "Or write your own" : "Or say what to do instead", busy, intent: answer })))
 }
 
@@ -1919,6 +1919,9 @@ const mergeSteps = (ui: Page.TemplateUI, { detail = "", target, checks = [], wor
   return ui.el("ol", { class: "merge-steps" },
     step("work", icon(ui, "check"), ui.el("span", {}, "Finished the work"), worked ? took(worked) : ""),
     ...ran.map(({ command, ok, error }) => step(command,
+/** What the dock says when it holds back an Enter that may belong to the message typed before it. */
+const heldEnter = "This request is new. Press Enter again to answer it."
+
       ok === undefined ? ui.el("span", { class: "dot" }) : ui.el("span", { ...(ok === false && { "data-bad": "" }) }, icon(ui, ok ? "check" : "x")),
       ui.el("code", {}, command), ok === undefined ? "" : ok ? "Passed" : "Failed",
       ...(error ? [ui.el("pre", { class: "command" }, error)] : []))),
@@ -2056,7 +2059,7 @@ const Dock = Page.component(
     const settled = answers && answered._tag === "Succeeded"
     const busy = settled || (answers && answered._tag === "Pending") || (mine(retried) && retried._tag === "Pending") || (own && replied._tag === "Pending")
     const asks = shows === "ask" ? request!.id + JSON.stringify(request!.ask) : shows + thread.turns + (shows === "bar" && (running || merging) ? "stop" : "")
-    const said = [ui.state.value === asks && !busy ? "This request is new. Press Enter again to answer it." : "", answers ? refusalOf(answered) : "", mine(retried) ? refusalOf(retried) : ""].filter(Boolean).join(" ")
+    const said = [ui.state.value === asks && !busy ? heldEnter : "", answers ? refusalOf(answered) : "", mine(retried) ? refusalOf(retried) : ""].filter(Boolean).join(" ")
     const otherStop = "input" in stopped && ((stopped.input.thread !== undefined && stopped.input.thread !== thread.id)
       || (stopped.input.turns !== undefined && stopped.input.turns !== String(thread.turns)))
     const stoppable = running || waiting !== "" || merging
