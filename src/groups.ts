@@ -18,59 +18,47 @@ export const troubleOf = (thread: Pick<ThreadSummary, "ask" | "state" | "inactiv
     Match.orElse(() => undefined),
   )
 
-/** What the thread needs from the person. A helper that failed or wasn't merged is its commander's to
- * fix, so it reaches the person only once the commander and its helpers have all stopped. What only
- * the person can answer, such as an approval, never waits for that. */
-export const needOf = (thread: ThreadSummary, commander?: ThreadSummary) => {
-  const trouble = troubleOf(thread)
-  const handled = commander !== undefined && (commander.state === "running" || (commander.helpers ?? 0) > 0)
-  return handled && (trouble === "failed" || trouble === "held") ? undefined : trouble
-}
+/** The threads of a crew whose question or command waits for the person, the oldest first. */
+export const requestsOf = <T extends Parameters<typeof troubleOf>[0] & Pick<ThreadSummary, "askedAt">>(crew: ReadonlyArray<T>) =>
+  crew.filter((thread) => ["approval", "question"].includes(troubleOf(thread) ?? "")).sort((a, b) => (a.askedAt ?? 0) - (b.askedAt ?? 0))
 
 /** The groups, most urgent first. */
 const urgency = ["needs", "working", "recent", "inactive"] as const
 export type Group = (typeof urgency)[number]
 
-const groupOf = (thread: ThreadSummary, need: Need | undefined): Group =>
-  need ? "needs"
-    : thread.state === "running" || thread.helpers ? "working"
-    : thread.inactive ? "inactive" : "recent"
-
 interface Row {
   readonly thread: ThreadSummary
 }
 
-/** A row with its own place in the list, whatever the rest of its crew does. */
-export type Member<R extends Row> = R & { readonly need: Need | undefined; readonly group: Group }
-
 /** A thread and the helpers it started, oldest first. Most threads have none. */
 export interface Crew<R extends Row> {
-  readonly lead: Member<R>
-  readonly helpers: ReadonlyArray<Member<R>>
-  /** The most urgent member, whose state a closed crew shows. */
-  readonly urgent: Member<R>
+  readonly lead: R
+  readonly helpers: ReadonlyArray<R>
+  /** What the crew needs from the person, and the thread that needs it. Only the commander asks, also
+   * for its helpers. It sees to what else goes wrong with them itself. */
+  readonly need: Need | undefined
+  readonly from: ThreadSummary
+  readonly group: Group
 }
 
 /** `rows` in the groups that have any, each with its crews in the order `rows` first names one of
- * their members. `count` is how many threads in it are that urgent themselves. */
+ * their members. */
 export const groupsOf = <R extends Row>(rows: ReadonlyArray<R>) => {
   const byId = new Map(rows.map((row) => [row.thread.id, row]))
   // A helper whose commander was deleted stands on its own.
   const leadOf = (row: R) => (row.thread.parent === undefined ? undefined : byId.get(row.thread.parent)) ?? row
-  const crews = [...Map.groupBy(rows, leadOf)].map(([first, members]): Crew<R> => {
-    const member = (row: R): Member<R> => {
-      const need = needOf(row.thread, row === first ? undefined : first.thread)
-      return { ...row, need, group: groupOf(row.thread, need) }
-    }
-    const lead = member(first)
-    const helpers = members.filter((row) => row !== first).sort((a, b) => (a.thread.created ?? 0) - (b.thread.created ?? 0)).map(member)
-    const all = [lead, ...helpers]
-    return { lead, helpers, urgent: urgency.flatMap((name) => all.filter(({ group }) => group === name))[0]! }
+  const crews = [...Map.groupBy(rows, leadOf)].map(([lead, members]): Crew<R> => {
+    const helpers = members.filter((row) => row !== lead).sort((a, b) => (a.thread.created ?? 0) - (b.thread.created ?? 0))
+    const from = requestsOf(members.map(({ thread }) => thread))[0] ?? lead.thread
+    const need = troubleOf(from)
+    const group = need ? "needs"
+      : lead.thread.helpers || members.some(({ thread }) => thread.state === "running") ? "working"
+      : lead.thread.inactive ? "inactive" : "recent"
+    return { lead, helpers, need, from, group }
   })
   return urgency.flatMap((name) => {
-    const inside = crews.filter(({ urgent }) => urgent.group === name)
-    const count = inside.flatMap(({ lead, helpers }) => [lead, ...helpers]).filter(({ group }) => group === name).length
-    return inside.length === 0 ? [] : [{ name, crews: inside, count }]
+    const inside = crews.filter(({ group }) => group === name)
+    return inside.length === 0 ? [] : [{ name, crews: inside }]
   })
 }
 

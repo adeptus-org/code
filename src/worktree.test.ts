@@ -244,13 +244,15 @@ live("tells a builder about a conflict at the start of a build turn, and not of 
         Effect.delay("10 millis"), Effect.repeat({ until: (found) => found !== undefined }), Effect.timeout("30 seconds"), Effect.map((found) => found!))
     const build = { mode: "build", model: "default", effort: "medium" } as const
 
-    yield* turns.start("Lead the work", build)
+    const lead = yield* turns.start("Lead the work", build)
     const { id } = yield* turns.create((yield* call("Lead the work")).token, { title: "Builder", brief: "WRITE first" })
     const ended = Effect.suspend(() => Option.getOrThrow(turns.get(id))).pipe(
       Effect.delay("10 millis"), Effect.repeat({ until: ({ state }) => state !== "running" }), Effect.timeout("30 seconds"))
     expect(yield* ended).toMatchObject({ state: "done", worktree: { state: "merged" } })
     expect((yield* call("WRITE first")).prompt).not.toContain("unfinished merge")
 
+    // Without its commander, the builder takes a person's instructions.
+    yield* turns.remove(lead)
     const cwd = worktrees.path(id)
     yield* Effect.promise(() => write(cwd, "a.txt", "mine\n"))
     yield* Effect.promise(() => write(dir, "a.txt", "theirs\n"))
@@ -390,21 +392,22 @@ live("runs a created builder in its worktree, and tells the lead how the merge w
     expect(yield* text(dir, "new.txt")).toBe("built")
     expect((yield* call("Results from")).prompt).toContain("merged as " + merged.worktree!.detail)
 
-    // A person can stop the checks. Until then the thread takes no message, and says why.
+    // A person can stop the checks. Its commander is gone, so it takes their messages. Until then the thread takes no message, and says why.
     yield* Effect.promise(() => rm(gate))
+    yield* after.turns.remove(lead)
     yield* after.turns.reply(builder.id, "BUILD again.txt", build)
     yield* reaches(after.turns, "merging")
     expect(yield* Effect.flip(after.turns.reply(builder.id, "And this", build))).toContain("running the checks")
     yield* after.turns.stop(builder.id)
     expect((yield* reaches(after.turns, "held")).worktree?.detail).toBe("It was stopped before the merge.")
     expect(existsSync(join(dir, "again.txt"))).toBe(false)
-    // The person's button asks for the merge again, once, and the lead hears how it goes.
+    // The person's button asks for the merge again, once.
     const { turns: turn } = yield* reaches(after.turns, "held")
     expect(yield* Effect.flip(after.turns.retry(builder.id, turn - 1, {}))).toContain("gone on since")
     yield* after.turns.retry(builder.id, turn, {})
     expect((yield* call("try to merge your work again")).prompt).toContain("NOT merged. It was stopped before the merge.")
     const log = yield* Effect.promise(() => readFile(join(threads, builder.id + ".jsonl"), "utf8"))
-    expect(log.split("\n").filter((line) => line.includes("try to merge your work again")).map((line) => JSON.parse(line).event)).toMatchObject([{ parent: lead, mode: "build" }])
+    expect(log.split("\n").filter((line) => line.includes("try to merge your work again")).map((line) => JSON.parse(line).event)).toMatchObject([{ mode: "build" }])
     yield* after.turns.stop(builder.id)
     // Its agent hears that from the server, since the person may only say "fix it".
     yield* after.turns.reply(builder.id, "What happened?", build)

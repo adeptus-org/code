@@ -68,8 +68,8 @@ const write = (thread, title, ...turns) =>
 
 const [lead, form, saved, theme, tests] = [1, 2, 3, 4, 5].map(id)
 const header = "Message from another agent. Sender ID:\n"
-const job = (text) =>
-  `${header}${lead}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message. You work in your own git worktree, on your own branch.\n\n${text}`
+const job = (text, from = lead) =>
+  `${header}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message. You work in your own git worktree, on your own branch.\n\n${text}`
 const message = (from, text) => `${header}${from}\nIf asked to reply, use send_message with thread set to the sender ID.\n\n${text}`
 const helper = { forwarded: true, parent: lead, worktree: true }
 
@@ -144,7 +144,7 @@ if (set === "cases") {
   const crew = (first, title, count) => {
     const helpers = Array.from({ length: count }, (_, i) => id(first + i + 1))
     helpers.forEach((thread, i) => write(thread, i === 1 ? long : `Part ${i + 1}`,
-      turn(40 - i / 100, job(`Do part ${i + 1}.`), i % 2 ? astra : opus, [...say(20, `Part ${i + 1} is done.`), ...done(21), [22, { _tag: "landed", ok: true, commit: "4c1e9ab" }]], { ...helper, parent: id(first) })))
+      turn(40 - i / 100, job(`Do part ${i + 1}.`, id(first)), i % 2 ? astra : opus, [...say(20, `Part ${i + 1} is done.`), ...done(21), [22, { _tag: "landed", ok: true, commit: "4c1e9ab" }]], { ...helper, parent: id(first) })))
     write(id(first), title,
       turn(45, "Split this up.", opus, [...helpers.map((thread, i) => [i + 1, { _tag: "child", thread }]), ...say(30, "The work is split up."), ...done(31)]),
       turn(35, "Results from the threads you gave work to.", opus, [...say(4, "All parts are in."), ...done(5)],
@@ -152,6 +152,16 @@ if (set === "cases") {
   }
   crew(100, "A crew of ten", 10)
   crew(120, "A crew of one", 1)
+  // Two of its helpers need an approval, one failed and one conflicts with main.
+  const [asks, browser, push, broke, conflict] = [140, 141, 142, 143, 144].map(id)
+  const wants = (at, question, command) => [at, { _tag: "ask", question, command, recommended: "Yes, run it once", others: ["No, don't run it"] }]
+  const part = { ...helper, parent: asks }
+  write(browser, "Reload tests", turn(9, job("Test a reload in a real browser.", asks), opus, [wants(20, "This publishes a package.", "npm publish --access public"), ...say(24, "I can't go on without it."), ...done(25), [26, { _tag: "landed", ok: true }]], part))
+  write(push, long, turn(8, job("Push the branch.", asks), astra, [wants(20, "This force-push replaces commits that are already pushed.", "git push --force origin settings"), ...say(24, "The push waits."), ...done(25), [26, { _tag: "landed", ok: true }]], part))
+  write(broke, "Ran out", turn(7, job("Write the guide.", asks), astra, [...read(3, "README.md"), [40, { _tag: "failed", reason: "Codex reached its usage limit. Try again later." }]], part))
+  write(conflict, "Conflicts", turn(6, job("Rename the page.", asks), opus, [...edit(3, "src/app.ts", "a", "b"), ...say(8, "Renamed."), ...done(9), [12, { _tag: "landed", ok: false, reason: "It conflicts with main in src/app.ts. The conflict markers are in its worktree." }]], part))
+  write(asks, "A crew that needs you", turn(12, "Test and publish the settings page.", opus, [...[browser, push, broke, conflict].map((thread, i) => [i + 1, { _tag: "child", thread }]), ...say(5, "Four helpers work on it."), ...done(6)]),
+    turn(5, "Results from the threads you gave work to.", opus, [...say(4, "I can't approve that for you. It publishes the package, and the other helpers don't need it."), ...done(5)], { forwarded: true, results: [browser, push, broke, conflict].map((thread) => ({ thread, turn: 1 })) }))
   write(id(130), long, turn(12, long, opus, [...say(5, `${long}. `.repeat(6)), ...done(6)]))
   write(id(131), "Averyveryverylongtitlewithoutasinglespaceinitwhichcannotwrap", turn(11, "Try it.", astra, [[3, { _tag: "failed", reason: `${long}. `.repeat(4) }]]))
   const command = ["npx wrangler deploy \\", ...Array.from({ length: 18 }, (_, i) => `  --var SETTING_NUMBER_${i + 1}:value-${i + 1} \\`), "  --env production"].join("\n")

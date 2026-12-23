@@ -801,6 +801,26 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .own input { flex: 1; width: 0; min-width: 0; height: 30px; padding: 0; border: 0; outline: none; color: var(--text); background: transparent; font: inherit; }
 .own:has(input:focus-visible) { box-shadow: inset 0 0 0 1px var(--accent); border-radius: 0 0 calc(var(--outer) - 1px) calc(var(--outer) - 1px); }
 
+.dock-head .more { flex: none; padding-top: 4px; color: var(--text3); font-size: 11px; line-height: 16px; }
+.composer-area section > .strip + .dock-head { padding-top: 12px; }
+
+/* A helper's: who may instruct it, and the way there. */
+.bar { display: flex; align-items: center; gap: 8px; min-height: 50px; padding: 8px 8px 8px 16px; }
+.bar p { display: flex; flex: 1; align-items: center; gap: 11px; min-width: 0; color: var(--text2); }
+.bar p > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container thread (max-width: 600px) { .bar .who { display: none; } }
+.bar-acts { display: flex; flex: none; gap: 8px; }
+
+/* What a helper does now, and what became of its work, at the end of its turn. */
+.helper-end:empty { display: none; }
+.now { display: flex; align-items: center; gap: 9px; color: var(--text2); font-weight: 500; overflow-wrap: anywhere; }
+.landed { display: flex; align-items: center; gap: 9px; color: var(--text2); }
+.landed .octicon { color: var(--accent-text); }
+.landed code { color: var(--text3); font: 11px var(--mono); }
+.merge-card { border: 1px solid var(--line); border-radius: var(--outer); }
+.merge-card > .dock-head:last-child { padding-bottom: 14px; }
+.merge-card .not-merged { width: 16px; height: 16px; margin: 2px 4px 0; }
+
 .merge-steps { margin: 0; padding: 8px 16px 6px; list-style: none; }
 .merge-steps li { padding: 7px 0; }
 .merge-steps li > div { display: flex; align-items: center; gap: 11px; }
@@ -826,6 +846,14 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
   .command { margin: 12px 8px 8px; padding: 12px 14px; }
   .decide { padding: 0 8px 8px; }
   .own input { height: 44px; }
+}
+@media (max-width: 760px) {
+  .bar { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 8px 8px; }
+  .bar p { justify-content: center; }
+  .bar p > :last-child { flex: none; max-width: calc(100% - 27px); }
+  .bar .who { display: none; }
+  .bar-acts > .main { flex: 1; justify-content: center; }
+  .bar-acts > .halt { flex: 0 1 33%; justify-content: center; }
 }
 /* On a low screen the models and the effort stand side by side, so none is out of sight. */
 @media (max-height: 480px) and (min-width: 700px) {

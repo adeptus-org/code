@@ -27,7 +27,9 @@ The first version of the design is built and on `main`. `SPEC.md` is now the sec
 
 ### What changes how agents run
 
-Felipe decides on these before they are built. Each needs a new tool, a new instruction, or wakes an agent.
+Felipe approved all eight. Each needs a new tool, a new instruction, or wakes an agent.
+
+Opus 5.6, Haiku, GPT-6.3 Astra and GPT-6.2 Sol were tried with stand-ins for these tools, on both plans. All 8 runs set a sensible plan, and 7 went on to start helpers with goals. All 8 marked only the goals they met. Told in general words that a helper was in circles, 4 of 8 stopped it, wrote to it and reported. Told the steps one by one, 16 of 16 did. **So every notice spells out its steps.**
 
 | | Needed for | Proposal |
 | --- | --- | --- |
@@ -180,6 +182,9 @@ The second version settled some of these. Their numbers stay, because commits an
 49. **At most 3 helpers work at once, and a commander can give 12 jobs before the person writes again.** NextMany shows 5 at work. These limits stay, since they bound what a crew can use. The rest wait to start.
 50. **A helper that ran out of its plan can't be moved to another model.** "Try again" on another model leaves with its message box, so its commander starts a new helper.
 
+51. **A helper that waits for an approval says so in its bar**, with "See the request" in the place of "Message the commander". Its own thread doesn't show the command, since only the commander's can answer it.
+52. **The merge card names "main"**, not the commander, as the dock did. "Failed 3 times" comes with the pulse, which counts them.
+
 ## Approving a command
 
 - Every control in a question or an approval posts `answer` with the thread, the question and the command, never `reply`.
@@ -207,9 +212,7 @@ Tokens, parts, sidebar, thread, dock, crew, crew map, phone, and the screens wit
 
 ## Questions for Felipe
 
-1. **Which of A to H may I build?** Recommended: all of them. A, B and D fill the crew view. E and F are what let a commander act before a helper ends. E is the one that uses more of the plan.
-2. **Who says that a goal is done?** Recommended: the helper, and its commander can undo it.
-3. **Should the app read usage limits from Claude and Codex, to show when a plan is back?** Recommended: later, as its own feature.
-4. **Can `/inbox` go?** It stays until he confirms.
+1. **Should the app read usage limits from Claude and Codex, to show when a plan is back?** Recommended: later, as its own feature.
+2. **Can `/inbox` go?** It stays until he confirms.
 
 Decided earlier: a commander hears how work it sent back went, and a helper in trouble doesn't count as Needs you.

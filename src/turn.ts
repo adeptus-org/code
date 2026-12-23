@@ -147,6 +147,9 @@ const entries = (id: string, turns: number, after: number) =>
     }),
   )
 
+/** What became of a turn's work. */
+export type Landed = Extract<TurnEvent, { _tag: "landed" }>
+
 /** A turn that has ended, kept as it was last drawn. */
 export interface Exchange {
   readonly began?: number
@@ -158,6 +161,7 @@ export interface Exchange {
   readonly reply: ReadonlyArray<string>
   readonly model: string
   readonly elapsed: number
+  readonly landed: Landed | undefined
 }
 
 /** The thread the page shows. The newest turn's parts are each their own ref, so a token
@@ -205,6 +209,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
   const reply = yield* SubscriptionRef.make<ReadonlyArray<string>>([])
   const model = yield* SubscriptionRef.make("")
   const elapsed = yield* SubscriptionRef.make(0)
+  let landed: Landed | undefined
   const reading = yield* FiberHandle.make()
 
   // A tool still running when the turn ends never reports back: it ends with the turn.
@@ -231,6 +236,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
           reply: yield* SubscriptionRef.get(reply),
           model: yield* SubscriptionRef.get(model),
           elapsed: yield* SubscriptionRef.get(elapsed),
+          landed,
         }
         yield* SubscriptionRef.update(history, (all) => [...all, exchange])
       }
@@ -246,6 +252,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       yield* SubscriptionRef.set(reply, [])
       yield* SubscriptionRef.set(model, requested === "default" ? "" : requested)
       yield* SubscriptionRef.set(elapsed, 0)
+      landed = undefined
     })
 
   const apply = ({ at, event, began: start }: Entry): Effect.Effect<void> => {
@@ -296,8 +303,10 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       }
       case "failed":
         return Effect.andThen(settle("failed", at), SubscriptionRef.set(status, { _tag: "Failed", reason: event.reason }))
-      // The page reads the thread's name, the threads it created and its merge from its query.
       case "landed":
+        landed = event
+        return Effect.void
+      // The page reads the thread's name and the threads it created from its query.
       case "title":
       case "child":
       case "ask":

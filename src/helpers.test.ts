@@ -139,12 +139,17 @@ live("reports a helper that failed or that a person stopped", () =>
     const halted = yield* turns.create(lead.token, { title: "Halted", brief: "Job two" })
     yield* finish(yield* turn("Job one"), "Half of it", false)
     yield* turn("Job two")
+    // Only the commander gives a helper instructions, whether it works or has ended.
+    const theirs = "Only its commander"
+    expect(yield* Effect.flip(turns.reply(halted.id, "Do it my way", build))).toContain(theirs)
     yield* turns.stop(halted.id)
     yield* settled(turns, failing.id, "failed")
+    for (const refused of [turns.reply(failing.id, "Again", build), turns.retry(failing.id, 1, {}), turns.answer(failing.id, "", "Again"), turns.forward(halted.id, failing.id)])
+      expect(yield* Effect.flip(refused)).toContain(theirs)
     yield* finish(lead, "Waiting")
     const { prompt } = yield* turn(results)
     expect(prompt).toContain(`"Failing" (thread ${failing.id}) did not finish: the agent reported an error.\n\nHalf of it`)
-    expect(prompt).toContain(`"Halted" (thread ${halted.id}) did not finish: Stopped.`)
+    expect(prompt).toContain(`"Halted" (thread ${halted.id}) did not finish: the user stopped it.`)
   }))
 
 live("stops the helpers with the thread that asked, whether it is working or waiting for them", () =>
@@ -330,12 +335,16 @@ live("holds back a risky command until the user approves it, for that command an
     const together = yield* Effect.all(Array.from({ length: 8 }, () => Effect.flip(turns.guard(pushing.token, push))), { concurrency: "unbounded" })
     expect(together.filter((reason) => reason.includes("is now in their inbox"))).toHaveLength(1)
     expect(yield* waiting).toEqual([{ id: helper.id, command: push }])
+    // Its commander shows it once the helper's turn has ended.
+    const asking = Effect.map(Option.getOrThrow(turns.open(lead)), ({ asking }) => asking.map(({ id, ask }) => ({ id, command: ask?.command })))
+    expect(yield* asking).toEqual([])
     // Neither another command nor a question takes the place of the first request.
     expect(yield* Effect.flip(turns.guard(pushing.token, "git push origin --delete old"))).toContain("NOT added")
     expect(yield* waiting).toEqual([{ id: helper.id, command: push }])
     expect(yield* Effect.flip(turns.ask(pushing.token, { question: "May I?", recommended: "Yes", others: [] }))).toContain("already waits")
     yield* finish(pushing, "It waits for approval")
     yield* settled(turns, helper.id, "done")
+    expect(yield* asking).toEqual([{ id: helper.id, command: push }])
     yield* finish(first, "Waiting")
     const told = yield* turn(results)
     expect(told.prompt).toContain("already in their inbox")
@@ -368,11 +377,11 @@ live("holds back a risky command until the user approves it, for that command an
     expect(yield* Effect.flip(turns.guard(approved.token, push))).toContain("ended")
 
     // An open question stays too.
-    const asking = yield* turns.start("Ask first", build)
+    const other = yield* turns.start("Ask first", build)
     const { token } = yield* turn("Ask first")
     yield* turns.ask(token, { question: "Which branch?", recommended: "main", others: [] })
     expect(yield* Effect.flip(turns.guard(token, push))).toContain("NOT added")
-    expect((yield* turns.list).find(({ id }) => id === asking)?.ask?.question).toBe("Which branch?")
+    expect((yield* turns.list).find(({ id }) => id === other)?.ask?.question).toBe("Which branch?")
   }), 60_000)
 
 live("frees a thread whose sender left while it waited for a turn to end", () =>

@@ -84,6 +84,7 @@ export const ThreadSummary = Schema.Struct({
   failure: Schema.optional(Schema.String),
   /** What its agent asked the user, until they write to the thread again. */
   ask: Schema.optional(Ask),
+  askedAt: Schema.optional(Schema.Number),
   /** Where it works, when that isn't the main checkout. */
   worktree: Schema.optional(Worktree),
   /** How the newest turn ran, which a follow-up starts from. */
@@ -118,9 +119,16 @@ const repository = { project: Schema.String, providers: Providers }
  * one read so the server draws both panes, which a page without JavaScript needs. */
 // A failed background refresh keeps the last screen. Missing panes are successful reads
 // so the router can replace their composers even when the other pane is still live.
-/** A thread on screen: also what its newest turn was asked, the threads its prompts name, and which
- * of the messages it got are a question and its answer. */
-export const OpenThread = Schema.Struct({ ...ThreadSummary.fields, asked: Asked, others: Schema.Array(ThreadSummary), exchanges: Schema.Array(Exchange) })
+/** A thread on screen: also what its newest turn was asked, the threads its prompts name, which of
+ * the messages it got are a question and its answer, and its helpers that wait for the person, for
+ * which it asks. */
+export const OpenThread = Schema.Struct({
+  ...ThreadSummary.fields,
+  asked: Asked,
+  others: Schema.Array(ThreadSummary),
+  exchanges: Schema.Array(Exchange),
+  asking: Schema.Array(ThreadSummary),
+})
 export type OpenThread = typeof OpenThread.Type
 
 /** When a thread worked or waited, oldest first, and when its work was merged. What it still does has

@@ -5,7 +5,7 @@ import { Plans, Thread, Workspace, type ThreadSummary } from "./threads"
 /** The thread screen's reads over fixed data, for tests. They fail while `offline` says so. */
 export const thread: ThreadSummary = { id: "a1", prompt: "What does src/app.ts do?\nKeep it short.", title: "What does src/app.ts do?\nKeep it short.", latest: "What does src/app.ts do?\nKeep it short.", turns: 1, state: "done", mode: "build", model: "sonnet", effort: "high" }
 
-const open = (thread: ThreadSummary) => ({ ...thread, asked: { _tag: "Words" as const, text: thread.latest }, others: [], exchanges: [] })
+const open = (thread: ThreadSummary) => ({ ...thread, asked: { _tag: "Words" as const, text: thread.latest }, others: [], exchanges: [], asking: [] })
 const repository = { project: "demo", providers: { claude: true, codex: false } }
 export const fakeThreads = (removed = new Set<string>(), current = thread, offline = (_path: string) => false) => Layer.mergeAll(
   Workspace.toLayer(() =>
