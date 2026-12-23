@@ -1,10 +1,6 @@
 import type { Page } from "@adeptus/core/web"
 import { icon, type IconName } from "./icons"
 
-// A button's content, wrapped so that its padding follows what sits at each end. See parts.css.
-export const ico = (ui: Page.TemplateUI, name: IconName, size = 16) => ui.el("span", { class: "ico" }, icon(ui, name, { size }))
-export const tx = (ui: Page.TemplateUI, ...content: ReadonlyArray<Page.TemplateNode | string>) => ui.el("span", { class: "tx" }, ...content)
-
 /** A branch with a cross: work that is still on its own branch. */
 export const notMerged = (ui: Page.TemplateUI, label?: string) =>
   ui.el("span", { class: "not-merged", ...(label === undefined ? { "aria-hidden": "true" } : { role: "img", "aria-label": label }) },

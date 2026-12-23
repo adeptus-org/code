@@ -3,86 +3,9 @@
 @import "./design/index.css";
 @import "./sides.css";
 
-* {
-  box-sizing: border-box;
-}
-
-.octicon { flex: none; display: block; }
-
-@media (pointer: fine) and (forced-colors: none) {
-  :root {
-    --scroll-thumb: color-mix(in srgb, var(--text) 25%, transparent);
-  }
-
-  @supports selector(::-webkit-scrollbar) {
-    ::-webkit-scrollbar { width: 10px; height: 10px; }
-    ::-webkit-scrollbar-corner { background: transparent; }
-    ::-webkit-scrollbar-thumb {
-      border: 2px solid transparent;
-      border-radius: var(--outer);
-      background: var(--scroll-thumb) padding-box;
-    }
-    ::-webkit-scrollbar-thumb:hover {
-      background-color: color-mix(in srgb, var(--text) 48%, transparent);
-    }
-  }
-
-  @supports not selector(::-webkit-scrollbar) {
-    * { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
-  }
-}
-
-body {
-  margin: 0;
-  color: var(--text);
-  background: var(--bg);
-  font: 13px/1.5 var(--sans);
-}
-
-/* Code shows as typed: no ligature turns -- or => into one sign. A later `font` would bring them back. */
-code, pre, kbd, .mono, .ask-command, .file, .step, .diff, .strip code { font-variant-ligatures: none !important; }
-
 main {
   height: var(--screen, 100dvh);
   outline: none;
-}
-
-h1,
-h2,
-p {
-  margin: 0;
-}
-
-a {
-  color: inherit;
-}
-
-button {
-  font: inherit;
-  color: inherit;
-}
-
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-/* The router moves focus to the page's heading for screen readers; it needs no ring. */
-[data-router-focus]:focus {
-  outline: none;
-}
-
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.spacer {
-  flex: 1;
 }
 
 .dot {
@@ -115,7 +38,7 @@ button {
 .changes-toggle { grid-area: main; z-index: 1; place-self: start end; margin: 19px 19px 0 0; }
 .changes-button .tx { display: flex; gap: 5px; }
 :is(.changes-button, .crew-button)[aria-current] { background: var(--raised); }
-:is(.changes-button, .file-chip, .file) :is(.add, .del) { font: 11px/16px var(--mono); }
+:is(.changes-button, .chip, .file) :is(.add, .del) { font: 11px/16px var(--mono); }
 .app > [data-router-outlet] { --toggle: calc(42px + min(var(--counts), 1) * 8.3px + max(var(--counts) - 1, 0) * 5px + var(--digits) * 6.7px); }
 
 /* Only a phone has them: its way back to the threads, and what its home screen and its new thread add. */
@@ -431,10 +354,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 
 .thread-said:empty { display: none; }
 
-.no-js-only { display: none; }
 @media (scripting: none) {
-  .no-js-only { display: inline-block; }
-  .js-only { display: none; }
   /* A step comes with the live log, so its drawer would never fill or close. */
   .inspector-host { display: none; }
 }
@@ -703,13 +623,9 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .outcome[data-stopped] { color: var(--text2); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .chips > li { max-width: 100%; }
-.file-chip { --py: 6px; --px: 12px; --rn: 9; --pill: 16; display: flex; align-items: center; gap: max(var(--py), calc(var(--px) - (1lh - 1cap) / 2)); max-width: 100%; padding: var(--py) var(--px); border: 1px solid var(--line); border-radius: var(--inner); line-height: 20px; text-decoration: none; }
-.file-chip:hover { background: var(--raised); }
-.file-chip > :first-child { margin-inline-start: var(--edge); }
-.file-chip > :last-child { margin-inline-end: var(--edge); }
-.file-chip .file-name small { font-size: inherit; }
-.file-chip .ico { color: var(--text3); }
-.file-chip .tx { display: flex; flex: none; gap: 5px; }
+.chips .chip .tx { display: flex; gap: 5px; }
+.chips .chip .file-name { margin-right: 2px; }
+.chips .chip .file-name small { font-size: inherit; }
 .file-name { display: flex; align-items: baseline; gap: 3.5px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .file-name > span { overflow: hidden; font-weight: 500; text-overflow: ellipsis; }
 .file-name small { flex: 0 1000 auto; min-width: 0; overflow: hidden; color: var(--text3); font-size: 11px; text-overflow: ellipsis; }
@@ -830,7 +746,6 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .composer:has(.mentions) { position: relative; }
 .mentions { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 220px; max-width: min(320px, 100%); max-height: min(300px, 50vh); overflow-y: auto; }
 .mentions .choice[aria-selected="true"] { background: var(--sunken); }
-.controls > .send small { margin-left: 6px; }
 .composer:has(textarea:placeholder-shown) .controls > .send { display: none; }
 .composer textarea::placeholder, .own input::placeholder { color: var(--text3); }
 .composer [data-slot="field-error"], .refused { padding: 0 16px 8px; color: var(--fault); overflow-wrap: anywhere; }
@@ -842,12 +757,6 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 8px 8px; }
 .controls .choices { min-width: 0; }
 .controls > :is(.split, .button) { flex: none; margin-left: auto; }
-.split .hint { opacity: 0.75; font-weight: 500; }
-.button.stop .hint { margin-left: 7px; color: var(--text3); font-size: 11px; font-weight: 500; }
-.split button:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: progress; }
-
-/* Return starts a line on a touch keyboard, and only JavaScript gives Escape and Enter a meaning. */
-@media (pointer: coarse), (scripting: none) { .hint { display: none !important; } }
 
 /* What the thread does, above the message box. */
 .strip { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 16px; border-bottom: 1px solid var(--line); }
@@ -892,13 +801,13 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .options { display: grid; gap: 2px; padding: 10px 8px; }
 .option { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 7px 10px; border: 0; border-radius: var(--inner); color: var(--text); background: transparent; font: inherit; text-align: start; cursor: pointer; }
 .option:hover { background: var(--sunken); }
-.option .tx { flex: 1; overflow-wrap: anywhere; }
+.option .words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .option .key { border-color: var(--line); color: var(--text3); }
 .option small { flex: none; color: var(--accent-text); font-size: 11px; }
 .option.main { background: var(--accent-soft); font-weight: 600; }
 .option.main small { font-weight: 400; }
 .option.main .key { border-color: transparent; color: var(--accent-text); }
-:is(.option, .decide .button)[aria-disabled="true"] { opacity: 0.55; cursor: progress; }
+.option[aria-disabled="true"] { opacity: 0.55; cursor: default; }
 /* All of the command, since approving it approves every line. It never scrolls in its box. */
 .command { margin: 12px 16px; padding: 10px 12px; border-radius: var(--inner); color: var(--text); background: var(--sunken); font: 12px/1.6 var(--mono); font-variant-ligatures: none; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Side by side while both answers fit beside their keys. */
@@ -1314,13 +1223,12 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .reply-end { margin-left: -15px; }
   .reply-end .icon-button { margin-right: -8px; }
   .changes-button { min-width: 44px; justify-content: center; }
-  .pane-tabs button, .file-chip { min-height: 44px; }
+  .pane-tabs button { min-height: 44px; }
   /* Tall enough for a finger, in the room that the gaps around it already leave. */
   :is(.trace, .notes) > summary { margin-block: -10px; padding-block: 12.25px; }
   :is(.trace, .notes) > summary > .octicon { margin-top: 3.75px; }
   :is(.trace, .notes)[open] > summary { margin-bottom: -2px; }
   .app > [data-router-outlet] { margin: 0; border: 0; border-radius: 0; --toggle: 10px; }
-  .hint { display: none; }
   /* One 16px edge for the title, the messages and the composer. */
   .panes[data-split] .thread-head { padding-inline: 16px 6px !important; }
   .panes > [data-pane="side"] > .empty { padding-inline: 16px; }
@@ -1541,9 +1449,8 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 .answer { display: flex; gap: 8px; }
 /* An answer can be a sentence, so its button grows instead of cutting it. */
 .answer .button { height: auto; min-height: 32px; text-align: start; white-space: normal; overflow-wrap: anywhere; }
-.answer button:disabled { opacity: 0.6; cursor: progress; }
 .answer input[name="prompt"]:not([type="hidden"]) { flex: 1; width: 0; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--inner); color: var(--text); background: var(--bg); font: inherit; }
 @media (max-width: 760px), (pointer: coarse) {
   .answer input[name="prompt"]:not([type="hidden"]) { font-size: 16px; }
-  .answer button { min-height: 44px; }
+  .answer .button { min-height: 44px; }
 }

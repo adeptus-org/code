@@ -1,0 +1,130 @@
+/* The padding of a button follows what sits at each end. Wrap its content in .ico and .tx, and an
+ * icon sits as far from the side as from the top, while text gets more, for the curve. */
+.button, .split-part, .picker, .text-button, .chip {
+  --py: 6px;
+  --px: 12px;
+  --rn: 9;
+  --pill: 16;
+  display: inline-flex;
+  align-items: center;
+  gap: max(var(--py), calc(var(--px) - (1lh - 1cap) / 2));
+  padding: var(--py) var(--px);
+  border: 0;
+  font: 600 13px/20px var(--sans);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ico {
+  --edge: calc(var(--py) - var(--px));
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1lh;
+  height: 1lh;
+}
+.tx { --edge: calc(var(--rn) * var(--rn) / var(--pill) * (1 - pi / 4) * 1px); min-width: 0; }
+:is(.button, .split-part, .picker, .text-button, .chip) > :first-child { margin-inline-start: var(--edge); }
+:is(.button, .split-part, .picker, .text-button, .chip) > :last-child { margin-inline-end: var(--edge); }
+.button.wide { justify-content: center; }
+.button.wide > * { margin-inline: 0; }
+
+/* A button is one color, --c. Its edges and its pressed state are calculated from it. In oklch the
+ * greys would turn pink. */
+.button, .split {
+  --hi: oklab(from var(--c) calc(l + 0.1) a b);
+  --lo: oklab(from var(--c) calc(l - 0.15) a b);
+  flex: none;
+  height: 32px;
+  border-radius: var(--inner);
+  background-color: var(--c);
+  background-image: linear-gradient(var(--c) 50%, oklab(from var(--c) calc(l + 0.01) a b));
+  box-shadow: inset 0 -0.5px 0.5px var(--lo), inset 0 1px 0.5px var(--hi);
+  transform-origin: bottom;
+}
+.button { --c: var(--plain); color: var(--text); }
+.button:not(.main, .stop) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 -1.5px 0.5px var(--lo), inset 0 1px 0.5px var(--hi); }
+.button.main, .split { --c: var(--accent); color: var(--on-accent); }
+.button.main.danger { --c: var(--fault); }
+.button.stop { --c: var(--line); }
+@media (hover: hover) {
+  :is(.button, .split):hover:not([aria-disabled="true"]) { background-image: linear-gradient(oklab(from var(--c) calc(l + 0.02) a b), oklab(from var(--c) calc(l + 0.03) a b)); }
+}
+:is(.button, .split):active:not([aria-disabled="true"]) {
+  background-image: linear-gradient(oklab(from var(--c) calc(l - 0.02) a b) 60%, oklab(from var(--c) calc(l + 0.02) a b));
+  box-shadow: inset 0 0.5px 0.5px var(--lo);
+}
+.button:active:not(.main, .stop, [aria-disabled="true"]) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 1.5px 0.5px var(--lo); }
+@media (prefers-reduced-motion: no-preference) {
+  :is(.button, .split:not(:has(.menu:active))):active:not([aria-disabled="true"]) { scale: 0.99 0.97; }
+}
+:is(.button, .split-part, .picker, .text-button):is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+
+/* One action, and a second button at its end that changes what it does. */
+.split { display: inline-flex; align-items: stretch; }
+.split-part { border-radius: var(--inner); color: inherit; background: transparent; }
+.split > .choices { box-shadow: inset 1px 0 0 var(--lo); }
+.split .hint { margin-left: 0; color: inherit; font-size: inherit; opacity: 0.75; }
+.split > :not(:last-child) > .tx:last-child { --edge: 0px; }
+
+/* Flat: a model's name, and Send beside a text field. */
+.picker, .text-button { min-width: 0; border-radius: var(--inner); background: transparent; }
+.picker { --py: 4px; --px: 7px; --pill: 14; height: 28px; color: var(--text2); font-weight: 500; }
+.picker .tx { overflow: hidden; text-overflow: ellipsis; }
+.picker small { margin-left: 6px; color: var(--text3); font-size: inherit; font-weight: 400; }
+.picker .ico { color: var(--text3); }
+.text-button { --py: 5px; --px: 7px; --pill: 15; flex: none; height: 30px; color: var(--text3); }
+.picker:hover, .text-button:hover { background: var(--sunken); }
+
+/* As wide as its words, up to its row. */
+.chip { display: flex; max-width: 100%; border: 1px solid var(--line); border-radius: var(--inner); font-weight: 400; }
+.chip:hover { background: var(--raised); }
+.chip .ico { color: var(--text3); }
+
+/* An icon alone. */
+.icon-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--inner);
+  color: var(--text3);
+  background: transparent;
+  text-decoration: none;
+  cursor: pointer;
+}
+.icon-button:hover, .icon-button[aria-pressed="true"], .icon-button[aria-expanded="true"] { color: var(--text2); background: var(--raised); }
+
+/* A key to press, and the key that does the same as a button's words. */
+.key {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--text3) 45%, transparent);
+  border-radius: 4.5px;
+  color: var(--text2);
+  font: 500 11px/1 var(--sans);
+}
+.hint { margin-left: 7px; color: var(--text3); font-size: 11px; font-weight: 500; }
+/* Return starts a line on a touch keyboard, and only JavaScript gives Escape and Enter a meaning. */
+@media (max-width: 760px), (pointer: coarse), (scripting: none) { .hint { display: none !important; } }
+
+/* A phone on its side is wider than 760px, so this goes by touch as well as by width. */
+@media (max-width: 760px), (pointer: coarse) {
+  .button, .split-part, .picker, .text-button { --py: 12px; --px: 16px; --rn: 15; --pill: 22; }
+  .picker, .text-button { --px: 8px; }
+  .button, .split, .picker, .text-button { height: 44px; }
+  .chip { min-height: 44px; }
+  .icon-button { min-width: 44px; height: 44px; }
+  .key { display: none; }
+}
