@@ -1,7 +1,7 @@
 import { Cause, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
 import type { RefreshStatus } from "@adeptus/core/web"
 import { Decision, Message, Notice, readPrompt, Result, Stopped, type Asked } from "./prompt"
-import { Ask, Check, defaultEffort, Effort, Mode, Model, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Versions } from "./threads"
+import { Actions, Ask, Check, defaultEffort, Effort, Mode, Model, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -448,6 +448,12 @@ const retryRefreshes = (refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>)
       ), { discard: true })),
   )
 
+interface ReadActs {
+  readonly id: string
+  readonly now: number
+  readonly acts: ReadonlyArray<Act>
+}
+
 /** Keeps the shell's reads current: the thread list, so a turn that ends after you left its page
  * still shows it, and the Changes panel, which follows edits as Claude Code makes them. */
 export class LiveFeed extends Context.Service<LiveFeed, {
@@ -457,6 +463,9 @@ export class LiveFeed extends Context.Service<LiveFeed, {
   readonly readThreads: Effect.Effect<void>
   /** The newest pulses of the helpers that work, by thread. Those of the others come with the threads. */
   readonly pulses: SubscriptionRef.SubscriptionRef<Pulses>
+  /** What the bars of one helper's pulse were: the one that someone points at. */
+  readonly acts: SubscriptionRef.SubscriptionRef<ReadActs | undefined>
+  readonly readActs: (id: string) => Effect.Effect<void>
 }>()("harness/LiveFeed") {
   // Given with the layout's `provides`, so it lives as long as the shell. Built during server
   // rendering too, where it only waits: the layout's ref starts it in the browser. The
@@ -484,8 +493,13 @@ export class LiveFeed extends Context.Service<LiveFeed, {
         ], { concurrency: "unbounded", discard: true })),
         Effect.forkScoped,
       )
+      const acts = yield* SubscriptionRef.make<ReadActs | undefined>(undefined)
+      const reads = yield* Effect.context<Effect.Services<ReturnType<typeof Actions.get>>>()
       return {
         pulses,
+        acts,
+        // A card that can't be read stays as it is, and is read again soon.
+        readActs: (id) => Actions.get({ id }).pipe(Effect.flatMap((read) => SubscriptionRef.set(acts, { id, ...read })), Effect.ignore, Effect.provideContext(reads)),
         watch: (versions, refresh) => Effect.asVoid(Deferred.succeed(started, [versions, refresh])),
         readThreads: Effect.provideContext(Thread.invalidateAll, yield* Effect.context<Effect.Services<typeof Thread.invalidateAll>>()),
       }

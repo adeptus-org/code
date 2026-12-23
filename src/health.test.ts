@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { actionsOf, circlesIn, goalsOf, healthOf, pulseOf, strayedIn, limitIn, troublesIn } from "./health"
+import { actionsOf, actsOf, circlesIn, goalsOf, healthOf, pulseOf, strayedIn, limitIn, troublesIn } from "./health"
 import type { ThreadSummary } from "./threads"
 import type { Entry, TurnEvent } from "./turn"
 
@@ -128,4 +128,33 @@ it("draws a letter per action, and waits for the person while a question is open
   const circling = [prompt, start, ...call(2, "Read", {}, true), ...failing(3, 1), ...call(4, "Edit", {}, true), ...failing(5, 2), ...failing(6, 3)]
   expect(pulseOf({ state: "running" }, circling, began, new Map(), undefined)).toMatchObject({ bars: "rfcff", circles: 4 })
   expect(pulseOf({ state: "running" }, circling.slice(0, -2), began, new Map(), undefined).circles).toBeUndefined()
+})
+
+it("says what each bar was, from the log alone", () => {
+  const edit = (seconds: number, path: string, ok: boolean): ReadonlyArray<Entry> => [
+    at(seconds, { _tag: "tool", id: String(++calls), name: "Edit", detail: path, input: JSON.stringify({ file_path: path, old_string: "a", new_string: "a\nb\nc" }) }),
+    at(seconds + 2, { _tag: "tool-done", id: String(calls), ok, output: "" })]
+  const brief: Entry = { at: 0, began, event: { _tag: "prompt", text: "Go", mode: "build", model: "default", from: [{ thread: "lead", turn: 1, at: began, text: "Job", files: ["src/a.ts"] }] } }
+  const landed = at(40, { _tag: "landed", ok: false, reason: "", checks: [{ command: "npm run typecheck", ok: false, error: typeError(9).split("\n").at(-1) }] })
+  const acts = actsOf([
+    brief, start, ...edit(2, "src/a.ts", true), ...edit(5, "src/b.ts", false),
+    ...failing(10, 1), ...failing(12, 2), ...bash(14, "npm run typecheck", true), ...failing(16, 3), ...failing(18, 4, "Another."), ...failing(20, 5, "Another."),
+    ...bash(22, `/bin/zsh -lc "git status"`, true), at(30, { _tag: "done", ok: true, ms: 1 }), landed,
+    { ...prompt, began: began + 60_000 }, ...bash(1, "npm test"),
+  ])
+  expect(acts[0]).toMatchObject({ verb: "Changed", code: "src/a.ts", at: began + 2000, took: 2, added: 3, removed: 1, turn: 1 })
+  expect(acts[0]).not.toHaveProperty("outside")
+  // An edit that failed changed no lines.
+  expect(acts[1]).toMatchObject({ verb: "Tried to change", code: "src/b.ts", outside: 1 })
+  expect(acts[1]).not.toHaveProperty("added")
+  // A pass or another error starts the count again. The error keeps its place in the file.
+  expect(acts.slice(2, 8).map(({ times }) => times)).toEqual([1, 2, undefined, 1, 1, 2])
+  expect(acts[3]).toMatchObject({ code: "npm run typecheck", error: "src/a.ts(2,7): error TS2322: Type 'string' is not assignable to type 'Theme'." })
+  expect([acts[8]!.verb, acts[8]!.code]).toEqual([undefined, "git status"])
+  // The server ran this check, so no step of the thread shows it.
+  expect(acts[9]).toMatchObject({ kind: "check", code: "npm run typecheck", ok: false, times: 1, turn: 1, step: undefined })
+  expect(acts[10]).toMatchObject({ verb: "Running", code: "npm test", ok: undefined, at: began + 61_000, turn: 2 })
+  // The numbers count everything, so a bar keeps its number as it moves left.
+  const many = actsOf([prompt, ...Array.from({ length: 50 }, (_, i) => call(i + 2, "Read", {}, true)).flat()])
+  expect([many.length, many[0]!.number, many.at(-1)!.number]).toEqual([40, 10, 49])
 })

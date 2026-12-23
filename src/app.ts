@@ -9,6 +9,7 @@ import { Field } from "@adeptus/ui/field"
 import { HoverCard } from "@adeptus/ui/hover-card"
 import { Input, Textarea } from "@adeptus/ui/input"
 import { partEl } from "@adeptus/ui/primitive"
+import { Tooltip } from "@adeptus/ui/tooltip"
 import { railOf, type Row } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, requestsOf, troubleOf, type Crew, type Group, type Need } from "./groups"
 import { icon, type IconName } from "./icons"
@@ -20,6 +21,7 @@ import { readPrompt, type Asked as Prompted, type Note, type Notice as HealthNot
 import { describeStep, doing, doingNow, editPreviews, stepsSentence } from "./step"
 import { backgroundCommands, Choice, LiveFeed, SideTurn, Turn, type Landed, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
+  actionsEndpoint,
   CommitRefused,
   defaultEffort,
   defaultOpus,
@@ -37,6 +39,7 @@ import {
   Workspace,
   workspaceEndpoint,
   type Account,
+  type Act,
   type Ask,
   type CrewEvent, type CrewView,
   type FileChange,
@@ -55,7 +58,7 @@ import {
 } from "./threads"
 
 /** The reads the browser fetches from the server; the generated entries wire them. */
-export const queries = [workspaceEndpoint, threadEndpoint, plansEndpoint] as const
+export const queries = [workspaceEndpoint, threadEndpoint, plansEndpoint, actionsEndpoint] as const
 
 /** `text`, with its advice to connect a plan as a link to that page. */
 const linked = (ui: Page.TemplateUI, text: string) => {
@@ -622,26 +625,158 @@ const strips = {
 }
 const barHeights: Record<string, number> = { r: 0.28, c: 0.58, o: 0.58, p: 1, f: 1 }
 
-/** A helper's newest actions, a bar for each. While it waits, a dot follows for every 20 seconds. When
- * it is quiet, a flat line does. Nothing is drawn for a helper that did nothing yet. */
-const pulseStrip = (ui: Page.TemplateUI, pulse: Pulse, size: keyof typeof strips) => {
-  const { most, wide, step, high } = strips[size]
-  const { now, bars, count, health: { word, at } } = pulse
+/** Where the bars of a strip are. `tail` is how many places the wait or the silence after them takes. */
+const stripOf = ({ now, bars, count, health: { word, at } }: Pulse, size: keyof typeof strips) => {
+  const { most, wide, step } = strips[size]
   const tail = word === "Quiet" ? 10 : word === "Waiting" && at !== undefined ? Math.min(10, Math.floor((now - at) / 20_000)) : 0
   const drawn = bars.slice(-(most - tail))
   const slots = drawn.length + tail
+  return { drawn, tail, slots, first: count - drawn.length, width: slots * step - (step - wide) }
+}
+
+/** A helper's newest actions, a bar for each. While it waits, a dot follows for every 20 seconds. When
+ * it is quiet, a flat line does. Nothing is drawn for a helper that did nothing yet. `named` when what
+ * is around it says how the helper is doing. */
+const pulseStrip = (ui: Page.TemplateUI, pulse: Pulse, size: keyof typeof strips, named = false) => {
+  const { wide, step, high } = strips[size]
+  const { drawn, tail, slots, first, width } = stripOf(pulse, size)
   if (slots === 0) return []
-  const width = slots * step - (step - wide)
   const middle = String(high / 2)
-  return [ui.svg("svg", { class: "pulse", role: "img", "aria-label": healthLine(pulse), width: String(width), height: String(high), viewBox: `0 0 ${width} ${high}` },
+  return [ui.svg("svg", { class: "pulse", ...(named ? { "aria-hidden": "true" } : { role: "img", "aria-label": healthLine(pulse) }), width: String(width), height: String(high), viewBox: `0 0 ${width} ${high}` },
     ...[...drawn].map((bar, index) => {
       const tall = barHeights[bar]! * high
       // Its number in all that the helper did, so that a bar keeps its element while newer ones push it left.
-      return ui.svg("rect", { key: String(count - drawn.length + index), "data-bar": bar, y: String((high - tall) / 2), width: String(wide), height: String(tall), rx: String(wide / 2), style: `transform: translateX(${index * step}px)` })
+      return ui.svg("rect", { key: String(first + index), "data-bar": bar, y: String((high - tall) / 2), width: String(wide), height: String(tall), rx: String(wide / 2), style: `transform: translateX(${index * step}px)` })
     }),
-    ...(word === "Quiet" ? [ui.svg("rect", { key: "flat", "data-bar": "flat", x: String(drawn.length * step - 1), y: String(high / 2 - 0.75), width: String(width - drawn.length * step + 1), height: "1.5" })]
+    ...(pulse.health.word === "Quiet" ? [ui.svg("rect", { key: "flat", "data-bar": "flat", x: String(drawn.length * step - 1), y: String(high / 2 - 0.75), width: String(width - drawn.length * step + 1), height: "1.5" })]
       : Array.from({ length: tail }, (_, index) => ui.svg("circle", { key: "dot" + index, cx: String((drawn.length + index) * step + wide / 2), cy: middle, r: "1.3" }))))]
 }
+
+/** The card of one bar: a line on what it was, the error of a check, and a line on when. */
+interface BarWords {
+  readonly verb: string
+  readonly code: string
+  readonly name?: string
+  readonly end?: { readonly word: string; readonly bad: boolean } | undefined
+  readonly lines?: { readonly added: number; readonly removed: number } | undefined
+  readonly error?: string | undefined
+  readonly when: ReadonlyArray<string>
+  /** A file or a command at the end of `when`. */
+  readonly after?: string | undefined
+}
+const ordinal = (count: number) => count + Match.value(new Intl.PluralRules("en", { type: "ordinal" }).select(count)).pipe(
+  Match.when("one", () => "st"), Match.when("two", () => "nd"), Match.when("few", () => "rd"), Match.orElse(() => "th"))
+
+const actWords = ({ kind, ok, verb = "", code, at, took: lasted, added = 0, removed = 0, error, times = 0, outside = 0 }: Act, now: number): BarWords => {
+  const time = [
+    ...(at === undefined || ok === undefined ? [] : [sentAt(at)]),
+    ...(ok === undefined ? (at === undefined ? [] : [`${ageOf(now - at)} so far`]) : lasted === undefined ? [] : [lasted < 0.5 ? "under 1 s" : took(lasted)]),
+  ].join(", ")
+  return {
+    verb, code, error,
+    end: kind !== "check" || ok === undefined ? undefined : { word: ok ? "passed" : "failed", bad: !ok },
+    lines: added || removed ? { added, removed } : undefined,
+    when: [time, ...(times > 1 ? [ordinal(times) + " time with this error"] : []), ...(outside ? [`Its brief doesn't name ${outside === 1 ? "this file" : `${outside} of these files`}`] : [])].filter(Boolean),
+  }
+}
+
+/** The wait or the silence at the end of a strip, as one piece. */
+const tailWords = ({ now, health: { word, reason, at } }: Pulse, last: Act | undefined): BarWords => {
+  const since = at === undefined ? "" : "Since " + sentAt(at)
+  const age = at === undefined ? "" : ageOf(now - at)
+  return Match.value(word).pipe(
+    Match.when("Quiet", () => {
+      const did = Match.value(last).pipe(
+        Match.when({ kind: "change" }, () => "changing"), Match.when({ verb: "Read" }, () => "reading"),
+        Match.when({ verb: undefined, code: (code) => code !== "" }, () => "running"), Match.orElse(() => undefined))
+      return { verb: "No action for " + age, code: "", when: [since + (did ? ", after " + did : "")], after: did && last?.code }
+    }),
+    // The name of the thread it waits for stands out. Other reasons are plain words.
+    Match.orElse(() => {
+      const plain = /^For (?:an answer|an approval|the checks|background commands)$|^To start$/.test(reason)
+      return { verb: "Waiting " + (plain ? reason[0]!.toLowerCase() + reason.slice(1) : "for"), code: "", ...(!plain && { name: reason.replace(/^For /, "") }), when: [[since, age].filter(Boolean).join(", ")] }
+    }),
+  )
+}
+
+const barCard = (ui: Page.TemplateUI, { verb, code, name, end, lines, error, when, after }: BarWords) => {
+  const what = [...(verb ? [verb] : []), ...(code ? [ui.el("code", {}, code)] : []), ...(name ? [ui.el("b", {}, name)] : []), ...(end ? [ui.el("span", { ...(end.bad && { "data-bad": "" }) }, end.word)] : [])]
+  return [
+    ui.el("span", { class: "bar-what" }, ui.el("span", {}, ...what.flatMap((part, index) => index ? [" ", part] : [part])), ...(lines ? counted(ui, lines.added, lines.removed) : [])),
+    ...(error ? [ui.el("code", { class: "bar-error" }, error)] : []),
+    ...(when.length ? [ui.el("small", {}, when.join(". "), ...(after ? [" ", ui.el("code", {}, after)] : []))] : []),
+  ]
+}
+const barSaid = ({ verb, code, name = "", end, lines, error = "", when, after = "" }: BarWords) => [
+  [verb, code, name, end?.word].filter(Boolean).join(" ") + (lines ? `, ${lines.added} added, ${lines.removed} removed` : ""), error, when.join(". ") + (after && " " + after)].filter(Boolean).join(". ")
+
+/** Reads what the bars were while someone points at one, and again as the helper goes on. */
+const readBars = Page.ref<HTMLElement, { readonly id: string }>()((_, { id }) =>
+  Effect.flatMap(LiveFeed, ({ readActs }) => readActs(id).pipe(Effect.andThen(Effect.sleep("2 seconds")), Effect.forever)))
+
+/** A helper's pulse, whose bars say what they were. It is one stop for the keyboard, and a link to the
+ * action in its thread. On a phone, that thread lists them, and there it is only a picture. */
+const PulseBars = Page.component(
+  {
+    uses: { feed: LiveFeed, room: Room },
+    follows: ({ feed, room }) => ({ read: feed.acts, room }),
+    state: ({ id, size }: { readonly id: string; readonly title: string; readonly pulse: Pulse; readonly size: "card" | "panel" | "now" }) => ({
+      // The number of the action, or the wait after them all.
+      at: undefined as number | "tail" | undefined, open: false, moved: false,
+      tip: Tooltip.local({ id: `bar-${size}-${id}`, delay: 100, closeDelay: 0, type: "description" }),
+    }),
+  },
+  ({ id, title, pulse, size }, _services, ui, { read, room }) => {
+    const { at, open, moved, tip } = ui.state.value
+    const { step, wide } = strips[size]
+    const { drawn, tail, slots, first, width } = stripOf(pulse, size)
+    if (room === "phone") return ui.el("span", { class: "bars" }, ...pulseStrip(ui, pulse, size))
+    const index = at === "tail" ? (tail ? drawn.length : -1) : at === undefined ? -1 : at - first
+    // One that left the strip takes its card with it.
+    const shown = index >= 0 && index < slots
+    const acts = read?.id === id ? read.acts : []
+    const act = typeof at === "number" ? acts.find(({ number }) => number === at) : undefined
+    const words = !shown ? undefined : at === "tail" ? tailWords(pulse, acts.at(-1)) : act && actWords(act, read!.now)
+    const place = `${id}-${size}-bar`
+    const set = (at: number | "tail" | undefined, more: { readonly open?: boolean; readonly moved?: boolean } = {}) => ui.state.update((s) => ({ ...s, at, ...more }))
+    const pieceAt = (index: number) => index >= drawn.length && tail ? "tail" as const : first + Math.max(0, Math.min(drawn.length - 1, index))
+    const point = (event: PointerEvent) => Effect.suspend(() => {
+      const link = event.currentTarget
+      if (event.pointerType === "touch" || !(link instanceof Element)) return Effect.void
+      const { left, width: across } = link.getBoundingClientRect()
+      const next = pieceAt(Math.floor(((event.clientX - left) / across * width + (step - wide) / 2) / step))
+      return next === ui.state.value.at ? Effect.void : set(next, { moved: false })
+    })
+    const keys = (event: KeyboardEvent) => Effect.suspend(() => {
+      const now = Math.max(0, index)
+      const last = drawn.length - (tail ? 0 : 1)
+      const to = Match.value(event.key).pipe(
+        Match.when("ArrowLeft", () => Math.min(now, last) - 1), Match.when("ArrowRight", () => now + 1),
+        Match.when("Home", () => 0), Match.when("End", () => last), Match.orElse(() => undefined))
+      if (to === undefined || event.altKey || event.metaKey || event.ctrlKey) return Effect.void
+      event.preventDefault()
+      return set(pieceAt(Math.max(0, Math.min(last, to))), { open: true, moved: true })
+    })
+    return tip.render({ open: open && words !== undefined, onOpenChange: (open) => ui.state.update((s) => ({ ...s, open })) }, () => ui.el("span", { class: "bars" },
+      partEl(ui, tip, "trigger", {
+        tag: "a",
+        attrs: {
+          href: threadHref(id, { turn: act?.turn, step: act?.step }), "aria-label": `Actions of ${title}. ${healthLine(pulse)}`,
+          on: {
+            pointermove: point, pointerenter: point, keydown: keys,
+            pointerleave: ({ currentTarget }: Event) => currentTarget === document.activeElement ? Effect.void : set(undefined),
+            focus: () => ui.state.value.at === undefined ? set(drawn.length ? first + drawn.length - 1 : "tail", { moved: false }) : Effect.void,
+            blur: () => set(undefined, { open: false }),
+          },
+        },
+      },
+        ...(shown ? [ui.el("span", { class: "bar-at", id: place, key: "at", ref: readBars({ id }), style: `left: ${(index * step - (step - wide) / 2) / width * 100}%; width: ${(at === "tail" ? tail : 1) * step / width * 100}%` })] : []),
+        ...pulseStrip(ui, pulse, size, true)),
+      Tooltip.Content(ui, tip, { slotProps: { side: "top", sideOffset: 6, collisionPadding: 8, anchor: `[id="${place}"]` }, attrs: { class: "bar-card" } }, ...(words ? barCard(ui, words) : [])),
+      // The tooltip describes the link once. This says what the arrows move to.
+      ui.el("span", { class: "visually-hidden", role: "status" }, moved && words ? barSaid(words) : "")))
+  },
+)
 
 /** The end of a row: what the thread is doing, or when it last did something. */
 const rowState = (ui: Page.TemplateUI, thread: ThreadSummary, need: Need | undefined, pulse?: Pulse) => {
@@ -745,7 +880,7 @@ const threadCard = (ui: Page.TemplateUI, { thread, files }: Pick<ThreadsProps["t
     ui.el("div", { class: "card-body" },
       ui.el("strong", {}, titleOf(thread.title)),
       ...(about ? [ui.el("p", {}, about)] : []),
-      ...(pulse ? pulseStrip(ui, pulse, "card") : []),
+      ...(pulse && stripOf(pulse, "card").slots ? [PulseBars(ui, { key: "pulse", id: thread.id, title: titleOf(thread.title), pulse, size: "card" })] : []),
       ...goalsLine(ui, thread),
       fact(glyph(ui, thread, true), modelLabel(thread.model) + (commander === undefined ? "" : ", helping " + titleOf(commander))),
       ...(files?.length ? [fact(icon(ui, "fileDiff"), plural(files.length, "file"), ...changeCount(ui, files))] : []),
@@ -2756,8 +2891,8 @@ export const newThread = Page.define({
 
 // ADEPTUS-WORKAROUND: `hrefSelf` changes only the search, and `page.href(threadPage, …)` inside
 // threadPage's own view makes its type refer to itself, so a link to another thread is built here.
-const threadHref = (id: string, { panel, turn, about }: { readonly panel?: "crew" | undefined; readonly turn?: number | undefined; readonly about?: string | undefined } = {}) =>
-  "/t/" + encodeURIComponent(id) + (panel ? "?panel=" + panel : about ? "?about=" + about : "") + (turn ? "#turn-" + turn : "")
+const threadHref = (id: string, { panel, turn, about, step }: { readonly panel?: "crew" | undefined; readonly turn?: number | undefined; readonly about?: string | undefined; readonly step?: string | undefined } = {}) =>
+  "/t/" + encodeURIComponent(id) + (panel ? "?panel=" + panel : about ? "?about=" + about : step ? "?step=" + encodeURIComponent(step) : "") + (turn ? "#turn-" + turn : "")
 
 /** Each of the side pane's forms names its thread, since the page's own is the other one. */
 const threadField = (ui: Page.TemplateUI, id: string) => ui.el("input", { type: "hidden", name: "thread", value: id })
@@ -2914,9 +3049,9 @@ const CrewPanel = Page.component(
     const { listed, done } = foldedOf(crew.helpers, (helper) => newest(helper, live)?.health.word, ({ id }) => id === ui.state.value.held)
     const row = (helper: ThreadSummary) => {
       const pulse = newest(helper, live)
-      return ui.el("li", { key: helper.id, "data-helper": helper.id }, ui.el("a", { class: "crew-row", href: threadHref(helper.id, { panel }), ...(isResting(helper) && { "data-resting": "" }), ...(helper.id === shown && { "aria-current": "page" as const }) },
-        ui.el("span", { class: "crew-top" }, glyph(ui, helper), ui.el("span", { class: "title" }, titleOf(helper.title)), ...(pulse ? [healthWords(ui, pulse)] : [])),
-        ...(pulse ? pulseStrip(ui, pulse, "panel") : []), ...goalsLine(ui, helper)))
+      return ui.el("li", { key: helper.id, "data-helper": helper.id }, ui.el("div", { class: "crew-row" }, ui.el("a", { class: "crew-top", href: threadHref(helper.id, { panel }), ...(isResting(helper) && { "data-resting": "" }), ...(helper.id === shown && { "aria-current": "page" as const }) },
+        glyph(ui, helper), ui.el("span", { class: "title" }, titleOf(helper.title)), ...(pulse ? [healthWords(ui, pulse)] : [])),
+        ...(pulse && stripOf(pulse, "panel").slots ? [PulseBars(ui, { key: "pulse", id: helper.id, title: titleOf(helper.title), pulse, size: "panel" })] : []), ...goalsLine(ui, helper)))
     }
     return ui.el("div", { class: "panel-body", ref: keepPlace({ at: "crew " + crew.lead.id, busy: false }), on: holding((held) => ui.state.update((s) => ({ ...s, held }))) },
       ...(crew.report ? [ui.el("div", { class: "crew-report" }, ...reportOf(ui, crew, "p"))] : []),
@@ -3009,7 +3144,7 @@ const CrewNow = Page.component(
     const overs = new Set(steps.flatMap(({ number, state }) => state === "done" && number !== undefined ? [number] : []))
     const row = ({ number, title, based, state }: PlannedStep, thread: ThreadSummary | undefined, first: boolean) => {
       const pulse = thread && pulses.get(thread.id)
-      const strip = pulse ? pulseStrip(ui, pulse, "now") : []
+      const strip = pulse && stripOf(pulse, "now").slots ? [PulseBars(ui, { key: "pulse", id: thread.id, title: titleOf(thread.title), pulse, size: "now" })] : []
       // The line under the bars that go in circles, as a part of the strip, which shrinks on a narrow page.
       const { step: apart, wide } = strips.now
       const across = (bars: number) => bars * apart - (apart - wide)
@@ -3065,7 +3200,7 @@ const CrewNow = Page.component(
       ...fold("done", done, planned ? `${plural(done.length, "step")} done` : `${plural(done.length, "helper")} done`),
       ui.el("ol", { class: "steps-now", "aria-label": planned ? "Steps" : "Helpers" }, ...rows(steps.filter((step) => !done.includes(step) && !ahead.includes(step)))),
       ...fold("ahead", ahead, `${plural(ahead.length, "step")} not started`),
-      ui.el("p", { class: "legend" }, ui.el("span", {}, "One bar per action, newest on the right"), ui.el("span", { class: "spacer" }),
+      ui.el("p", { class: "legend" }, ui.el("span", {}, "One bar per action, newest on the right. Point at one to see what it was"), ui.el("span", { class: "spacer" }),
         key("r", "Read"), key("c", "Changed"), ...([...pulses.values()].some((pulse) => pulse?.bars.includes("o")) ? [key("o", "Changed outside its brief")] : []), key("p", "Check passed"), key("f", "Check failed"), key("wait", "Waiting")))
   },
 )

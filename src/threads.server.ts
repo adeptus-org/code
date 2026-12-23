@@ -5,7 +5,7 @@ import { makeGit } from "./git.server"
 import { WorkingTree } from "./tree.server"
 import { Turns } from "./turns.server"
 import { openWorktrees } from "./worktree.server"
-import { Plans, Thread, Workspace, type DiffLine, type FileChange } from "./threads"
+import { Actions, Plans, Thread, Workspace, type DiffLine, type FileChange } from "./threads"
 
 // A git failure here is the server's fault, not the reader's, so it fails as a defect (a 500).
 const gitIn = (cwd: string) => Effect.map(makeGit, (git) => (...args: ReadonlyArray<string>) =>
@@ -145,6 +145,7 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
 export const threadServices = Layer.mergeAll(
   workspace,
   Plans.toLayer(() => Effect.flatMap(Accounts, ({ read }) => Effect.all({ claude: read("claude"), codex: read("codex") }, { concurrency: 2 }))),
+  Actions.toLayer(({ id }) => Effect.flatMap(Turns, ({ acts }) => acts(id))),
   Thread.toLayer(({ id, with: other }) =>
     Effect.gen(function* () {
       const turns = yield* Turns

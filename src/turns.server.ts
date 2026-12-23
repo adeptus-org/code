@@ -11,7 +11,7 @@ import { claudeGuard, guardEnv, riskOf } from "./guard.server"
 import { choiceArgs, claudeCommand, claudeTurn, readArgs } from "./claude.server"
 import { codexTurn } from "./codex.server"
 import { continuation } from "./history.server"
-import { briefOf, circlesIn, actionsOf, goalsOf, limitIn, pulseOf, strayedIn, troublesIn } from "./health"
+import { actsOf, briefOf, circlesIn, actionsOf, goalsOf, limitIn, pulseOf, strayedIn, troublesIn } from "./health"
 import { lastSentence, previewLine } from "./markdown"
 import { sameStep } from "./plan"
 import { agentHeader, exchangesOf, namedIn, readPrompt, type Message, type Notice, type Result } from "./prompt"
@@ -1197,6 +1197,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return Object.fromEntries(read.flat(2).flatMap(({ id, pulse }) => (pulse ? [[id, pulse] as const] : []))) as Pulses
     }), Schedule.spaced("2 seconds")).pipe(Stream.filter((read) => Object.keys(read).length > 0))
 
+    /** What the newest actions of thread `id` were. */
+    const acts = (id: string) => Effect.gen(function* () {
+      const run = Option.getOrUndefined(find(id))
+      const entries = run === undefined ? [] : yield* Effect.map(readable(current(run)), (logs) => logs.flatMap(({ entries }) => entries))
+      return { now: yield* Clock.currentTimeMillis, acts: actsOf(entries) }
+    })
+
     /** Thread `id` for its own page. */
     const open = (id: string) => Option.map(find(id), (run) => Effect.gen(function* (): Effect.fn.Return<OpenThread, string> {
       const { entries } = yield* current(run)
@@ -1624,7 +1631,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return Effect.forEach([...runs.keys()].slice(-recent), (id) => Effect.andThen(reland(id), wake(id)), { discard: true }).pipe(Effect.andThen(watchHelpers), Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, reopenGoal, stopHelper, ask, guard, answer, retry, others, list, get, pulses, open, crew, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, reopenGoal, stopHelper, ask, guard, answer, retry, others, list, get, pulses, acts, open, crew, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not

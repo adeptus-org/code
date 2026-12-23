@@ -1,9 +1,9 @@
 import { Match, Option, Schema } from "effect"
 import { checkCommands, lowContext, quietAfter, sameErrors } from "./health.settings"
-import { shellCommand } from "./step"
+import { describeStep, editPreviews, shellCommand } from "./step"
 import type { Notice } from "./prompt"
-import type { Goal, Pulse, ThreadSummary } from "./threads"
-import type { Entry } from "./turn"
+import type { Act, Goal, Pulse, ThreadSummary } from "./threads"
+import type { Entry, Step } from "./turn"
 
 // What a helper did, as one action per tool call, and how it is doing. Both come from its log alone:
 // no agent says how healthy it is.
@@ -23,6 +23,12 @@ export interface Action {
   readonly check?: string
   /** The first error of a check that failed, without what changes from one run to the next. */
   readonly error?: string | undefined
+  /** The same error as it was written. */
+  readonly line?: string | undefined
+  /** The turn it was in, from 1. */
+  readonly turn: number
+  /** The tool call. The checks before a merge are the server's own. */
+  readonly step?: Step
 }
 
 const inputOf = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ command: Schema.String })))
@@ -36,9 +42,10 @@ const checkIn = (command: string) => {
   return checks.length > 0 && !/[|;&\n]/.test(parts.join(" ")) ? checks.join(" && ") : undefined
 }
 
+const plain = (line: string) => line.replace(/\u001b\[[\d;]*m/g, "").trim()
 /** An error without its colors, place and time, so that the same one reads the same twice. */
 export const comparable = (line: string) =>
-  line.replace(/\u001b\[[\d;]*m/g, "").replace(/\(\d+,\d+\)|:\d+(?::\d+)?/g, "").replace(/\b[\d.]+ ?m?s\b/g, "").replace(/\s+/g, " ").trim()
+  plain(line).replace(/\(\d+,\d+\)|:\d+(?::\d+)?/g, "").replace(/\b[\d.]+ ?m?s\b/g, "").replace(/\s+/g, " ").trim()
 
 const kindOf = (tool: string): Action["kind"] => Match.value(tool.replace(/^mcp__.+?__/, "")).pipe(
   Match.whenOr("Read", "Grep", "Glob", "WebFetch", "WebSearch", "ToolSearch", () => "read" as const),
@@ -84,11 +91,13 @@ export const actionsOf = (entries: ReadonlyArray<Entry>, files = briefOf(entries
   const actions: Array<Action> = []
   const open = new Map<string, number>()
   let began: number | undefined
+  let turn = 0
   for (const { at, began: start, event } of entries) {
     const time = began === undefined ? undefined : began + at * 1000
     Match.value(event).pipe(
       Match.tag("prompt", () => {
         began = start
+        turn++
         open.clear()
       }),
       Match.tag("tool", ({ id, name, detail, input }) => {
@@ -96,14 +105,14 @@ export const actionsOf = (entries: ReadonlyArray<Entry>, files = briefOf(entries
         const kind = check === undefined ? kindOf(name) : "check"
         const outside = kind === "change" && files.length ? filesIn(detail, input).filter((path) => !files.some((named) => includes(named, path))) : []
         open.set(id, actions.length)
-        actions.push({ kind, at: time, ok: undefined, ...(outside.length && { outside }), ...(check !== undefined && { check }) })
+        actions.push({ kind, at: time, ok: undefined, turn, step: { id, name, detail, input, at, state: "running" }, ...(outside.length && { outside }), ...(check !== undefined && { check }) })
       }),
       Match.tag("tool-done", ({ id, ok, output }) => {
         const index = open.get(id)
         if (index === undefined) return
         const action = actions[index]!
         const error = action.kind === "check" && !ok ? output.split("\n").find(namesError) : undefined
-        actions[index] = { ...action, ok, ...(error !== undefined && { error: comparable(error) }) }
+        actions[index] = { ...action, ok, step: { ...action.step!, state: ok ? "done" : "failed", ended: at, output }, ...(error !== undefined && { error: comparable(error), line: plain(error) }) }
         open.delete(id)
       }),
       // A tool that still ran when its turn ended was cut short.
@@ -112,7 +121,7 @@ export const actionsOf = (entries: ReadonlyArray<Entry>, files = briefOf(entries
         open.clear()
       }),
       Match.tag("landed", ({ checks = [] }) => {
-        for (const { command, ok, error } of checks) actions.push({ kind: "check", at: time, ok, check: command, error: error === undefined ? undefined : comparable(error) })
+        for (const { command, ok, error } of checks) actions.push({ kind: "check", at: time, ok, turn, check: command, ...(error !== undefined && { error: comparable(error), line: plain(error) }) })
       }),
       Match.orElse(() => undefined),
     )
@@ -228,6 +237,53 @@ export const healthOf = (
 /** How many of its newest actions a pulse has at most. */
 const longest = 40
 const barOf = ({ kind, ok, outside }: Action) => kind === "change" ? (outside ? "o" : "c") : kind === "check" && ok !== undefined ? (ok ? "p" : "f") : "r"
+
+const changes = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+/** What a tool did, or does while it runs, and to what. */
+const wordsOf = ({ check, ok, step }: Action): Pick<Act, "verb" | "code"> => {
+  if (step === undefined) return { code: check ?? "" }
+  const { name, detail, input } = step
+  const said = (did: string, does: string, tried: string, code: string) => ({ verb: ok === undefined ? does : ok ? did : tried, code })
+  return Match.value(name).pipe(
+    Match.when("Read", () => said("Read", "Reading", "Tried to read", detail.replace(inWorktree, ""))),
+    Match.when((name) => changes.includes(name), () => {
+      const [first = "a file", ...more] = [...new Set(filesIn(detail, input))]
+      return said("Changed", "Changing", "Tried to change", first + (more.length ? ` and ${more.length} more` : ""))
+    }),
+    Match.whenOr("Grep", "Glob", "WebSearch", () => said("Searched for", "Searching for", "Tried to search for", detail)),
+    Match.when("Bash", () => ({ ...(ok === undefined && { verb: "Running" }), code: shellCommand(Option.match(inputOf(input), { onNone: () => detail, onSome: ({ command }) => command })) })),
+    // Its thread names the one it went to. The log has only an ID.
+    Match.when("mcp__adeptus-code__send_message", () => said("Sent a message", "Sending a message", "Tried to send a message", "")),
+    Match.orElse(() => ({ verb: describeStep(step).title, code: "" })),
+  )
+}
+
+/** The actions that a pulse shows a bar for, each in words. */
+export const actsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Act> => {
+  const actions = actionsOf(entries)
+  const runs = new Map<string, { readonly error: string; readonly count: number }>()
+  const again = actions.map(({ check, ok, error }) => {
+    if (check === undefined || ok === undefined) return 0
+    const count = ok || error === undefined ? 0 : runs.get(check)?.error === error ? runs.get(check)!.count + 1 : 1
+    if (count) runs.set(check, { error: error!, count })
+    else runs.delete(check)
+    return count
+  })
+  const from = Math.max(0, actions.length - longest)
+  return actions.slice(from).map((action, index): Act => {
+    const { kind, at, ok, outside, line, turn, step } = action
+    const { verb, code } = wordsOf(action)
+    const lines = step === undefined ? [] : editPreviews(step).flatMap(({ lines }) => lines)
+    const added = lines.filter((line) => line.startsWith("+")).length
+    return {
+      number: from + index, kind, turn, verb, code: code.length > 400 ? code.slice(0, 400) + "…" : code, at, ok, step: step?.id,
+      ...(step?.ended !== undefined && { took: step.ended - step.at }),
+      ...(lines.length && { added, removed: lines.length - added }),
+      ...(line !== undefined && { error: line.slice(0, 400), times: again[from + index] }),
+      ...(outside && { outside: outside.length }),
+    }
+  })
+}
 
 /** The pulse of a helper at `now`. */
 export const pulseOf = (thread: Parameters<typeof healthOf>[0], entries: ReadonlyArray<Entry>, now: number, limits: ReadonlyMap<string, number>, told: Pulse["told"]): Pulse => {

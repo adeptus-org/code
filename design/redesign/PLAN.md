@@ -231,6 +231,12 @@ The second version settled some of these. Their numbers stay, because commits an
 95. **What the person wrote to a commander while it worked still goes on after Stop**, as before. Stop ends the work, not their next message.
 96. **A merge that is about to be recorded finishes**, since it can't be taken back halfway. The helper then says "Stopped", and its result says that the work was merged.
 97. **In History a stop has no way back to the commander's line.** When the commander takes the helper up again, another line begins.
+98. **A bar's card names an action that failed by what it tried**, "Tried to change src/a.ts". The spec has no words for one that isn't a check. It shows no lines then, since none changed.
+99. **A wait without another thread keeps its own words**, such as "Waiting for an approval" or "Waiting to start". The spec only has "Waiting for" and the thread.
+100. **An action that isn't a command says what the agent did**, such as "Sent a message". The log has only the ID of the thread it went to, so the card leaves that out.
+101. **An action of less than half a second says "under 1 s"**, not "0 s".
+102. **A check before a merge opens the turn it belongs to**, not a step. The server ran it, so the thread lists no step for it.
+103. **In the panel the link of a row covers the row, and the pulse lies on top of it**, because a link can't hold another link. The row still opens the helper anywhere else.
 
 ## Approving a command
 

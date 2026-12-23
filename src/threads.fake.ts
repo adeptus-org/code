@@ -1,6 +1,6 @@
 import { Effect, Layer } from "effect"
 import { Query } from "@adeptus/core"
-import { Plans, Thread, Workspace, type ThreadSummary } from "./threads"
+import { Actions, Plans, Thread, Workspace, type ThreadSummary } from "./threads"
 
 /** The thread screen's reads over fixed data, for tests. They fail while `offline` says so. */
 export const thread: ThreadSummary = { id: "a1", prompt: "What does src/app.ts do?\nKeep it short.", title: "What does src/app.ts do?\nKeep it short.", latest: "What does src/app.ts do?\nKeep it short.", turns: 1, state: "done", mode: "build", model: "sonnet", effort: "high" }
@@ -20,6 +20,7 @@ export const fakeThreads = (removed = new Set<string>(), current = thread, offli
     }),
   ),
   Plans.toLayer(() => Effect.succeed({ claude: { state: "connected" as const }, codex: { state: "missing" as const } })),
+  Actions.toLayer(() => Effect.succeed({ now: 0, acts: [] })),
   Thread.toLayer(({ id, with: side }) => offline("/_data/thread") ? Effect.fail(new Query.TransportError({ path: "/_data/thread", message: "offline" })) : Effect.succeed({
     ...repository,
     ...(id === current.id && !removed.has(id) ? open(current) : { id: null }),

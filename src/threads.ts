@@ -89,6 +89,39 @@ export type Pulse = typeof Pulse.Type
 export const Pulses = Schema.Record(Schema.String, Pulse)
 export type Pulses = typeof Pulses.Type
 
+/** One action of a helper, in words: a bar of its pulse. */
+export const Act = Schema.Struct({
+  /** Its place in everything the helper did, from 0. */
+  number: Schema.Number,
+  kind: Schema.Literals(["read", "change", "check", "other"]),
+  /** Whether it worked. Missing while it runs. */
+  ok: Schema.optional(Schema.Boolean),
+  /** What it did, such as "Changed", and to what: a file or a command. A command that ended has no verb. */
+  verb: Schema.optional(Schema.String),
+  code: Schema.String,
+  at: Schema.optional(Schema.Number),
+  /** In seconds. */
+  took: Schema.optional(Schema.Number),
+  added: Schema.optional(Schema.Number),
+  removed: Schema.optional(Schema.Number),
+  /** The first error of a check, and how many times in a row it has come. */
+  error: Schema.optional(Schema.String),
+  times: Schema.optional(Schema.Number),
+  /** How many of the files it changed its brief doesn't name. */
+  outside: Schema.optional(Schema.Number),
+  turn: Schema.Number,
+  /** The step in its thread. */
+  step: Schema.optional(Schema.String),
+})
+export type Act = typeof Act.Type
+
+/** What the bars of a helper's pulse were, newest last. Read only while someone points at them. */
+export class Actions extends Query.Service<Actions>()("harness/Actions", {
+  args: { id: Schema.String },
+  success: Schema.Struct({ now: Schema.Number, acts: Schema.Array(Act) }),
+  error: Query.TransportError,
+}) {}
+
 /** Who stopped a thread. The person stops a crew by stopping its commander. */
 export const StoppedBy = Schema.Literals(["person", "crew", "commander"])
 export type StoppedBy = typeof StoppedBy.Type
@@ -318,3 +351,4 @@ export class CommitRefused extends Schema.TaggedError<CommitRefused>()(
 export const workspaceEndpoint = Query.endpoint(Workspace, { path: "/_data/workspace" })
 export const plansEndpoint = Query.endpoint(Plans, { path: "/_data/plans" })
 export const threadEndpoint = Query.endpoint(Thread, { path: "/_data/thread" })
+export const actionsEndpoint = Query.endpoint(Actions, { path: "/_data/actions" })

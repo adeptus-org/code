@@ -274,6 +274,24 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .pulse [data-bar="p"] { fill: var(--accent); }
 .pulse :is([data-bar="f"], [data-bar="flat"]) { fill: var(--fault); }
 @media (prefers-reduced-motion: no-preference) { .pulse rect { transition: transform 0.2s ease-out; } }
+/* A pulse whose bars can be pointed at. Each answers in its whole step and a little above and below it. */
+.bars { position: relative; display: block; width: fit-content; max-width: 100%; }
+.bars .pulse { max-width: 100%; }
+.bars > a { position: relative; display: block; outline-offset: 5px; border-radius: 4px; }
+.bars > a::before { position: absolute; inset: -4px -2.5px; content: ""; }
+.bars > a > .pulse { position: relative; z-index: 1; pointer-events: none; }
+.bar-at { position: absolute; top: -4px; bottom: -4px; border-radius: 4.5px; background: var(--line); pointer-events: none; }
+.bar-card { z-index: 50; display: flex; flex-direction: column; gap: 3px; width: max-content; max-width: 320px; margin: 0; padding: 8px 11px; border: 1px solid var(--line); border-radius: var(--inner); color: var(--text); background: var(--raised); box-shadow: var(--shadow-small); font-size: 13px; line-height: 20px; pointer-events: none; }
+.bar-card[hidden] { display: none; }
+.bar-card code { font: 12px/20px var(--mono); }
+.bar-card b { font-weight: 500; }
+.bar-card [data-bad] { color: var(--fault); }
+.bar-what { display: flex; align-items: baseline; gap: 5px; }
+.bar-what > :first-child { display: -webkit-box; overflow: hidden; min-width: 0; margin-right: 3px; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.bar-what > :is(.add, .del) { flex: none; font: 11px/16px var(--mono); }
+.bar-card > .bar-error { margin: 1px 0 3px; padding: 8px 10px; border-radius: 7px; background: var(--sunken); overflow-wrap: anywhere; white-space: pre-wrap; font-size: 11px; line-height: 18px; }
+.bar-card > small { color: var(--text2); font-size: 11px; line-height: 16px; overflow-wrap: anywhere; }
+.bar-card > small code { font-size: 11px; line-height: 16px; }
 
 .glyph { flex: none; width: 16px; height: 16px; color: var(--accent); }
 .glyph[data-provider="codex"] { color: var(--codex); }
@@ -296,7 +314,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .card-body > strong { color: var(--text); font-size: 14px; font-weight: 600; line-height: 20px; }
 .card-body > :is(strong, p) { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .card-body > p { margin-top: 3px; }
-.card-body > .pulse { margin: 12px 0 2px; }
+.card-body > .bars { margin: 12px 0 2px; }
 .card-body > .goals { margin-top: 11px; }
 .card-body > :not(.fact) + .fact { margin-top: 10px; }
 .fact { display: flex; align-items: center; gap: 10px; min-height: 24px; }
@@ -966,10 +984,14 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 /* The changes button stays in the thread's toolbar, left of the panel. */
 @media (min-width: 1181px) { .app:has(.panes:not([data-split]) > .crew-panel) > .changes-toggle { margin-right: 391px; } }
 .crew-list { margin: 0; padding: 0; list-style: none; }
-.crew-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; margin-inline: -8px; padding: 13px 8px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
+.crew-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; margin-inline: -8px; padding: 13px 8px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
 .crew-list li + li, .crew-done .crew-list { border-top: 1px solid var(--line); }
-.crew-row:hover, .crew-row[aria-current] { background: var(--raised); }
-.crew-top { display: flex; align-items: flex-start; gap: 8px; }
+.crew-row:is(:hover, :has(> [aria-current])) { background: var(--raised); }
+.crew-top { display: flex; align-items: flex-start; gap: 8px; color: inherit; text-decoration: none; outline: none; }
+/* The whole row opens the helper. */
+.crew-top::after { position: absolute; inset: 0; border-radius: inherit; content: ""; }
+.crew-top:focus-visible::after { border-radius: var(--inner); outline: 2px solid var(--accent); outline-offset: -2px; }
+.crew-row > .bars, .step-pulse > .bars { z-index: 2; }
 .crew-top > .glyph { margin-top: 2px; }
 .crew-top .title { flex: 1; min-width: 5em; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .crew-done { border-top: 1px solid var(--line); }
@@ -1015,8 +1037,6 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .all-goals { display: grid; gap: 8px; }
 .crew-top .health { max-width: 60%; text-align: end; }
 .crew-top .health small { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-/* A strip that has no room shows its newest end whole, smaller. */
-:is(.crew-row, .step-pulse) > .pulse { max-width: 100%; }
 
 /* The crew view. It takes the conversation's place, and the dock stays below it. A phone has it in a
    sheet over the conversation. */
@@ -1399,7 +1419,7 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .sheet[data-size="tall"]:has(.crew-tabs) { height: calc(100% - 64px); max-height: calc(100% - 64px); }
   .sheet .crew-history { padding: 4px 16px 0; }
   .sheet .crew-report .report { font-size: 15px; }
-  .sheet .crew-row[aria-current] { background: var(--sunken); }
+  .sheet .crew-row:has(> [aria-current]) { background: var(--sunken); }
   .sheet .commit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 16px 16px; border: 0; }
   .sheet .commit input { background: var(--page); width: 100%; height: 48px; margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--inner); outline-offset: 0; }
   .sheet .commit .merge-said { padding: 0; }
