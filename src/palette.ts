@@ -60,8 +60,14 @@ export const Palette = Page.component({
   const choose = (value: string, { event }: { event?: Event }) => {
     if (value === "focus") return show(false, prompt(""))
     // The server draws the first page, so it has to hear of the layout too.
-    if (value === "layout") return show(false, Effect.sync(() => {
-      document.cookie = `${layoutCookie}=${props.layout === "sides" ? "sidebar" : "sides"}; path=/; max-age=31536000; samesite=lax`
+    if (value === "layout") return show(false, Effect.gen(function* () {
+      const next = props.layout === "sides" ? "sidebar" : "sides"
+      // Without a sidebar a helper stands beside its commander. The router answers the reload itself, so
+      // no redirect leads there.
+      const helper = props.threads.find(({ href }) => href === location.pathname)?.thread
+      const lead = props.threads.find(({ thread }) => thread.id === helper?.parent)
+      if (next === "sides" && helper && lead) yield* nav.go(`${lead.href}?with=${encodeURIComponent(helper.id)}`, { history: "replace" })
+      document.cookie = `${layoutCookie}=${next}; path=/; max-age=31536000; samesite=lax`
       location.reload()
     }))
     if (value.startsWith("@")) return show(false, prompt(value))

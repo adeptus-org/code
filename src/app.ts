@@ -465,7 +465,8 @@ const Composer = Page.component(
           accepted: run._tag === "Succeeded" ? run.input.prompt : undefined,
           // The one that is open keeps its name, for the next message about it.
           sent: Effect.andThen(name(props.about?.open), chosen && !props.about?.stays ? address() : Effect.void),
-          restore: (choice) => ui.state.update((s) => ({ ...s, ...choice })),
+          about: named?.id,
+          restore: ({ about, ...choice }) => ui.state.update((s) => ({ ...s, ...choice, named: props.about?.helpers.find(({ id }) => id === about) })),
         }) }),
       },
       ui.el("div", { class: "write", id: props.at + "write", ...(props.about && { ref: nameOpen({ draft: props.thread?.id, opened }) }) },
@@ -2628,19 +2629,22 @@ const decodeDraft = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Stru
   submitted: Schema.optional(Schema.String),
   // The messages that waited when `submitted` was sent, so it is told from one with the same words.
   known: Schema.optional(Schema.Array(Schema.String)),
+  // The helper that it is about, where the address doesn't say so.
+  about: Schema.optional(Schema.String),
 })))
 
 // If session storage is unavailable, still let the reader copy a draft on deletion.
 const unsavedDrafts = new Map<string, string>()
 const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "latest" | "queued"> & Choice & {
-  restore: (choice: Choice) => Effect.Effect<void>
+  about: string | undefined
+  restore: (choice: Choice & { readonly about: string | undefined }) => Effect.Effect<void>
   /** The last message that the server took, which can be a moment before the page has read it. Until
    * the text goes, the next message would repeat it. */
   accepted: string | undefined
   /** Runs once the server has the message. */
   sent: Effect.Effect<void>
 }>()(
-  (composer, { id, turns, latest, queued, mode, model, effort, restore, accepted, sent }, _, signal) => Effect.gen(function* () {
+  (composer, { id, turns, latest, queued, mode, model, effort, about, restore, accepted, sent }, _, signal) => Effect.gen(function* () {
     const key = "adeptus-code:draft:" + id
     const field = composer.querySelector<HTMLTextAreaElement>('textarea[name="prompt"]')!
     const saved = Option.getOrUndefined(Option.flatMap(readStored(key), decodeDraft))
@@ -2648,11 +2652,11 @@ const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "lates
     let known = saved?.known
     const write = () => {
       if (submitted && !field.value.startsWith(submitted)) submitted = undefined
-      const result = saveStored(key, field.value && JSON.stringify({ text: field.value, mode, model, effort, turns, submitted, known }))
+      const result = saveStored(key, field.value && JSON.stringify({ text: field.value, mode, model, effort, turns, submitted, known, about }))
       if (Option.isNone(result)) unsavedDrafts.set(id, field.value)
       else unsavedDrafts.delete(id)
     }
-    const differs = (choice: Choice) => mode !== choice.mode || model !== choice.model || effort !== choice.effort
+    const differs = (choice: Choice & { readonly about?: string | undefined }) => about !== choice.about || mode !== choice.mode || model !== choice.model || effort !== choice.effort
     // The user can keep typing while the server accepts the prefix sent with Cmd+Enter.
     const waits = queued.some(({ id, text }) => text === submitted?.trim() && !known?.includes(id))
     if (submitted && saved?.turns !== undefined && (waits || accepted?.trim() === submitted.trim() || (turns > saved.turns && latest === submitted.trim()))) {
@@ -2671,7 +2675,7 @@ const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "lates
         field.value = saved.text
         field.dispatchEvent(new Event("input", { bubbles: true }))
       }
-      if (differs(saved)) return yield* restore({ mode: saved.mode, model: saved.model, effort: saved.effort })
+      if (differs(saved)) return yield* restore({ mode: saved.mode, model: saved.model, effort: saved.effort, about: saved.about })
     } else if (saved && differs(saved)) {
       write()
     }
@@ -2824,6 +2828,8 @@ export const connectPage = Page.define({
   view: (page, ui) => {
     const intents = { connect: page.intent("connect"), finish: page.intent("finish"), cancel: page.intent("cancel") }
     return ui.el("div", { class: "thread fresh" },
+      // Only the layout without a sidebar shows it.
+      ui.el("header", { class: "thread-head jobs-head" }, ui.el("p", {}, JobsButton(ui, { title: "Connect your plans" }))),
       ui.el("div", { class: "welcome plans" },
         ui.el("h1", focusHere, "Connect your plans"),
         ui.el("p", {}, "Agents run on your own Claude and ChatGPT plans, never on API billing. You sign in on their pages, and this app never sees your password."),
@@ -3487,6 +3493,20 @@ const SidePane = (
   )
 }
 
+/** What opens in the right part takes the focus that was in what it replaces. The router leaves it, since
+ * the page stays the same. The first one on a page that loads doesn't. */
+let partShown = false
+const takeFocus = Page.ref<HTMLElement>()((part) => Effect.gen(function* () {
+  const first = !partShown
+  partShown = true
+  if (first) return
+  yield* Effect.sleep(0)
+  if (document.activeElement === document.body) part.querySelector<HTMLElement>("h2, [aria-current]")?.focus()
+}))
+/** A phone shows a helper on its own page. The server can't tell a phone when it opens the first one. */
+const aloneOnPhone = Page.ref<HTMLElement, { readonly id: string }>()((_, { id }) => Effect.flatMap(Navigator, (nav) =>
+  matchMedia("(max-width: 760px)").matches ? nav.go(threadHref(id) + location.hash, { history: "replace" }) : Effect.void))
+
 /** The top of what is open beside a thread in the layout without a sidebar. For a helper it also has its
  * Stop, what it did, its goals and its health. */
 const SideTop = Page.component(
@@ -3503,8 +3523,8 @@ const SideTop = Page.component(
     const keepFocus = ({ target }: Event) => Effect.sync(() => {
       if (target instanceof Element && target.contains(document.activeElement)) target.closest("header")?.querySelector("h2")?.focus()
     })
-    return ui.el("div", { class: "side-top" },
-      ui.el("header", { class: "thread-head" },
+    return ui.el("div", { class: "side-top", ...(helps && { ref: aloneOnPhone({ id: thread.id }) }) },
+      ui.el("header", { class: "thread-head", key: thread.id, ref: takeFocus() },
         ui.el("div", { class: "thread-title" },
           ui.el("a", { class: "picker side-back", href: back.href }, ico(ui, "chevronLeft"), tx(ui, back.words)),
           glyph(ui, thread, true),
@@ -3751,7 +3771,7 @@ export const threadPage = Page.define({
         ref: rememberPair({ id: page.params.id, with: page.search.with, pair: page.data.id !== null && page.data.beside !== null }) },
       ...(side === undefined
         ? [main, ...(crew && part ? [ui.el("section", { class: "thread crew-part", key: "crew", "aria-label": "Crew" },
-            ui.el("header", { class: "thread-head" }, crewTabs(ui, part, tabs)),
+            ui.el("header", { class: "thread-head", ref: takeFocus() }, crewTabs(ui, part, tabs)),
             part === "now" ? CrewNow(ui, { key: "now", crew, shown: page.data.id ?? "", stop: page.intent("stopBeside") })
               : CrewHistory(ui, { key: "history", crew, part: true, ...(leads && { leadHref: tabs.history }) }))] : [])]
         : [
@@ -3825,6 +3845,11 @@ const fitScreen = Page.ref<HTMLElement>()((element, _, signal) => Effect.sync(()
 }))
 
 /** The shell from design/harness.pen: threads on the left, the thread, and its changes. */
+/** Says in the address that the changes show, where a thread without a crew has nothing else beside it. So
+ * they stay, with the message written there, when it starts a helper. */
+const stayOnChanges = Page.ref<HTMLElement, { readonly href: string }>()((_, { href }) => Effect.flatMap(Navigator, (nav) =>
+  matchMedia("(min-width: 1200px)").matches ? nav.go(href + location.hash, { history: "replace" }) : Effect.void))
+
 export const shell = App.layout({
   path: "/",
   query: () => Route.query(Workspace, {}),
@@ -3911,7 +3936,7 @@ export const shell = App.layout({
       DetailsSheet(ui, { row: detailed, commander: page.data.threads.find(({ id }) => id === detailed?.thread.parent)?.title, current: detailed !== undefined && detailed.thread.id === open, closed }),
       ...(shown ? [ui.el(
         "aside",
-        { class: "changes", "aria-label": "Changes" },
+        { class: "changes", "aria-label": "Changes", ...(!asked && open !== undefined && { ref: stayOnChanges({ href: partTabs[2]![1] }) }) },
         sides ? ui.el("header", { class: "thread-head" },
           ...(side !== undefined ? [ui.el("a", { class: "picker side-back", href: closed }, ico(ui, "chevronLeft"), tx(ui, titleOf(sideTitle ?? "Thread"))), ui.el("h2", {}, "Changes")]
             : crewed ? [crewTabs(ui, "changes", Object.fromEntries(partTabs) as Record<(typeof partTabs)[number][0], string>)] : [ui.el("h2", {}, "Changes")]))

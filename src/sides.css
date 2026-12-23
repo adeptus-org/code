@@ -52,16 +52,16 @@
     > .changes > .thread-head:has(.crew-tabs, .side-back) { padding-left: 12px; }
     .changes > .thread-head h2 { font-size: 13px; font-weight: 600; line-height: 20px; }
     .crew-tabs .picker[aria-current] { background: var(--raised); }
-    .conversation { padding-inline: 20px; }
-    [data-pane="side"] > .conversation { padding-inline: 24px; }
+    .conversation { padding-inline: max(20px, (100% - 680px) / 2); }
+    [data-helper] > [data-pane="side"] > .conversation { padding-inline: 24px; }
     [data-helper] > [data-pane="side"] > .conversation > * { margin-left: 0; margin-right: auto; }
     .composer-area { padding-inline: 14px; }
 
     /* The shell draws the changes, so the page before them is the left part alone. */
-    &:has(> .changes) { grid-template-columns: calc(var(--left) + 9px) minmax(0, 1fr); }
+    &:has(> .changes) { grid-template-columns: calc(var(--left) + 8px) minmax(0, 1fr); }
     &:has(> .changes) > [data-router-outlet] { margin-right: 0; border-radius: var(--outer) 0 0 var(--outer); }
     &:has(> .changes) .panes > [data-pane="main"] { flex: 1 1 0; border-right: 0; }
-    &:has(> .changes) > .changes { display: flex; width: auto; margin: 0 8px 8px 0; border-left: 0; }
+    &:has(> .changes) > .changes { display: flex; width: auto; margin: 0 8px 8px 0; }
     &:has(> .changes) .panes > :is(.crew-part, [data-pane="side"]) { display: none; }
 
     /* The counts stand at the end of the right part's first row, before a helper's Stop. */
@@ -75,7 +75,8 @@
 
     /* ---- The title, and the list of threads under it */
     :is(.thread-head.jobs-head, .new-words) { display: flex; }
-    .jobs-head { flex: none; align-self: stretch; }
+    .fresh:has(> .jobs-head) { position: relative; }
+    .jobs-head { position: absolute; inset: 0 0 auto; }
     .jobs-head > p { min-width: 0; margin-left: -6px; font-weight: 600; }
     .crew-button { display: none; }
     .jobs-button { margin: -4px 0; padding: 4px 6px; border-radius: var(--inner); cursor: pointer; pointer-events: auto; }
