@@ -181,7 +181,7 @@ The second version settled some of these. Their numbers stay, because commits an
 46. **An action that is none of read, change or check**, such as `git commit`, has no bar in the design. It gets the small bar of a read, and the legend says "Read or other". In real logs that is most shell commands.
 47. **"Same error" ignores the line number and the time**, since an edit above an error moves it. Another error of the same check starts the count again.
 48. **The checks before a merge count as the helper's**, so work that is held back 3 times by one error is In circles. Checks that passed there have no bar, since a merge doesn't record them.
-49. **At most 3 helpers work at once, and a commander can give 12 jobs before the person writes again.** NextMany shows 5 at work. These limits stay, since they bound what a crew can use. The rest wait to start.
+49. **Any number of helpers work at once.** Felipe removed the limit of 3. A commander can still give 12 jobs before the person writes again, so that a crew can't go on for ever by itself.
 50. **A helper that ran out of its plan can't be moved to another model.** "Try again" on another model leaves with its message box, so its commander starts a new helper.
 
 51. **A helper that waits for an approval says so in its bar**, with "See the request" in the place of "Message the commander". Its own thread doesn't show the command, since only the commander's can answer it.
@@ -241,7 +241,7 @@ The second version settled some of these. Their numbers stay, because commits an
 105. **The hover card of a stopped helper says "Stopped, by you at 11:27"**, also when its work wasn't merged. The spec keeps the button out of the card, not the word.
 106. **A command that failed says "failed" on its card, but not in rose**, since its bar isn't rose either. Only a check's failure says something about the work. One that was cut short says "didn't finish".
 107. **A helper that a server restart stopped says "By a server restart"** and the time under Stopped.
-108. **In History a helper waits when its health says so**, also for the checks before a merge, for commands in the background or for a free slot. Now says Waiting for the same ones. Such a wait has no event, so the helper keeps a row of its own on top of Earlier, with the ring and "29 min so far". Any other wait has the ring at its own event.
+108. **In History a helper waits when its health says so**, also for the checks before a merge or for commands in the background. Now says Waiting for the same ones. Such a wait has no event, so the helper keeps a row of its own on top of Earlier, with the ring and "29 min so far". Any other wait has the ring at its own event.
 109. **A wait that ended keeps a dot of 7px instead of its ring**, like the question of Theme switch on the board. A ring is only for who waits now.
 110. **A helper that waits after its work was merged or held back has both marks.** Its line goes on in dots, since it isn't over.
 111. **History's key counts helpers by their newest mark**, so one that was merged before and works again counts once, as working. NoSideHistoryYours says "4 done" for a crew of five with three at work, which counts the marks in view. By the spec it is "2 done". A helper that failed last counts only among the failures.
