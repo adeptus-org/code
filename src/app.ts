@@ -2927,12 +2927,16 @@ const places = new Map<string, number>()
 /** Back and Forward show the crew view where the reader left it. A link to it starts at the top. While
  * the crew is `busy`, it reads it again. */
 const keepPlace = Page.ref<HTMLElement, { readonly at: string; readonly busy: boolean }>()((element, { at, busy }, _, signal) => Effect.suspend(() => {
+  // On a low screen the whole thread scrolls, not the view in it.
+  const thread = element.closest<HTMLElement>(".thread")
+  const scroller = () => thread && getComputedStyle(element).overflowY === "visible" ? thread : element
   // The page of a phone also has the view that its sheet shows, out of sight.
   if (element.checkVisibility()) {
-    if (returning) element.scrollTop = places.get(at) ?? 0
+    if (returning) scroller().scrollTop = places.get(at) ?? 0
     returning = false
   }
-  element.addEventListener("scroll", () => places.set(at, element.scrollTop), { signal, passive: true })
+  for (const each of thread ? [element, thread] : [element])
+    each.addEventListener("scroll", () => { if (element.isConnected && each === scroller()) places.set(at, each.scrollTop) }, { signal, passive: true })
   return busy ? readAgain(element) : Effect.void
 }))
 

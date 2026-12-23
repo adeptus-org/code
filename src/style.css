@@ -903,7 +903,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
   .bar p > .cut-name { display: block; }
   .bar p > :last-child, .bar .cut-name > * { white-space: normal; }
   .bar-acts { flex-wrap: wrap; }
-  .bar-acts > :is(.main, .halt) { flex: 1 1 auto; height: auto; padding-block: 6px; white-space: normal; }
+  .bar-acts > :is(.main, .halt) { flex: 1 1 auto; height: auto; min-height: 32px; padding-block: 6px; text-align: center; white-space: normal; }
   .strip:has(.stop) :is(.glyph, code, .spacer) { display: none; }
   .strip:has(.stop) { height: auto; min-height: 38px; padding-block: 8px; }
   .strip:has(.stop) strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -951,6 +951,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
   .command { margin: 12px 8px 8px; padding: 12px 14px; }
   .decide { padding: 0 8px 8px; }
   .own input { height: 44px; }
+  .bar-acts > :is(.main, .halt) { min-height: 44px; }
 }
 /* On a low screen the models and the effort stand side by side, so none is out of sight. */
 @media (max-height: 480px) and (min-width: 700px) {
@@ -1165,7 +1166,8 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 }
 /* On a low screen a request leaves the crew no room, so both scroll as one page. */
 @media (max-height: 480px) {
-  .thread:has(> :is(.crew-now, .crew-history)) { overflow-y: auto; }
+  /* What gets the focus stops below the toolbar, which stays on top. */
+  .thread:has(> :is(.crew-now, .crew-history)) { overflow-y: auto; scroll-padding-top: 62px; }
   .thread > :is(.crew-now, .crew-history) { flex: none; overflow: visible; }
   .thread:has(> :is(.crew-now, .crew-history)) > .composer-area { flex: none; overflow: visible; }
   /* The changes button doesn't scroll with the thread, so its toolbar stays below it. */
