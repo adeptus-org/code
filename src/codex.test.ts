@@ -51,14 +51,16 @@ const run = (scenario: string) => codexTurn(
         return notify('turn/completed',{turn:{status:'completed', durationMs:450}})
       }
       if (scenario === 'limit') return notify('turn/completed',{turn:{status:'failed',error:{message:'Usage limit reached'}}})
-      notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens:1030},last:{totalTokens:30},modelContextWindow:400}})
+      notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens:1030,cachedInputTokens:820},last:{totalTokens:30,cachedInputTokens:20},modelContextWindow:400}})
       const item = {type:'commandExecution',id:'a',command:'pwd'}
       notify('item/started',{item})
       notify('item/completed',{item:{...item,status:'completed',aggregatedOutput:'home'}})
       notify('item/agentMessage/delta',{itemId:'b',delta:'yes'})
       notify('item/completed',{item:{type:'agentMessage',id:'b',text:'yes'}})
-      notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens:1050},last:{totalTokens:50}}})
-      notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens:1130},last:{totalTokens:80}}})
+      notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens:1050,cachedInputTokens:830},last:{totalTokens:20,cachedInputTokens:10}}})
+      // The last one comes twice.
+      for (const _ of 'ab') notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens:1130,cachedInputTokens:890},last:{totalTokens:80,cachedInputTokens:60}}})
+      if (scenario === 'cut') return notify('turn/completed',{turn:{status:'interrupted'}})
       notify('turn/completed',{turn:{status:'completed', durationMs:450}})
     })`, scenario], 0,
 ).pipe(Stream.runCollect)
@@ -67,10 +69,18 @@ it.live("resumes a ChatGPT session with read-only tools and emits streamed text 
   Effect.gen(function* () {
     expect(yield* run("ok")).toEqual([
       { _tag: "start", session: "saved", provider: "codex", model: "gpt-6.2-sol" },
+      { _tag: "spent", tokens: 30, cached: 20 },
       expect.objectContaining({ _tag: "tool", name: "Bash", detail: "pwd", used: 30, limit: 400 }),
       { _tag: "tool-done", id: "a", ok: true, output: "home" },
-      { _tag: "text-start" }, { _tag: "text", text: "yes" }, { _tag: "done", ok: true, ms: 450, tokens: 130 },
+      { _tag: "text-start" }, { _tag: "text", text: "yes" },
+      { _tag: "spent", tokens: 50, cached: 30 }, { _tag: "spent", tokens: 130, cached: 90 }, { _tag: "done", ok: true, ms: 450, tokens: 130, cached: 90 },
     ])
+  }),
+)
+
+it.live("keeps what a turn had used by the time it was cut short", () =>
+  Effect.gen(function* () {
+    expect((yield* run("cut")).slice(-2)).toEqual([{ _tag: "spent", tokens: 130, cached: 90 }, { _tag: "failed", reason: "Codex interrupted the turn." }])
   }),
 )
 

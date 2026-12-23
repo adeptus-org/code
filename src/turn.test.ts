@@ -29,6 +29,8 @@ it.effect("resumes after a refused reconnect without counting the failure as a l
     yield* TestClock.adjust(0)
     const first = opened[0]!
     first.emit({ _tag: "prompt", text: "Hello", mode: "plan", model: "default", effort: "medium" })
+    // It draws nothing, and still counts as an entry.
+    first.emit({ _tag: "spent", tokens: 10 })
     first.emit({ _tag: "text", text: "one" })
     first.close()
     first.onerror!()
@@ -36,7 +38,7 @@ it.effect("resumes after a refused reconnect without counting the failure as a l
     expect(opened).toHaveLength(1)
     yield* TestClock.adjust("1 milli")
     const resumed = opened[1]!
-    expect(resumed.url).toBe("/api/turns/a/events?after=2")
+    expect(resumed.url).toBe("/api/turns/a/events?after=3")
     resumed.emit({ _tag: "text", text: " two" })
     resumed.emit({ _tag: "done", ok: true, ms: 100 })
     yield* TestClock.adjust(0)
@@ -44,7 +46,7 @@ it.effect("resumes after a refused reconnect without counting the failure as a l
     expect(yield* SubscriptionRef.get(turn.status)).toMatchObject({ _tag: "Done" })
     yield* turn.watch("a", 2)
     yield* TestClock.adjust(0)
-    expect(opened[2]!.url).toBe("/api/turns/a/events?after=4")
+    expect(opened[2]!.url).toBe("/api/turns/a/events?after=5")
   }).pipe(Effect.provide(Turn.layer)),
 )
 

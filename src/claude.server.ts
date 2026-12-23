@@ -60,6 +60,50 @@ const usage = Schema.decodeUnknownOption(Schema.Struct({
 
 const tokensOf = (of: unknown) => Option.getOrUndefined(Option.map(usage(of), (u) =>
   u.input_tokens + u.output_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)))
+const cachedOf = (of: unknown) => Option.getOrUndefined(Option.map(usage(of), (u) => u.cache_read_input_tokens ?? 0))
+
+/** The lines that tell what a call to the model used. It has read everything when its message starts,
+ * and only the delta at the end says how much it wrote. */
+const parent = { parent_tool_use_id: Schema.optional(Schema.NullOr(Schema.String)) }
+const Told = Schema.Struct({ id: Schema.String, usage: Schema.Unknown })
+const callLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([
+  Schema.Struct({ type: Schema.Literal("assistant"), ...parent, message: Told }),
+  Schema.Struct({ type: Schema.Literal("stream_event"), ...parent, event: Schema.Struct({ type: Schema.Literal("message_start"), message: Told }) }),
+  Schema.Struct({ type: Schema.Literal("stream_event"), ...parent, event: Schema.Struct({ type: Schema.Literal("message_delta"), usage: Schema.Struct({ output_tokens: Schema.Number }) }) }),
+])))
+
+/** Counts what a turn's calls to the model use, from its lines. Several lines can tell of one message,
+ * so each message counts once, with the most that any of them says. */
+const makeSpending = () => {
+  const calls = new Map<string, { readonly helper: boolean; readonly read: number; readonly cached: number; readonly wrote: number }>()
+  // The message being written, by the agent itself or by a subagent.
+  const writing = new Map<string, string>()
+  const total = (onlyHelpers = false) => [...calls.values()].filter(({ helper }) => helper || !onlyHelpers).reduce(
+    (sum, { read, cached, wrote }) => ({ tokens: sum.tokens + read + wrote, cached: sum.cached + cached }), { tokens: 0, cached: 0 })
+  /** Whether `line` says that more was used. */
+  const add = (line: string) => {
+    // Most lines are bits of text.
+    const told = line.includes('"usage"') ? Option.getOrUndefined(callLine(line)) : undefined
+    if (told === undefined) return false
+    const by = told.parent_tool_use_id ?? ""
+    const before = total().tokens
+    const keep = (id: string, read: number, cached: number, wrote: number) => {
+      const was = calls.get(id)
+      calls.set(id, { helper: by !== "", read: Math.max(read, was?.read ?? 0), cached: Math.max(cached, was?.cached ?? 0), wrote: Math.max(wrote, was?.wrote ?? 0) })
+    }
+    const message = told.type === "assistant" ? told.message : told.event.type === "message_start" ? told.event.message : undefined
+    if (told.type === "stream_event" && message) writing.set(by, message.id)
+    const read = message && Option.getOrUndefined(usage(message.usage))
+    const open = writing.get(by)
+    if (message && read) {
+      const cached = read.cache_read_input_tokens ?? 0
+      keep(message.id, read.input_tokens + (read.cache_creation_input_tokens ?? 0) + cached, cached, read.output_tokens)
+    } else if (told.type === "stream_event" && told.event.type === "message_delta" && open !== undefined) keep(open, 0, 0, told.event.usage.output_tokens)
+    return total().tokens > before
+  }
+  return { add, total }
+}
+
 const windows = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Struct({ contextWindow: Schema.Number, cacheReadInputTokens: Schema.Number })))
 /** How many tokens the context of a turn's model holds. A turn can use other models too, such as a
  * subagent's, and Claude Code plans on Sonnet when it is asked for Haiku. So without `model`, it is the
@@ -128,6 +172,7 @@ export const toEvents = (line: string, model = ""): ReadonlyArray<TurnEvent> => 
           ms: message.duration_ms ?? 0,
           turns: message.num_turns,
           tokens: tokensOf(message.usage),
+          cached: cachedOf(message.usage),
           ...(message.total_cost_usd === undefined ? {} : { cost: message.total_cost_usd }),
           ...(limit !== undefined && { limit }),
         },
@@ -226,10 +271,17 @@ export const claudeTurn = (
       let result: Done | undefined
       let waiting = false
       let model: string | undefined
+      const spending = makeSpending()
+      /** What the whole turn used. A result leaves out what subagents did. Without one that tells, the
+       * turn's own count is all there is. */
+      const spent = ({ tokens, cached }: Done) => {
+        const { tokens: more, cached: moreCached } = spending.total(tokens !== undefined)
+        return tokens === undefined ? (more > 0 ? { tokens: more, cached: moreCached } : {}) : { tokens: tokens + more, cached: (cached ?? 0) + moreCached }
+      }
       const finish = (left?: number) => {
         if (finished || result === undefined) return
         finished = true
-        Queue.offerUnsafe(queue, left ? { ...result, left } : result)
+        Queue.offerUnsafe(queue, { ...result, ...spent(result), ...(left && { left }) })
         Queue.endUnsafe(queue)
       }
       const timer = yield* FiberHandle.make()
@@ -237,12 +289,14 @@ export const claudeTurn = (
       createInterface({ input: child.stdout }).on("line", (line) => {
         if (finished) return
         tasks = Option.match(backgroundTasks(line), { onNone: () => tasks, onSome: (changed) => changed.tasks.length })
+        if (spending.add(line)) Queue.offerUnsafe(queue, { _tag: "spent", ...spending.total() })
         for (const e of toEvents(line, model)) {
           if (e._tag === "start") model = e.model
           waiting = e._tag === "done"
           if (e._tag === "done") {
-            // The cost already counts the results before it.
-            result = { ...e, ms: e.ms + (result?.ms ?? 0), turns: plus(result?.turns, e.turns), tokens: plus(result?.tokens, e.tokens) }
+            // The cost already counts the results before it. If one doesn't tell its tokens, their sum isn't the turn's.
+            const both = (of: "tokens" | "cached") => result === undefined ? e[of] : result[of] === undefined || e[of] === undefined ? undefined : result[of] + e[of]
+            result = { ...e, ms: e.ms + (result?.ms ?? 0), turns: plus(result?.turns, e.turns), tokens: both("tokens"), cached: both("cached") }
             if (tasks > 0) Queue.offerUnsafe(queue, { _tag: "waiting", tasks })
             runTimer(Effect.andThen(Effect.sleep(tasks > 0 ? linger.tasks : linger.exit), Effect.sync(() => finish(tasks))))
             continue

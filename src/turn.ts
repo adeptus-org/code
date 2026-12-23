@@ -66,13 +66,19 @@ export const TurnEvent = Schema.Union([
   // The agent has answered, but stays for the commands it left running in the background. It
   // continues with another `start` when one ends.
   Schema.TaggedStruct("waiting", { tasks: Schema.Number }),
+  // What the turn has used so far, each time that grows, so that one cut short keeps it. Each replaces
+  // the one before, and the numbers of `done` replace them all: never add two of them. `tokens` is
+  // everything the model read and wrote, and `cached` the part of it that came from the cache.
+  Schema.TaggedStruct("spent", { tokens: Schema.Number, cached: Schema.optional(Schema.Number) }),
   Schema.TaggedStruct("done", {
     ok: Schema.Boolean,
     // How many background commands were stopped with the turn, because they ran for too long.
     left: Schema.optional(Schema.Number),
     ms: Schema.Number,
     turns: Schema.optional(Schema.Number),
+    // As in `spent`, for the whole turn. Older logs don't have `cached`, or leave out what subagents used.
     tokens: Schema.optional(Schema.Number),
+    cached: Schema.optional(Schema.Number),
     cost: Schema.optional(Schema.Number),
     // How many tokens the model's context can hold.
     limit: Schema.optional(Schema.Number),
@@ -108,7 +114,7 @@ export const TurnEvent = Schema.Union([
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -138,7 +144,7 @@ export interface Step {
 export type Status =
   | { readonly _tag: "Connecting" }
   | { readonly _tag: "Running"; readonly model: string; readonly waiting?: number }
-  | { readonly _tag: "Done"; readonly ok: boolean; readonly left?: number; readonly ms: number; readonly turns?: number; readonly tokens?: number; readonly cost?: number }
+  | { readonly _tag: "Done"; readonly ok: boolean; readonly left?: number; readonly ms: number; readonly turns?: number; readonly tokens?: number; readonly cached?: number; readonly cost?: number }
   | { readonly _tag: "Failed"; readonly reason: string }
 
 const decode = Schema.decodeUnknownOption(wire)
@@ -347,6 +353,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       case "goal":
       case "asked":
       case "halted":
+      case "spent":
         return Effect.void
     }
   }

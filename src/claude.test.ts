@@ -123,6 +123,35 @@ live("stays one turn while a background command runs, and goes on when it ends",
   }),
 )
 
+/** What Claude Code writes of one call to the model: it has read `read` tokens anew and `cached` from its
+ * cache when it starts, and only the end says how much it `wrote`. */
+const call = (id: string, read: number, cached: number, wrote: number, parent: string | null = null) => {
+  const usage = { input_tokens: read, cache_creation_input_tokens: 0, cache_read_input_tokens: cached, output_tokens: 1 }
+  const line = { type: "assistant", parent_tool_use_id: parent, message: { id, usage, content: [{ type: "text", text: "" }] } }
+  // Each block of a message is a line of its own. A subagent's lines come without its stream.
+  return parent ? [line, line] : [
+    { type: "stream_event", parent_tool_use_id: null, event: { type: "message_start", message: { id, usage } } }, line, line,
+    { type: "stream_event", parent_tool_use_id: null, event: { type: "message_delta", delta: {}, usage: { output_tokens: wrote } } },
+  ]
+}
+const told = (read: number, cached: number, wrote: number) => ({ ...result(1), usage: { input_tokens: read, cache_read_input_tokens: cached, output_tokens: wrote } })
+
+live("counts what a turn uses while it runs, each message once, and a subagent's with it", () =>
+  Effect.gen(function* () {
+    const spending = (...lines: ReadonlyArray<object>) => Effect.map(run(says(init, ...lines)), (events) =>
+      events.flatMap((event) => event._tag === "spent" || event._tag === "done" ? [[event._tag, event.tokens, event.cached]] : []))
+    expect(yield* spending(...call("a", 10, 100, 5), ...call("b", 2, 110, 7), told(12, 210, 12))).toEqual([
+      ["spent", 111, 100], ["spent", 115, 100], ["spent", 228, 210], ["spent", 234, 210], ["done", 234, 210],
+    ])
+    // Claude Code's result leaves the subagent out.
+    expect((yield* spending(...call("a", 10, 100, 5), ...call("s", 20, 30, 9, "tool"), told(10, 100, 5))).slice(-2)).toEqual([["spent", 166, 130], ["done", 166, 130]])
+    // Several results are one turn's.
+    expect((yield* spending(...call("a", 10, 100, 5), told(10, 100, 5), init, ...call("b", 2, 110, 7), told(2, 110, 7))).at(-1)).toEqual(["done", 234, 210])
+    // One that doesn't tell leaves the turn's own count.
+    expect((yield* spending(...call("a", 10, 100, 5), result(1), init, ...call("b", 2, 110, 7), told(2, 110, 7))).at(-1)).toEqual(["done", 234, 210])
+  }),
+)
+
 live("ends a turn that left a server running, and stops the server", () =>
   Effect.gen(function* () {
     const events = yield* Stream.runCollect(claudeTurn("hello", process.cwd(), fake(`
@@ -655,11 +684,15 @@ live("ends a CLI's commands in groups of their own when the server is told to ex
 
 live("stops a turn nobody is reading, but not while someone reads it", () =>
   Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
+      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    )
     const entry = yield* serve(
       `
       console.log(JSON.stringify({ type: "system", subtype: "init", model: String(process.pid), session_id: "s" }))
       setInterval(() => {}, 1000)`,
-      "300 millis",
+      "300 millis", undefined, dir,
     )
     // The last entry of a turn's log, with when it happened.
     const last = (id: string) =>
@@ -668,25 +701,18 @@ live("stops a turn nobody is reading, but not while someone reads it", () =>
         const data = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)))
         return { pids: data.filter(({ event }) => event._tag === "start").map(({ event }) => Number(event.model)), last: data[data.length - 1] }
       })
-    // Waits until this many turns have ended, from the shell's feed, which counts each start and
-    // end: reading the turn itself would keep it going.
-    const ended = (turns: number) =>
-      Effect.flatMap(get(entry, "/api/events"), (response) =>
-        Effect.promise(async () => {
-          const feed = response.body!.pipeThrough(new TextDecoderStream()).getReader()
-          let text = ""
-          while (![...text.matchAll(/^event: ?threads\ndata: ?(\d+)$/gm)].some((match) => Number(match[1]) >= turns * 2)) {
-            const { done, value } = await feed.read()
-            if (done) throw new Error("The feed ended: " + text)
-            text += value
-          }
-          await feed.cancel()
-        })).pipe(Effect.timeout("30 seconds"))
+    // Waits until the turn has ended, from its file: reading the turn itself would keep it going.
+    const ended = (id: string) =>
+      Effect.promise(() => readFile(join(dir, id + ".jsonl"), "utf8")).pipe(
+        Effect.delay("20 millis"),
+        Effect.repeat({ until: (text) => text.includes('"_tag":"failed"') }),
+        Effect.timeout("30 seconds"),
+      )
     const reason = "Stopped because nobody had this turn open."
 
     // Nobody opens the turn's page.
     const unread = yield* startTurn(entry)
-    yield* ended(1)
+    yield* ended(unread)
     const forgotten = yield* last(unread)
     expect(forgotten.last.event).toEqual({ _tag: "failed", reason })
     // On a busy machine the limit can pass before the CLI gives its pid. The one below always does.
@@ -698,7 +724,7 @@ live("stops a turn nobody is reading, but not while someone reads it", () =>
     yield* started(entry, read)
     yield* Effect.sleep("800 millis")
     yield* Effect.promise(() => body.cancel())
-    yield* ended(2)
+    yield* ended(read)
     const watched = yield* last(read)
     expect(watched.last.event).toEqual({ _tag: "failed", reason })
     expect(watched.pids).toHaveLength(1)
