@@ -2867,12 +2867,7 @@ class Tabs extends Context.Service<Tabs, {
       reports,
       edges,
       measure: (strip) => Effect.flatMap(SubscriptionRef.get(edges), (was) => {
-        const { left, right } = strip.getBoundingClientRect()
-        const now = edgesOf({ left, right, before: strip.scrollLeft, after: strip.scrollWidth - strip.clientWidth - strip.scrollLeft },
-          Array.from(strip.querySelectorAll<HTMLElement>('[data-state="need"]'), (tab) => {
-            const { left, right } = tab.querySelector(".tile")!.getBoundingClientRect()
-            return { id: tab.dataset.thread!, left, right }
-          }))
+        const now = edgesIn(strip)
         return JSON.stringify(now) === JSON.stringify(was) ? Effect.void : SubscriptionRef.set(edges, now)
       }),
       // A card shows without the report if it can't be read.
@@ -2890,18 +2885,32 @@ const rememberTabs = Page.ref<HTMLElement, { readonly needed: string; readonly k
     Effect.andThen(Stream.fromEventListener(window, "focus").pipe(Stream.runForEach(() => sync))),
   )
 }))
+/** What `strip` hides now. */
+const edgesIn = (strip: HTMLElement): Edges => {
+  const { left, right } = strip.getBoundingClientRect()
+  return edgesOf({ left, right, before: strip.scrollLeft, after: strip.scrollWidth - strip.clientWidth - strip.scrollLeft },
+    Array.from(strip.querySelectorAll<HTMLElement>('[data-state="need"]'), (tab) => {
+      const { left, right } = tab.querySelector(".tile")!.getBoundingClientRect()
+      return { id: tab.dataset.thread!, left, right }
+    }))
+}
+/** Scrolls `strip` until all of `tab` is in sight, clear of the edges, and no further. Browsers differ in how
+ * far `scrollIntoView` and the focus go. */
+const bring = (strip: HTMLElement, tab: Element | null | undefined, behavior: ScrollBehavior = "auto") => {
+  if (!tab) return
+  const [{ scrollPaddingInlineEnd, columnGap }, at, { left: from, right: to }] = [getComputedStyle(strip), tab.getBoundingClientRect(), strip.getBoundingClientRect()]
+  // The styles may still hold it at the edge. Its own place is after the one before.
+  const held = getComputedStyle(tab).position === "sticky" ? tab.previousElementSibling : null
+  const left = held ? held.getBoundingClientRect().right + parseFloat(columnGap) : at.left
+  const clear = parseFloat(scrollPaddingInlineEnd)
+  const by = left < from + clear ? left - from - clear : Math.max(0, left + at.width - to + clear)
+  // Safari drops the fraction of a pixel, which would show.
+  if (by !== 0) strip.scrollBy({ left: Math.round(by), behavior })
+}
 /** Keeps the open tab in sight in a strip that scrolls. The styles put it there in the first page. `tabs`
  * are the ones in it. */
 const showTab = Page.ref<HTMLElement, { readonly tabs: string; readonly open: string }>()((strip, _, __, signal) => Effect.sync(() => {
-  const show = () => {
-    const tab = strip.querySelector('[aria-current="page"]')?.closest("li")
-    const before = tab?.previousElementSibling
-    // Where the styles still hold the tab at the edge it counts as in sight. Its place is after the one before.
-    if (tab && before && getComputedStyle(tab).position === "sticky") {
-      strip.scrollLeft += Math.max(0, before.getBoundingClientRect().right + tab.offsetWidth - strip.getBoundingClientRect().right + parseFloat(getComputedStyle(strip).scrollPaddingInlineEnd))
-    }
-    tab?.scrollIntoView({ block: "nearest", inline: "nearest" })
-  }
+  const show = () => bring(strip, strip.querySelector('[aria-current="page"]')?.closest("li"))
   // It also tells the first size.
   const sized = new ResizeObserver(show)
   sized.observe(strip)
@@ -2921,16 +2930,20 @@ const watchEdges = Page.ref<HTMLElement, { readonly tabs: string; readonly needs
   )).pipe(Stream.runForEach(() => measure(strip)))
 }))
 /** At an edge of the strip: how many tabs past it need the person. It scrolls to the nearest one. */
-const edgeButton = (ui: Page.TemplateUI, side: "left" | "right", { needs, nearest }: Edge) => {
+const edgeButton = (ui: Page.TemplateUI, side: "left" | "right", { needs }: Edge) => {
   const label = `${plural(needs, "tab")} on the ${side} ${needs === 1 ? "needs" : "need"} you. Show the nearest`
   const arrow = icon(ui, side === "left" ? "chevronLeft" : "chevronRight", { size: 12 })
   return Press(ui, { id: "tabs-" + side, content: side === "left" ? [arrow, String(needs)] : [String(needs), arrow], attrs: {
     class: "tab-edge", "data-side": side, "aria-label": label, title: label,
     on: { click: (event: MouseEvent) => Effect.sync(() => {
-      const tab = document.querySelector<HTMLElement>(`.tab[data-thread="${CSS.escape(nearest!)}"]`)
-      tab?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
-      // Pressed with a key, it can go away with the focus.
-      if (event.detail === 0) tab?.querySelector<HTMLElement>(".tab-link")?.focus({ preventScroll: true })
+      const strip = (event.currentTarget as HTMLElement).parentElement!.querySelector<HTMLElement>(".tab-strip")!
+      // What it hides now: the strip can still be on its way from the last press.
+      const { nearest } = edgesIn(strip)[side]
+      const tab = nearest === undefined ? undefined : strip.querySelector(`.tab[data-thread="${CSS.escape(nearest)}"]`)
+      const keyed = event.detail === 0
+      bring(strip, tab, keyed || matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth")
+      // Without another one to go to, the button goes away with the focus.
+      if (keyed && edgesIn(strip)[side].needs === 0) tab?.querySelector<HTMLElement>(".tab-link")?.focus({ preventScroll: true })
     }) },
   } })
 }
@@ -3028,7 +3041,18 @@ const TopBar = Page.component(
       ui.el("nav", { "aria-label": "Open threads", ...(edges && { "data-measured": "" }), ...(edges?.left.more && { "data-before": edges.left.needs ? "needs" : "more" }), ...(edges?.right.more && { "data-after": edges.right.needs ? "needs" : "more" }),
         ref: watchEdges({ tabs: ids.join(".") + (fresh ? ".new" : ""), needs: crews.map(({ need = "" }) => need).join(".") }) },
         ...(edges?.left.needs ? [edgeButton(ui, "left", edges.left)] : []),
-        ui.el("ul", { class: "tab-strip", key: "strip", ref: showTab({ tabs: ids.join("."), open: fresh ? "new" : own?.lead.thread.id ?? "" }), on: { scroll: ({ currentTarget }: Event) => measure(currentTarget as HTMLElement) } },
+        ui.el("ul", { class: "tab-strip", key: "strip", ref: showTab({ tabs: ids.join("."), open: fresh ? "new" : own?.lead.thread.id ?? "" }), on: {
+          scroll: ({ currentTarget }: Event) => measure(currentTarget as HTMLElement),
+          // Once the browser has scrolled to what has the focus, which can leave it under an edge.
+          focusin: ({ currentTarget }: Event) => Effect.callback<void>((resume) => {
+            const strip = currentTarget as HTMLElement
+            requestAnimationFrame(() => {
+              const active = strip.ownerDocument.activeElement
+              if (strip.contains(active) && active?.matches(":focus-visible")) bring(strip, active.closest(".tab"))
+              resume(Effect.void)
+            })
+          }),
+        } },
           ...crews.map((crew) => ThreadTab(ui, { key: crew.lead.thread.id, crew, words: tabState(crew, (thread) => newest(thread, live)?.health.word).words, current: crew === own, close: leave(crew.lead.thread.id) })),
           ...(fresh ? [ui.el("li", { key: "new", class: "tab", "data-state": "none" },
             ui.el("a", { class: "tab-link", href: newHref, "aria-current": "page" }, icon(ui, "pencil"), ui.el("span", { class: "title" }, "New thread")),
@@ -3890,6 +3914,9 @@ export const shell = App.layout({
   path: "/",
   query: () => Route.query(Workspace, {}),
   search: { panel: Panel, details: Schema.optional(Schema.String) },
+  // The tabs' width follows their names, so another font would move them after the first paint.
+  head: (page) => page._tag === "Ready" && page.data.layout === "sides"
+    ? { links: ["Regular", "Medium"].map((weight) => ({ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: `/fonts/allo/Allo-${weight}.woff2` })) } : {},
   provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Jobs.layer, Tabs.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
   actions: { commit },

@@ -208,6 +208,18 @@ it.effect("draws the tabs in the first page: the ones the browser kept, then who
   }),
 )
 
+it.effect("loads the font of the tabs before the first paint, only where there are tabs", () =>
+  Effect.gen(function* () {
+    const fontsIn = (layout: "sides" | "sidebar") => Effect.gen(function* () {
+      const server = yield* Testing.server(app, { ...options, services: fakeThreads(new Set(), thread, () => false, { layout, threads: [thread] }) })
+      const html = yield* Effect.flatMap(server.fetch("/t/a1"), (response) => Effect.promise(() => response.text()))
+      return [...html.matchAll(/<link rel="preload" as="font"[^>]*href="([^"]+)"/g)].map(([, href]) => href)
+    })
+    expect(yield* fontsIn("sides")).toEqual(["/fonts/allo/Allo-Regular.woff2", "/fonts/allo/Allo-Medium.woff2"])
+    expect(yield* fontsIn("sidebar")).toEqual([])
+  }),
+)
+
 it.effect("tells in History who works, and says each outcome in words beside its mark", () =>
   Effect.gen(function* () {
     const now = 10_000_000
