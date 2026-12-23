@@ -63,6 +63,7 @@ it("names a helper's health by the first thing that applies", () => {
   expect(health(tree("merging"), [start, ...read], 60)).toBe("Waiting")
   expect(health({}, [], 60)).toBe("Waiting")
   expect(health({ state: "failed" }, read)).toBe("Failed")
+  expect(health({ state: "failed" }, circles)).toBe("Failed")
   expect(health({ state: "stopped" }, read)).toBe("Stopped")
   expect(health({ state: "done", ...tree("held") }, read)).toBe("Not merged")
   expect(health({ state: "done" }, read)).toBe("Finished")

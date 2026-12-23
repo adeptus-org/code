@@ -306,6 +306,11 @@ async function standIn(provider, args, ids) {
     finish()
     return forever()
   }
+  const [, seconds] = /take (\d+) seconds/.exec(prompt) ?? []
+  if (seconds) {
+    use("Read", { file_path: "src/app.ts" }, "1\tcontents")
+    await pause(seconds * 1000)
+  }
   if (/\bslow\b|command palette/.test(prompt)) {
     use("Bash", { command: "npm test", description: "Running the tests" })
     return forever()

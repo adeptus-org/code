@@ -69,6 +69,7 @@ it("folds what is done in a crew of more than five, the least healthy first, but
     return [listed.join(""), done.join("")]
   }
   expect(fold("abcde")).toEqual(["abcde", ""])
-  expect(fold("abcdef")).toEqual(["cea", "bdf"])
-  expect(fold("abcdef", "b")).toEqual(["ceab", "df"])
+  // Waiting and steady are both fine, so those keep the order they were started in.
+  expect(fold("abcdef")).toEqual(["cae", "bdf"])
+  expect(fold("abcdef", "b")).toEqual(["caeb", "df"])
 })

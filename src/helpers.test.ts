@@ -123,7 +123,7 @@ live("returns each helper's result once, to a busy or an idle thread, for as man
     // Either thread shows the same crew, without the jobs its helpers started with.
     const crew = Option.getOrThrow(yield* turns.crew(builder.id))
     expect([crew.lead.id, ...crew.helpers.map(({ title }) => title)]).toEqual([lead, "Plan it", "Build it"])
-    expect(crew.messages.map(({ from, to, turn, text }) => [from, to, turn, text])).toEqual([1, 2, 3, 4, 5].map((n) => [lead, builder.id, n + 1, `Fix check ${n}`]))
+    expect(crew.events.flatMap(({ kind, by, to, open, text }) => kind === "wrote" ? [[by, to, open, text]] : [])).toEqual([1, 2, 3, 4, 5].map((n) => [lead, [builder.id], { thread: builder.id, turn: n + 1 }, `Fix check ${n}`]))
     // Each read has its own time.
     const helpers = crew.helpers.map((helper) => ({ ...helper, pulse: { ...helper.pulse, now: expect.any(Number) } }))
     expect(yield* turns.crew(lead)).toEqual(Option.some({ ...crew, now: expect.any(Number), helpers }))

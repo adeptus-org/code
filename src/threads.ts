@@ -175,25 +175,38 @@ export const OpenThread = Schema.Struct({
 })
 export type OpenThread = typeof OpenThread.Type
 
-/** When a thread worked or waited, oldest first, and when its work was merged. What it still does has
- * no `to`. */
-export const Lane = Schema.Struct({
-  spans: Schema.Array(Schema.Struct({ from: Schema.Number, to: Schema.optional(Schema.Number), waiting: Schema.Boolean })),
-  merges: Schema.Array(Schema.Number),
+/** Something that happened in a crew. */
+export const CrewEvent = Schema.Struct({
+  /** The person `asked`, `answered`, `approved` or `refused`, and then nobody is `by`. A helper `asks`
+   * the person something or `wants` to run a command. The commander `started` helpers, sent one `back`
+   * after its work came to nothing, or `passed` on what the person wrote. */
+  kind: Schema.Literals(["asked", "answered", "approved", "refused", "started", "wrote", "back", "passed", "asks", "wants", "held", "merged", "finished", "failed", "stopped"]),
+  by: Schema.optional(Schema.String),
+  to: Schema.Array(Schema.String),
+  at: Schema.Number,
+  /** The turn behind it, counted from 1. */
+  open: Schema.Struct({ thread: Schema.String, turn: Schema.Number }),
+  /** What was written, or why work wasn't merged. */
+  text: Schema.optional(Schema.String),
+  /** How many milliseconds the turn took until then, and whether that was more work on the same job. */
+  took: Schema.optional(Schema.Number),
+  more: Schema.optional(Schema.Boolean),
+  commit: Schema.optional(Schema.String),
+  /** The first error that kept work from being merged, and how many times in a row it did. */
+  error: Schema.optional(Schema.String),
+  times: Schema.optional(Schema.Number),
 })
-export type Lane = typeof Lane.Type
+export type CrewEvent = typeof CrewEvent.Type
 
-/** A commander and the helpers it started, oldest first, with the messages between them. */
+/** A commander and the helpers it started, oldest first, with what happened between them. */
 export const CrewView = Schema.Struct({
   /** When the server read it. */
   now: Schema.Number,
-  lanes: Schema.Record(Schema.String, Lane),
   lead: ThreadSummary,
   helpers: Schema.Array(ThreadSummary),
   /** What each one that runs a tool now does with it, by thread. */
   doing: Schema.Record(Schema.String, Schema.String),
-  /** `turn` is the one of `to` that the message started. */
-  messages: Schema.Array(Schema.Struct({ from: Schema.String, to: Schema.String, turn: Schema.Number, at: Schema.optional(Schema.Number), text: Schema.String })),
+  events: Schema.Array(CrewEvent),
 })
 export type CrewView = typeof CrewView.Type
 // The crew is that of the page's own thread, if it is in one.

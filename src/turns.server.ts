@@ -5,13 +5,13 @@ import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, H
 import { Accounts } from "./accounts.server"
 import { clip, standingInstructions } from "./agent.server"
 import { claudeBrowser } from "./browser.server"
+import { eventsOf } from "./events"
 import { fixable, requestsOf, troubleOf } from "./groups"
 import { claudeGuard, guardEnv, riskOf } from "./guard.server"
 import { choiceArgs, claudeCommand, claudeTurn, readArgs } from "./claude.server"
 import { codexTurn } from "./codex.server"
 import { continuation } from "./history.server"
 import { pulseOf } from "./health"
-import { laneOf } from "./lanes"
 import { lastSentence, previewLine } from "./markdown"
 import { agentHeader, exchangesOf, namedIn, readPrompt, type Message, type Result } from "./prompt"
 import { WorkingTree } from "./tree.server"
@@ -947,13 +947,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const children = (yield* childrenOf(lead.value.entries)).map(({ id, run, log: { entries } }) => ({ id, run, entries }))
       if (children.length === 0) return Option.none<CrewView>()
       const members = [{ id: leadId, ...lead.value }, ...children]
-      const ids = new Set(members.map(({ id }) => id))
-      const messages = members.flatMap(({ id: to, entries }) => entries.filter(({ event }) => event._tag === "prompt").flatMap(({ began, event }, index) => {
-        const read = event._tag === "prompt" ? readPrompt(event) : undefined
-        // A helper's first message is its job, which its place in the crew already says.
-        if (read?._tag !== "Notes" || (index === 0 && to !== leadId)) return []
-        return read.notes.flatMap(({ thread, at = began, text }) => thread !== undefined && ids.has(thread) ? [{ from: thread, to, turn: index + 1, at, text: text.slice(0, 400) }] : [])
-      })).sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
       const doing = members.flatMap(({ id, entries }) => {
         const event = lastTurnEntry(entries)?.event
         return event?._tag === "tool" ? [[id, doingNow(event)] as const] : []
@@ -961,15 +954,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return yield* Effect.option(Effect.gen(function* (): Effect.fn.Return<CrewView, string> {
         const commander = yield* summary(leadId, lead.value.run)
         const helpers = (yield* Effect.forEach(children, ({ id, run }) => readable(summary(id, run)))).flat().sort((a, b) => (a.created ?? 0) - (b.created ?? 0))
-        const known = new Map([commander, ...helpers].map((thread) => [thread.id, thread]))
-        const lanes = members.flatMap(({ id, entries }) => {
-          const thread = known.get(id)
-          if (thread === undefined) return []
-          // A question waits for the person, a commander for its helpers, and finished work for the checks.
-          const waits = thread.state === "running" ? thread.waiting || thread.worktree?.state === "merging" : thread.ask !== undefined || (thread.helpers ?? 0) > 0
-          return [[id, laneOf(entries, waits ? "waiting" : thread.state === "running" ? "working" : undefined)] as const]
-        })
-        return { now: yield* Clock.currentTimeMillis, lead: commander, helpers, lanes: Object.fromEntries(lanes), doing: Object.fromEntries(doing), messages }
+        return { now: yield* Clock.currentTimeMillis, lead: commander, helpers, doing: Object.fromEntries(doing), events: eventsOf(members) }
       }))
     })
 

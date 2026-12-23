@@ -62,22 +62,24 @@ export const groupsOf = <R extends Row>(rows: ReadonlyArray<R>) => {
   })
 }
 
-/** How much a helper's health asks for attention, the most first. */
-const worst: ReadonlyArray<Pulse["health"]["word"]> = ["In circles", "Quiet", "Failed", "Not merged", "Waiting", "Running low", "Steady", "Stopped", "Finished", "Done"]
+type Health = Pulse["health"]["word"]
+/** How much a helper's health asks for attention, the most first. A healthy helper goes between waiting
+ * and steady all the time, so those share a place, or rows would swap under the pointer. */
+const worst: ReadonlyArray<ReadonlyArray<Health>> = [["In circles"], ["Quiet"], ["Failed"], ["Not merged"], ["Waiting", "Running low", "Steady"], ["Stopped"], ["Finished", "Done"]]
+const rankOf = (word: Health = "Finished") => worst.findIndex((words) => words.includes(word))
 /** How many helpers a crew lists before it folds the ones that are done. */
 const unfolded = 5
 
 /** `helpers` with the least healthy first. */
-export const byHealth = <R>(helpers: ReadonlyArray<R>, healthOf: (helper: R) => Pulse["health"]["word"] | undefined): ReadonlyArray<R> => {
-  const rank = (helper: R) => worst.indexOf(healthOf(helper) ?? "Finished")
-  return [...helpers].sort((a, b) => rank(a) - rank(b))
+export const byHealth = <R>(helpers: ReadonlyArray<R>, healthOf: (helper: R) => Health | undefined): ReadonlyArray<R> => {
+  return [...helpers].sort((a, b) => rankOf(healthOf(a)) - rankOf(healthOf(b)))
 }
 
 /** The helpers of a crew to list, and those that are done, to fold. In a big crew, the least healthy
  * come first. The one on screen, `shown`, is never folded. */
-export const foldedOf = <R>(helpers: ReadonlyArray<R>, healthOf: (helper: R) => Pulse["health"]["word"] | undefined, shown: (helper: R) => boolean) => {
+export const foldedOf = <R>(helpers: ReadonlyArray<R>, healthOf: (helper: R) => Health | undefined, shown: (helper: R) => boolean) => {
   if (helpers.length <= unfolded) return { listed: helpers, done: [] }
-  const isDone = (helper: R) => worst.indexOf(healthOf(helper) ?? "Finished") >= worst.indexOf("Finished") && !shown(helper)
+  const isDone = (helper: R) => rankOf(healthOf(helper)) === rankOf("Finished") && !shown(helper)
   return { listed: byHealth(helpers.filter((helper) => !isDone(helper)), healthOf), done: helpers.filter(isDone) }
 }
 

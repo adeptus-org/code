@@ -16,11 +16,12 @@ The first version of the design is built and on `main`. `SPEC.md` is now the sec
 | Crew panel and the crew view's Now | Built from what the logs hold: job, pulse, health and the commander's last message. The report, steps and goals come with commit 7 |
 | Asked and Answered between threads | Half built: pairs say Sent and Replied |
 | Pulse, folding, the bar in a helper, the chip, "Passed on to" | Built |
-| History, plan, goals, report, notices | Not built |
+| History | Built in `src/events.ts`, from the threads' logs |
+| Plan, goals, report, notices | Not built |
 
 ### What goes
 
-- The crew map: `src/lanes.ts` and its test, `CrewMap`, `?panel=map` and the `NextCrewMap` board. Old links open the crew view. This comes last, once Now and History work.
+- The crew map, its code and its board. Gone. `?panel=map` still opens the crew view.
 - The message box, "Fix it and merge", "Try the merge again" and "Try again" in a helper, and the server's `retry` for one.
 - "Send this reply to the thread beside" when that thread is a helper.
 - The list of messages in the crew panel. History has them.
@@ -71,7 +72,7 @@ Opus 5.6, Haiku, GPT-6.3 Astra and GPT-6.2 Sol were tried with stand-ins for the
 2. **Only the commander takes instructions.** The server refuses a person's message, forwarded reply or retry to a helper that has a commander. The bar, the chip and @, "Passed on to" and "From your message". Helpers' approvals in the commander's dock, and Needs you only for commanders and single threads. Built.
 3. **Pulse** in the sidebar and the hover card, with health, and folding past 5 helpers. Context used is recorded here. Built.
 4. **Crew panel and Now.** Until there is a plan, Now lists the helpers by their job, without step numbers, goals or a report. Older crews always look like this. Built.
-5. **History**, then the crew map goes.
+5. **History**, then the crew map goes. Built.
 6. **Phone**: the bar, and Crew with Now and History.
 7. **Plan, goals, files, report and notices**, as far as Felipe agrees: the tools, then goals, steps and long plans on screen.
 
@@ -196,7 +197,15 @@ The second version settled some of these. Their numbers stay, because commits an
 61. **Now lists helpers in the order they were started, and the panel puts the least healthy first.** The first reads as a plan, the second as a list of what to look at.
 62. **Past 7 helpers, Now folds the done ones** above the others. The panel folds them past 5, like the sidebar.
 63. **The line under a step is the commander's last message to that helper**, as in conflict 58, and it goes once the work is merged.
-64. **The panel still lists the crew's messages** and the crew view has the tab Map, until History replaces both.
+64. **History says "Wrote to", not "Asked" and "Answered"**, until proposal G tells a question from other messages.
+65. **History has more kinds of rows than the spec lists**: finished without anything to merge, stopped, didn't finish, waiting for the person, and what the person wrote or decided. Without them a line would end, or go on after a wait, for no visible reason.
+66. **The person's row quotes their words after "Asked the commander."** The board sums them up as "Asked for the settings page", which no log says.
+67. **A helper's line ends at its last row when its work came to nothing and nobody took it up again.** The board has no such helper.
+68. **More than 5 lines side by side stand closer together**, so 13 helpers still leave room for the words.
+69. **A row opens the turn of whoever did it.** A message opens the turn it started, as in its card.
+70. **Waiting, Running low and Steady share a place in the order**, and keep the order in which they were started. The spec puts them one after another, but a healthy helper goes from one to the other all the time, and its row would swap under the pointer.
+71. **A failed turn comes before In circles.** A helper that ran out of its plan after three failures needs the plan back first.
+72. **A row with keyboard focus isn't folded** when its helper finishes, until the focus is on another row.
 
 ## Approving a command
 

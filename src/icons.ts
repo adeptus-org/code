@@ -6,6 +6,7 @@ import chevronDown from "@primer/octicons/build/svg/chevron-down-16.svg?raw"
 import chevronLeft from "@primer/octicons/build/svg/chevron-left-16.svg?raw"
 import chevronRight from "@primer/octicons/build/svg/chevron-right-16.svg?raw"
 import columns from "@primer/octicons/build/svg/columns-16.svg?raw"
+import comment from "@primer/octicons/build/svg/comment-16.svg?raw"
 import copy from "@primer/octicons/build/svg/copy-16.svg?raw"
 import eye from "@primer/octicons/build/svg/eye-16.svg?raw"
 import fileAdded from "@primer/octicons/build/svg/file-added-16.svg?raw"
@@ -22,6 +23,7 @@ import linkExternal from "@primer/octicons/build/svg/link-external-16.svg?raw"
 import pencil from "@primer/octicons/build/svg/pencil-16.svg?raw"
 import plus from "@primer/octicons/build/svg/plus-16.svg?raw"
 import question from "@primer/octicons/build/svg/question-16.svg?raw"
+import reply from "@primer/octicons/build/svg/reply-16.svg?raw"
 import screenFull from "@primer/octicons/build/svg/screen-full-16.svg?raw"
 import search from "@primer/octicons/build/svg/search-16.svg?raw"
 import squareFill from "@primer/octicons/build/svg/square-fill-16.svg?raw"
@@ -37,8 +39,8 @@ import zap from "@primer/octicons/build/svg/zap-16.svg?raw"
 // GitHub Octicons, one file each: the package's main module would put every icon in the browser's
 // bundle.
 const files = {
-  alert, arrowRight, check, chevronDown, chevronLeft, chevronRight, columns, copy, eye, fileAdded, fileDiff, fileRemoved,
-  gitBranch, gitCommit, gitMerge, gitMergeQueue, hourglass, kebab, link, linkExternal, pencil, plus, question,
+  alert, arrowRight, check, chevronDown, chevronLeft, chevronRight, columns, comment, copy, eye, fileAdded, fileDiff, fileRemoved,
+  gitBranch, gitCommit, gitMerge, gitMergeQueue, hourglass, kebab, link, linkExternal, pencil, plus, question, reply,
   screenFull, search, squareFill, stopwatch, sync, terminal, trash, workflow, x, xCircleFill, zap,
 }
 export type IconName = keyof typeof files

@@ -34,7 +34,7 @@ const checkIn = (command: string) => {
 }
 
 /** An error without its colors, place and time, so that the same one reads the same twice. */
-const comparable = (line: string) =>
+export const comparable = (line: string) =>
   line.replace(/\u001b\[[\d;]*m/g, "").replace(/\(\d+,\d+\)|:\d+(?::\d+)?/g, "").replace(/\b[\d.]+ ?m?s\b/g, "").replace(/\s+/g, " ").trim()
 
 const kindOf = (tool: string): Action["kind"] => Match.value(tool.replace(/^mcp__.+?__/, "")).pipe(
@@ -122,6 +122,8 @@ export const healthOf = (
   return Match.value({ state, merge: worktree?.state }).pipe(
     Match.withReturnType<Pulse["health"]>(),
     Match.when({ merge: "merged" }, () => ({ word: "Done", reason: "Merged", at })),
+    // What stopped it is what someone has to see to, also when it went in circles before.
+    Match.when({ state: "failed" }, () => ({ word: "Failed", reason: failure ?? "", at })),
     Match.when(() => circles !== undefined, () => ({ word: "In circles", reason: `Same error ${circles!.count} times` })),
     Match.when(() => idle, () => ({ word: "Quiet", reason: "No action", at })),
     Match.when({ merge: "merging" }, () => ({ word: "Waiting", reason: "For the checks", at })),
@@ -130,7 +132,6 @@ export const healthOf = (
     Match.when(() => state === "done" && ask !== undefined, () => ({ word: "Waiting", reason: ask!.command === undefined ? "For an answer" : "For an approval", at })),
     Match.when(() => used >= lowContext, () => ({ word: "Running low", reason: `${Math.round(used * 100)}% of memory used` })),
     Match.when({ state: "running" }, () => ({ word: "Steady", reason: "Last action", at: actions.at(-1)?.at ?? at })),
-    Match.when({ state: "failed" }, () => ({ word: "Failed", reason: failure ?? "", at })),
     Match.when({ state: "stopped" }, () => ({ word: "Stopped", reason: "", at })),
     Match.when({ merge: "held" }, () => ({ word: "Not merged", reason: worktree?.detail ?? "", at })),
     Match.orElse(() => ({ word: "Finished", reason: "", at })),
