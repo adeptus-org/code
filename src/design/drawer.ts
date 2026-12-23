@@ -2,6 +2,7 @@ import { Page } from "@adeptus/core/web"
 import { Drawer as Control } from "@adeptus/ui/drawer"
 import { Effect } from "effect"
 import { iconAttrs, iconContent } from "./button"
+import { keyed } from "./keyed"
 
 type Snapshot = Parameters<ReturnType<typeof Control.local>["render"]>[0]
 
@@ -15,6 +16,7 @@ export interface DrawerParts {
 
 interface DrawerProps<N, C> {
   readonly id: string
+  readonly key?: string | number | undefined
   /** Its accessible name. */
   readonly title: string
   /** Whether `content` places `heading`. Otherwise only a screen reader hears the title. */
@@ -70,4 +72,4 @@ const Base = Page.component(
 /** What a link opened over the page: at the window's side, or on a phone as a sheet from its bottom. */
 // ADEPTUS-WORKAROUND: Page.component can't be generic, so what `content` needs is cast away here and put
 // back in the return type. The page still has to provide it.
-export const Drawer = <N, C>(ui: Page.TemplateUI, props: DrawerProps<N, C>): Page.TemplateRoot<N, C> => Base(ui, props as DrawerProps<never, never>)
+export const Drawer = <N, C>(ui: Page.TemplateUI, props: DrawerProps<N, C>): Page.TemplateRoot<N, C> => Base(ui, keyed(props as DrawerProps<never, never>))

@@ -2,12 +2,14 @@ import { Page } from "@adeptus/core/web"
 import { AlertDialog } from "@adeptus/ui/alert-dialog"
 import { Dialog as Control } from "@adeptus/ui/dialog"
 import { iconAttrs, iconContent, type IconWords } from "./button"
+import { keyed } from "./keyed"
 
 type Snapshot = Parameters<ReturnType<typeof Control.local>["render"]>[0]
 type FinalFocus = string | (() => HTMLElement | null | undefined)
 
 interface DialogProps<N, C> {
   readonly id: string
+  readonly key?: string | number | undefined
   readonly title: string
   /** For a dialog whose first field says what it is. A screen reader still hears the title. */
   readonly hideTitle?: boolean | undefined
@@ -41,10 +43,9 @@ const Base = Page.component(
 /** A box in the middle of the page, over a dimmed page. */
 // ADEPTUS-WORKAROUND: Page.component can't be generic, so what `content` needs is cast away here and put
 // back in the return type. The page still has to provide it.
-export const Dialog = <N, C>(ui: Page.TemplateUI, props: DialogProps<N, C>): Page.TemplateRoot<N, C> => Base(ui, props as DialogProps<never, never>)
+export const Dialog = <N, C>(ui: Page.TemplateUI, props: DialogProps<N, C>): Page.TemplateRoot<N, C> => Base(ui, keyed(props as DialogProps<never, never>))
 
-/** A dialog that asks before something is destroyed. A click beside it doesn't close it. */
-export const ConfirmDialog = Page.component(
+const ConfirmBase = Page.component(
   { state: ({ id }: ConfirmProps) => ({ control: AlertDialog.local({ id }) }) },
   ({ title, about, open, onOpenChange, finalFocus, content }: ConfirmProps, _services, ui) => {
     const { control } = ui.state.value
@@ -56,8 +57,12 @@ export const ConfirmDialog = Page.component(
         ...content)))
   },
 )
+/** A dialog that asks before something is destroyed. A click beside it doesn't close it. */
+export const ConfirmDialog = (ui: Page.TemplateUI, props: ConfirmProps) => ConfirmBase(ui, keyed(props))
+
 interface ConfirmProps {
   readonly id: string
+  readonly key?: string | number | undefined
   readonly title: string
   /** What is lost, and what stays. */
   readonly about: string

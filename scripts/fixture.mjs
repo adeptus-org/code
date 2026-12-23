@@ -1,5 +1,5 @@
 // The app with the threads of the redesign's boards: `node scripts/fixture.mjs [port] [boards|cases|empty]`.
-// `cases` adds long titles, a crew of one and of ten, and a long command. `empty` has no threads. It copies this
+// `cases` adds long titles, a crew of one and of ten, a long command and work that was held back. `empty` has no threads. It copies this
 // checkout to a temporary folder and runs a dev server there, so your threads, files and Git history
 // are never touched. Edits in `src` here are copied over as you make them. Stand-ins take the place
 // of Claude Code and Codex, so threads really run, merge and answer, without using a plan.
@@ -201,6 +201,11 @@ if (set === "cases") {
     turn(12, job("Try again.", broken), opus, [...read(3, "src/app.ts"), [9, { _tag: "halted", by: "crew" }], [9, { _tag: "failed", reason: "Stopped with the thread that asked for it." }]], { ...helper, parent: broken }))
   write(broken, "A commander that failed", turn(15, "Rename the menu.", opus, [[1, { _tag: "child", thread: held }], ...say(5, "One helper does it."), ...done(6)]),
     turn(11, "Results from the threads you gave work to.", opus, [[4, { _tag: "failed", reason: "Claude Code reached its usage limit. Try again later." }]], { forwarded: true, results: [{ thread: held, turn: 1 }, { thread: held, turn: 2 }] }))
+  // A helper whose commander was deleted, so the dock itself offers to merge what a check held back. The
+  // sidebar shows the newest 50 threads, and with this one the set has as many.
+  const failed = "src/threads.ts(41,7): error TS2322: Type 'string' is not assignable to type 'Theme'."
+  write(id(152), "Held back alone", turn(14, job("Rename the menu.", id(999)), opus, [...edit(3, "src/app.ts", "a", "b"), ...say(8, "Renamed."), ...done(9),
+    [12, { _tag: "landed", ok: false, reason: "`npm test` failed:\n" + failed, checks: [{ command: "npm run typecheck", ok: true }, { command: "npm test", ok: false, error: failed }] }]], { ...helper, parent: id(999) }))
   write(id(130), long, turn(12, long, opus, [...say(5, `${long}. `.repeat(6)), ...done(6)]))
   write(id(131), "Averyveryverylongtitlewithoutasinglespaceinitwhichcannotwrap", turn(11, "Try it.", astra, [[3, { _tag: "failed", reason: `${long}. `.repeat(4) }]]))
   const command = ["npx wrangler deploy \\", ...Array.from({ length: 18 }, (_, i) => `  --var SETTING_NUMBER_${i + 1}:value-${i + 1} \\`), "  --env production"].join("\n")

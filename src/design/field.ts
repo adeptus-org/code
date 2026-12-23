@@ -1,6 +1,7 @@
 import { Page } from "@adeptus/core/web"
 import { Field } from "@adeptus/ui/field"
 import { Input, Textarea } from "@adeptus/ui/input"
+import { keyed } from "./keyed"
 
 interface Asked {
   /** No two fields of a page share it. The control's id is `<id>-control` in a `TextField`. */
@@ -15,14 +16,15 @@ interface Asked {
 }
 const inputClass = (look: Asked["look"]) => (look === "boxed" ? "text-input boxed" : "text-input")
 
-/** One line of text without a place for an error. */
-export const TextInput = Page.component(
+const InputBase = Page.component(
   { state: ({ id }: Asked) => ({ control: Input.local({ id }) }) },
   ({ label, look, attrs }: Asked, _services, ui) => {
     const { control } = ui.state.value
     return control.render({}, () => Input.Root(ui, control, { attrs: { "aria-label": label, ...attrs, class: inputClass(look) } }))
   },
 )
+/** One line of text without a place for an error. */
+export const TextInput = (ui: Page.TemplateUI, props: Asked) => InputBase(ui, keyed(props))
 
 interface AskedField extends Omit<Asked, "attrs"> {
   readonly name: string
@@ -34,8 +36,7 @@ interface AskedField extends Omit<Asked, "attrs"> {
   readonly area?: Page.TemplateAttributes<HTMLTextAreaElement> | undefined
 }
 
-/** A text field with its label and its error. It takes `area` for several lines and `attrs` for one. */
-export const TextField = Page.component(
+const FieldBase = Page.component(
   { state: ({ id, name, area }: AskedField) => ({
     field: Field.local({ id, name }),
     line: area ? undefined : Input.local({ id: id + "-line" }),
@@ -53,3 +54,5 @@ export const TextField = Page.component(
         ...(error === undefined ? [] : [Field.Error(ui, field, { slotProps: { value: "issues" } }, error)])))
   },
 )
+/** A text field with its label and its error. It takes `area` for several lines and `attrs` for one. */
+export const TextField = (ui: Page.TemplateUI, props: AskedField) => FieldBase(ui, keyed(props))

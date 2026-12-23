@@ -78,8 +78,9 @@ summary::-webkit-details-marker { display: none; }
 }
 
 /* What needs JavaScript, and what stands in for it. */
-.no-js-only { display: none; }
+/* `!important`, as these stand on parts whose own `display` is as specific and comes later. */
+.no-js-only { display: none !important; }
 @media (scripting: none) {
-  .no-js-only { display: inline-block; }
-  .js-only { display: none; }
+  .no-js-only { display: inline-block !important; }
+  .js-only { display: none !important; }
 }

@@ -4,7 +4,7 @@ import { Testing } from "@adeptus/core/testing"
 import { App, Page } from "@adeptus/core/web"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Button, choice, choices, Dialog, disclosure, Drawer, IconButton, notice, tabs, TextField, TextInput } from "./index"
+import { Button, choice, choices, ConfirmDialog, Dialog, disclosure, Drawer, HoverCard, IconButton, notice, tabs, TextField, TextInput, Tooltip } from "./index"
 
 const files = (dir: string) => readdirSync(dir, { recursive: true, encoding: "utf8" })
   .filter((name) => /\.(css|ts)$/.test(name) && !/^\.adeptus|\.(server|test|fake)\.ts$/.test(name)).map((name) => join(dir, name))
@@ -39,6 +39,12 @@ it("is where the headless controls get their looks", () => {
   expect(around.filter((file) => wrapped.test(readFileSync(file, "utf8")))).toEqual([])
 })
 
+// Every part with a `display` of its own is as specific and comes later, so only `!important` is safe.
+it("lets no part show what needs JavaScript, or its stand-in, at the wrong time", () => {
+  const rules = Array.from(readFileSync("src/design/base.css", "utf8").matchAll(/^\s*(\.(?:no-)?js-only) \{ display: ([^;]+); \}/gm), ([, name, value]) => [name, value])
+  expect(rules).toEqual([[".no-js-only", "none !important"], [".no-js-only", "inline-block !important"], [".js-only", "none !important"]])
+})
+
 /** The HTML of what `draw` gives, as the server sends it. */
 const html = (draw: (ui: Page.TemplateUI) => Page.TemplateRoot) => Effect.gen(function* () {
   const page = Page.define({ path: "/", view: (_, ui) => ui.el("main", {}, draw(ui)) })
@@ -62,6 +68,24 @@ it.effect("sends a form only from a button that says so, and keeps a busy one in
   expect(tag(text, 'name="save"')).not.toMatch(/\sdisabled/)
   expect(tag(text, 'name="send"')).toMatch(/\sdisabled/)
   expect(tag(text, 'name="close"')).toContain('aria-label="Close"')
+}))
+
+// Without a key of its own, a control drawn where another was goes on as that one, and keeps its focus.
+it.effect("keys every control by its id, unless the screen gives a key", () => Effect.gen(function* () {
+  const float = { open: false, onOpenChange: nothing, link: { href: "/" } }
+  const text = yield* html((ui) => ui.el("div", {},
+    Button(ui, { id: "button", text: "Save" }),
+    IconButton(ui, { id: "icon", icon: "x", label: "Close" }),
+    TextInput(ui, { id: "input", label: "Code", look: "boxed" }),
+    TextField(ui, { id: "field", name: "title", label: "Name", look: "boxed" }),
+    Dialog(ui, { id: "dialog", title: "Rename", open: false, onOpenChange: nothing, content: [ui.el("p", {})] }),
+    ConfirmDialog(ui, { id: "confirm", title: "Delete", about: "All of it", open: false, onOpenChange: nothing, finalFocus: "main", content: [ui.el("p", {})] }),
+    Drawer(ui, { id: "drawer", title: "Crew", look: "side", open: false, onOpenChange: nothing, content: () => [ui.el("p", {})] }),
+    Tooltip(ui, { ...float, words: [ui.el("p", {})], content: [ui.el("p", {})], id: "tooltip", anchor: "a", host: "host", end: [ui.el("p", {})] }),
+    HoverCard<never, never, never>(ui, { ...float, words: [ui.el("p", {})], content: [ui.el("p", {})], id: "card", disabled: false, host: {} }),
+    Button(ui, { id: "other", key: "own", text: "Send" })))
+  expect(Array.from(text.matchAll(/data-router-key="([^"]+)"/g), ([, key]) => key))
+    .toEqual(["button", "icon", "input", "field", "dialog", "confirm", "drawer", "tooltip", "card", "own"])
 }))
 
 it.effect("names each field, and says what is wrong with it", () => Effect.gen(function* () {

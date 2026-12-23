@@ -2,9 +2,9 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Nine findings are open: items 1, 2, 3, 4, 6, 7, 8, 9 and 10. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Ten findings are open: items 1, 2, 3, 4, 6, 7, 8, 9, 10 and 11. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
 
-Items 3 to 10 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
+Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
 ## Status
 
@@ -33,6 +33,7 @@ Items 3 to 10 come from the third round: building the component library in `src/
 | A helper that takes children has no documented type | Open, item 8 |
 | Every use of a control repeats three steps | Open, item 9 |
 | The guides hide how a page links to another page of its own kind | Open, item 10. The app's workaround was a mistake and is gone |
+| A wrapped control goes on as the next one drawn at its place, and keeps the focus | Open, item 11 |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -232,6 +233,35 @@ const threadHref = (id: string): string => app.href(threadPage, { id })
 **Where:** `threadHref` in `src/app.ts`. The workaround is gone.
 
 **Suggested change:** put this helper next to `page.hrefSelf` in the core README and in step 3 of the routing skill. The new lint rule `no-built-href`, on Adeptus `main`, would send an agent the same wrong way: its message names `page.href`, `page.hrefSelf` and `app.href`, and not this case.
+
+## 11. A wrapped control goes on as the next one drawn at its place
+
+**Expected:** a component that builds its control from an `id` prop gives a new control when another `id` is drawn at the same place, or says that it doesn't.
+
+**What happened (0.7.1):** `state` runs once, so the component keeps the control of the first `id`. When the two buttons differ only in their words, the DOM element stays too, and with it the focus. On `/connect`, pressing "Connect Claude" replaces that button with a code field and "Finish". "Finish" was the same element, so it had the focus. Before, each control was a `local` handle of its own in the card's state, and the focus went to the card's heading.
+
+```ts
+const Press = Page.component(
+  { state: ({ id }: { readonly id: string; readonly text: string }) => ({ control: Button.local({ id }) }) },
+  ({ text }, _, ui) => {
+    const { control } = ui.state.value
+    return control.render({}, () => Button.Root(ui, control, {}, text))
+  },
+)
+// In a component whose state is `false` until the button is pressed:
+ui.el("div", { on: { click: () => ui.state.set(true) } },
+  ui.state.value ? Press(ui, { id: "finish", text: "Finish" }) : Press(ui, { id: "connect", text: "Connect" }))
+```
+
+After the press the button says "Finish", is the same DOM element, and still has the focus. With `key: id` on both calls it is a new element without the focus.
+
+**How it was checked:** with this component on a page of its own, once without and once with the key, in Chrome.
+
+**What the guides say:** the type documentation of `Page.component` has it right: later props "do not initialize the state again: give the call another key for that". The skills name `key` only for a list (`adeptus-core/SKILL.md`, section 4), and nothing there speaks of two controls that take turns. `@adeptus/ui`'s guide doesn't mention it. The mistake is easy to make in the wrapper that item 9 asks for, and no error shows it.
+
+**Where:** `src/design/keyed.ts` gives every control of the library its `id` as its key, unless the screen gives another. It isn't marked as a workaround, since `key` is the documented way.
+
+**Suggested change:** in development, warn when a component draws a control whose `local` was made from another `id` than its props now have, or let `Page.component` take `key: ({ id }) => id` in its definition, so that a wrapper says once what makes it another instance. Add to section 4 of the core skill: "Two controls that take turns at one place need a `key` each, as in a list."
 
 ## What worked
 

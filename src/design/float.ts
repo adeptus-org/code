@@ -2,9 +2,11 @@ import { Page } from "@adeptus/core/web"
 import { HoverCard as Card } from "@adeptus/ui/hover-card"
 import { partEl } from "@adeptus/ui/primitive"
 import { Tooltip as Tip } from "@adeptus/ui/tooltip"
+import { keyed } from "./keyed"
 
 interface FloatProps<N, C> {
   readonly id: string
+  readonly key?: string | number | undefined
   readonly open: boolean
   readonly onOpenChange: Parameters<ReturnType<typeof Tip.local>["render"]>[0]["onOpenChange"]
   /** The link that it belongs to. Pointing at it or focusing it opens the float. */
@@ -39,7 +41,7 @@ const TooltipBase = Page.component(
 )
 /** What a part of a link is, above it, at once. */
 // ADEPTUS-WORKAROUND: Page.component can't be generic. See dialog.ts.
-export const Tooltip = <N, C>(ui: Page.TemplateUI, props: TooltipProps<N, C>): Page.TemplateRoot<N, C> => TooltipBase(ui, props as TooltipProps<never, never>)
+export const Tooltip = <N, C>(ui: Page.TemplateUI, props: TooltipProps<N, C>): Page.TemplateRoot<N, C> => TooltipBase(ui, keyed(props as TooltipProps<never, never>))
 
 const HoverCardBase = Page.component(
   { state: ({ id }: HoverCardProps<never, never, never>) => ({ control: Card.local({ id, delay: 400, closeDelay: 150 }) }) },
@@ -52,4 +54,4 @@ const HoverCardBase = Page.component(
 )
 /** More about what a link leads to, beside it, once the pointer rests there. It can hold links and buttons. */
 // ADEPTUS-WORKAROUND: Page.component can't be generic. See dialog.ts.
-export const HoverCard = <N, C, H>(ui: Page.TemplateUI, props: HoverCardProps<N, C, H>): Page.TemplateRoot<N, C | H> => HoverCardBase(ui, props as HoverCardProps<never, never, never>)
+export const HoverCard = <N, C, H>(ui: Page.TemplateUI, props: HoverCardProps<N, C, H>): Page.TemplateRoot<N, C | H> => HoverCardBase(ui, keyed(props as HoverCardProps<never, never, never>))

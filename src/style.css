@@ -513,7 +513,7 @@ summary.group:hover { color: var(--text2); }
 .outcome[data-stopped] { color: var(--text2); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .chips > li { max-width: 100%; }
-.chips .chip .tx { display: flex; gap: 5px; }
+.chips .chip .tx { display: flex; align-items: center; gap: 5px; }
 .chips .chip .file-name { margin-right: 2px; }
 .chips .chip .file-name small { font-size: inherit; }
 .file-name { display: flex; align-items: baseline; gap: 3.5px; min-width: 0; overflow: hidden; white-space: nowrap; }

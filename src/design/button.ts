@@ -1,6 +1,7 @@
 import { Page } from "@adeptus/core/web"
 import { Button as Control } from "@adeptus/ui/button"
 import { icon, type IconName } from "./icons"
+import { keyed } from "./keyed"
 
 type Content = Page.TemplateNode | string
 
@@ -53,14 +54,15 @@ interface Pressed {
   readonly attrs?: Page.TemplateAttributes<HTMLButtonElement> | undefined
 }
 
-/** A button without a look, for one that a screen draws itself, such as a row that opens. */
-export const Press = Page.component(
+const Base = Page.component(
   { state: ({ id, submit = false }: Pressed & { readonly content: ReadonlyArray<Content> }) => ({ control: Control.local({ id, type: submit ? "submit" : "button" }) }) },
   ({ busy = false, disabled = false, attrs = {}, content }: Pressed & { readonly content: ReadonlyArray<Content> }, _services, ui) => {
     const { control } = ui.state.value
     return control.render({ disabled: disabled || busy, focusableWhenDisabled: !disabled }, () => Control.Root(ui, control, { attrs }, ...content))
   },
 )
+/** A button without a look, for one that a screen draws itself, such as a row that opens. */
+export const Press = (ui: Page.TemplateUI, props: Parameters<typeof Base>[1]) => Base(ui, keyed(props))
 
 export const Button = (ui: Page.TemplateUI, { look, wide, icon, text, end, class: own, attrs, ...pressed }: Pressed & ButtonWords) =>
   Press(ui, { ...pressed, attrs: { ...attrs, class: buttonClass({ look, wide, class: own }) }, content: buttonContent(ui, { icon, text, end }) })
