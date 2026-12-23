@@ -896,14 +896,14 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
   .bar p { justify-content: center; }
   .bar p > :last-child { flex: none; max-width: calc(100% - 27px); }
   .bar .who { display: none; }
-  .bar-acts > .main { flex: 1; min-width: 0; justify-content: center; }
+  .bar-acts > .main { flex: 1 0 auto; justify-content: center; }
   .bar-acts > .halt { flex: 0 1 33%; min-width: 0; justify-content: center; }
 }
 @container thread (max-width: 340px) {
   .bar p > .cut-name { display: block; }
   .bar p > :last-child, .bar .cut-name > * { white-space: normal; }
   .bar-acts { flex-wrap: wrap; }
-  .bar-acts > :is(.main, .halt) { flex: 1 1 auto; height: auto; min-height: 32px; padding-block: 6px; text-align: center; white-space: normal; }
+  .bar-acts > :is(.main, .halt) { flex: 1 1 auto; min-width: 0; height: auto; min-height: 32px; padding-block: 6px; text-align: center; white-space: normal; }
   .strip:has(.stop) :is(.glyph, code, .spacer) { display: none; }
   .strip:has(.stop) { height: auto; min-height: 38px; padding-block: 8px; }
   .strip:has(.stop) strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
