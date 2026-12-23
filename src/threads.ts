@@ -89,6 +89,10 @@ export type Pulse = typeof Pulse.Type
 export const Pulses = Schema.Record(Schema.String, Pulse)
 export type Pulses = typeof Pulses.Type
 
+/** Who stopped a thread. The person stops a crew by stopping its commander. */
+export const StoppedBy = Schema.Literals(["person", "crew", "commander"])
+export type StoppedBy = typeof StoppedBy.Type
+
 export const ThreadSummary = Schema.Struct({
   id: Schema.String,
   /** The first prompt. */
@@ -119,6 +123,8 @@ export const ThreadSummary = Schema.Struct({
   step: Schema.optional(Schema.String),
   /** Whether its turn only waits for commands it left running in the background. */
   waiting: Schema.optional(Schema.Boolean),
+  /** Who stopped it and when, until its next turn. */
+  stopped: Schema.optional(Schema.Struct({ by: StoppedBy, at: Schema.Number })),
   /** Why its newest turn failed, in the agent's words. */
   failure: Schema.optional(Schema.String),
   /** What its agent asked the user, until they write to the thread again. */

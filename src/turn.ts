@@ -1,7 +1,7 @@
 import { Cause, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
 import type { RefreshStatus } from "@adeptus/core/web"
-import { Decision, Message, Notice, readPrompt, Result, type Asked } from "./prompt"
-import { Ask, Check, defaultEffort, Effort, Mode, Model, Plans, PlanStep, Pulses, Thread, Workspace, type Versions } from "./threads"
+import { Decision, Message, Notice, readPrompt, Result, Stopped, type Asked } from "./prompt"
+import { Ask, Check, defaultEffort, Effort, Mode, Model, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -33,6 +33,9 @@ export const TurnEvent = Schema.Union([
     // The helpers whose health this prompt tells their commander about. Being listed here is what
     // marks that as told.
     notices: Schema.optional(Schema.Array(Notice)),
+    // The helpers that the person stopped, which this prompt tells their commander. Being listed here
+    // is what marks that as told.
+    stops: Schema.optional(Schema.Array(Stopped)),
     // The messages from other threads that `text` carries to the agent.
     from: Schema.optional(Schema.Array(Message)),
     // What the person decided about a command that was held back, which this prompt passes on.
@@ -96,15 +99,16 @@ export const TurnEvent = Schema.Union([
   // The agent asked `thread` something, and can't go on without the answer. `at` is that message's time.
   // That thread's log has the message only once it reads it.
   Schema.TaggedStruct("asked", { thread: Schema.String, at: Schema.Number, text: Schema.optional(Schema.String) }),
-  // The crew was stopped while this thread, whose turn had ended, waited for an answer. It waits no more.
-  Schema.TaggedStruct("called-off", {}),
+  // The thread was stopped, whatever it did then: by the person, with its crew or by its commander. It
+  // stays so until its next prompt. A turn that ran also ends with `failed` or `landed`.
+  Schema.TaggedStruct("halted", { by: StoppedBy }),
   // What the person wrote while the thread worked. It becomes a turn of its own once this one ends.
   Schema.TaggedStruct("queued", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), ...Choice }),
 ])
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "called-off"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -342,7 +346,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       case "report":
       case "goal":
       case "asked":
-      case "called-off":
+      case "halted":
         return Effect.void
     }
   }

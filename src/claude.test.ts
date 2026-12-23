@@ -400,6 +400,7 @@ live("runs four turns at a time, one per thread, and Stop ends one and its proce
     expect(events.map((e) => e.data)).toEqual([
       { _tag: "prompt", text: "hello", forwarded: false, mode: "plan", model: "default", effort: "medium" },
       { _tag: "start", provider: "claude", model: expect.any(String), session: "s" },
+      { _tag: "halted", by: "person" },
       { _tag: "failed", reason: "Stopped." },
     ])
     expect(yield* gone(Number(events[1]!.data.model))).toBe(true)

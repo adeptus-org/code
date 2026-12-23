@@ -485,13 +485,13 @@ live("stops the checks of a crew for good, also when one helper asked another", 
 
     yield* one.turns.stop(lead)
     const shown = (turns: typeof one.turns) => Effect.map(summaries(turns), (all) => all.map(({ state, worktree, pulse }) => [state, worktree?.detail, pulse?.health.word]))
-    const held = ["done", "It was stopped with its crew before the merge.", "Not merged"]
+    const held = ["stopped", "It was stopped with its crew before the merge.", "Stopped"]
     yield* Effect.sleep("300 millis")
-    expect(yield* shown(one.turns)).toEqual([["done", undefined, undefined], held, held])
+    expect(yield* shown(one.turns)).toEqual([["stopped", undefined, undefined], held, held])
     yield* one.shutdown
     const two = yield* start
     yield* Effect.sleep("500 millis")
-    expect(yield* shown(two.turns)).toEqual([["done", undefined, undefined], held, held])
+    expect(yield* shown(two.turns)).toEqual([["stopped", undefined, undefined], held, held])
     expect(yield* received).toHaveLength(3)
     yield* two.shutdown
   }), 60_000)

@@ -1,11 +1,12 @@
 import { appendFile, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Effect, Exit, Fiber, Option, Scope, Stream, type Duration } from "effect"
+import { Clock, Effect, Exit, Fiber, Option, Scope, Stream, type Duration } from "effect"
 import { expect, it } from "@effect/vitest"
 import { live } from "./live.fake"
 import { needsYou } from "./threads"
 import { makeTurns } from "./turns.server"
+import type { Worktrees } from "./worktree.server"
 
 // Threads that an agent creates to work for it. The stand-in CLI records each turn it is given,
 // then stays busy until the test ends that turn with a reply or an error.
@@ -15,7 +16,8 @@ interface Call {
 }
 const build = { mode: "build", model: "default", effort: "medium" } as const
 
-const setup = (idleAfter: Duration.Input = "5 minutes") => Effect.gen(function* () {
+/** With `land`, builders have worktrees in name only, and that is what merges their work. */
+const setup = (idleAfter: Duration.Input = "5 minutes", land?: Worktrees["land"]) => Effect.gen(function* () {
   const dir = yield* Effect.acquireRelease(
     Effect.promise(() => mkdtemp(join(tmpdir(), "helpers-"))),
     (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
@@ -43,7 +45,11 @@ const setup = (idleAfter: Duration.Input = "5 minutes") => Effect.gen(function* 
         say({ type: "result", is_error: !ok, duration_ms: 1, num_turns: 1 })
       }, 10)
     })`
-  const server = makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir, messages: true, idleAfter })
+  const worktrees: Worktrees | undefined = land && {
+    checks: [], land, path: () => dir, modules: () => [], open: () => Effect.succeed(dir), unfinishedMerge: () => Effect.succeedNone,
+    remove: () => Effect.void, target: () => Effect.succeed("main"),
+  }
+  const server = makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir, messages: true, idleAfter, worktrees })
   const received = Effect.promise(async () =>
     (await readFile(calls, "utf8")).trim().split("\n").filter(Boolean).map((line): Call => JSON.parse(line)))
   /** The turn a CLI got whose prompt has `text`, waiting for the `nth` one. */
@@ -142,11 +148,11 @@ live("returns each helper's result once, to a busy or an idle thread, for as man
     expect(yield* turns.crew(builder.id)).toEqual(Option.none())
   }))
 
-live("reports a helper that failed or that a person stopped", () =>
+live("reports a helper that failed, and tells of one that a person stopped, which stays so until they write", () =>
   Effect.gen(function* () {
     const { server, turn, finish } = yield* setup()
     const turns = yield* server
-    yield* turns.start("Lead", build)
+    const id = yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
     const failing = yield* turns.create(lead.token, { title: "Failing", brief: "Job one" })
     const halted = yield* turns.create(lead.token, { title: "Halted", brief: "Job two" })
@@ -159,10 +165,25 @@ live("reports a helper that failed or that a person stopped", () =>
     yield* settled(turns, failing.id, "failed")
     for (const refused of [turns.reply(failing.id, "Again", build), turns.retry(failing.id, 1, {}), turns.answer(failing.id, "", "Again"), turns.forward(halted.id, failing.id)])
       expect(yield* Effect.flip(refused)).toContain(theirs)
+    // It can't start again what the person stopped, not even in the turn that ran then.
+    expect(yield* Effect.flip(turns.message(lead.token, halted.id, "Go on"))).toContain("The user stopped this helper")
     yield* finish(lead, "Waiting")
-    const { prompt } = yield* turn(results)
-    expect(prompt).toContain(`"Failing" (thread ${failing.id}) did not finish: the agent reported an error.\n\nHalf of it`)
-    expect(prompt).toContain(`"Halted" (thread ${halted.id}) did not finish: the user stopped it.`)
+    const told = yield* turn("the user stopped")
+    expect(told.prompt).toContain(`the user stopped "Halted" (thread ${halted.id}). Leave it stopped`)
+    expect((yield* Option.getOrThrow(turns.open(id))).asked).toEqual({ _tag: "Stops", stops: [{ thread: halted.id, at: expect.any(Number) }] })
+    expect(yield* Effect.flip(turns.message(told.token, halted.id, "Go on"))).toContain("The user stopped this helper")
+    yield* finish(told, "Noted")
+    // It has heard of the stop, so only the other one's result is left.
+    const rest = yield* turn(results)
+    expect(rest.prompt).toContain(`"Failing" (thread ${failing.id}) did not finish: the agent reported an error.\n\nHalf of it`)
+    expect(rest.prompt).not.toContain("Halted")
+    // Once the person has written again, it may.
+    yield* finish(rest, "Failed")
+    yield* settled(turns, id, "done")
+    yield* turns.reply(id, "Take Halted up again", build)
+    yield* turns.message((yield* turn("Take Halted up again")).token, halted.id, "Go on now")
+    yield* turn("Go on now")
+    expect(yield* state(turns, halted.id)).toBe("running")
   }))
 
 live("stops the helpers with the thread that asked, whether it is working or waiting for them", () =>
@@ -708,10 +729,15 @@ live("keeps each question open until its own answer comes, whatever turns come b
     const [one, two, three] = [yield* turn("Do the form"), yield* turn("Do the theme"), yield* turn("Do the icons")]
     const health = Effect.map(Option.getOrThrow(turns.get(form!.id)), ({ pulse }) => pulse?.health)
     const told = Effect.map(received, (all) => all.filter(({ prompt }) => prompt.includes("Note from the server")))
-    // Two for theme and one for icons. Theme answers the first, and says nothing to the second.
-    yield* turns.message(one.token, theme!.id, "Which field?", true)
-    yield* turns.message(one.token, icons!.id, "Which size?", true)
-    yield* turns.message(one.token, theme!.id, "Which default?", true)
+    // Two for theme and one for icons, all in the same millisecond. Theme answers the first, and says
+    // nothing to the second.
+    const clock = yield* Clock.Clock
+    const now = yield* Clock.currentTimeMillis
+    yield* Effect.gen(function* () {
+      yield* turns.message(one.token, theme!.id, "Which field?", true)
+      yield* turns.message(one.token, icons!.id, "Which size?", true)
+      yield* turns.message(one.token, theme!.id, "Which default?", true)
+    }).pipe(Effect.provideService(Clock.Clock, Object.assign(Object.create(clock), { currentTimeMillisUnsafe: () => now, currentTimeMillis: Effect.succeed(now) })))
     yield* finish(one, "I asked three things")
     yield* settled(turns, form!.id, "done")
     yield* finish(two, "The theme is in")
@@ -835,6 +861,59 @@ live("ends a crew's waits when a person stops it, also after a restart, but tell
     yield* finish(again, "Waiting")
     expect((yield* turn("The form is in")).prompt).not.toContain("waits for the answer")
     yield* two.shutdown
+  }), 60_000)
+
+live("starts nothing after a Stop, whatever was about to end, and still delivers what had been finished", () =>
+  Effect.gen(function* () {
+    // A merge that has begun can't be cut short.
+    const { server, received, turn, finish } = yield* setup("5 minutes", () => Effect.as(Effect.sleep("400 millis"), { ok: true, commit: "abc1234" }))
+    const turns = yield* server
+    const outside = yield* turns.start("Outside", build)
+    const other = yield* turn("Outside")
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const form = yield* turns.create(lead.token, { title: "Form", brief: "Do the form" })
+    const theme = yield* turns.create(lead.token, { title: "Theme", brief: "Do the theme" })
+    const asking = yield* turn("Do the form")
+    yield* turn("Do the theme")
+    yield* turns.message(asking.token, theme.id, "Which field?", true)
+    yield* turns.message(asking.token, outside, "Which color?", true)
+    yield* finish(asking, "The form is in")
+    const merge = Effect.map(Option.getOrThrow(turns.get(form.id)), ({ worktree }) => worktree?.state)
+    yield* merge.pipe(Effect.delay("5 millis"), Effect.repeat({ until: (now) => now === "merging" }), Effect.timeout("30 seconds"))
+    const before = (yield* received).length
+
+    yield* turns.stop(id)
+    yield* Effect.sleep("700 millis")
+    expect(yield* received).toHaveLength(before)
+    expect(yield* Effect.forEach([id, form.id, theme.id], (thread) => state(turns, thread))).toEqual(["stopped", "stopped", "stopped"])
+    expect(yield* merge).toBe("merged")
+    // An answer from outside the crew comes too late.
+    yield* finish(other, "Asked something")
+    const late = yield* turn("Which color?")
+    expect(yield* Effect.flip(turns.message(late.token, form.id, "Red"))).toContain("Only its commander can start it again")
+
+    // What was merged isn't lost, and only the commander starts a helper again, not another helper.
+    yield* turns.reply(id, "Go on", build)
+    yield* finish(yield* turn("Go on"), "Going on")
+    const told = yield* turn(results)
+    expect(told.prompt).toContain(`"Form" (thread ${form.id}) finished`)
+    expect(told.prompt).toContain("The form is in")
+    yield* turns.message(told.token, theme.id, "Take the theme up again")
+    const again = yield* turn("Take the theme up again")
+    expect(yield* Effect.flip(turns.message(again.token, form.id, "Hello"))).toContain("Only its commander can start it again")
+
+    // The same goes for a helper that the person stops alone, once its work is in.
+    yield* turns.message(told.token, form.id, "Add a label")
+    const label = yield* turn("Add a label")
+    yield* turns.message(label.token, theme.id, "Which size?", true)
+    yield* finish(label, "The label is in")
+    yield* merge.pipe(Effect.delay("5 millis"), Effect.repeat({ until: (now) => now === "merging" }), Effect.timeout("30 seconds"))
+    yield* turns.stop(form.id)
+    yield* finish(told, "Waiting")
+    yield* finish(yield* turn("the user stopped"), "Noted")
+    expect((yield* turn("The label is in")).prompt).toContain(results)
+    expect(yield* state(turns, form.id)).toBe("stopped")
   }), 60_000)
 
 live("frees a thread whose sender left while it waited for a turn to end", () =>

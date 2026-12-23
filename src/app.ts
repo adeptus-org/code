@@ -16,7 +16,7 @@ import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
 import { Palette, PickBeside } from "./palette"
 import { ico, notMerged, tile, tx, type TileKind } from "./parts"
-import { readPrompt, type Asked as Prompted, type Note, type Notice as HealthNotice, type Result } from "./prompt"
+import { readPrompt, type Asked as Prompted, type Note, type Notice as HealthNotice, type Result, type Stopped } from "./prompt"
 import { describeStep, doing, doingNow, editPreviews, stepsSentence } from "./step"
 import { backgroundCommands, Choice, LiveFeed, SideTurn, Turn, type Landed, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
@@ -94,7 +94,7 @@ const Forward = Schema.Struct({ from: Schema.String, to: Schema.String })
 export const sendBeside = FormAction.define({ input: Forward, success: Schema.String, error: Schema.String })
 export const sendBack = FormAction.define({ input: Forward, success: Schema.String, error: Schema.String })
 
-/** Stops the turn of the thread open beside the page's own. */
+/** Stops the thread open beside the page's own, or a helper from its row in the crew view. */
 export const stopBeside = FormAction.define({ input: Schema.Struct({ thread: Schema.String, turns: Schema.optional(Schema.String) }), success: Schema.Void, error: Schema.String })
 
 /** Commits every change in the working tree with a message, from the Changes panel. It answers
@@ -603,7 +603,7 @@ const ageOf = (ms: number) => {
 const healthReason = ({ now, health: { word, reason, at } }: Pulse) => {
   const age = at === undefined ? "" : ageOf(now - at)
   return Match.value(word).pipe(
-    Match.when("Done", () => reason + (at === undefined ? "" : " at " + sentAt(at))),
+    Match.whenOr("Done", "Stopped", () => reason + (at === undefined ? "" : " at " + sentAt(at))),
     Match.when("Not merged", () => heldReason(reason).why),
     Match.when("Quiet", () => `${reason} for ${age}`),
     Match.when("Steady", () => age && `${reason} ${age} ago`),
@@ -1031,7 +1031,8 @@ const fileCount = (files: ReadonlyArray<FileChange>) => (files.length ? plural(f
  * Back never reopens it, and replaces the URL otherwise, as after opening a shared link. */
 const closeTo = (nav: Navigator["Service"], closed: string) => Effect.suspend(() => {
   // ADEPTUS-WORKAROUND: Navigator.urlAt also gives entries of an earlier page load, though it says it
-  // doesn't. Back to one of those loads the page again, which loses the focus.
+  // doesn't. Back to one of those loads the page again, which loses the focus. Fixed after 0.7.1, by
+  // Adeptus commit 7b0b5d0d.
   const before = window.navigation?.entries()[(window.navigation.currentEntry?.index ?? 0) - 1]?.sameDocument === false ? Option.none<URL>() : nav.urlAt(-1)
   return Option.isSome(before) && before.value.pathname + before.value.search === closed
     ? nav.back
@@ -1308,6 +1309,17 @@ const drawNotices = (ui: Page.TemplateUI, notices: ReadonlyArray<HealthNotice>, 
         ui.el("span", { class: "result-end", "data-tone": word === "Running low" ? "plain" : "fault" }, word))
     })))
 
+/** The helpers that the person stopped, as their commander was told. */
+const drawStops = (ui: Page.TemplateUI, stops: ReadonlyArray<Stopped>, others: Others) =>
+  ui.el("section", { class: "results", "aria-label": "Helpers you stopped" },
+    ui.el("strong", {}, stops.length === 1 ? "You stopped a helper" : `You stopped ${stops.length} helpers`),
+    ui.el("ul", {}, ...stops.map(({ thread: id, at }) => {
+      const thread = others.find((other) => other.id === id)
+      return ui.el("li", { key: id }, thread ? glyph(ui, thread, true) : ui.el("span", { class: "glyph" }),
+        ui.el("div", {}, nameIn(ui, thread), ui.el("p", {}, "It stays stopped until you ask for it again.")),
+        ui.el("span", { class: "result-end" }, "Stopped", ui.el("small", {}, sentAt(at))))
+    })))
+
 /** What a turn was asked, without the text that is only for the agent. `starts` on the first turn,
  * which another thread's agent may have asked for. */
 const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { starts, began, ...known }: Known & { readonly starts: boolean; readonly began: number | undefined }) =>
@@ -1316,6 +1328,7 @@ const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { starts, began, ...kn
     Decision: ({ command, approved, text }) => ui.el("div", { class: "user-message" }, approved ? "Approved" : text, ui.el("code", {}, command)),
     Results: ({ results }) => drawResults(ui, results, known.others),
     Notices: ({ notices }) => drawNotices(ui, notices, known.others),
+    Stops: ({ stops }) => drawStops(ui, stops, known.others),
     Notes: ({ notes }) => {
       const [first] = notes
       const lead = known.others.find(({ id }) => id === first?.thread)
@@ -1428,11 +1441,11 @@ const drawTrace = (
   ui: Page.TemplateUI,
   { steps, status, elapsed, ...ran }: { readonly steps: ReadonlyArray<Step>; readonly status: Status; readonly elapsed: number; readonly model: string; readonly mode: Mode; readonly effort?: Effort | undefined },
   links: StepLinks,
-  newest = false,
+  /** How the turn went, when something else on the page says that. */
+  elsewhere?: ThreadState,
 ) => {
   const over = status._tag === "Done" || status._tag === "Failed"
-  // The dock says why the newest turn failed.
-  const wrong = newest && stateOf(status) === "failed" ? "" : problem(status)
+  const wrong = stateOf(status) === elsewhere ? "" : problem(status)
   const said = wrong ? [ui.el("p", { class: "outcome" }, ...linked(ui, wrong))] : []
   const edits = new Map<string, { readonly step: string; readonly added: number; readonly removed: number }>()
   for (const step of steps) for (const { path, lines } of editPreviews(step)) {
@@ -1463,10 +1476,11 @@ const fileName = (ui: Page.TemplateUI, path: string) => {
   return ui.el("span", { class: "file-name" }, ui.el("span", {}, path.slice(at + 1)), ...(at < 0 ? [] : [ui.el("small", {}, path.slice(0, at))]))
 }
 
-/** The newest turn's steps. `crewed` in a helper, whose dock doesn't say why a turn failed. */
+/** The newest turn's steps. The dock says why it failed. `crewed` in a helper, the end of its thread says
+ * who stopped it instead. */
 const Trace = Page.component(
   { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ steps: turns[pane].steps, status: turns[pane].status, elapsed: turns[pane].elapsed, model: turns[pane].model, mode: turns[pane].mode, effort: turns[pane].effort }) },
-  ({ crewed, ...links }: StepLinks & { readonly crewed: boolean }, _services, ui, turn) => drawTrace(ui, turn, links, !crewed),
+  ({ crewed, ...links }: StepLinks & { readonly crewed: boolean }, _services, ui, turn) => drawTrace(ui, turn, links, crewed ? "stopped" : "failed"),
 )
 
 /** One step's full input and result, in a drawer opened by the page's `?step=`. */
@@ -2115,6 +2129,14 @@ const landedCard = (ui: Page.TemplateUI, { ok, commit, reason, checks }: Omit<La
     ...(checked ? [mergeSteps(ui, { detail: reason, checks, ...more }, false)] : []))]
 }
 
+const haltedWords = (stopped: ThreadSummary["stopped"]) => stopped === undefined ? "Stopped"
+  : Match.value(stopped.by).pipe(
+    Match.when("person", () => "You stopped this helper at "),
+    Match.when("crew", () => "You stopped this helper with its crew at "),
+    Match.when("commander", () => "The commander stopped this helper at "),
+    Match.exhaustive,
+  ) + sentAt(stopped.at)
+
 /** The end of a helper's thread: what it does now, or what became of its work. Its dock says neither.
  * The page stops reading the log when the turn ends, so the server says how the merge after it went. */
 const HelperEnd = Page.component(
@@ -2134,7 +2156,8 @@ const HelperEnd = Page.component(
           ...(early && thread.failure ? [ui.el("p", { class: "outcome", key: "failure" }, ...linked(ui, thread.failure))] : []),
           // Work from an earlier turn has its card there. A turn that was stopped or failed has none of its own.
           ...(worktree?.state === "held" && mode !== "plan" && ((early ? thread.state : stateOf(status)) === "done" || !history.some(({ landed }) => landed?.ok === false && landed.reason === worktree.detail)) ? landedCard(ui, { ok: false, reason: worktree.detail, checks: worktree.checks }, { ...worktree, worked })
-            : worktree?.state === "merged" && !history.some(({ landed }) => landed?.commit === worktree.detail) ? landedCard(ui, { ok: true, commit: worktree.detail }, { ...worktree, worked }) : [])]))
+            : worktree?.state === "merged" && !history.some(({ landed }) => landed?.commit === worktree.detail) ? landedCard(ui, { ok: true, commit: worktree.detail }, { ...worktree, worked }) : []),
+          ...((early ? thread.state : stateOf(status)) === "stopped" || thread.stopped ? [ui.el("p", { class: "halted", key: "stopped" }, icon(ui, "squareFill"), haltedWords(thread.stopped))] : [])]))
   },
 )
 
@@ -2229,11 +2252,13 @@ const Dock = Page.component(
     // An answered request stays on screen until the page has read what came after it.
     const settled = answers && answered._tag === "Succeeded"
     const busy = settled || (answers && answered._tag === "Pending") || (mine(retried) && retried._tag === "Pending") || (own && replied._tag === "Pending")
-    const asks = shows === "ask" ? request!.id + JSON.stringify(request!.ask) : shows + thread.turns + (shows === "bar" && (running || merging) ? "stop" : "")
+    // A helper can also wait for someone's answer, which would start it again.
+    const waits = props.lead !== undefined && !running && thread.state !== "running" && thread.pulse?.health.word === "Waiting"
+    const stoppable = running || waiting !== "" || merging || waits
+    const asks = shows === "ask" ? request!.id + JSON.stringify(request!.ask) : shows + thread.turns + (shows === "bar" && stoppable ? "stop" : "")
     const said = [ui.state.value === asks && !busy ? heldEnter : "", answers ? refusalOf(answered) : "", mine(retried) ? refusalOf(retried) : ""].filter(Boolean).join(" ")
     const otherStop = "input" in stopped && ((stopped.input.thread !== undefined && stopped.input.thread !== thread.id)
       || (stopped.input.turns !== undefined && stopped.input.turns !== String(thread.turns)))
-    const stoppable = running || waiting !== "" || merging
     const notStopped = stoppable && !otherStop ? refusalOf(stopped) : ""
     const stopping = { ...props.stop, form: pane + "-stop" }
     const stopButton = () => ui.el("button", { type: "submit", ...stopping, class: "text-button stop" }, tx(ui, "Stop"))
@@ -2243,7 +2268,7 @@ const Dock = Page.component(
       Match.when("failed", () => "Turn failed"),
       Match.when("checking", () => "Checking and merging"),
       Match.when("held", () => "Finished, but not merged"),
-      Match.orElse(() => running ? (left ? "Waiting for " + left : "Working") : waiting || (state === "stopped" ? "Stopped" : prompt && status._tag === "Done" ? `Finished in ${took(elapsed)}` : "")),
+      Match.orElse(() => running ? (left ? "Waiting for " + left : "Working") : waiting || (state === "stopped" || thread.stopped ? "Stopped" : prompt && status._tag === "Done" ? `Finished in ${took(elapsed)}` : "")),
     )
     const step = steps.at(-1)
     const strip = running
@@ -2262,7 +2287,7 @@ const Dock = Page.component(
       ui.el("p", { class: "refused", role: "status" }, [notStopped && "Not stopped: " + notStopped, late].filter(Boolean).join(" ")),
       Match.value(shows).pipe(
         Match.when("bar", () => HelperBar(ui, { key: "bar", thread, lead: props.lead!, asks: trouble === "question" || trouble === "approval",
-          stop: running || merging ? ui.el("button", { type: "submit", ...stopping, class: "button halt" }, tx(ui, "Stop")) : undefined })),
+          stop: stoppable ? ui.el("button", { type: "submit", ...stopping, class: "button halt" }, tx(ui, "Stop")) : undefined })),
         Match.when("ask", () => askDock(ui, props, request!, request!.ask!, {
           helper: request!.id === thread.id ? undefined : titleOf(request!.title), more: requests.length - 1, busy, said, strip: running || waiting ? strip : [],
         })),
@@ -2957,23 +2982,29 @@ const goalsBox = (ui: Page.TemplateUI, id: string, { id: thread, title, goals = 
       ui.el("a", { href: threadHref(thread) + "#goals" }, goals.length === 1 ? "See the goal in its thread" : `See all ${goals.length} goals`)))
 }
 
+/** Its Stop goes away, so the step in the same row takes the focus. */
+const keepRowFocus = ({ target }: Event) => Effect.sync(() => {
+  if (target instanceof Element && target.contains(document.activeElement)) target.closest("li")?.querySelector<HTMLElement>(".step-of")?.focus()
+})
+
 /** The steps of the commander's plan: who does each, what they did and how they are doing. A crew
  * without a plan has its helpers in the order they were started. It takes the conversation's place. */
 const CrewNow = Page.component(
-  { uses: { feed: LiveFeed }, follows: ({ feed }) => ({ live: feed.pulses }), state: () => ({ held: undefined as string | undefined, goals: undefined as string | undefined }) },
-  ({ crew, shown, tabs }: { readonly crew: CrewView; readonly shown: string; readonly tabs: CrewTabs }, _services, ui, { live }) => {
+  { uses: { feed: LiveFeed, router: RouterStatus }, follows: ({ feed, router }) => ({ live: feed.pulses, stopped: router.form(stopBeside) }), state: () => ({ held: undefined as string | undefined, goals: undefined as string | undefined }) },
+  ({ crew, shown, tabs, stop }: { readonly crew: CrewView; readonly shown: string; readonly tabs: CrewTabs; readonly stop: Intent<"stopBeside"> }, _services, ui, { live, stopped }) => {
     const pulses = new Map(crew.helpers.map((helper) => [helper.id, newest(helper, live)]))
     const wordOf = ({ id }: ThreadSummary) => pulses.get(id)?.health.word ?? "Finished"
     const words = Map.groupBy(crew.helpers, wordOf)
     const isDone = (helper: ThreadSummary) => ["Done", "Finished"].includes(wordOf(helper))
     const steps = stepsOf(crew.plan, crew.helpers, isDone)
+    const notStopped = "input" in stopped && crew.helpers.some(({ id }) => id === stopped.input.thread) ? refusalOf(stopped) : ""
     const planned = crew.plan.length > 0
     const columns = planned || crew.helpers.some(({ goals }) => goals?.length)
     const long = steps.length > unfoldedSteps
     const { held, goals: opened } = ui.state.value
     const inState = (state: PlannedStep["state"]) => long ? steps.filter((step) => step.state === state && !step.helpers.some(({ id }) => id === held)) : []
     // A helper that still needs someone stays in view, also when the commander calls its step done.
-    const settled = ({ helpers }: PlannedStep) => helpers.every((helper) => isDone(helper) || wordOf(helper) === "Stopped")
+    const settled = ({ helpers }: PlannedStep) => helpers.every(isDone)
     const [done, ahead] = [inState("done").filter(settled), inState("ahead")]
     const overs = new Set(steps.flatMap(({ number, state }) => state === "done" && number !== undefined ? [number] : []))
     const row = ({ number, title, based, state }: PlannedStep, thread: ThreadSummary | undefined, first: boolean) => {
@@ -2996,6 +3027,7 @@ const CrewNow = Page.component(
         : ui.el("span", { class: "health", "data-health": state }, ui.el("b", {}, state === "done" ? "Done" : waitsFor.length ? "Not started" : "Next"),
           ...(state !== "done" && waitsFor.length ? [ui.el("small", {}, "After " + stepNames(waitsFor))] : []))
       const goals = thread?.goals ?? []
+      const stops = thread !== undefined && (thread.state === "running" || wordOf(thread) === "Waiting")
       const open = thread !== undefined && goals.length > 0 && opened === thread.id
       const box = "goals-of-" + thread?.id
       return ui.el("li", { key: thread?.id ?? "step-" + number, ...(thread && { "data-helper": thread.id }), ...((!thread || isResting(thread)) && { "data-resting": "" }), ...(thread && thread.id === shown && { "data-shown": "" }) },
@@ -3008,7 +3040,11 @@ const CrewNow = Page.component(
         standing,
         // What the commander did about it. Once the work is in, it no longer matters.
         ...(pulse?.told && !isDone(thread!) ? [ui.el("p", { class: "step-told" }, glyph(ui, crew.lead, true), ui.el("span", {}, pulse.told.text), ui.el("time", {}, sentAt(pulse.told.at)))] : []),
-        ...(open ? [goalsBox(ui, box, thread!, wordOf(thread!) === "Waiting")] : []))
+        ...(open ? [goalsBox(ui, box, thread!, wordOf(thread!) === "Waiting")] : []),
+        // The last stop of its row for the keyboard.
+        ...(stops ? [ui.el("form", { method: "post", class: "step-stop", key: "stop", on: { submit: keepRowFocus } },
+          ui.el("input", { type: "hidden", name: "thread", value: thread.id }), ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) }),
+          ui.el("button", { type: "submit", ...stop, class: "button", "aria-label": "Stop " + name }, tx(ui, "Stop")))] : []))
     }
     const rows = (steps: ReadonlyArray<PlannedStep>) => steps.flatMap((step) => step.helpers.length ? step.helpers.map((helper, index) => row(step, helper, index === 0)) : [row(step, undefined, true)])
     const fold = (key: string, steps: ReadonlyArray<PlannedStep>, words: string) => {
@@ -3025,6 +3061,7 @@ const CrewNow = Page.component(
         ui.el("div", {}, ...(crew.report ? reportOf(ui, crew, "h2") : [ui.el("p", { class: "report-head" }, glyph(ui, crew.lead), `Crew, ${plural(crew.helpers.length, "helper")}`),
           ui.el("h2", {}, [...words].map(([word, { length }]) => `${length} ${word.toLowerCase()}`).join(", "))])),
         crewTabs(ui, "now", tabs)),
+      ui.el("p", { class: "refused", role: "status" }, notStopped && "Not stopped: " + notStopped),
       ...fold("done", done, planned ? `${plural(done.length, "step")} done` : `${plural(done.length, "helper")} done`),
       ui.el("ol", { class: "steps-now", "aria-label": planned ? "Steps" : "Helpers" }, ...rows(steps.filter((step) => !done.includes(step) && !ahead.includes(step)))),
       ...fold("ahead", ahead, `${plural(ahead.length, "step")} not started`),
@@ -3100,7 +3137,7 @@ const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs }
       Match.when("merged", () => [mark("gitMerge"), ["Merged ", ui.el("code", {}, commit ?? "")]]),
       Match.when("finished", () => [mark("check"), ["Finished"], text]),
       Match.when("failed", () => [mark("alert"), ["Didn't finish"], text]),
-      Match.when("stopped", () => [[], ["Stopped"]]),
+      Match.when("stopped", () => [mark("squareFill"), ["Stopped" + (text ? " " + text : "")]]),
       Match.exhaustive,
     )
     return row(`${at} ${kind} ${by} ${to}`, by, threadHref(open.thread, { turn: open.turn }), nameOf(by), marks, said,
@@ -3357,7 +3394,7 @@ export const threadPage = Page.define({
           remove: page.intent("remove"),
         }),
       ),
-      ...(crew && view === "now" ? [CrewNow(ui, { key: "now", crew, shown: page.data.id, tabs })]
+      ...(crew && view === "now" ? [CrewNow(ui, { key: "now", crew, shown: page.data.id, tabs, stop: page.intent("stopBeside") })]
         : crew && view === "history" ? [CrewHistory(ui, { key: "history", crew, tabs })] : []),
       // The styles hide it where the crew view takes its place, which isn't so on a phone.
       ui.el(

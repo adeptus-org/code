@@ -567,6 +567,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 .results li :is(a, strong) { color: var(--text); font-weight: 500; text-decoration: none; }
 .results li p { margin-top: 1px; color: var(--text2); }
 .result-end { display: flex; flex: none; align-items: center; gap: 6px; padding-top: 1px; color: var(--text2); font-weight: 500; }
+.result-end small { color: var(--text3); font-size: 11px; font-weight: 400; }
 .result-end code { margin-left: 2px; color: var(--text3); font: 500 11px var(--mono); }
 .result-end[data-tone="accent"] .octicon { color: var(--accent-text); }
 .result-end[data-tone="fault"] { gap: 9px; color: var(--fault); }
@@ -671,6 +672,7 @@ details[open] > summary.group .octicon { rotate: 90deg; }
 :is(.trace, .notes)[open] > summary > .octicon { rotate: 90deg; }
 :is(.trace, .notes)[open] > summary { margin-bottom: 8px; }
 .turn-facts { padding: 8px 0 0 20px; color: var(--text3); font-size: 11px; }
+.halted { display: flex; align-items: center; gap: 11px; color: var(--text3); }
 .outcome { color: var(--fault); overflow-wrap: anywhere; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .chips > li { max-width: 100%; }
@@ -1023,7 +1025,7 @@ button.goals:hover { color: var(--text); background: var(--raised); }
   .thread > :is(.crew-now, .crew-history) { display: none; }
   .thread > :is(.crew-now, .crew-history) ~ .conversation { display: flex; }
 }
-.crew-now { flex: 1; min-height: 0; padding: 12px 48px 24px; overflow-y: auto; }
+.crew-now { flex: 1; min-height: 0; padding: 12px max(24px, (100% - 1110px) / 2) 24px; overflow-y: auto; }
 .crew-now > header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 20px; }
 .crew-now > header > div { flex: 1; min-width: 0; }
 .crew-now h2 { margin: 8px 0 0; color: var(--text); font-size: 20px; font-weight: 500; line-height: 1.4; letter-spacing: -0.01em; }
@@ -1034,9 +1036,14 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .steps-now { margin: 0; padding: 0; border-bottom: 1px solid var(--line); list-style: none; }
 .steps-done { border-top: 1px solid var(--line); }
 .steps-done .steps-now { border-bottom: 0; }
-.steps-now > li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 356px 164px; align-items: center; gap: 0 24px; padding: 14px 0; border-top: 1px solid var(--line); }
-.crew-now[data-goals] .steps-now > li { grid-template-columns: minmax(180px, 1fr) 356px minmax(130px, 158px) 164px; }
-.crew-now[data-plan] .steps-now > li { grid-template-columns: 16px minmax(180px, 270px) 356px minmax(130px, 1fr) 164px; }
+.steps-now > li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 356px 164px 54px; align-items: center; gap: 0 20px; padding: 14px 0; border-top: 1px solid var(--line); }
+.crew-now[data-goals] .steps-now > li { grid-template-columns: minmax(180px, 1fr) 356px minmax(130px, 158px) 164px 54px; }
+.crew-now[data-plan] .steps-now > li { grid-template-columns: 16px minmax(180px, 264px) 356px minmax(130px, 1fr) 164px 54px; }
+/* Its place is always kept, so nothing moves when it shows. */
+.step-stop { position: relative; z-index: 2; grid-row: 1; grid-column: -2; justify-self: end; margin: 0; opacity: 0; pointer-events: none; }
+.steps-now > li:is(:hover, :has(:focus-visible)) .step-stop { opacity: 1; pointer-events: auto; }
+/* Without a pointer to show it, the helper's own thread has it. */
+@media (hover: none) { .step-stop { display: none; } }
 .crew-now[data-long] .steps-now > li { padding: 9px 0; }
 .crew-now[data-long] .step-told { margin-top: 6px; }
 .crew-now[data-long] .step-of > span { color: var(--text3); font-size: 11px; line-height: 16px; }
@@ -1069,13 +1076,13 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .step-told > span:nth-child(2) { display: -webkit-box; flex: 1; min-width: 0; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .step-told time { flex: none; color: var(--text3); font-size: 11px; line-height: 20px; }
 /* The words under a strip leave the row's other parts level with it. */
-@container thread (min-width: 1041px) {
-  .crew-now[data-goals] .steps-now > li:has(.step-pulse > small) > :is(.step-of, .goals, .health) { margin-bottom: 20px; }
+@container thread (min-width: 1053px) {
+  .crew-now[data-goals] .steps-now > li:has(.step-pulse > small) > :is(.step-of, .goals, .health, .step-stop) { margin-bottom: 20px; }
 }
-/* Beside each other the columns need 1032px. */
-@container thread (max-width: 1040px) {
-  .crew-now[data-goals] .steps-now > li { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; }
-  .crew-now[data-plan] .steps-now > li { grid-template-columns: 16px minmax(0, 1fr) auto; }
+/* Beside each other the columns need 1048px, and the thread has a border. */
+@container thread (max-width: 1052px) {
+  .crew-now[data-goals] .steps-now > li { grid-template-columns: minmax(0, 1fr) auto 54px; row-gap: 8px; }
+  .crew-now[data-plan] .steps-now > li { grid-template-columns: 16px minmax(0, 1fr) auto 54px; }
   .crew-now[data-goals] .steps-now .health { max-width: 180px; text-align: end; }
   .crew-now[data-goals] .step-pulse { grid-row: 2; grid-column: 1 / -1; }
   .crew-now[data-goals] .step-pulse:empty { display: none; }
@@ -1089,7 +1096,7 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .legend > span { display: flex; align-items: center; gap: 6px; }
 @container thread (max-width: 900px) {
   .crew-now { padding-inline: 24px 20px; }
-  .steps-now > li { grid-template-columns: minmax(0, 1fr) auto; row-gap: 10px; }
+  .steps-now > li { grid-template-columns: minmax(0, 1fr) auto 54px; row-gap: 10px; }
   .steps-now .health { max-width: 180px; text-align: end; }
   .step-pulse { grid-row: 2; grid-column: 1 / -1; }
   .step-pulse:empty { display: none; }
@@ -1099,6 +1106,7 @@ button.goals:hover { color: var(--text); background: var(--raised); }
   .crew-now > header { flex-wrap: wrap-reverse; gap: 8px; }
   .crew-now > header > div { flex-basis: 100%; }
   .crew-now h2 { font-size: 16px; }
+  .step-stop { display: none; }
   /* The health gets a line of its own, so the job has all of the width. */
   .steps-now > li { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .steps-now .health { grid-row: 3; max-width: none; text-align: start; }

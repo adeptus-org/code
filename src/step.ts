@@ -94,7 +94,8 @@ export const stepsSentence = (steps: ReadonlyArray<Step>) => {
     Match.when("started", () => "started " + count(size, "helper")),
     Match.orElse(() => "used " + count(size, "other tool")),
   ))
-  const failed = steps.filter(({ state }) => state === "failed").length
+  // One that the end of the turn cut short didn't fail itself.
+  const failed = steps.filter(({ state, output }) => state === "failed" && output !== undefined).length
   const sentence = [...words, ...(failed ? [`${failed} failed`] : [])].join(", ")
   return sentence.slice(0, 1).toUpperCase() + sentence.slice(1)
 }

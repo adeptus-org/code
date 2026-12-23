@@ -38,13 +38,15 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
     /** Its last work came to nothing, so what the commander writes next sends it back. */
     let fell = false
     let again = false
+    /** Whether someone stopped this turn, which says all of its end. */
+    let halted = false
     const add = (at: number, event: Omit<CrewEvent, "at" | "open"> & { readonly open?: CrewEvent["open"] }) => {
       if (began !== undefined) found.push({ open: { thread: id, turn }, ...event, at: began + at * 1000 })
     }
     const ended = (at: number) => ({ by: id, to: [], took: at * 1000, ...(again && { more: true }) })
     const finish = (at: number) => {
       fell = false
-      if (id !== lead && !asking && !waiting && (acted || !wrote.has(`${id} ${turn}`))) add(at, { kind: "finished", ...ended(at), text: lastSentence(text) })
+      if (id !== lead && !halted && !asking && !waiting && (acted || !wrote.has(`${id} ${turn}`))) add(at, { kind: "finished", ...ended(at), text: lastSentence(text) })
     }
     for (const { at, began: start, event } of entries) Match.value(event).pipe(
       Match.tag("prompt", (prompt) => {
@@ -53,6 +55,7 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
         lands = prompt.worktree === true && prompt.mode === "build"
         text = ""
         acted = false
+        halted = false
         const asked = prompts[turn++]!
         Match.value(asked).pipe(
           Match.tag("Decision", ({ command, approved, text }) => add(0, { kind: approved ? "approved" : "refused", to: [id], text: approved || text === "" || offered.includes(text) ? command : text.slice(0, 400) })),
@@ -91,16 +94,20 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
       }),
       Match.tag("failed", ({ reason }) => {
         fell = true
+        if (halted) return
         add(at, reason.startsWith("Stopped") ? { kind: "stopped", ...ended(at) } : { kind: "failed", ...ended(at), text: reason })
       }),
-      Match.tag("called-off", () => {
+      Match.tag("halted", ({ by }) => {
+        if (halted) return
+        halted = true
         fell = true
-        add(at, { kind: "stopped", by: id, to: [] })
+        add(at, { kind: "stopped", ...ended(at), text: by === "commander" ? "by the commander" : "by you" })
       }),
       Match.tag("landed", ({ ok, commit, reason = "" }) => {
         // A log that doesn't say the turn worked on its own branch had its end read as the end of the work.
         if (found.at(-1)?.kind === "finished" && found.at(-1)?.open.turn === turn) found.pop()
         if (ok && commit === undefined) return finish(at)
+        if (halted && !ok) return
         fell = !ok
         if (ok) return add(at, { kind: "merged", ...ended(at), commit })
         const { why, line = "" } = heldReason(reason)
@@ -172,6 +179,8 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, live: Rea
     return span
   }
   const arrows = new Map<number, Span>()
+  /** Helpers whose line ended without a merge. Only a merge that couldn't be cut short comes after that. */
+  const stopped = new Set<string>()
   events.forEach(({ kind, by, to }, row) => {
     const mark = Match.value(kind).pipe(
       Match.whenOr("held", "failed", () => "fault" as const),
@@ -185,6 +194,7 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, live: Rea
     else {
       const span = spanOf(at, row, false)
       span.to = row
+      if (kind === "stopped") stopped.add(at)
       // A command can wait for the person after the work of its turn is in, and then the line goes on.
       if (ends(kind) && waits(span, row)) own.dots.set(row, "event")
       else if (ends(kind)) {
@@ -194,6 +204,7 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, live: Rea
       } else span.dots.set(row, mark)
     }
     if (by !== undefined) for (const thread of helpers) {
+      if (by === lead && stopped.delete(thread)) now.delete(thread)
       const known = now.has(thread)
       // A message from another helper doesn't take up work that is over. What comes of it does.
       if (!known && by !== lead) continue

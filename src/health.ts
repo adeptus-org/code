@@ -191,13 +191,13 @@ export const troublesIn = (
 
 /** The health of a thread at `now`. The first that applies wins. */
 export const healthOf = (
-  thread: Pick<ThreadSummary, "state" | "waiting" | "worktree" | "failure" | "ask"> & {
+  thread: Pick<ThreadSummary, "state" | "waiting" | "worktree" | "failure" | "ask" | "stopped"> & {
     /** The name of the thread that it asked something and that hasn't answered. */
     readonly waitsFor?: string | undefined
   },
   entries: ReadonlyArray<Entry>, now: number, limits: ReadonlyMap<string, number> = new Map(), actions = actionsOf(entries),
 ): Pulse["health"] => {
-  const { state, waiting, worktree, failure, ask, waitsFor } = thread
+  const { state, waiting, worktree, failure, ask, waitsFor, stopped } = thread
   const { last, at } = newestOf(entries)
   const running = state === "running" && worktree?.state !== "merging"
   const troubles = troublesIn(thread, entries, now, limits, actions)
@@ -205,6 +205,8 @@ export const healthOf = (
   const wrong = troubles.find((trouble) => trouble !== low)
   return Match.value({ state, merge: worktree?.state }).pipe(
     Match.withReturnType<Pulse["health"]>(),
+    // Someone chose this, so it says more than how the helper was doing.
+    Match.when(() => stopped !== undefined, () => ({ word: "Stopped", reason: stopped!.by === "commander" ? "By the commander" : "By you", at: stopped!.at })),
     // Its work can be in while a command still waits. The person has to see that one.
     Match.when(() => state === "done" && ask !== undefined, () => ({ word: "Waiting", reason: ask!.command === undefined ? "For an answer" : "For an approval", at })),
     Match.when({ merge: "merged" }, () => ({ word: "Done", reason: "Merged", at })),

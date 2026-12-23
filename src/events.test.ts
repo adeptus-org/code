@@ -92,7 +92,7 @@ it("tells what happened in a crew from its threads' logs", () => {
 })
 
 it("draws a line per helper that leaves the commander's and returns to it", () => {
-  const open = (kind: "started" | "merged" | "back" | "wants" | "approved", by: string | undefined, ...to: ReadonlyArray<string>) => ({ kind, by, to, at: 0, open: { thread: "lead", turn: 1 } })
+  const open = (kind: "started" | "merged" | "back" | "wants" | "approved" | "stopped", by: string | undefined, ...to: ReadonlyArray<string>) => ({ kind, by, to, at: 0, open: { thread: "lead", turn: 1 } })
   const { rows, columns } = railOf([open("started", "lead", "a", "b"), open("back", "lead", "b"), open("merged", "a"), open("started", "lead", "c"), open("wants", "c"), open("wants", "b")], "lead", [{ id: "d", waits: false }], new Set(["lead", "c", "d"]))
   const cell = (row: number, thread: string) => { const found = rows[row]!.cells.find((cell) => cell.thread === thread); return found && [found.column, found.down ?? "", found.up ?? "", found.bend ?? "", found.dot ?? ""] }
   expect(cell(0, "a")).toEqual([1, "", "solid", "leaves", ""])
@@ -114,6 +114,11 @@ it("draws a line per helper that leaves the commander's and returns to it", () =
   const later = railOf([open("started", "lead", "a", "c"), open("merged", "a"), open("wants", "c"), held, open("merged", "c"), open("approved", undefined, "c"), wrote], "lead", [], new Set(["c"]))
   const lineOf = (row: number, thread: string) => later.rows[row]!.cells.find((cell) => cell.thread === thread)
   expect([lineOf(3, "c")?.up, lineOf(6, "a")]).toEqual(["dotted", undefined])
+  // A stop ends the line without a way back, and the next job begins another.
+  const cut = railOf([open("started", "lead", "a"), open("stopped", "a"), open("started", "lead", "b"), open("back", "lead", "a"), open("merged", "a")], "lead", [], new Set(["lead", "b"]))
+  expect(cut.rows.map(({ cells, arrow }) => { const cell = cells.find(({ thread }) => thread === "a"); return cell && [cell.up, cell.down, cell.bend, cell.dot, arrow] })).toEqual([
+    ["solid", undefined, "leaves", undefined, undefined], [undefined, "solid", undefined, "event", undefined], undefined,
+    ["solid", undefined, "leaves", undefined, undefined], [undefined, "solid", "returns", undefined, undefined]])
   // Whoever asked another thread waits from its question to the answer.
   const between = railOf([open("started", "lead", "a", "b"), { ...held, kind: "question", by: "a", to: ["b"] }, open("back", "lead", "b"), { ...held, kind: "reply", by: "b", to: ["a"] }], "lead", [], new Set(["a", "b"]))
   const askerAt = (row: number) => { const cell = between.rows[row]!.cells.find(({ thread }) => thread === "a"); return [cell?.up, cell?.dot] }

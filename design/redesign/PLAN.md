@@ -222,10 +222,15 @@ The second version settled some of these. Their numbers stay, because commits an
 86. **The legend names "Changed outside its brief" only when such a bar is on screen.**
 87. **In the panel and on a phone, a tap on the goals opens the helper**, like the rest of its row. The full list is in its thread. Only Now, which has room for it, opens the goals in place.
 88. **A step that the commander calls done stays in view while one of its helpers still needs someone**, such as one that failed or waits for an approval.
-89. **A question that gets no message back is settled by the server.** The one that asked gets the other's final reply, or hears why none comes. History then says "Didn't answer", and the card "No answer". A question stays open until its own answer or that word comes, whatever turns come between, and a question back doesn't answer it. **Stop on a commander ends every wait in its crew**: a helper that waited says "Stopped", and starts again only when its commander writes to it.
+89. **A question that gets no message back is settled by the server.** The one that asked gets the other's final reply, or hears why none comes. History then says "Didn't answer", and the card "No answer". A question stays open until its own answer or that word comes, whatever turns come between, and a question back doesn't answer it. **Stop on a commander ends every wait in its crew**: a helper that waited says "Stopped", and starts again only when its commander writes to it. Its work that was finished by then still reaches the commander.
 90. **A turn that one helper starts in another belongs to their commander's crew.** It hears of trouble in it, and of its result when that was merged, held back or failed. A turn that only answered gives it nothing to do.
 91. **An answer goes through after the last of the 3 messages**, since its question was let through. A new question with it doesn't. Two threads that each owe an answer both get to give it.
-92. **A stopped helper says "Stopped" in the sidebar, also when it is Off its brief.** Its card and Now say the second.
+92. **"Stopped" wins over every kind of health**, also Off its brief. The design of December 23 reversed what stood here.
+93. **A helper that the person stopped starts again only once they write to the commander.** The server refuses it before that, also in the turn the commander is in. A message from any other thread is refused too, and that thread is told to go on without it.
+94. **The commander hears of a stop before results and other news**, in a turn of its own once it is free. Stops that came before that turn share one card.
+95. **What the person wrote to a commander while it worked still goes on after Stop**, as before. Stop ends the work, not their next message.
+96. **A merge that is about to be recorded finishes**, since it can't be taken back halfway. The helper then says "Stopped", and its result says that the work was merged.
+97. **In History a stop has no way back to the commander's line.** When the commander takes the helper up again, another line begins.
 
 ## Approving a command
 

@@ -47,6 +47,10 @@ export const Decision = Schema.Struct({ command: Schema.String, approved: Schema
 export const Notice = Schema.Struct({ thread: Schema.String, turn: Schema.Number, word: Schema.Literals(["In circles", "Off its brief", "Quiet", "Running low"]), reason: Schema.String })
 export type Notice = typeof Notice.Type
 
+/** A helper that the person stopped, and when. */
+export const Stopped = Schema.Struct({ thread: Schema.String, at: Schema.Number })
+export type Stopped = typeof Stopped.Type
+
 /** A message as an older log gives it: the sender's name or ID, whichever its text had. */
 const Note = Schema.Struct({
   thread: Schema.optional(Schema.String),
@@ -68,6 +72,7 @@ export const Asked = Schema.Union([
   Schema.TaggedStruct("Notes", { notes: Schema.Array(Note) }),
   Schema.TaggedStruct("Results", { results: Schema.Array(Result) }),
   Schema.TaggedStruct("Notices", { notices: Schema.Array(Notice) }),
+  Schema.TaggedStruct("Stops", { stops: Schema.Array(Stopped) }),
   Schema.TaggedStruct("Decision", Decision.fields),
 ])
 export type Asked = typeof Asked.Type
@@ -90,18 +95,20 @@ const legacyNotes = (text: string): ReadonlyArray<Note> => {
 }
 
 /** Reads a prompt from a thread's log. */
-export const readPrompt = ({ text, forwarded, from, results, notices, decision, about }: {
+export const readPrompt = ({ text, forwarded, from, results, notices, stops, decision, about }: {
   readonly text: string
   readonly forwarded?: boolean | undefined
   readonly from?: ReadonlyArray<Message> | undefined
   readonly results?: ReadonlyArray<Result> | undefined
   readonly notices?: ReadonlyArray<Notice> | undefined
+  readonly stops?: ReadonlyArray<Stopped> | undefined
   readonly decision?: typeof Decision.Type | undefined
   readonly about?: string | undefined
 }): Asked => {
   if (decision) return { _tag: "Decision", ...decision }
   if (results?.length) return { _tag: "Results", results }
   if (notices?.length) return { _tag: "Notices", notices }
+  if (stops?.length) return { _tag: "Stops", stops }
   // A person can paste one of these headers. Only the server's own prompts are messages.
   const notes = from ?? (forwarded === false ? [] : legacyNotes(text))
   return notes.length ? { _tag: "Notes", notes: notes.map(({ thread, turn, at, text, name, yours, asks, answers, missed }: Note) => ({ thread, turn, at, text, name, yours, asks, answers, missed })) } : { _tag: "Words", text, about }
@@ -111,6 +118,7 @@ export const readPrompt = ({ text, forwarded, from, results, notices, decision, 
 export const namedIn = (asked: Asked): ReadonlyArray<string> =>
   asked._tag === "Results" ? asked.results.map(({ thread }) => thread)
     : asked._tag === "Notices" ? asked.notices.map(({ thread }) => thread)
+    : asked._tag === "Stops" ? asked.stops.map(({ thread }) => thread)
     : asked._tag === "Notes" ? asked.notes.flatMap(({ thread }) => thread ?? []) : []
 
 /** A message and what came back, as either thread shows them. `thread` and `at` name the one that
