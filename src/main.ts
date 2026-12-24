@@ -138,7 +138,7 @@ export const checkNote = (reason: string, tries: number) =>
 type Health = NonNullable<ThreadSummary["pulse"]>["health"]["word"]
 type Lines = { readonly added: number; readonly removed: number }
 
-/** A conversation whose changes aren't on the main branch. */
+/** A conversation whose changes aren't on the main branch, or that is still at work and may make some. */
 export interface Above {
   readonly thread: ThreadSummary
   readonly mark: "ready" | "works" | "fault" | "stopped" | "question" | "approval" | "done"
@@ -251,20 +251,23 @@ export const mainView = ({ threads, builders, main, now, own = false, healthOf =
     const unknown = conversation !== undefined && conversation.ahead === undefined && !works && conversation.state === "working"
     // Its files are read a moment after a merge, and until then they are those from before it.
     const over = conversation?.state === "merged" || conversation?.state === "unchanged"
+    // Somebody at work, or a question, counts before there is any change: a new conversation has none for a while.
     const changed = conversation === undefined ? left.length > 0
-      : unknown || Boolean(conversation.ahead || conversation.added || conversation.removed || conversation.left.length || left.length || (!over && changes.get(thread.id)?.files.length))
+      : works || asks !== undefined || unknown || Boolean(conversation.ahead || conversation.added || conversation.removed || conversation.left.length || left.length || (!over && changes.get(thread.id)?.files.length))
     if (!changed) {
-      if (conversation?.state === "unchanged" && !works && asks === undefined) none.push(thread)
+      if (conversation?.state === "unchanged") none.push(thread)
       continue
     }
     const lines = conversation && !over ? { added: conversation.added ?? 0, removed: conversation.removed ?? 0 } : sum(left.flatMap(unmerged))
     const names = [...new Set([...(conversation?.left ?? []).flatMap((id) => helpers.find((helper) => helper.id === id) ?? []), ...left])].map(({ title }) => firstLine(title))
     const resting = done === helpers.length
+    /** It has done no work to count, such as one that only asked something. */
+    const idle = conversation?.ahead === 0 && worked === 0 && !lines.added && !lines.removed
     const row = (mark: Above["mark"], state: string, why: string, action: Above["action"], fault = mark === "fault") => {
       const at = thread.updated
       const about = helpers.length > 0 && (works || !resting) ? `${done} of ${plural(helpers.length, "helper")} done`
         : works ? when("Started", thread.created, now)
-        : (at === undefined ? "Done" : daysAgo(at, now) <= 0 ? `Done at ${clock(at)}` : `Done ${daysAgo(at, now) === 1 ? "" : "on "}${dayName(at, now)}`) + `, ${pieces(Math.max(1, worked))}`
+        : (at === undefined ? "Done" : daysAgo(at, now) <= 0 ? `Done at ${clock(at)}` : `Done ${daysAgo(at, now) === 1 ? "" : "on "}${dayName(at, now)}`) + (idle ? "" : `, ${pieces(Math.max(1, worked))}`)
       return { thread, mark, about, state, why: lost ? `Its merge isn't on ${main} any more` : why, fault, lines, action, again: action === "pick" && canCheckAgain(thread, helpers), asks: asks && crew.from.id, awayable: conversation !== undefined, waits: action !== undefined }
     }
     const hold = holdOf(conversation?.why)
