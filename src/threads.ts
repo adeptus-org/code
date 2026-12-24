@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { FormAction, Query } from "@adeptus/core"
-import { Asked, Exchange, May } from "./prompt"
+import { Asked, Exchange, May, Starts } from "./prompt"
 
 // The reads behind the thread screen. The server answers them in `threads.server.ts`; the
 // browser reaches the same answers through each endpoint.
@@ -39,7 +39,7 @@ export const Job = Schema.Struct({
   runs: Schema.optional(Schema.Struct({ model: Model, effort: Effort })),
   may: May,
   /** When it starts: when the commander decides, once after all the builders are done, or before the merge. */
-  starts: Schema.Literals(["commander", "builders", "merge"]),
+  starts: Starts,
 })
 export type Job = typeof Job.Type
 export const Jobs = Schema.Array(Job)

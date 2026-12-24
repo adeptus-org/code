@@ -9,6 +9,9 @@ export const agentHeader = "Message from another agent. Sender ID:\n"
 /** What a helper may do: read files and run commands, or also change code. */
 export const May = Schema.Literals(["read", "change"])
 
+/** When a job starts: when the commander decides, once after all the builders are done, or before the merge. */
+export const Starts = Schema.Literals(["commander", "builders", "merge"])
+
 /** What one thread wrote to another, and from which turn of the sender, counted from 1. */
 export const Message = Schema.Struct({
   thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String,
@@ -24,7 +27,8 @@ export const Message = Schema.Struct({
    * has to reach and the files it may change. `job` is what it was started for, by its name then: with "read" nothing
    * of it is merged. Logs from before there were jobs have `testsOnly` for that. */
   step: Schema.optional(Schema.String),
-  job: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String, may: May })),
+  /** `starts` is when the job starts. Without it, the helper is from before the server saw to tests and reviews. */
+  job: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String, may: May, starts: Schema.optional(Starts) })),
   testsOnly: Schema.optional(Schema.Boolean),
   goals: Schema.optional(Schema.Array(Schema.String)),
   files: Schema.optional(Schema.Array(Schema.String)),
@@ -43,6 +47,8 @@ export const Result = Schema.Struct({
   commit: Schema.optional(Schema.String),
   /** Why its work was not merged. */
   held: Schema.optional(Schema.String),
+  /** For a job that has to say pass or fail: which it was, and why. Empty when it ended without that. */
+  verdict: Schema.optional(Schema.Struct({ ok: Schema.optional(Schema.Boolean), text: Schema.optional(Schema.String) })),
 })
 export type Result = typeof Result.Type
 

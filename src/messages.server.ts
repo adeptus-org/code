@@ -128,6 +128,18 @@ const GoalDone = Tool.make("goal_done", {
   ...turnTool,
 }).annotate(Tool.Readonly, true)
 
+const Verdict = Tool.make("verdict", {
+  description:
+    "Say whether what you were asked to test or review passes. Call it once, at the end of each turn: a turn that ends without it is no pass. " +
+    "Fail it only for something that has to be fixed before the user gets this work. When all you found is minor, pass it and name that in your reply.",
+  parameters: Schema.Struct({
+    pass: Schema.Boolean.annotate({ description: "true when it can go on as it is, false when something has to be fixed first." }),
+    text: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(400)).annotate({ description: "What is wrong, in a sentence or two of plain words, since the user reads it too. For a pass, what you checked. The steps to see it belong in your final reply." }),
+  }),
+  success: Schema.String,
+  ...turnTool,
+}).annotate(Tool.Readonly, true)
+
 const ReopenGoal = Tool.make("reopen_goal", {
   description: "Undo that a thread you created marked a goal as reached, when you found that it isn't.",
   parameters: Schema.Struct({ thread: helperId, goal: Schema.Number.annotate({ description: "The goal's number, from 1." }) }),
@@ -167,7 +179,7 @@ const AskUser = Tool.make("ask_user", {
   // It changes no files. Claude Code refuses any tool without this in Plan.
 }).annotate(Tool.Readonly, true)
 
-const messaging = (branched: boolean) => Toolkit.make(SendMessage, createThread(branched), ListThreads, AskUser, SetPlan, Report, StopHelper, SetAside, GoalDone, ReopenGoal)
+const messaging = (branched: boolean) => Toolkit.make(SendMessage, createThread(branched), ListThreads, AskUser, SetPlan, Report, StopHelper, SetAside, GoalDone, Verdict, ReopenGoal)
 
 const bearer = /^Bearer (\S+)$/
 
@@ -199,6 +211,7 @@ const handlers = (tools: Messaging) => tools.toLayer(
       set_plan: ({ steps }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.setPlan(token, steps))),
       report: ({ text }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.report(token, text))),
       goal_done: ({ goal }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.goalDone(token, goal))),
+      verdict: ({ pass, text }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.verdict(token, pass, text))),
       reopen_goal: ({ thread, goal }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.reopenGoal(token, thread, goal))),
       stop_helper: ({ thread }) => Effect.flatMap(calling, ({ token, origin }) => Effect.flatMap(Turns, (turns) => turns.stopHelper(token, thread).pipe(Effect.provideService(ServerOrigin, origin)))),
       set_aside: ({ thread }) => Effect.flatMap(calling, ({ token, origin }) => Effect.flatMap(Turns, (turns) => turns.setAside(token, thread).pipe(Effect.provideService(ServerOrigin, origin)))),

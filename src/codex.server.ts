@@ -118,7 +118,7 @@ const permissions = {
 
 /** One app-server per turn. A new process must check its login before receiving any history. */
 export const codexTurn = (
-  prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; helper?: boolean; jobs?: Jobs; home?: Home | undefined; replyTo?: ReadonlyArray<string>; env: Readonly<Record<string, string>> } | undefined,
+  prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; helper?: boolean; judges?: boolean; jobs?: Jobs; home?: Home | undefined; replyTo?: ReadonlyArray<string>; env: Readonly<Record<string, string>> } | undefined,
   command?: ReadonlyArray<string>, grace?: number, cwd = process.cwd(), browser?: string,
   /** How long Codex may take to tell the hash of the hook, at each try. */
   tries: ReadonlyArray<Duration.Input> = ["15 seconds", "30 seconds"],
@@ -136,7 +136,7 @@ export const codexTurn = (
     }
     guard = codexGuard(hash.value)
   }
-  const available = toolsFor(choice.mode, messaging?.helper ?? false)
+  const available = toolsFor(choice.mode, messaging?.helper ?? false, messaging?.judges)
   const tools = available.has
   const child = yield* agentProcess(command ?? appServer(choice, cwd, guard, messaging !== undefined && tools.includes("create_thread")), cwd, grace, env)
   const send = rpcTo(child)

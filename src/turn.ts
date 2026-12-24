@@ -105,6 +105,9 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("worked", { from: Schema.String, to: Schema.String, files: Schema.optional(Schema.Array(Schema.String)), moved: Schema.optional(Schema.String) }),
   // The commander set the helper's work aside: `commit` takes back all it had committed until then.
   Schema.TaggedStruct("aside", { commit: Schema.optional(Schema.String) }),
+  // What a job that only reads and runs found: a pass or a fail, and in a sentence or two why. `head` is the commit that
+  // it looked at. The newest of a turn counts.
+  Schema.TaggedStruct("verdict", { ok: Schema.Boolean, text: Schema.String, head: Schema.String }),
   // The rest is only in the log of a thread that leads a conversation with a branch of its own. First, what the
   // checks said of it once its crew was done: on which commit of the branch, which has all of the main branch
   // up to `main`. Each that failed is a try.
@@ -149,7 +152,7 @@ export const TurnEvent = Schema.Union([
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew", "begun", "worked", "aside"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew", "begun", "worked", "aside", "verdict"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -445,6 +448,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       case "crew":
       case "worked":
       case "aside":
+      case "verdict":
         return Effect.void
     }
   }

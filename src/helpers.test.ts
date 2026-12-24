@@ -395,7 +395,7 @@ live("starts only jobs that are on, on the model that is set for them, and tells
     yield* finish(next, "Right")
     expect((yield* turn("And on")).prompt).not.toContain("the jobs of your crew now")
     // A log of its own has the job of each helper.
-    expect(yield* Effect.promise(() => readFile(join(dir, tester.id + ".jsonl"), "utf8"))).toContain('"job":{"id":"tester","name":"Tester","may":"read"}')
+    expect(yield* Effect.promise(() => readFile(join(dir, tester.id + ".jsonl"), "utf8"))).toContain('"job":{"id":"tester","name":"Tester","may":"read","starts":"builders"}')
     yield* two.shutdown
   }))
 

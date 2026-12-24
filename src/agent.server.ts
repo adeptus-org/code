@@ -86,11 +86,11 @@ export const agentProcess = ([file, ...args]: ReadonlyArray<string>, cwd: string
   )
 
 /** The workspace's tools that a turn has. A plan changes nothing. Only a helper has goals to mark, and
- * only another thread can have helpers. */
-export const toolsFor = (mode: Mode, helper: boolean) => {
+ * only another thread can have helpers. One that `judges` says pass or fail of what others built. */
+export const toolsFor = (mode: Mode, helper: boolean, judges = false) => {
   const acts = mode !== "plan"
   return {
-    has: ["list_threads", "ask_user", ...(helper ? ["goal_done"] : ["set_plan", "report"]), ...(acts ? ["send_message", ...(helper ? [] : ["create_thread", "stop_helper", "set_aside", "reopen_goal"])] : [])],
-    lacks: [...(helper ? ["set_plan", "report", "create_thread", "stop_helper", "set_aside", "reopen_goal"] : ["goal_done"])],
+    has: ["list_threads", "ask_user", ...(helper ? ["goal_done", ...(judges && acts ? ["verdict"] : [])] : ["set_plan", "report"]), ...(acts ? ["send_message", ...(helper ? [] : ["create_thread", "stop_helper", "set_aside", "reopen_goal"])] : [])],
+    lacks: [...(helper ? ["set_plan", "report", "create_thread", "stop_helper", "set_aside", "reopen_goal"] : ["goal_done"]), ...(judges && acts ? [] : ["verdict"])],
   }
 }
