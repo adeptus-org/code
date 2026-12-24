@@ -1589,9 +1589,13 @@ live("goes straight from working to checking, and back to working while its comm
       }).pipe(Effect.forever, Effect.forkScoped)
       return seen
     })
+    /** Waits until `follow` has seen it too: `reach` looks by itself, and can be first. */
+    const noted = (seen: ReadonlyArray<string>, state: string) => Effect.sync(() => seen.at(-1)?.startsWith(state) === true).pipe(
+      Effect.delay("5 millis"), Effect.repeat({ until: (there) => there }), Effect.timeout("30 seconds"))
     const id = yield* turns.start(`Ship it now\n${commits("a.txt", "mine")}`, build)
     const seen = yield* follow(id)
     yield* reach(turns, id, stands("ready"))
+    yield* noted(seen, "ready")
     expect(seen).toEqual(["working", "checking", "ready"])
     // Also after its first, when git last said something else.
     seen.length = 0
@@ -1618,6 +1622,7 @@ live("goes straight from working to checking, and back to working while its comm
     const left = yield* turns.start("Leave it\nSH echo x > d.txt", build)
     const edits = yield* follow(left)
     yield* reach(turns, left, ({ conversation }) => conversation?.state === "held" && conversation.tries === 3)
+    yield* noted(edits, "held")
     expect(edits.filter((state) => state.startsWith("held")).every((state) => state.includes("aren't committed"))).toBe(true)
     expect(edits.findIndex((state) => state.startsWith("held"))).toBe(edits.length - 1)
   }))
