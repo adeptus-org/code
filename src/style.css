@@ -247,7 +247,7 @@ summary.group:hover { color: var(--text2); }
   .app:has(.panes[data-split]) > .changes, .panes[data-split] > .crew-panel { display: none; }
 }
 @media (min-width: 1181px) {
-  .app:has(> .changes):not(:has(.panes[data-split])) > [data-router-outlet] { margin-right: 0; border-right: 0; border-radius: var(--outer) 0 0 var(--outer); }
+  .app:has(> .changes):not(:has(.panes[data-split])) > [data-router-outlet] { margin-right: 0; border-right: 0; border-radius: var(--corner, var(--outer)) 0 0 var(--outer); }
   .app:has(> .changes):not(:has(.panes[data-split])) > .changes-toggle { margin-right: 10px; }
 }
 

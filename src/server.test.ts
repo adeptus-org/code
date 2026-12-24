@@ -201,15 +201,17 @@ it.effect("draws a tab for every conversation in the first page, and only New th
     })
     const tabsAt = (path: string, layout?: "sidebar") => Effect.map(read(path, layout), ({ html }) => {
       const strip = /<ul class="tab-strip".*?<\/ul>/s.exec(html)?.[0] ?? ""
-      return [...strip.matchAll(/<li.*?<\/li>/gs)].map(([tab]) => [/data-thread="(\w+)"/.exec(tab)?.[1] ?? "new", tab.includes('aria-current="page"') ? "open" : "", tab.includes("tab-close") ? "closes" : "", /class="tab-link"[^>]*tabindex="-1"/.test(tab) ? "" : "stops"].filter(Boolean).join(" "))
+      return [...strip.matchAll(/<li.*?<\/li>/gs)].map(([tab]) => [/data-thread="(\w+)"/.exec(tab)?.[1] ?? "new", tab.includes('aria-current="page"') ? "open" : "", tab.includes("tab-close") ? "closes" : "", tab.includes('class="tile"') ? "needs" : "", /class="tab-link"[^>]*tabindex="-1"/.test(tab) ? "" : "stops"].filter(Boolean).join(" "))
     })
-    expect(yield* tabsAt("/t/a1")).toEqual(["c3", "a1 open stops", "d4"])
+    expect(yield* tabsAt("/t/a1")).toEqual(["c3", "a1 open stops", "d4 needs"])
     // A helper opens beside its commander, whose tab is the open one.
-    expect(yield* tabsAt("/t/a1?with=b2")).toEqual(["c3", "a1 open stops", "d4"])
+    expect(yield* tabsAt("/t/a1?with=b2")).toEqual(["c3", "a1 open stops", "d4 needs"])
     expect((yield* read("/t/e5")).to).toContain("/t/c3?with=e5")
-    expect(yield* tabsAt("/?new=1")).toEqual(["c3", "a1", "d4", "new open closes stops"])
+    expect(yield* tabsAt("/?new=1")).toEqual(["c3", "a1", "d4 needs", "new open closes stops"])
+    // The page of the open one says what it needs.
+    expect(yield* tabsAt("/t/d4")).toEqual(["c3", "a1", "d4 open stops"])
     // Without an open one the Tab key stops at the newest.
-    expect(yield* tabsAt("/connect")).toEqual(["c3", "a1", "d4 stops"])
+    expect(yield* tabsAt("/connect")).toEqual(["c3", "a1", "d4 needs stops"])
     expect(yield* tabsAt("/t/a1", "sidebar")).toEqual([])
     // The title is plain, on every screen, and the bar leads to the plans.
     for (const path of ["/t/a1", "/t/gone", "/?new=1", "/connect", "/inbox"]) {
