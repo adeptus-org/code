@@ -91,6 +91,7 @@ A new screen uses what `src/design` has before it writes its own. Import it only
 | `icons.ts` | `icon`, by name. Add a new icon here |
 | `button.ts` | `Button`, `buttonLink`, `IconButton`, `iconLink`, `split`, the key hints, and `Press` for a button that a screen draws itself |
 | `field.ts` | `TextField` with a label and an error, and `TextInput` for one line without an error |
+| `switch.ts` | `Switch`: on or off at once. It sends the form around it, so it works without JavaScript |
 | `menu.ts` | `choices` with `choice` for radio buttons, and `actions` for links and buttons. Both work without JavaScript |
 | `dialog.ts`, `drawer.ts`, `float.ts` | `Dialog`, `ConfirmDialog` and `dialogForm`. `Drawer`, also as a phone's sheet. `Tooltip` and `HoverCard` |
 | `panel.ts` | `toolbar`, `panelHead`, `tabs` for views that each have a URL, and `spacer` |

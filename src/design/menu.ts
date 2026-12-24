@@ -41,12 +41,14 @@ interface ChoicesProps {
   readonly label?: string | undefined
   /** The name of the choices, unless `menuGroup` names them. */
   readonly group?: string | undefined
+  /** Runs when it opened or closed, however that came. */
+  readonly onToggle?: ((menu: HTMLDetailsElement) => Effect.Effect<void>) | undefined
 }
 
 /** A menu of radio buttons, above its button. Fill it with `choice`, in a `menuGroup` when there are
  * several kinds. */
-export const choices = (ui: Page.TemplateUI, { look, text, label, group }: ChoicesProps, ...items: ReadonlyArray<Page.TemplateNode>) =>
-  ui.el("details", { class: "choices", ref: choiceMenu() },
+export const choices = (ui: Page.TemplateUI, { look, text, label, group, onToggle }: ChoicesProps, ...items: ReadonlyArray<Page.TemplateNode>) =>
+  ui.el("details", { class: "choices", ref: choiceMenu(), ...(onToggle && { on: { toggle: (event: Event) => onToggle(event.currentTarget as HTMLDetailsElement) } }) },
     ui.el("summary", { class: buttonClass({ look }), ...(label !== undefined && { "aria-label": label }) }, ...buttonContent(ui, { text, end: [opens(ui, text === undefined)] })),
     ui.el("div", { class: "menu", ...(group !== undefined && { role: "group", "aria-label": group }) }, ...items))
 
@@ -71,18 +73,20 @@ export const radio = <A extends string>(ui: Page.TemplateUI, { id, name, value, 
     ...content)
 
 /** One choice, with a check when it is the chosen one. */
-export const choice = <A extends string>(ui: Page.TemplateUI, { label, about, note, icon: mark, ...input }: Radio<A> & {
+export const choice = <A extends string>(ui: Page.TemplateUI, { label, about, note, fault = false, icon: mark, ...input }: Radio<A> & {
   readonly label: string
   /** A line below the label. */
   readonly about?: string | undefined
   /** A word at its end. */
   readonly note?: string | undefined
+  /** Whether that word says that something is wrong with it. */
+  readonly fault?: boolean | undefined
   readonly icon?: IconName | Page.TemplateNode | undefined
 }) =>
   radio(ui, input,
     ...(mark === undefined ? [] : [typeof mark === "string" ? icon(ui, mark) : mark]),
     ui.el("span", { class: "choice-words" }, label, ...(about ? [ui.el("small", {}, about)] : [])),
-    ...(note ? [ui.el("small", {}, note)] : []),
+    ...(note ? [ui.el("small", { ...(fault && { "data-tone": "fault" }) }, note)] : []),
     icon(ui, "check"))
 
 /** A click anywhere closes it, also on what is in it, and so does Escape. */

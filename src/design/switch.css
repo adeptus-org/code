@@ -1,0 +1,9 @@
+.switch { position: relative; display: flex; flex: none; width: 32px; height: 20px; padding: 3px; border: 0; border-radius: 10px; background: var(--line); cursor: pointer; }
+.switch > span { width: 14px; height: 14px; border-radius: 50%; background: var(--text3); }
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch[aria-checked="true"] > span { background: var(--on-accent); transform: translateX(12px); }
+/* It is hit more easily than it looks. */
+.switch::after { position: absolute; inset: -7px; content: ""; }
+@media (prefers-reduced-motion: no-preference) { .switch, .switch > span { transition: background-color 120ms, transform 120ms; } }
+@media (pointer: coarse) { .switch::after { inset: -12px; } }
+@media (forced-colors: active) { .switch { border: 1px solid; padding: 2px; } .switch > span { background: ButtonText; } }

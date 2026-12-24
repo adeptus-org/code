@@ -39,6 +39,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | An app can't say where the DevTools launcher stands | Open, item 14 |
 | Code can't run a form action without a form in the page | Open, item 15, with a workaround |
 | `invalidate` ends the load that runs, so a busy feed keeps a page from ever refreshing | Open, item 16, with a workaround |
+| A `Switch` can't send the form around it | Open, item 17, with a workaround |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -353,6 +354,24 @@ Handling the feed's messages one at a time doesn't help, because `invalidate` do
 **Workaround:** `paced` in `src/turn.ts`. It remembers in a sliding queue of one that something changed, waits for the loads of the keys in the store's `expirations` with `Loads.inFlight`, and only then invalidates. It takes `Loads` and `Store` from `@adeptus/core/advanced`, and finds a query's keys by its name in them. It also starts a load again that doesn't answer within 10 seconds, and gives each further try twice as long. Neither a query nor its endpoint has a time limit, so otherwise a request that hangs keeps the old data on screen until something else changes.
 
 **Suggested change:** an option for refreshes behind the screen, such as `invalidate(args, { during: "finish" })`: a load that runs is finished and drawn, and one more follows if the entry was expired meanwhile. Replacing it is still right for a person's own write. If that isn't wanted, an `invalidate` that can be awaited until the screen has read again would do. `live-events.md` should say what happens when messages come faster than a load. A time limit for refreshes behind the screen, with a longer one after each try, would take care of requests that hang.
+
+## 17. A `Switch` can't send the form around it
+
+Found with `@adeptus/ui` 0.7.1.
+
+**Expected:** a switch that saves at once, as most do, is a submit button of a small form: it posts without JavaScript, and through the form's action with it. `Switch.Root` takes `type: "submit"` and the attributes of an intent, and the server's HTML has them.
+
+**What happened:** nothing is posted once the page runs. The control's `press` always calls `preventDefault()` on the click and only asks for the other state through `onCheckedChange`. Its warning then says to update `checked`, not that the form wasn't sent.
+
+```ts
+ui.el("form", { method: "post" },
+  toggle.render({ checked: saved }, () =>
+    Switch.Root(ui, toggle, { attrs: { ...page.intent("save"), type: "submit" } }, Switch.Thumb(ui, toggle, {}))))
+```
+
+**Workaround:** `src/design/switch.ts` is a `Button` with `role="switch"` and `aria-checked`, which the form's action keeps up to date.
+
+**Suggested change:** a `Switch.Root` of type `submit` leaves the click alone, so that the browser sends the form, and shows what `checked` says. The skill should have an example of a switch that saves at once with a form action and `optimistic`.
 
 ## What worked
 
