@@ -167,6 +167,8 @@ export const setJob = FormAction.define({
 })
 /** Makes the crew of the conversation that `thread` leads the usual one, which new conversations start with. */
 export const keepCrew = FormAction.define({ input: Schema.Struct({ thread: Schema.String }), success: Schema.Void, error: Schema.String })
+/** Makes `crew`, the jobs as JSON, the usual one before there is a conversation that has it. */
+export const keepJobs = FormAction.define({ input: Schema.Struct({ crew: Schema.fromJsonString(Jobs) }), success: Schema.Void, error: Schema.String })
 /** The checkout where a thread works. */
 export const Place = Schema.Struct({
   path: Schema.String,

@@ -426,6 +426,9 @@ live("starts a conversation with the usual crew, which a person can replace, and
     expect(yield* two.turns.usualJobs).toEqual(kept.list)
     expect((yield* jobsOf(two.turns, yield* two.turns.start("Third", build))).list).toEqual(kept.list)
     expect((yield* jobsOf(two.turns, yield* two.turns.start("With its own", build, builtInJobs))).list).toEqual(builtInJobs)
+    // Before a conversation has it, too. The built-in jobs can't be left out or renamed.
+    yield* two.turns.keepUsual([{ ...builtInJobs[0]!, name: "Other", on: false }])
+    expect(yield* two.turns.usualJobs).toEqual([{ ...builtInJobs[0]!, on: false }, ...builtInJobs.slice(1)])
     yield* Effect.promise(() => writeFile(crewFile, "{ broken"))
     expect(yield* two.turns.usualJobs).toEqual(builtInJobs)
     expect((yield* jobsOf(two.turns, first)).list).toEqual(kept.list)

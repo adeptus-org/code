@@ -79,6 +79,16 @@ export const changeJob = (jobs: Jobs, id: string, { on, model, effort }: JobChan
   return { jobs: jobs.map((job) => job.id === id ? changed : job) }
 }
 
+/** What a person changed of the usual crew before there is a conversation, by the ID of each job. */
+export type JobChanges = Readonly<Record<string, JobChange>>
+/** `jobs` with those changes. What wasn't changed stays as `jobs` has it, also when that is another crew by now. A change
+ * that can't be, such as of a job that is gone, is left out. */
+export const withChanges = (jobs: Jobs, changes: JobChanges): Jobs =>
+  Object.entries(changes).reduce((jobs, [id, change]) => {
+    const after = changeJob(jobs, id, change)
+    return "refused" in after ? jobs : after.jobs
+  }, jobs)
+
 /** The job that a helper was started for, from its brief. Logs from before there were jobs only tell whether it tests. */
 export const jobOf = (brief: Message | undefined): NonNullable<Message["job"]> => {
   if (brief?.job) return brief.job

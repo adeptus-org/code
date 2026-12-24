@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { toolsFor } from "./agent.server"
-import { aboutJob, alsoOf, builtInJobs, changeJob, completeJobs, isAway, sameJobs } from "./crew"
+import { aboutJob, alsoOf, builtInJobs, changeJob, completeJobs, isAway, sameJobs, withChanges } from "./crew"
 import { standingInstructions } from "./instructions.server"
 import type { Jobs } from "./threads"
 
@@ -68,4 +68,18 @@ it("tells a commander which jobs are on, and what to do without a builder or a t
   const none = told(turned("builder", "tester", "reviewer"))
   expect(none).toContain("turned off every job")
   expect(none).not.toContain("start one tester")
+})
+
+it("puts what a person changed over the usual crew, also when that is another one by then", () => {
+  const changes = { reviewer: { on: true }, builder: { model: "sonnet", effort: "high" }, tester: { model: "commander" }, gone: { on: true } } as const
+  const jobs = withChanges(builtInJobs, changes)
+  expect(jobs.map(({ id, on, runs }) => [id, on, runs])).toEqual([
+    ["builder", true, { model: "sonnet", effort: "high" }],
+    // A tester's model is always set, so that change can't be.
+    ["tester", true, { model: "sonnet", effort: "medium" }],
+    ["reviewer", true, undefined],
+  ])
+  const other = withChanges(builtInJobs, { builder: { on: false, model: "haiku", effort: "low" }, reviewer: { model: "haiku", effort: "low" } })
+  expect(withChanges(other, changes).map(({ on, runs }) => [on, runs?.model])).toEqual([[false, "sonnet"], [true, "sonnet"], [true, "haiku"]])
+  expect(withChanges(other, {})).toEqual(other)
 })

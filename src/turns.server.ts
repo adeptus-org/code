@@ -823,6 +823,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       yield* keepJobs(yield* jobsOf((yield* crewLead(thread)).entries))
       yield* changed
     }, Semaphore.withPermit(crewing))
+    /** Has new conversations start with `jobs`, which no conversation has yet. */
+    const keepUsual = Effect.fn("Turns.keepUsual")(function* (jobs: Jobs) {
+      yield* keepJobs(completeJobs(jobs))
+      yield* changed
+    }, Semaphore.withPermit(crewing))
     /** The crew of thread `id`, for a helper that it starts. One from before there were jobs gets the usual one now. */
     const settleCrew = Effect.fnUntraced(function* (id: string, run: Run) {
       const own = jobsIn((yield* current(run)).entries)
@@ -2865,7 +2870,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         Effect.andThen(watchHelpers), Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, reopenGoal, stopHelper, setAside, ask, guard, guardEdit, answer, retry, merge, putAway, closeTabs, setJob, keepCrew, usualJobs, refresh, others, list, older, merges, get, pulses, acts, open, crew, touch: changed, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, reopenGoal, stopHelper, setAside, ask, guard, guardEdit, answer, retry, merge, putAway, closeTabs, setJob, keepCrew, keepUsual, usualJobs, refresh, others, list, older, merges, get, pulses, acts, open, crew, touch: changed, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not
