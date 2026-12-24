@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Option, Scope } from "effect"
 import { builtInJobs } from "./crew"
-import type { Jobs, ThreadSummary } from "./threads"
+import type { Jobs, PlanStates, ThreadSummary } from "./threads"
 import { makeTurns } from "./turns.server"
 import { makeWorktrees } from "./worktree.server"
 
@@ -44,11 +44,13 @@ export interface Called {
 
 /** A server with the switch on, in a repository of its own. The stand-in agent runs each line of its prompt
  * that starts with "SH ", where it works, and with "HOLD" it goes on until `release`. The checks write their
- * names to `ran`, and fail while a file named "broken" exists. A builder that gets its work back runs the command in `mend`. */
+ * names to `ran`, and fail while a file named "broken" exists. A builder that gets its work back runs the command in `mend`.
+ * A turn on one of the models that `runOut` names ends as the plan runs out, once it ran its commands.
+ * With "HOLD AGAIN", the turn that goes on after that holds too. */
 export const conversing = Effect.gen(function* () {
   const { dir, git, write } = yield* repository
   const kept = join(dir, ".adeptus-code")
-  const [calls, ran, gate, mend] = [join(kept, "calls"), join(kept, "ran"), join(kept, "gate"), join(kept, "mend")]
+  const [calls, ran, gate, mend, out] = [join(kept, "calls"), join(kept, "ran"), join(kept, "gate"), join(kept, "mend"), join(kept, "out")]
   yield* Effect.promise(async () => {
     await mkdir(join(kept, "threads"), { recursive: true })
     await writeFile(calls, "")
@@ -57,14 +59,17 @@ export const conversing = Effect.gen(function* () {
   const script = `
     const fs = require("node:fs"), { execSync } = require("node:child_process"), calls = ${JSON.stringify(calls)}
     // Codex's app-server, which only holds until its release.
+    const outFor = (model) => { try { const out = JSON.parse(fs.readFileSync(${JSON.stringify(out)}, "utf8")); return out.models.includes(model) && out } catch {} }
     const codex = () => {
       const out = (line) => console.log(JSON.stringify(line)), threadId = crypto.randomUUID()
       const sandbox = { "read-only": "readOnly", "workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess" }
-      let token
+      let token, model
       require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
         const { id, method, params } = JSON.parse(line)
         if (id === undefined) return
         const open = method === "thread/start" || method === "thread/resume"
+        if (method === "account/rateLimits/read") return out({ id, result: { rateLimits: { limitId: "codex", primary: { usedPercent: 100, resetsAt: outFor(model)?.until }, secondary: null } } })
+        if (open) model = params.model
         if (open) token = params.config.mcp_servers["adeptus-code"].http_headers.Authorization.slice(7)
         out({ id, result: open ? { thread: { id: threadId }, model: params.model, modelProvider: "openai", approvalPolicy: params.approvalPolicy, approvalsReviewer: params.approvalsReviewer, sandbox: { type: sandbox[params.sandbox] } }
           : method === "account/read" ? { account: { type: "chatgpt" } }
@@ -72,6 +77,8 @@ export const conversing = Effect.gen(function* () {
         if (method !== "turn/start") return
         const prompt = params.input[0].text
         fs.appendFileSync(calls, JSON.stringify({ token, prompt, cwd: process.cwd(), args: process.argv.slice(1) }) + "\\n")
+        const limit = outFor(params.model ?? model)
+        if (limit) return out({ method: "turn/completed", params: { threadId, turn: { status: "failed", error: { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" } } } })
         const timer = setInterval(() => { if (prompt.includes("HOLD") && !fs.existsSync(calls + token)) return; clearInterval(timer); out({ method: "turn/completed", params: { threadId, turn: { status: "completed", durationMs: 1 } } }) }, 10)
       })
     }
@@ -89,8 +96,13 @@ export const conversing = Effect.gen(function* () {
       for (const [, command] of commands) execSync(command, { stdio: "pipe" })
       if (last.includes("Note from the server: your work isn't finished yet") && fs.existsSync(${JSON.stringify(mend)})) execSync(fs.readFileSync(${JSON.stringify(mend)}, "utf8"), { stdio: "pipe" })
       fs.appendFileSync(calls, JSON.stringify({ token, prompt, cwd: process.cwd(), args: process.argv.slice(1) }) + "\\n")
+      const limit = outFor(process.argv[process.argv.indexOf("--model") + 1])
+      if (limit) {
+        say({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: limit.window ?? "five_hour", ...(limit.until && { resetsAt: limit.until }) } })
+        return say({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: "You've hit your session limit", duration_ms: 1, num_turns: 1 })
+      }
       const end = () => say({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 })
-      if (results || !last.includes("HOLD")) return end()
+      if (results || !(last.includes("HOLD") || (last.includes("Note from the server: your plan ran out") && prompt.includes("HOLD AGAIN")))) return end()
       const timer = setInterval(() => { if (fs.existsSync(calls + token)) { clearInterval(timer); end() } }, 10)
     })
     }
@@ -98,12 +110,12 @@ export const conversing = Effect.gen(function* () {
   // A shell starts in a few milliseconds, and node on a Mac can take most of a second.
   const named = (name: string) => ["sh", "-c", `while [ -e '${gate}' ]; do sleep 0.02; done; echo ${name} >> '${ran}'; if [ -e broken ]; then echo "a.test.ts broke"; exit 1; fi`]
   /** Without `jobs`, the crew has nobody that tests, so that a builder's work is done once it is in. */
-  const start = (branches = true, keepFor?: "0 millis", jobs: Jobs = builtInJobs.map((job) => ({ ...job, on: job.id === "builder" }))) => Effect.gen(function* () {
+  const start = (branches = true, keepFor?: "0 millis", jobs: Jobs = builtInJobs.map((job) => ({ ...job, on: job.id === "builder" })), plans?: PlanStates) => Effect.gen(function* () {
     const scope = yield* Scope.make()
     // Also when the test ends without its shutdown, or no one would end the agents that hold.
     yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
     const worktrees = yield* makeWorktrees({ root: dir, checks: [named("types"), named("tests")] })
-    const turns = yield* Scope.provide(makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir: join(kept, "threads"), messages: true, worktrees, branches, ...(keepFor && { keepFor }) }), scope)
+    const turns = yield* Scope.provide(makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir: join(kept, "threads"), messages: true, worktrees, branches, ...(keepFor && { keepFor }), ...(plans && { plans: Effect.sync(() => plans) }) }), scope)
     yield* turns.keepUsual(jobs)
     yield* turns.resume
     return { turns, worktrees, shutdown: Scope.close(scope, Exit.void) }
@@ -112,8 +124,10 @@ export const conversing = Effect.gen(function* () {
   const call = (part: string) => received.pipe(Effect.map((all) => all.find(({ prompt }) => prompt.includes(part))),
     Effect.delay("10 millis"), Effect.repeat({ until: (found) => found !== undefined }), Effect.timeout("30 seconds"), Effect.map((found) => found!))
   const release = ({ token }: Called) => Effect.promise(() => writeFile(calls + token, ""))
+  /** Until `until`, in seconds by the clock, or until this is called without models. */
+  const runOut = (models: ReadonlyArray<string> = [], until?: number, window?: string) => Effect.promise(() => writeFile(out, JSON.stringify({ models, until, window })))
   const branchAt = (cwd: string) => git(cwd, "branch", "--show-current")
-  return { dir, git, write, start, received, call, release, branchAt, gate, mend, ran: text(kept, "ran") }
+  return { dir, git, write, start, received, call, release, runOut, branchAt, gate, mend, ran: text(kept, "ran") }
 })
 export type Turns = Effect.Success<ReturnType<typeof makeTurns>>
 /** A thread's summary, once `until` holds for it. */

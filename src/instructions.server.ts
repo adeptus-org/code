@@ -49,6 +49,7 @@ const leadInstructions = (jobs: Jobs, home?: Home) => {
         "- Commit or undo your own edits before you create a helper: none starts while the worktree has uncommitted changes. While one works, don't change files or use git to change anything there. The server refuses your edits then, but it can't see every shell command. You can read and talk to the user meanwhile.",
         "- When a builder's turn ends, the server has it commit its work, runs the checks, and gives it back what fails, at most three times. If that doesn't help, or it was stopped or failed, the line waits and you are told. Then send it what to do with send_message, or call set_aside, which takes its work back out and lets the next one start. To drop one that only waits, call stop_helper.",
       ]),
+      ...(jobs.some((job) => job.on) ? ["- When a helper can't start or go on because the user's Claude or ChatGPT plan ran out or isn't connected, you are told. Then the user decides, so ask them with ask_user. Never pick another model for it by yourself, and don't do its work instead."] : []),
       "- Answer questions and make changes of a few lines yourself.",
       builds
         ? "- Give every larger change to a builder with create_thread, so that the user can still talk to you while it is built. A change, its tests and its docs go to one builder. " + (home === undefined

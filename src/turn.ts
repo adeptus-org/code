@@ -1,8 +1,8 @@
 import { Cause, Clock, Context, Deferred, Effect, Fiber, FiberHandle, Layer, Match, Option, PubSub, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
 import { Loads, Store } from "@adeptus/core/advanced"
 import type { RefreshStatus } from "@adeptus/core/web"
-import { Decision, Due, LineNotice, Message, Notice, readPrompt, Result, Stopped, Unready, type Asked } from "./prompt"
-import { Actions, Ask, Check, defaultEffort, Effort, Jobs, Merged, Mode, Model, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type FileChange, type Versions } from "./threads"
+import { Decision, Due, LineNotice, Message, Notice, readPrompt, Result, Resumes, Stopped, Unready, type Asked } from "./prompt"
+import { Actions, Ask, Check, defaultEffort, Effort, Jobs, Merged, Mode, Model, Out, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type FileChange, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -64,6 +64,10 @@ export const TurnEvent = Schema.Union([
     // On the first turn of a thread that leads a conversation: the jobs before the merge count from its start. In one from
     // before that, they count once a builder starts that is newer.
     gated: Schema.optional(Schema.Boolean),
+    // Set when this turn goes on with one that was cut off because its plan ran out: on `model`, if the person picked another.
+    resumes: Schema.optional(Resumes),
+    // True when the person knows that the plan of its model ran out, and wants it tried all the same.
+    anyway: Schema.optional(Schema.Boolean),
     ...Choice,
     // Left out by logs written before turns recorded an effort: what they ran at isn't known.
     effort: Schema.optional(Effort),
@@ -100,7 +104,10 @@ export const TurnEvent = Schema.Union([
     // How many tokens the model's context can hold.
     limit: Schema.optional(Schema.Number),
   }),
-  Schema.TaggedStruct("failed", { reason: Schema.String }),
+  // `limit` when its plan ran out. Such a turn is no fail of the agent's.
+  Schema.TaggedStruct("failed", { reason: Schema.String, limit: Schema.optional(Out) }),
+  // The commander knows that the plan for this turn ran out, so it isn't told again.
+  Schema.TaggedStruct("out", {}),
   // Whether the work of the turn that just ended was merged, as which commit, or why not. Without
   // a commit there was nothing to merge.
   Schema.TaggedStruct("landed", { ok: Schema.Boolean, commit: Schema.optional(Schema.String), /** Where the target branch was before. */ base: Schema.optional(Schema.String), reason: Schema.optional(Schema.String), checks: Schema.optional(Schema.Array(Check)) }),
@@ -159,7 +166,7 @@ export const TurnEvent = Schema.Union([
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew", "begun", "worked", "aside", "verdict"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew", "begun", "worked", "aside", "verdict", "out"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -190,7 +197,7 @@ export type Status =
   | { readonly _tag: "Connecting" }
   | { readonly _tag: "Running"; readonly model: string; readonly waiting?: number }
   | { readonly _tag: "Done"; readonly ok: boolean; readonly left?: number; readonly ms: number; readonly turns?: number; readonly tokens?: number; readonly cached?: number; readonly cost?: number }
-  | { readonly _tag: "Failed"; readonly reason: string }
+  | { readonly _tag: "Failed"; readonly reason: string; readonly limit?: Out | undefined }
 
 const decode = Schema.decodeUnknownOption(wire)
 const terminal = (entry: Entry) => entry.event._tag === "done" || entry.event._tag === "failed"
@@ -432,7 +439,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
         return Effect.andThen(settle(event.ok ? "done" : "failed", at), SubscriptionRef.set(status, { _tag: "Done", ...result, cost }))
       }
       case "failed":
-        return Effect.andThen(settle("failed", at), SubscriptionRef.set(status, { _tag: "Failed", reason: event.reason }))
+        return Effect.andThen(settle("failed", at), SubscriptionRef.set(status, { _tag: "Failed", reason: event.reason, limit: event.limit }))
       case "landed":
         landed = event
         return Effect.void
@@ -456,6 +463,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       case "worked":
       case "aside":
       case "verdict":
+      case "out":
         return Effect.void
     }
   }

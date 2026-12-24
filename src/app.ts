@@ -1687,6 +1687,8 @@ const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { starts, began, ...kn
     Unready: (unready) => drawCheck(ui, unready, known.parent !== undefined),
     Line: (line) => drawLine(ui, line, known.others),
     Due: (due) => drawDue(ui, due),
+    Resumes: ({ model }) => ui.el("section", { class: "results", "aria-label": "It goes on" },
+      ui.el("strong", {}, model === undefined ? "It goes on after its plan ran out" : `It goes on with ${modelName(model)}`)),
     Decision: ({ command, approved, text }) => ui.el("div", { class: "user-message" }, approved ? "Approved" : text, ui.el("code", {}, command)),
     Results: ({ results }) => drawResults(ui, results, known),
     Notices: ({ notices }) => drawNotices(ui, notices, known.others),

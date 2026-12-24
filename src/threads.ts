@@ -19,6 +19,21 @@ export const lesserMode = (a: Mode, b: Mode): Mode => Mode.literals.find((mode) 
 export const Model = Schema.Literals(["default", "claude-opus-5-6", "opus", "sonnet", "haiku", "gpt-6.3-astra", "gpt-6.2-sol"])
 export type Model = typeof Model.Type
 export const providerOf = (model: string) => model.startsWith("gpt-") ? "codex" : "claude"
+export const Provider = Schema.Literals(["claude", "codex"])
+export type Provider = typeof Provider.Type
+/** What ran out of a plan, and until when. */
+export const Out = Schema.Struct({
+  /** The only models it ran out for. Without them, it did for all. */
+  models: Schema.optional(Schema.Array(Model)),
+  /** When it is back, by the clock. Missing when the agent didn't say. */
+  until: Schema.optional(Schema.Number),
+})
+export type Out = typeof Out.Type
+/** A plan that ran out, and since when the server knows. */
+export const Limit = Schema.Struct({ ...Out.fields, provider: Provider, since: Schema.Number })
+export type Limit = typeof Limit.Type
+export const Limits = Schema.Array(Limit)
+export type Limits = typeof Limits.Type
 /** The Opus a turn runs on when it asks for the default, or for the retired "opus" alias. */
 export const defaultOpus = "claude-opus-5-6" as const
 export const pinnedModel = (model: Model): Model => model === "default" || model === "opus" ? defaultOpus : model
@@ -122,6 +137,8 @@ export const Conversation = Schema.Struct({
   /** Why a job of the crew, such as a test, has still to pass before it can be merged. It is also the `why` when nothing
    * else holds it back. */
   needs: Schema.optional(Schema.String),
+  /** The plan that ran out, when that is what it waits for. */
+  limit: Schema.optional(Limit),
   /** The checks that ran when it failed. */
   checks: Schema.optional(Schema.Array(Check)),
   /** Oldest first. */
@@ -232,6 +249,8 @@ export const Pulse = Schema.Struct({
     reason: Schema.String,
     /** The time the reason speaks of. */
     at: Schema.optional(Schema.Number),
+    /** The plan that it waits for. */
+    limit: Schema.optional(Limit),
   }),
   /** How many of its newest actions go in circles, from the first failure on. */
   circles: Schema.optional(Schema.Number),
@@ -294,8 +313,10 @@ export const InLine = Schema.Struct({
    * - `waits`: that one waits too
    * - `stuck`: that one's work isn't finished, and somebody has to see to it
    * - `edits`: that one is the commander, whose worktree has uncommitted edits or is on something else
-   * - `room`: that one is one of the helpers that only plan, of which as many work as may */
-  why: Schema.Literals(["works", "waits", "stuck", "edits", "room"]),
+   * - `room`: that one is one of the helpers that only plan, of which as many work as may
+   * - `plan`: its own plan ran out, which `limit` tells, and `thread` is the commander */
+  why: Schema.Literals(["works", "waits", "stuck", "edits", "room", "plan"]),
+  limit: Schema.optional(Limit),
 })
 export type InLine = typeof InLine.Type
 
@@ -352,6 +373,8 @@ export const ThreadSummary = Schema.Struct({
   stopped: Schema.optional(Schema.Struct({ by: StoppedBy, at: Schema.Number })),
   /** Why its newest turn failed, in the agent's words. */
   failure: Schema.optional(Schema.String),
+  /** The plan that ran out, if that is why. */
+  limit: Schema.optional(Limit),
   /** What its agent asked the user, until they write to the thread again. */
   ask: Schema.optional(Ask),
   askedAt: Schema.optional(Schema.Number),
@@ -379,8 +402,6 @@ export type ThreadSummary = typeof ThreadSummary.Type
 export const needsYou = (threads: ReadonlyArray<ThreadSummary>) => threads.filter(({ ask, state, inactive, parent }) =>
   ask !== undefined || (state === "failed" && !inactive && !threads.some(({ id }) => id === parent)))
 
-export const Provider = Schema.Literals(["claude", "codex"])
-export type Provider = typeof Provider.Type
 /** Whether an agent is signed in to its plan, or `unanswered` when it didn't say, which isn't a no. While someone signs in, `url` is the page to open:
  * Claude's shows a code to `paste` back here, and ChatGPT's asks for `code`. */
 export const Account = Schema.Struct({
@@ -483,7 +504,7 @@ export const CrewView = Schema.Struct({
 })
 export type CrewView = typeof CrewView.Type
 // The crew is that of the page's own thread, if it is in one.
-const panes = { ...repository, plans: Schema.optional(PlanStates), beside: Schema.NullOr(OpenThread), crew: Schema.NullOr(CrewView) }
+const panes = { ...repository, plans: Schema.optional(PlanStates), limits: Schema.optional(Limits), beside: Schema.NullOr(OpenThread), crew: Schema.NullOr(CrewView) }
 export const MissingThread = Schema.Struct({ ...panes, id: Schema.Null })
 export const ThreadView = Schema.Union([
   Schema.Struct({ ...panes, ...OpenThread.fields }),
@@ -574,6 +595,8 @@ export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
     /** The main checkout. */
     checkout: Place,
     plans: PlanStates,
+    /** The plans that ran out. */
+    limits: Schema.optional(Limits),
     /** The usual crew, which a new conversation starts with. */
     usualJobs: Schema.optional(Jobs),
     threads: Schema.Array(ThreadSummary),

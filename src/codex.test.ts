@@ -29,7 +29,7 @@ const run = (scenario: string) => codexTurn(
         const server = params.config.mcp_servers['adeptus-code']
         if (params.approvalPolicy !== approval || params.approvalsReviewer !== reviewer || params.sandbox !== sandbox ||
             params.config.sandbox_workspace_write?.network_access !== (mode === 'build' ? true : undefined) ||
-            server.default_tools_approval_mode || server.enabled_tools.join() !== 'list_threads,ask_user,set_plan,report' + (build ? ',send_message,create_thread,stop_helper,set_aside,reopen_goal' : '') ||
+            server.default_tools_approval_mode || server.enabled_tools.join() !== 'list_threads,ask_user,set_plan,report' + (build ? ',send_message,create_thread,stop_helper,set_aside,change_model,reopen_goal' : '') ||
             server.enabled_tools.some(name => (server.tools[name]?.approval_mode === 'approve') === (name === 'list_threads'))) process.exit(1)
         return result({thread:{id:'saved'}, model:params.model, modelProvider:params.modelProvider,
           approvalPolicy:params.approvalPolicy, approvalsReviewer:scenario === 'unreviewed' ? 'user' : params.approvalsReviewer,
@@ -42,6 +42,15 @@ const run = (scenario: string) => codexTurn(
         return result({})
       }
       // The turn asks for max, which Codex doesn't have, so it starts at xhigh.
+      if (method === 'account/rateLimits/read' && scenario !== 'out-silent') {
+        const window = (usedPercent, resetsAt) => ({usedPercent, windowDurationMins:300, resetsAt})
+        const week = {limitId:'codex', normalModelSlug:null, primary:window(100, 1798155600), secondary:window(100, 1798387200)}
+        const own = {limitId:'sol', normalModelSlug:'gpt-6.2-sol', primary:window(100, 1798155600), secondary:null}
+        const fine = {limitId:'codex', primary:window(99, 1798155600), secondary:null}
+        if (scenario === 'out-error') return send({id, error:{message:'no'}})
+        return result({rateLimits: week, rateLimitsByLimitId: scenario === 'out-model' ? {codex:fine, sol:own} : scenario === 'out-other' ? {codex:fine, astra:{...own, limitId:'astra', normalModelSlug:'gpt-6.3-astra'}} : {codex:week}})
+      }
+      if (method === 'account/rateLimits/read') process.exit(0)
       if (method !== 'turn/start' || params.input[0].text !== 'review' || params.effort !== 'xhigh' || routed !== (scenario === 'delivery')) process.exit(1)
       result({})
       const notify = (method, data) => send({method,params:{threadId:'saved', ...data}})
@@ -52,6 +61,10 @@ const run = (scenario: string) => codexTurn(
         notify('item/started',{item})
         notify('item/completed',{item})
         return notify('turn/completed',{turn:{status:'completed', durationMs:450}})
+      }
+      if (scenario.startsWith('out')) {
+        send({method:'account/rateLimits/updated', params:{rateLimits:{limitId:'codex', primary:{usedPercent:100, windowDurationMins:10080, resetsAt:1798387200}, secondary:null}}})
+        return notify('turn/completed',{turn:{status:'failed',error:{message:"You've hit your usage limit.", codexErrorInfo:'usageLimitExceeded', additionalDetails:null}}})
       }
       if (scenario === 'limit') return notify('turn/completed',{turn:{status:'failed',error:{message:'Usage limit reached'}}})
       notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens:1030,cachedInputTokens:820},last:{totalTokens:30,cachedInputTokens:20},modelContextWindow:400}})
@@ -117,6 +130,20 @@ it.live("refuses non-plan accounts and sandbox changes, and preserves usage erro
       expect(yield* run(scenario)).toEqual([{ _tag: "failed", reason: expect.stringContaining("force-pushes") }])
     }
     expect((yield* run("limit")).at(-1)).toEqual({ _tag: "failed", reason: "Usage limit reached" })
+  }),
+)
+
+it.live("asks Codex until when its plan ran out, once a turn hits a limit", () =>
+  Effect.gen(function* () {
+    const last = (scenario: string) => Effect.map(run(scenario), (events) => events.at(-1))
+    const out = { _tag: "failed", reason: "Your ChatGPT plan ran out." }
+    // The five hours end before the week does.
+    expect(yield* last("out")).toEqual({ ...out, limit: { until: 1798387200_000 } })
+    expect(yield* last("out-model")).toEqual({ _tag: "failed", reason: "Your ChatGPT plan ran out of GPT-6.2 Sol.", limit: { models: ["gpt-6.2-sol"], until: 1798155600_000 } })
+    // Another model's limit says nothing of this one.
+    expect(yield* last("out-other")).toEqual({ ...out, limit: {} })
+    // Without an answer, what it said during the turn counts.
+    for (const scenario of ["out-error", "out-silent"]) expect(yield* last(scenario)).toEqual({ ...out, limit: { until: 1798387200_000 } })
   }),
 )
 

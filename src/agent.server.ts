@@ -90,7 +90,7 @@ export const agentProcess = ([file, ...args]: ReadonlyArray<string>, cwd: string
 export const toolsFor = (mode: Mode, helper: boolean, judges = false) => {
   const acts = mode !== "plan"
   return {
-    has: ["list_threads", "ask_user", ...(helper ? ["goal_done", ...(judges && acts ? ["verdict"] : [])] : ["set_plan", "report"]), ...(acts ? ["send_message", ...(helper ? [] : ["create_thread", "stop_helper", "set_aside", "reopen_goal"])] : [])],
-    lacks: [...(helper ? ["set_plan", "report", "create_thread", "stop_helper", "set_aside", "reopen_goal"] : ["goal_done"]), ...(judges && acts ? [] : ["verdict"])],
+    has: ["list_threads", "ask_user", ...(helper ? ["goal_done", ...(judges && acts ? ["verdict"] : [])] : ["set_plan", "report"]), ...(acts ? ["send_message", ...(helper ? [] : ["create_thread", "stop_helper", "set_aside", "change_model", "reopen_goal"])] : [])],
+    lacks: [...(helper ? ["set_plan", "report", "create_thread", "stop_helper", "set_aside", "change_model", "reopen_goal"] : ["goal_done"]), ...(judges && acts ? [] : ["verdict"])],
   }
 }

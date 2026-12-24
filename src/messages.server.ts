@@ -121,6 +121,19 @@ const SetAside = Tool.make("set_aside", {
   ...turnTool,
 })
 
+const ChangeModel = Tool.make("change_model", {
+  description:
+    "Have a thread you created go on with another model, because the plan of its own ran out or isn't connected. Only once the user has picked that model: ask them with ask_user first. " +
+    "It keeps its place in the line, its files and what it did. With the model it already has, it tries that again now. Without this tool it goes on by itself once its plan is back.",
+  parameters: Schema.Struct({
+    thread: helperId,
+    model: Model.annotate({ description: "The model that the user picked: claude-opus-5-6, sonnet and haiku are Claude, the gpt- models are Codex." }),
+    effort: Schema.optionalKey(Effort).annotate({ description: "How hard it thinks, from low to max. Leave it out to keep what it has." }),
+  }),
+  success: Schema.String,
+  ...turnTool,
+})
+
 const GoalDone = Tool.make("goal_done", {
   description: "Mark one of the goals of your job as reached, once you have checked that it is. The thread that gave you the job and the user see it.",
   parameters: Schema.Struct({ goal: Schema.Number.annotate({ description: "The goal's number, from 1, as your job lists it." }) }),
@@ -179,7 +192,7 @@ const AskUser = Tool.make("ask_user", {
   // It changes no files. Claude Code refuses any tool without this in Plan.
 }).annotate(Tool.Readonly, true)
 
-const messaging = (branched: boolean) => Toolkit.make(SendMessage, createThread(branched), ListThreads, AskUser, SetPlan, Report, StopHelper, SetAside, GoalDone, Verdict, ReopenGoal)
+const messaging = (branched: boolean) => Toolkit.make(SendMessage, createThread(branched), ListThreads, AskUser, SetPlan, Report, StopHelper, SetAside, ChangeModel, GoalDone, Verdict, ReopenGoal)
 
 const bearer = /^Bearer (\S+)$/
 
@@ -215,6 +228,7 @@ const handlers = (tools: Messaging) => tools.toLayer(
       reopen_goal: ({ thread, goal }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.reopenGoal(token, thread, goal))),
       stop_helper: ({ thread }) => Effect.flatMap(calling, ({ token, origin }) => Effect.flatMap(Turns, (turns) => turns.stopHelper(token, thread).pipe(Effect.provideService(ServerOrigin, origin)))),
       set_aside: ({ thread }) => Effect.flatMap(calling, ({ token, origin }) => Effect.flatMap(Turns, (turns) => turns.setAside(token, thread).pipe(Effect.provideService(ServerOrigin, origin)))),
+      change_model: ({ thread, model, effort }) => Effect.flatMap(calling, ({ token, origin }) => Effect.flatMap(Turns, (turns) => turns.changeModel(token, thread, model, effort).pipe(Effect.provideService(ServerOrigin, origin)))),
       ask_user: ({ others = [], ...question }) =>
         Effect.gen(function* () {
           const { token } = yield* calling
@@ -225,7 +239,7 @@ const handlers = (tools: Messaging) => tools.toLayer(
           const { token } = yield* calling
           const turns = yield* Turns
           const threads = yield* turns.others(token)
-          return threads.map(({ id, title, state, inLine, stuck }) => ({ id, title: title.split("\n")[0]!.trim(), state: inLine ? "waiting in line" : stuck ? state + ", its work isn't finished" : state }))
+          return threads.map(({ id, title, state, inLine, stuck, limit, parent }) => ({ id, title: title.split("\n")[0]!.trim(), state: limit && parent ? "waiting, because its plan ran out" : inLine ? "waiting in line" : stuck ? state + ", its work isn't finished" : state }))
         }),
     }),
   ),

@@ -71,9 +71,14 @@ export type Notice = typeof Notice.Type
 export const Stopped = Schema.Struct({ thread: Schema.String, at: Schema.Number })
 export type Stopped = typeof Stopped.Type
 
-/** Why the line of helpers doesn't move, and the one that is next in it. */
-export const LineNotice = Schema.Struct({ thread: Schema.String, reason: Schema.String })
+/** Why the line of helpers doesn't move, and the one that is next in it. `plan` when its plan ran out, which is back at
+ * `until` if that is known. */
+export const LineNotice = Schema.Struct({ thread: Schema.String, reason: Schema.String, plan: Schema.optional(Schema.Boolean), until: Schema.optional(Schema.Number) })
 export type LineNotice = typeof LineNotice.Type
+
+/** A turn that goes on with one that was cut off because its plan ran out, on `model` if the person picked another. */
+export const Resumes = Schema.Struct({ model: Schema.optional(Schema.String) })
+export type Resumes = typeof Resumes.Type
 
 /** The jobs that have to pass next, such as a test once the builders are done, and the commit that is to pass. */
 export const Due = Schema.Struct({ moment: Starts.pick(["builders", "merge"]), jobs: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })), work: Schema.String })
@@ -109,6 +114,7 @@ export const Asked = Schema.Union([
   Schema.TaggedStruct("Unready", Unready.fields),
   Schema.TaggedStruct("Line", LineNotice.fields),
   Schema.TaggedStruct("Due", Due.fields),
+  Schema.TaggedStruct("Resumes", Resumes.fields),
 ])
 export type Asked = typeof Asked.Type
 
@@ -138,7 +144,7 @@ const legacyNotes = (text: string): ReadonlyArray<Note> => {
 }
 
 /** Reads a prompt from a thread's log. */
-export const readPrompt = ({ text, forwarded, from, results, notices, stops, decision, unready, line, due, about }: {
+export const readPrompt = ({ text, forwarded, from, results, notices, stops, decision, unready, line, due, about, resumes }: {
   readonly text: string
   readonly forwarded?: boolean | undefined
   readonly from?: ReadonlyArray<Message> | undefined
@@ -150,7 +156,9 @@ export const readPrompt = ({ text, forwarded, from, results, notices, stops, dec
   readonly line?: LineNotice | undefined
   readonly due?: Due | undefined
   readonly about?: string | undefined
+  readonly resumes?: Resumes | undefined
 }): Asked => {
+  if (resumes) return { _tag: "Resumes", ...resumes }
   if (decision) return { _tag: "Decision", ...decision }
   if (results?.length) return { _tag: "Results", results }
   if (notices?.length) return { _tag: "Notices", notices }

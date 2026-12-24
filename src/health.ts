@@ -3,6 +3,7 @@ import { checkCommands, lowContext, quietAfter, sameErrors } from "./health.sett
 import { describeStep, editPreviews, shellCommand } from "./step"
 import type { Notice } from "./prompt"
 import type { Act, Goal, Pulse, ThreadSummary } from "./threads"
+import { planNames } from "./limits"
 import type { Entry, Step } from "./turn"
 
 // What a helper did, as one action per tool call, and how it is doing. Both come from its log alone:
@@ -210,10 +211,12 @@ export const healthOf = (
     readonly untested?: boolean | undefined
     /** What it said last of the work that it tested or reviewed. */
     readonly verdict?: boolean | undefined
+    /** The plan that ran out, while it waits for that. */
+    readonly limit?: ThreadSummary["limit"]
   },
   entries: ReadonlyArray<Entry>, now: number, limits: ReadonlyMap<string, number> = new Map(), actions = actionsOf(entries),
 ): Pulse["health"] => {
-  const { state, waiting, worktree, failure, ask, waitsFor, stopped, behind, aside, untested, verdict } = thread
+  const { state, waiting, worktree, failure, ask, waitsFor, stopped, behind, aside, untested, verdict, limit } = thread
   const { last, at } = newestOf(entries)
   const running = state === "running" && worktree?.state !== "merging"
   const troubles = troublesIn(thread, entries, now, limits, actions)
@@ -222,6 +225,7 @@ export const healthOf = (
   return Match.value({ state, merge: worktree?.state }).pipe(
     Match.withReturnType<Pulse["health"]>(),
     Match.when(() => aside !== undefined, () => ({ word: "Stopped", reason: "Its work was set aside", at: aside!.at })),
+    Match.when(() => limit !== undefined, () => ({ word: "Waiting", reason: `For the ${planNames[limit!.provider]} plan`, limit, at })),
     Match.when(() => behind !== undefined, () => ({ word: "Waiting", reason: behind === "" ? "To start" : "For " + behind, at })),
     // Someone chose this, so it says more than how the helper was doing.
     Match.when(() => stopped !== undefined, () => ({ word: "Stopped", reason: stopped!.by === "commander" ? "By the commander" : "By you", at: stopped!.at })),
