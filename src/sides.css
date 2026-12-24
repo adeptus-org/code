@@ -57,8 +57,8 @@
     /* The first page starts with the open tab in sight, or without one the newest, before any script. A browser that can't do that holds
      * the tab at the right edge until the script has scrolled to it, in the same place: these count from
      * inside the strip's padding. Afterwards it is off: until someone scrolls the strip, Chrome would scroll again to each tab
-     * that opens, also to one in sight. */
-    nav:not([data-measured]) :is(.tab[data-open], .tab-strip:not(:has([data-open])) > :last-child) { scroll-initial-target: nearest; }
+     * that opens, also to one in sight. It puts the tab near the left edge, so for the second it would cut the first, though both fit. */
+    nav:not([data-measured]) :is(.tab[data-open]:nth-child(n + 3), .tab-strip:not(:has([data-open])) > :last-child) { scroll-initial-target: nearest; }
     @supports not (scroll-initial-target: nearest) {
       nav:not([data-measured]) .tab[data-open] { position: sticky; right: 60px; }
       nav:not([data-measured]) .tab[data-open]:last-child { right: 0; }
@@ -87,8 +87,8 @@
     .tab[data-open]:first-child::before { content: none; }
     > .bar-top:has(> nav:not([data-before]) > .tab-strip > .tab[data-open]:first-child) ~ * { --corner: 0px; }
 
-    /* Between two resting tabs is a line, but not beside the one under the pointer or with the focus. */
-    .tab:not([data-open]) + .tab:not([data-open])::after { content: ""; position: absolute; top: 11px; left: -1px; width: 1px; height: 16px; background: var(--line); }
+    /* Between two resting tabs is a line, but not beside the one under the pointer or with the focus. `:where` lets that one's own rule win. */
+    .tab:not([data-open]) + :where(.tab:not([data-open]))::after { content: ""; position: absolute; top: 11px; left: -1px; width: 1px; height: 16px; background: var(--line); }
     .tab:is(:hover, :has(:focus-visible)):not([data-open])::after, .tab:is(:hover, :has(:focus-visible)) + .tab:not([data-open])::after { content: none; }
 
     .tab-link { position: relative; isolation: isolate; display: flex; align-items: center; gap: 0 8px; height: 37px; padding: 0 12px 1px; color: var(--text2); font-weight: 500; text-decoration: none; }

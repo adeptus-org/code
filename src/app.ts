@@ -3070,16 +3070,16 @@ const OpenBeside = Page.component(
  * person, and the nearest of them. */
 interface Edge { readonly more: boolean; readonly needs: number; readonly nearest?: string | undefined }
 interface Edges { readonly left: Edge; readonly right: Edge }
-/** How far the fade at an edge reaches with its button. The styles scroll a tab clear of it. */
-const fade = 62
+/** How far from an edge its button hides a sign. Past that the fade leaves enough of it to read, and the styles scroll a tab clear of both. */
+const covered = 50
 /** `before` and `after` are how far the strip scrolls each way. `signs` are the signs of the tabs that need
  * the person, in order: a tab whose sign can be seen isn't hidden. */
 export const edgesOf = ({ left, right, before, after }: { readonly left: number; readonly right: number; readonly before: number; readonly after: number },
   signs: ReadonlyArray<{ readonly id: string; readonly left: number; readonly right: number }>): Edges => {
   // Less than a pixel is only rounding. From there on an open tab no longer lines up with the page.
   const [back, on] = [before > 1, after > 1]
-  const past = back ? signs.filter((sign) => sign.left < left + fade) : []
-  const ahead = on ? signs.filter((sign) => sign.right > right - fade) : []
+  const past = back ? signs.filter((sign) => sign.left < left + covered) : []
+  const ahead = on ? signs.filter((sign) => sign.right > right - covered) : []
   return { left: { more: back, needs: past.length, nearest: past.at(-1)?.id }, right: { more: on, needs: ahead.length, nearest: ahead[0]?.id } }
 }
 
