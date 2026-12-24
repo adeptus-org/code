@@ -176,7 +176,7 @@ it.effect("merges a conversation and puts it away and back, from whichever page 
           merge: (id, head) => head === "old" ? Effect.fail("It has changed since.") : Effect.sync(() => { asked.push(["merge", id, head]); return "abc1234" }),
           putAway: (id, away) => Effect.sync(() => void asked.push(["putAway", id, away])),
           closeTabs: (ids, to) => Effect.sync(() => void asked.push(["closeTabs", ...ids, to])),
-          read: Option.none, get: Option.none, open: Option.none,
+          read: Option.none, soFar: Option.none, get: Option.none, open: Option.none,
         }),
         Layer.mock(Accounts, {}),
         Layer.mock(WorkingTree, { edited: () => 0, place: () => undefined }),

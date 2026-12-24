@@ -59,7 +59,7 @@ export const anchorAt = (turn: number, blocks: ReadonlyArray<Block>): Anchor | u
 }
 
 /** How far to scroll to have `anchor` at the top again, given the blocks its turn has now and where that turn
- * ends. Undefined while the log hasn't come as far as that block. */
+ * ends. Undefined when that block is gone. */
 export const scrollFor = ({ block, offset, height }: Anchor, blocks: ReadonlyArray<Block>, end: number): number | undefined => {
   const at = blocks[block]
   if (at === undefined) return undefined

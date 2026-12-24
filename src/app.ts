@@ -10,7 +10,7 @@ import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
 import { Palette, PickBeside } from "./palette"
 import { readPrompt, type Asked as Prompted, type Note, type Notice as HealthNotice, type Result, type Stopped } from "./prompt"
 import { describeStep, doing, doingNow, editPreviews, stepsSentence } from "./step"
-import { backgroundCommands, Choice, LiveFeed, SideTurn, Turn, type Landed, type Pane, type Status, type Step, type TurnState } from "./turn"
+import { backgroundCommands, Choice, LiveFeed, logEndpoint, Opened, SideTurn, Turn, type Landed, type Pane, type Status, type Step, type TurnReader, type ReadThread } from "./turn"
 import {
   actionsEndpoint,
   CommitRefused,
@@ -61,7 +61,7 @@ import { Dictation, StopWhileRecording, tellPlan, VoiceBar, VoiceButton } from "
 import { type Anchor, anchorAt, type Block, foldsAfter, isOpen, Left, nowhere, scrollFor } from "./place"
 
 /** The reads the browser fetches from the server; the generated entries wire them. */
-export const queries = [workspaceEndpoint, threadEndpoint, plansEndpoint, actionsEndpoint, mergedEndpoint] as const
+export const queries = [workspaceEndpoint, threadEndpoint, plansEndpoint, actionsEndpoint, mergedEndpoint, logEndpoint] as const
 
 /** `text`, with its advice to connect a plan as a link to that page. */
 const linked = (ui: Page.TemplateUI, text: string) => {
@@ -1255,7 +1255,7 @@ const ChangesDrawer = Page.component(
     return Drawer(ui, {
       id: "changes-drawer", title: "Changes", look: phone ? "tall" : "side", open, finalFocus: ".changes-button",
       onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)),
-      host: { ref: followRoom() },
+      host: { ref: followRoom(), "data-room": room },
       content: ({ close }) => [
         sidePanelHead(ui, { shown: "changes", count: fileCount(countedIn(props.shown)), changes: panelHref(props.closed, "changes"), ...(props.crewed && !phone && { crew: panelHref(props.closed, "crew") }) },
           close("Close changes")),
@@ -1359,11 +1359,11 @@ const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, busy: bool
   )
 }
 
-const turnIn = (pane: Pane): Effect.Effect<TurnState, never, Turn | SideTurn> => panes[pane]
+const turnIn = (pane: Pane): Effect.Effect<TurnReader, never, Turn | SideTurn> => panes[pane]
 
 const Reply = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ reply: turns[pane].reply, status: turns[pane].status }) },
-  (_: { readonly pane: Pane }, _services, ui, { reply, status }) =>
+  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ reply: turns[pane].of(log).reply, status: turns[pane].of(log).status }) },
+  (_: { readonly pane: Pane; readonly log: ReadThread["log"] }, _services, ui, { reply, status }) =>
     drawReply(ui, reply, status._tag === "Running" || status._tag === "Connecting"),
 )
 
@@ -1403,8 +1403,8 @@ const drawPassed = (ui: Page.TemplateUI, { crewed, passed }: Known, turn: number
 
 /** What the newest turn passed on. */
 const NewestPassed = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, history: turns[pane].history }) },
-  ({ thread }: { readonly pane: Pane; readonly thread: OpenThread }, _services, ui, { prompt, history }) =>
+  { uses: panes, follows: (turns, { pane, thread }: { readonly pane: Pane; readonly thread: ReadThread }) => ({ prompt: turns[pane].of(thread.log).prompt, history: turns[pane].of(thread.log).history }) },
+  ({ thread }: { readonly pane: Pane; readonly thread: ReadThread }, _services, ui, { prompt, history }) =>
     ui.el("div", { class: "notes-in" }, ...drawPassed(ui, knownOf(thread), prompt === "" ? thread.turns : history.length + 1)),
 )
 
@@ -1521,8 +1521,8 @@ const drawMerges = (ui: Page.TemplateUI, into: MergedInto, from: number | undefi
   from === undefined ? [] : into.merges.filter(({ at }) => at >= from && (to === undefined || at < to)).map((merge) => drawMerge(ui, merge, into))
 /** Those after the newest turn. */
 const NewestMerges = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, began: turns[pane].began }) },
-  ({ thread }: { readonly pane: Pane; readonly thread: OpenThread }, _services, ui, { prompt, began }) =>
+  { uses: panes, follows: (turns, { pane, thread }: { readonly pane: Pane; readonly thread: ReadThread }) => ({ prompt: turns[pane].of(thread.log).prompt, began: turns[pane].of(thread.log).began }) },
+  ({ thread }: { readonly pane: Pane; readonly thread: ReadThread }, _services, ui, { prompt, began }) =>
     ui.el("div", { class: "newest-merges" }, ...drawMerges(ui, mergedInto(thread), prompt ? began : thread.began, undefined)),
 )
 
@@ -1552,8 +1552,8 @@ const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { starts, began, ...kn
 
 /** What the newest turn was asked: the server's answer first, then the log's. */
 const Asked = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, asked: turns[pane].asked, history: turns[pane].history, began: turns[pane].began }) },
-  ({ thread }: { readonly thread: OpenThread; readonly pane: Pane }, _services, ui, { prompt, asked, history, began }) =>
+  { uses: panes, follows: (turns, { pane, thread }: { readonly pane: Pane; readonly thread: ReadThread }) => ({ prompt: turns[pane].of(thread.log).prompt, asked: turns[pane].of(thread.log).asked, history: turns[pane].of(thread.log).history, began: turns[pane].of(thread.log).began }) },
+  ({ thread }: { readonly thread: ReadThread; readonly pane: Pane }, _services, ui, { prompt, asked, history, began }) =>
     prompt ? drawPrompt(ui, asked, { ...knownOf(thread), starts: history.length === 0, began })
       : drawPrompt(ui, thread.asked, { ...knownOf(thread), starts: thread.turns === 1, began: thread.began }),
 )
@@ -1581,16 +1581,16 @@ const endOf = (began: number | undefined, elapsed: number) => (began === undefin
 
 /** The end of the newest turn's reply. */
 const NewestEnd = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ status: turns[pane].status, reply: turns[pane].reply, began: turns[pane].began, elapsed: turns[pane].elapsed, history: turns[pane].history }) },
-  ({ pane }: { readonly pane: Pane }, _services, ui, { status, reply, began, elapsed, history }) =>
+  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ status: turns[pane].of(log).status, reply: turns[pane].of(log).reply, began: turns[pane].of(log).began, elapsed: turns[pane].of(log).elapsed, history: turns[pane].of(log).history }) },
+  ({ pane }: { readonly pane: Pane; readonly log: ReadThread["log"] }, _services, ui, { status, reply, began, elapsed, history }) =>
     ui.el("div", {}, ui.when((status._tag === "Done" || status._tag === "Failed") && reply.join("").trim() !== "", () =>
       ReplyEnd(ui, { key: history.length, id: `${pane}-copy-${history.length}`, text: reply.join("\n\n").trim(), at: endOf(began, elapsed) }))),
 )
 
 /** The turns before the newest, drawn once each as they end. */
 const History = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ history: turns[pane].history, began: turns[pane].began }) },
-  ({ known, target, helps, into, ...links }: StepLinks & { readonly known: Known; readonly into: MergedInto } & Pick<Worktree, "target" | "helps">, _services, ui, { history, began }) =>
+  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ history: turns[pane].of(log).history, began: turns[pane].of(log).began }) },
+  ({ known, target, helps, into, log: _, ...links }: StepLinks & { readonly log: ReadThread["log"] } & { readonly known: Known; readonly into: MergedInto } & Pick<Worktree, "target" | "helps">, _services, ui, { history, began }) =>
     ui.el(
       "div",
       { class: "history" },
@@ -1684,26 +1684,30 @@ const fileName = (ui: Page.TemplateUI, path: string) => {
 /** The newest turn's steps. The dock says why it failed. `crewed` in a helper, the end of its thread says
  * who stopped it instead. */
 const Trace = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ steps: turns[pane].steps, status: turns[pane].status, elapsed: turns[pane].elapsed, model: turns[pane].model, mode: turns[pane].mode, effort: turns[pane].effort }) },
-  ({ crewed, ...links }: StepLinks & { readonly crewed: boolean }, _services, ui, turn) => drawTrace(ui, turn, links, crewed ? "stopped" : "failed"),
+  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ steps: turns[pane].of(log).steps, status: turns[pane].of(log).status, elapsed: turns[pane].of(log).elapsed, model: turns[pane].of(log).model, mode: turns[pane].of(log).mode, effort: turns[pane].of(log).effort }) },
+  ({ crewed, log: _, ...links }: StepLinks & { readonly crewed: boolean; readonly log: ReadThread["log"] }, _services, ui, turn) => drawTrace(ui, turn, links, crewed ? "stopped" : "failed"),
 )
 
+interface StepProps {
+  readonly open: string | undefined
+  readonly closed: string
+  readonly main: string
+  readonly side?: string
+  readonly log: ReadThread["log"]
+  readonly sideLog: ReadThread["log"]
+}
 /** One step's full input and result, in a drawer opened by the page's `?step=`. */
 const StepInspector = Page.component(
   {
     uses: { turn: Turn, beside: SideTurn, nav: Navigator },
     // A step may be either pane's: their ids come from separate turns, so they don't collide.
-    follows: ({ turn, beside }) => ({
-      history: turn.history,
-      steps: turn.steps,
-      status: turn.status,
-      sideHistory: beside.history,
-      sideSteps: beside.steps,
-      sideStatus: beside.status,
-    }),
+    follows: ({ turn, beside }, { log, sideLog }: StepProps) => {
+      const [main, side] = [turn.of(log), beside.of(sideLog)]
+      return { history: main.history, steps: main.steps, status: main.status, sideHistory: side.history, sideSteps: side.steps, sideStatus: side.status }
+    },
   },
   (
-    props: { readonly open: string | undefined; readonly closed: string; readonly main: string; readonly side?: string },
+    props: StepProps,
     { nav },
     ui,
     { history, steps, status, sideHistory, sideSteps, sideStatus },
@@ -1711,7 +1715,7 @@ const StepInspector = Page.component(
     const main = history.flatMap(exchange => exchange.steps).concat(steps).find(s => s.id === props.open)
     const step = main ?? sideHistory.flatMap(exchange => exchange.steps).concat(sideSteps).find(s => s.id === props.open)
     const info = step && describeStep(step)
-    // The log arrives after the page, so a step not found yet may still be on its way.
+    // A turn that runs can still come to a step that isn't found yet.
     const reading = [status, sideStatus].some(({ _tag }) => _tag === "Connecting" || _tag === "Running")
     return Drawer(ui, {
       id: "step-inspector", title: info?.title ?? "Step", titled: true, look: "wide", open: props.open !== undefined,
@@ -1801,26 +1805,30 @@ const ThreadActions = Page.component(
   },
 )
 
+interface SendProps {
+  readonly from: string
+  readonly to: string
+  readonly intent: Intent<"sendBeside" | "sendBack">
+  readonly log: ReadThread["log"]
+  readonly otherLog: ReadThread["log"]
+}
 /** Under a pane's finished reply: sends it to the thread in the other pane. */
 const sendOver = (pane: Pane) =>
   Page.component(
     {
       uses: { ...panes, status: RouterStatus },
-      follows: (services) => ({
-        reply: services[pane].reply,
-        state: services[pane].status,
-        sent: services.status.form(pane === "main" ? sendBeside : sendBack),
-        other: services[pane === "main" ? "side" : "main"].status,
-      }),
+      follows: (services, { log, otherLog }: SendProps) => {
+        const { reply, status } = services[pane].of(log)
+        return {
+          reply,
+          state: status,
+          sent: services.status.form(pane === "main" ? sendBeside : sendBack),
+          other: services[pane === "main" ? "side" : "main"].of(otherLog).status,
+        }
+      },
     },
     (
-      props: {
-        readonly from: string
-        readonly to: string
-        readonly intent: Intent<"sendBeside" | "sendBack">
-        /** Whether the thread's last turn finished, as the server read it. */
-        readonly finished: boolean
-      },
+      props: SendProps,
       _services,
       ui,
       { reply, state, sent, other },
@@ -1837,12 +1845,7 @@ const sendOver = (pane: Pane) =>
       return ui.el(
         "form",
         { method: "post", class: "send-over" },
-        // Until its log arrives, as on the server or without JavaScript, the thread's summary says.
-        ...(Match.value(state).pipe(
-          Match.tag("Done", () => reply.join("").trim() !== ""),
-          Match.tag("Connecting", () => props.finished),
-          Match.orElse(() => false),
-        )
+        ...(state._tag === "Done" && reply.join("").trim() !== ""
           ? [
               ui.el("input", { type: "hidden", name: "from", value: props.from }),
               ui.el("input", { type: "hidden", name: "to", value: props.to }),
@@ -1858,18 +1861,18 @@ const SendBeside = sendOver("main")
 const SendBack = sendOver("side")
 
 // Removing a focused control can leave focus on the body before the replacement ref runs.
-const focused = new WeakMap<TurnState, Element>()
+const focused = new WeakMap<TurnReader, Element>()
 /** The controls of a dock that have had focus. */
 const docked = new WeakSet<Element>()
 /** When a key was last pressed in a pane. */
-const typedAt = new WeakMap<TurnState, number>()
+const typedAt = new WeakMap<TurnReader, number>()
 /** The controls that were last pressed by neither a key nor a mouse, so a text field that takes their
  * focus could open a keyboard on the screen. A screen reader's click without a press counts as one. */
 const touched = new WeakSet<Element>()
 /** The names of panes that took the focus of such a control. */
 const parked = new WeakSet<Element>()
 /** The pane's control that had focus, if it is gone and left that to the page's body. */
-const droppedIn = (turn: TurnState, doc: Document) => {
+const droppedIn = (turn: TurnReader, doc: Document) => {
   const last = focused.get(turn)
   return last?.isConnected === false && doc.activeElement === doc.body ? last : undefined
 }
@@ -2090,7 +2093,7 @@ const standsIn = (list: Element, scroller: Element, signal: AbortSignal) => {
   return renew
 }
 
-export const trackPaneFocus = (element: HTMLElement, turn: TurnState, signal: AbortSignal) => {
+export const trackPaneFocus = (element: HTMLElement, turn: TurnReader, signal: AbortSignal) => {
   const remember = () => {
     const active = element.ownerDocument.activeElement
     if (active && element.contains(active)) {
@@ -2177,9 +2180,8 @@ const decodeLeft = Schema.decodeUnknownOption(leftWire)
  * to one turn, such as `#turn-2`, or to `#goals`, opens the page's own thread there instead, or the helper
  * open beside its commander.
  *
- * A reader who comes back finds the conversation where they left it, for as long as the tab is open. Its
- * log is read again each time, so it stays out of sight until it has come to that place, and is held there
- * until the reader scrolls or writes. */
+ * A reader who comes back finds the conversation where they left it, for as long as the tab is open. It is
+ * held there until the reader scrolls or writes. */
 const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane: Pane }>()((element, { id, pane }) =>
   Effect.asVoid(
     Effect.acquireRelease(
@@ -2198,7 +2200,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
         const ended = () => element.querySelector(':scope > .agent-message > .reply[aria-busy="false"] > .part')
         // The address changes while the page before is still there, whose turns the link doesn't mean.
         const here = () => (pane === "main" ? location.pathname === threadHref(id) : new URLSearchParams(location.search).get("with") === id)
-        /** The turn that the link names, once the log has come that far. The goals are in the first. */
+        /** The turn that the link names. The goals are in the first. */
         const linkedTurn = () => pane !== (element.closest(".panes[data-helper]") ? "side" : "main") || !here() ? 0 : location.hash === "#goals" ? 1 : Number(/^#turn-(\d+)$/.exec(location.hash)?.[1] ?? 0)
         // Back leads to the entry of a link again, and then to where the reader went from there.
         const entry = () => { const at = window.navigation?.currentEntry?.key; return at && at + location.hash }
@@ -2207,30 +2209,8 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
         if (linked && left.anchor && (link ? left.links.includes(link) : returning)) linked = 0
         /** The place that it is held at. */
         let kept = linked ? undefined : left.anchor
-        // Until its log has arrived, it has only the newest question, which isn't where the reader goes. A
-        // thread that just started has no more than that. This is longer than a log takes: after that it
-        // shows wherever it is. The styles do the same before this runs.
-        let unseen = Number(element.dataset.turns) > 1 || element.dataset.state !== "running" ? element.animate([{ opacity: 0 }, { opacity: 0 }], 1500) : undefined
-        let rest: ReturnType<typeof setTimeout> | undefined
-        const show = () => {
-          clearTimeout(rest)
-          unseen?.cancel()
-          unseen = undefined
-        }
-        unseen?.addEventListener("finish", show)
-        const arrived = () => past() + 1 >= Number(element.dataset.turns)
-        /** Shows it in a moment, given whether it is at its place. The log's last turn can still be about to end. Once
-         * it has, nothing may have changed for a moment: as a turn goes into the history, the newest is
-         * still drawn as that one for a frame. */
-        const showSoon = (there: boolean) => {
-          if (!unseen) return
-          if (there && !(arrived() && ended())) return void (rest ??= setTimeout(show, 100))
-          // The rest of the log can still make room below. Once it is all here and nothing more comes, it can't.
-          clearTimeout(rest)
-          rest = arrived() ? setTimeout(show, there ? 30 : 200) : undefined
-        }
         const free = () => {
-          if (kept === undefined || unseen) return
+          if (kept === undefined) return
           kept = undefined
           atEnd = false
         }
@@ -2245,7 +2225,6 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           if (to !== undefined) element.scrollTop = to
           placed = element.scrollTop
           height = element.scrollHeight
-          showSoon(to !== undefined && Math.abs(placed - Math.max(0, to)) < 2)
         }
         /** Keeps where the reader is now. */
         const leaveHere = () => {
@@ -2271,12 +2250,10 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
         const toLinked = () => {
           turns = past()
           const [part] = turnParts(element, linked)
-          // The newest turn that has arrived is another one's, until the log has come to it.
-          const turn = (location.hash === "#goals" ? element.querySelector(".all-goals") : null) ?? (linked <= turns || arrived() ? part : undefined)
+          const turn = (location.hash === "#goals" ? element.querySelector(".all-goals") : null) ?? part
           if (turn) element.scrollTop += turn.getBoundingClientRect().top - element.getBoundingClientRect().top - 16
           placed = element.scrollTop
           atEnd = false
-          if (arrived()) showSoon(true)
           if (!turn) return
           leaveHere()
           if (link && !left.links.includes(link)) leave({ links: [...left.links, link].slice(-20) })
@@ -2286,7 +2263,6 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           if (!linked) return
           link = entry()
           kept = undefined
-          show()
           toLinked()
         }
         const toEnd = () => {
@@ -2301,7 +2277,6 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
             ? element.scrollTop + answer.getBoundingClientRect().top - element.getBoundingClientRect().top - 16
             : element.scrollHeight
           placed = element.scrollTop
-          if (arrived()) showSoon(true)
           if (left.anchor) leave({ anchor: undefined })
         }
         // A scroll is the reader's when it follows their wheel, touch, key or pointer, or when the
@@ -2325,7 +2300,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           leave({ read: ended() ? past() + 1 : 0 })
         }
         const onScroll = () => {
-          if (Math.abs(element.scrollTop - placed) > 1 && !unseen && element.clientHeight > 0 && (byReader || holding || element.scrollHeight === height)) {
+          if (Math.abs(element.scrollTop - placed) > 1 && element.clientHeight > 0 && (byReader || holding || element.scrollHeight === height)) {
             free()
             stay()
           }
@@ -2341,7 +2316,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           if (name === undefined || isOpen(left.folds, { turn, name }) === target.open) return
           set.set(target, turn + "/" + name)
           leave({ folds: foldsAfter(left.folds, { turn, name }, target.open) })
-          if (unseen || element.clientHeight === 0) return
+          if (element.clientHeight === 0) return
           free()
           stay()
         }
@@ -2386,7 +2361,6 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
         unfold()
         toEnd()
         return () => {
-          show()
           window.removeEventListener("hashchange", followLink)
           window.navigation?.removeEventListener("currententrychange", followEntry)
           grown.disconnect()
@@ -2520,7 +2494,7 @@ const parted = (text: string): readonly [string, string] => {
 interface Lead { readonly thread: ThreadSummary; readonly href: Addressing["href"]; readonly pane: Pane | undefined }
 interface DockProps {
   readonly pane: Pane
-  readonly thread: OpenThread
+  readonly thread: ReadThread
   readonly providers: Providers
   readonly answer: Intent<"answer">
   readonly retry: Intent<"retry">
@@ -2681,8 +2655,8 @@ const haltedWords = (stopped: ThreadSummary["stopped"]) => stopped === undefined
 /** The end of a helper's thread: what it does now, or what became of its work. Its dock says neither.
  * The page stops reading the log when the turn ends, so the server says how the merge after it went. */
 const HelperEnd = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, status: turns[pane].status, steps: turns[pane].steps, elapsed: turns[pane].elapsed, history: turns[pane].history }) },
-  ({ thread }: { readonly pane: Pane; readonly thread: OpenThread }, _services, ui, { prompt, status, steps, elapsed, history }) => {
+  { uses: panes, follows: (turns, { pane, thread }: { readonly pane: Pane; readonly thread: ReadThread }) => ({ prompt: turns[pane].of(thread.log).prompt, status: turns[pane].of(thread.log).status, steps: turns[pane].of(thread.log).steps, elapsed: turns[pane].of(thread.log).elapsed, history: turns[pane].of(thread.log).history }) },
+  ({ thread }: { readonly pane: Pane; readonly thread: ReadThread }, _services, ui, { prompt, status, steps, elapsed, history }) => {
     const { worktree, mode } = thread
     const merging = worktree?.state === "merging"
     const early = prompt === ""
@@ -2751,16 +2725,15 @@ const setAside = (ui: Page.TemplateUI, mark: IconName, said: ReadonlyArray<Page.
   ui.el("div", { class: "strip", key: "aside" }, icon(ui, mark), ui.el("strong", { class: "cut-name" }, ...said), spacer(ui),
     buttonLink(ui, { look: "text", href, text: link, attrs: { "data-router-history": "replace" } }))
 
-/** The bottom of a thread: the message box, or what the thread needs instead. Until the turn's log
- * arrives, it goes by what the server last knew. */
+/** The bottom of a thread: the message box, or what the thread needs instead. */
 const Dock = Page.component(
   {
     uses: { ...panes, router: RouterStatus },
-    follows: (services, { pane }: { readonly pane: Pane }) => ({
-      prompt: services[pane].prompt,
-      status: services[pane].status,
-      steps: services[pane].steps,
-      elapsed: services[pane].elapsed,
+    follows: (services, { pane, thread }: { readonly pane: Pane; readonly thread: ReadThread }) => ({
+      prompt: services[pane].of(thread.log).prompt,
+      status: services[pane].of(thread.log).status,
+      steps: services[pane].of(thread.log).steps,
+      elapsed: services[pane].of(thread.log).elapsed,
       answered: services.router.form(answer),
       retried: services.router.form(retry),
       replied: services.router.form(pane === "main" ? reply : replyBeside),
@@ -4008,8 +3981,11 @@ const TopBar = Page.component(
 
 /** How the thread stands, under its title on a phone. */
 const HeadLine = Page.component(
-  { uses: { turn: Turn }, follows: ({ turn }) => ({ prompt: turn.prompt, status: turn.status, elapsed: turn.elapsed }) },
-  ({ thread, crew }: { readonly thread: OpenThread; readonly crew: CrewView | null }, _services, ui, { prompt, status, elapsed }) => {
+  { uses: { turn: Turn }, follows: ({ turn }, { thread }: { readonly thread: ReadThread; readonly crew: CrewView | null }) => {
+    const { prompt, status, elapsed } = turn.of(thread.log)
+    return { prompt, status, elapsed }
+  } },
+  ({ thread, crew }: { readonly thread: ReadThread; readonly crew: CrewView | null }, _services, ui, { prompt, status, elapsed }) => {
     const leads = crew?.lead.id === thread.id
     const state = prompt === "" || thread.worktree?.state === "merging" ? thread.state : stateOf(status)
     const { words } = standing({ ...thread, state })
@@ -4456,7 +4432,7 @@ const SidePane = (
   ui: Page.TemplateUI,
   props: {
     readonly key: string
-    readonly thread: OpenThread
+    readonly thread: ReadThread
     readonly links: StepLinks
     readonly providers: Providers
     readonly close: string
@@ -4465,6 +4441,7 @@ const SidePane = (
     /** The page's own thread, which this pane's reply can be sent to, unless it is a helper. */
     readonly main: string | null
     readonly mainHelps: boolean
+    readonly mainLog: ReadThread["log"]
     readonly leadAt: (lead: ThreadSummary) => Lead
     readonly sendBack: Intent<"sendBack">
     /** In the layout without a sidebar: what the way back leads to, and the crew of the thread on the left. */
@@ -4484,15 +4461,15 @@ const SidePane = (
       ...(lead && { lead: leadLink(ui, lead, props.main === null || props.main === lead.id ? threadHref(lead.id) : pairHref(props.main, lead.id)) }), open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }),
     ui.el(
       "div",
-      { class: "conversation", "data-turns": String(thread.turns), "data-state": thread.state, ref: followNewest({ id: thread.id, pane: "side" }) },
-      History(ui, { ...props.links, known: knownOf(thread), into: mergedInto(thread), target: thread.worktree?.target, helps: thread.worktree?.helps }),
+      { class: "conversation", ref: followNewest({ id: thread.id, pane: "side" }) },
+      History(ui, { ...props.links, log: thread.log, known: knownOf(thread), into: mergedInto(thread), target: thread.worktree?.target, helps: thread.worktree?.helps }),
       Asked(ui, { pane: "side", thread }),
-      ui.el("div", { class: "agent-message" }, Trace(ui, { ...props.links, crewed: lead !== undefined }), Reply(ui, { pane: "side" }), NewestEnd(ui, { pane: "side" })),
+      ui.el("div", { class: "agent-message" }, Trace(ui, { ...props.links, log: thread.log, crewed: lead !== undefined }), Reply(ui, { pane: "side", log: thread.log }), NewestEnd(ui, { pane: "side", log: thread.log })),
       NewestPassed(ui, { pane: "side", thread }),
       ...(thread.conversation?.merges.length ? [NewestMerges(ui, { key: "merges", pane: "side", thread })] : []),
       ...(lead ? [HelperEnd(ui, { pane: "side", thread })] : []),
       ...drawQueued(ui, thread),
-      ...(props.main === null || props.mainHelps ? [] : [SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, finished: thread.state === "done" })]),
+      ...(props.main === null || props.mainHelps ? [] : [SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, log: thread.log, otherLog: props.mainLog })]),
     ),
     ...(helps ? [] : [Dock(ui, { ...props.dock, key: thread.id, pane: "side", thread, providers: props.providers, lead: lead && props.leadAt(lead) })]),
   )
@@ -4579,7 +4556,7 @@ interface Notice {
   readonly draft?: string
 }
 
-export const noticeFor = (turn: TurnState, id: string, node: HTMLElement) =>
+export const noticeFor = (turn: TurnReader, id: string, node: HTMLElement) =>
   Effect.gen(function* () {
     const deleted = yield* turn.missing(id)
     const doc = node.ownerDocument
@@ -4652,6 +4629,12 @@ const besideLead = ({ params, search, url }: { readonly params: { readonly id: s
   return yield* Route.redirect(`/t/${encodeURIComponent(lead)}?${next}${url.hash}`)
 })
 
+/** The page of a thread that couldn't be loaded, at its own address. A link that leads to one stays where it is. */
+const NotLoaded = Page.component({ uses: { router: RouterStatus }, follows: ({ router }) => ({ page: router.page }) }, (_: {}, _services, ui, { page }) =>
+  ui.el("section", { class: "thread", "aria-label": "Thread" },
+    toolbar(ui, {}, ui.el("h1", focusHere, "Could not load this thread")),
+    ui.el("div", { class: "not-loaded" }, buttonLink(ui, { look: "main", href: page.href, text: "Try again" }))))
+
 export const threadPage = Page.define({
   path: "/t/:id",
   guard: besideLead,
@@ -4670,8 +4653,7 @@ export const threadPage = Page.define({
     write: Schema.optional(Schema.Literal("1")),
   },
   query: ({ params, search }: QueryContext<{ readonly id: string }, { readonly with?: string }>) =>
-    Route.query(Thread, { id: params.id, with: search.with }),
-  onLoadError: "destination",
+    Route.query(Opened, { id: params.id, with: search.with }),
   provides: Layer.mergeAll(Turn.layer, SideTurn.layer),
   // A new name shows at once, and goes back if the server refuses it.
   actions: ({ action }) => ({
@@ -4691,7 +4673,7 @@ export const threadPage = Page.define({
     Failed: () => ({}),
   }),
   screens: {
-    error: (_, ui) => ui.el("div", { class: "thread fresh" }, ui.el("h1", focusHere, "Could not load this thread. Try again.")),
+    error: (_, ui) => ui.el("div", { class: "panes" }, NotLoaded(ui, {})),
   },
   view: (page, ui) => {
     // The thread beside stays open through this page's own links.
@@ -4767,21 +4749,21 @@ export const threadPage = Page.define({
       // The styles hide it where the crew view takes its place, which isn't so on a phone.
       ui.el(
         "div",
-        { class: "conversation", key: "conversation", "data-turns": String(page.data.turns), "data-state": page.data.state, ref: followNewest({ id: page.params.id, pane: "main" }) },
-        History(ui, { ...links("main"), known: knownOf(page.data), into: mergedInto(page.data), target: page.data.worktree?.target, helps: page.data.worktree?.helps }),
+        { class: "conversation", key: "conversation", ref: followNewest({ id: page.params.id, pane: "main" }) },
+        History(ui, { ...links("main"), log: page.data.log, known: knownOf(page.data), into: mergedInto(page.data), target: page.data.worktree?.target, helps: page.data.worktree?.helps }),
         Asked(ui, { pane: "main", thread: page.data }),
         ui.el(
           "div",
           { class: "agent-message" },
-          Trace(ui, { ...links("main"), crewed: lead !== undefined }),
-          Reply(ui, { pane: "main" }),
-          NewestEnd(ui, { pane: "main" }),
+          Trace(ui, { ...links("main"), log: page.data.log, crewed: lead !== undefined }),
+          Reply(ui, { pane: "main", log: page.data.log }),
+          NewestEnd(ui, { pane: "main", log: page.data.log }),
         ),
         NewestPassed(ui, { pane: "main", thread: page.data }),
         ...(page.data.conversation?.merges.length ? [NewestMerges(ui, { key: "merges", pane: "main", thread: page.data })] : []),
         ...(lead ? [HelperEnd(ui, { pane: "main", thread: page.data })] : []),
         ...drawQueued(ui, page.data),
-        ...(page.data.beside === null || leadOf(page.data.beside) ? [] : [SendBeside(ui, { from: page.params.id, to: page.data.beside.id, intent: page.intent("sendBeside"), finished: page.data.state === "done" })]),
+        ...(page.data.beside === null || leadOf(page.data.beside) ? [] : [SendBeside(ui, { from: page.params.id, to: page.data.beside.id, intent: page.intent("sendBeside"), log: page.data.log, otherLog: page.data.beside.log })]),
       ),
       ...(page.search.write === undefined ? [] : [ui.el("span", { key: "write", hidden: true, ref: startWriting() })]),
       Dock(ui, { ...dock, changes: panelHref(unpanelled, "changes"), key: page.params.id, pane: "main", ...((view || sides) && leads && { placeholder: "Message the commander" }), open: helper, thread: page.data, lead: lead && leadAt(lead), providers: page.data.providers, reply: page.intent("reply"), stop: page.intent("stop") }),
@@ -4811,6 +4793,7 @@ export const threadPage = Page.define({
                   dock: { ...dock, changes: sides ? page.hrefSelf({ search: { with: side, panel: "changes", about } }) : threadHref(page.data.beside.id) + "?panel=changes", reply: page.intent("replyBeside"), stop: page.intent("stopBeside") },
                   main: page.data.id,
                   mainHelps: lead !== undefined,
+                  mainLog: page.data.id === null ? null : page.data.log,
                   leadAt,
                   sendBack: page.intent("sendBack"),
                   ...(sides && { back: { words: crew ? "Crew" : "Changes", crew } }),
@@ -4824,7 +4807,7 @@ export const threadPage = Page.define({
           CrewPanel(ui, { crew, shown: page.params.id, panel: "crew" })),
       ] : []),
       ...(crew ? [CrewDrawer(ui, { crew, thread: page.params.id, split: side !== undefined, shown: crewShown, open: crewHref, closed: unpanelled, view, sides, tabs: { now: tabs.now, history: tabs.history } })] : []),
-      StepInspector(ui, { open: page.search.step, closed, main: page.params.id, side }),
+      StepInspector(ui, { open: page.search.step, closed, main: page.params.id, side, log: page.data.id === null ? null : page.data.log, sideLog: page.data.beside?.log ?? null }),
     )
   },
 })
