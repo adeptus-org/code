@@ -1,8 +1,8 @@
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { appendFile, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { delimiter, join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
 import { Effect, Exit, Layer, Option, Schedule, Scope } from "effect"
 import { expect, it, vi } from "@effect/vitest"
 import { Testing } from "@adeptus/core/testing"
@@ -15,7 +15,7 @@ import { threadServices } from "./threads.server"
 import { makeWorkingTree, WorkingTree } from "./tree.server"
 import { makeTurns, Turns as TurnsService } from "./turns.server"
 import type { ThreadSummary } from "./threads"
-import { branchName, branchOf, makeWorktrees, mergeRanges, openWorktrees } from "./worktree.server"
+import { branchName, branchOf, keptDir, makeWorktrees, mergeRanges, openWorktrees } from "./worktree.server"
 
 // On a Mac, git is a wrapper that starts the real one, and below `npm test` the system takes about a tenth of a
 // second to let any program start. These tests start hundreds, so they take the real one, in git's own folder.
@@ -264,6 +264,116 @@ live("keeps the commits of a deleted helper that is on no branch", () =>
     expect(git(dir, "branch", "--format=%(refname:short)").split("\n")).toEqual(["builder/11111111-detached", "builder/22222222-detached", "main"])
     expect(git(dir, "show", "builder/11111111-detached:one.txt")).toBe("1")
     expect(git(dir, "show", "builder/22222222-detached:two.txt")).toBe("2")
+  }))
+
+live("lets nothing that only a folder has vanish with it", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    yield* Effect.promise(() => write(dir, ".gitignore", "node_modules\n.adeptus-code/\nscratch/\ndist/\n*.local\n"))
+    // A person's own setting, with which git doesn't tell of new files.
+    git(dir, "config", "status.showUntrackedFiles", "no")
+    const trees = yield* makeWorktrees({ root: dir, checks: [] })
+    const put = (cwd: string, name: string, text: string) => Effect.promise(async () => {
+      await mkdir(dirname(join(cwd, name)), { recursive: true })
+      await writeFile(join(cwd, name), text)
+    })
+    const [one, two, helper] = ["11111111-one", "22222222-two", "33333333-three"]
+    const branch = yield* trees.conversations.begin(one, "Ship it now")
+    const cwd = trees.path(one)
+    const retire = trees.conversations.retire(one, branch, "main")
+    for (const name of ["note.txt", "my.local", "scratch/notes.txt"]) {
+      yield* put(cwd, name, "mine")
+      yield* retire
+      expect([name, existsSync(join(cwd, name))]).toEqual([name, true])
+      yield* Effect.promise(() => rm(join(cwd, name)))
+    }
+    // What a tool makes again may go, and what the main folder has as it is here.
+    yield* put(cwd, "dist/out.js", "made")
+    for (const at of [dir, cwd]) yield* put(at, "same.local", "same")
+    yield* retire
+    expect(existsSync(cwd)).toBe(false)
+
+    // Deleted by the person, it goes, and those files are kept elsewhere.
+    yield* trees.conversations.begin(two, "Another one")
+    yield* trees.open(helper)
+    for (const id of [two, helper]) {
+      const at = trees.path(id)
+      yield* put(dir, "scratch/notes.txt", "of the main folder")
+      for (const name of ["note.txt", "scratch/notes.txt", "deep/my.local", "dist/out.js", "inner/a.txt"]) yield* put(at, name, "mine")
+      // Of a repository inside, a commit has only the number.
+      git(join(at, "inner"), "init", "-q")
+      git(join(at, "inner"), "add", ".")
+      git(join(at, "inner"), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "inner")
+      yield* id === two ? trees.conversations.discard(two, "another-one") : trees.remove(helper)
+      expect(existsSync(at)).toBe(false)
+      expect(git(dir, "show", (id === two ? "another-one" : branchOf(helper)) + ":note.txt")).toBe("mine")
+      for (const name of ["scratch/notes.txt", "deep/my.local", "inner/a.txt"]) expect(yield* text(join(dir, keptDir, id), name)).toBe("mine")
+      expect(existsSync(join(dir, keptDir, id, "dist"))).toBe(false)
+    }
+  }))
+
+live("undoes only the merge that a killed server began, wherever its git was", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    const trees = yield* makeWorktrees({ root: dir, checks: [] })
+    const id = "11111111-one"
+    const branch = yield* trees.conversations.begin(id, "Ship it now")
+    const cwd = trees.path(id)
+    const file = (name: string) => git(cwd, "rev-parse", "--path-format=absolute", "--git-path", name)
+    const ready = trees.conversations.unready(id, branch)
+    for (const [nth, moment] of ["before it says that it merges", "before its commit", "after its commit"].entries()) {
+      yield* Effect.promise(() => write(cwd, `mine${nth}.txt`, "mine\n"))
+      yield* Effect.promise(() => write(dir, `main${nth}.txt`, "main\n"))
+      const [head, main] = [git(cwd, "rev-parse", "HEAD"), git(dir, "rev-parse", "main")]
+      git(cwd, "merge", "-q", "--no-commit", "main")
+      if (nth === 0) yield* Effect.promise(() => rm(file("MERGE_HEAD")))
+      if (nth === 2) {
+        git(cwd, "commit", "-qm", "merged")
+        yield* Effect.promise(() => writeFile(file("MERGE_HEAD"), main + "\n"))
+      }
+      yield* Effect.promise(() => writeFile(file("adeptus-code-merging"), `${head} ${main}`))
+      expect([moment, yield* ready]).toEqual([moment, undefined])
+      expect(existsSync(file("MERGE_HEAD"))).toBe(false)
+      const checked = yield* Effect.uninterruptibleMask((restore) => trees.conversations.check(id, branch, restore))
+      expect(checked).toMatchObject({ ok: true, main })
+      expect(git(cwd, "ls-files")).toContain(`main${nth}.txt`)
+    }
+    // Somebody has added to it since, so it isn't the server's alone any more.
+    yield* Effect.promise(() => write(cwd, "mine.txt", "mine\n"))
+    yield* Effect.promise(() => write(dir, "main.txt", "main\n"))
+    yield* Effect.promise(() => writeFile(file("adeptus-code-merging"), `${git(cwd, "rev-parse", "HEAD")} ${git(dir, "rev-parse", "main")}`))
+    git(cwd, "merge", "-q", "--no-commit", "main")
+    yield* Effect.promise(() => writeFile(join(cwd, "more.txt"), "more\n"))
+    git(cwd, "add", "more.txt")
+    expect(yield* ready).toContain("a merge that isn't finished")
+    expect(yield* text(cwd, "more.txt")).toBe("more\n")
+  }))
+
+live("clears the lock of a git that was ended, and never one that is held", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    const trees = yield* makeWorktrees({ root: dir, checks: [] })
+    const id = "11111111-one"
+    const cwd = yield* trees.open(id)
+    const lock = git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index.lock")
+    yield* Effect.promise(() => writeFile(lock, ""))
+    yield* trees.open(id)
+    expect(existsSync(lock)).toBe(false)
+    yield* Effect.promise(() => write(cwd, "a.txt", "mine\n"))
+
+    // A commit that waits for its hook holds the lock.
+    const hooks = join(dir, ".adeptus-code", "hooks")
+    yield* Effect.promise(() => mkdir(hooks, { recursive: true }))
+    yield* Effect.promise(() => writeFile(join(hooks, "pre-commit"), `#!/bin/sh\nwhile [ ! -e '${hooks}/go' ]; do sleep 0.05; done\n`, { mode: 0o755 }))
+    yield* Effect.promise(() => writeFile(join(cwd, "a.txt"), "again\n"))
+    const commit = spawn("git", ["-c", "core.hooksPath=" + hooks, "commit", "-qam", "slow"], { cwd, stdio: "ignore" })
+    const ended = new Promise((resolve) => commit.once("exit", resolve))
+    yield* Effect.sync(() => existsSync(lock)).pipe(Effect.delay("20 millis"), Effect.repeat({ until: (there) => there }), Effect.timeout("20 seconds"))
+    yield* trees.open(id)
+    expect(existsSync(lock)).toBe(true)
+    yield* Effect.promise(() => writeFile(join(hooks, "go"), ""))
+    expect(yield* Effect.promise(() => ended)).toBe(0)
+    expect(git(cwd, "log", "-1", "--format=%s")).toBe("slow")
   }))
 
 live("keeps a conflict only when asked to, and says which merge is unfinished", () =>
@@ -1170,6 +1280,145 @@ live("ends a merge in one state, wherever a restart cut it", () =>
     yield* seven.turns.refresh(() => 0)
     expect((yield* reach(seven.turns, id, landed)).conversation?.merges.at(-1)).toMatchObject({ commit: last, on: true })
     yield* seven.shutdown
+  }))
+
+live("merges only into the branch that a conversation began from, whatever its agent renames", () =>
+  Effect.gen(function* () {
+    const { dir, git, start } = yield* conversing
+    const { turns } = yield* start()
+    const first = git(dir, "rev-parse", "main")
+    const id = yield* turns.start(`Ship it now\n${commits("a.txt", "mine")}\nSH git branch -m another`, build)
+    git(dir, "switch", "-qc", "elsewhere")
+    // Its commander is told, and its next turn puts it back on its branch.
+    const { conversation: ready } = yield* reach(turns, id, stands("ready"))
+    expect(ready).toMatchObject({ branch: "ship-it-now", target: "main" })
+    expect(yield* Effect.flip(press(turns, id))).toContain("isn't on main")
+    expect(git(dir, "rev-parse", "main", "elsewhere").split("\n")).toEqual([first, first])
+    git(dir, "switch", "-q", "main")
+    yield* press(turns, id)
+    expect(git(dir, "show", "main:a.txt")).toBe("mine")
+    expect(git(dir, "rev-parse", "elsewhere")).toBe(first)
+  }))
+
+live("goes on after it was killed while it brought main into a conversation, and leaves an agent's merge alone", () =>
+  Effect.gen(function* () {
+    const { dir, git, write, start } = yield* conversing
+    const one = yield* start()
+    const [id, own] = [yield* one.turns.start(`Ship it now\n${commits("b.txt")}`, build), yield* one.turns.start(`Its own merge\n${commits("c.txt")}`, build)]
+    const { conversation: ready } = yield* reach(one.turns, id, stands("ready"))
+    const { conversation: other } = yield* reach(one.turns, own, stands("ready"))
+    const [cwd, theirs] = [one.worktrees.path(id), one.worktrees.path(own)]
+    yield* one.shutdown
+    yield* Effect.promise(() => write(dir, "d.txt", "d\n"))
+    const main = git(dir, "rev-parse", "main")
+    // The person had pressed Merge. Git was ended before its commit, and the server with it.
+    for (const [thread, head] of [[id, ready!.head], [own, other!.head]])
+      yield* Effect.promise(() => appendFile(join(dir, ".adeptus-code/threads", thread + ".jsonl"), JSON.stringify({ at: 1, event: { _tag: "merge", state: "asked", head, main } }) + "\n"))
+    for (const at of [cwd, theirs]) git(at, "merge", "-q", "--no-commit", "main")
+    yield* Effect.promise(() => writeFile(git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "adeptus-code-merging"), `${ready!.head} ${main}`))
+    const two = yield* start()
+    const { conversation: merged } = yield* reach(two.turns, id, landed)
+    expect(git(dir, "rev-parse", "main")).toBe(merged!.merges[0]!.commit)
+    expect(git(dir, "ls-files")).toBe(".gitignore\na.txt\nb.txt\nd.txt")
+    yield* reach(two.turns, own, ({ conversation }) => conversation?.state === "held" && conversation.why?.includes("a merge that isn't finished") === true)
+    expect(git(theirs, "rev-parse", "MERGE_HEAD")).toBe(main)
+    yield* two.shutdown
+  }))
+
+live("never says that a conversation is over while that isn't sure", () =>
+  Effect.gen(function* () {
+    const { dir, git, start, call, release } = yield* conversing
+    const { turns } = yield* start()
+    const id = yield* turns.start("Lead it all\nHOLD", build)
+    const leading = yield* call("Lead it all")
+    const builder = yield* turns.create(leading.token, { title: "Builder", brief: commits("broken") })
+    expect(yield* reach(turns, builder.id, rests)).toMatchObject({ worktree: { state: "held" } })
+    yield* release(leading)
+    // The commander itself has no commits.
+    const { conversation: held } = yield* reach(turns, id, stands("held"))
+    expect(held).toMatchObject({ ahead: 0, left: [builder.id], why: expect.stringContaining(branchOf(builder.id)) })
+    yield* turns.remove(builder.id)
+    yield* turns.refresh(() => 1)
+    expect((yield* reach(turns, id, ({ conversation }) => conversation?.state !== "working")).conversation).toMatchObject({ state: "held", left: [builder.id] })
+    git(dir, "branch", "-qD", branchOf(builder.id))
+    yield* turns.refresh(() => 2)
+    yield* reach(turns, id, stands("unchanged"))
+
+    // Right after a turn, git hasn't been asked again yet.
+    yield* turns.reply(id, commits("a.txt", "mine"), build)
+    const seen = new Set<string>()
+    yield* Effect.suspend(() => Option.getOrThrow(turns.get(id))).pipe(
+      Effect.tap((thread) => Effect.sync(() => { if (thread.turns > 1 && rests(thread)) seen.add(thread.conversation!.state) })),
+      Effect.delay("1 millis"), Effect.repeat({ until: stands("ready") }), Effect.timeout("90 seconds"))
+    expect([...seen]).not.toContain("unchanged")
+
+    yield* press(turns, id)
+    yield* reach(turns, id, landed)
+    git(dir, "branch", "-m", "main", "trunk")
+    yield* turns.refresh(() => 3)
+    const { conversation: lost } = yield* reach(turns, id, stands("held"))
+    expect(lost?.why).toContain("main, isn't there any more")
+    expect(yield* Effect.flip(press(turns, id))).toContain("main, isn't there any more")
+  }))
+
+live("never merges a leftover helper into another conversation with the same name", () =>
+  Effect.gen(function* () {
+    const { dir, git, start, call, release } = yield* conversing
+    const { turns } = yield* start()
+    const old = yield* turns.start("Fix it\nHOLD", build)
+    const leading = yield* call("Fix it")
+    const builder = yield* turns.create(leading.token, { title: "Builder", brief: commits("broken") })
+    yield* reach(turns, builder.id, rests)
+    yield* release(leading)
+    yield* reach(turns, old, rests)
+    yield* turns.remove(old)
+    const fresh = yield* turns.start("Fix it", build)
+    expect((yield* reach(turns, fresh, stands("unchanged"))).conversation?.branch).toBe("fix-it")
+    const first = git(dir, "rev-parse", "fix-it")
+    yield* turns.reply(builder.id, "SH git rm -q broken && echo b > b.txt && git add -A && git commit -qm mended", build)
+    expect(yield* reach(turns, builder.id, (thread) => thread.turns === 2 && rests(thread))).toMatchObject({ worktree: { state: "held", detail: expect.stringContaining("was deleted") } })
+    expect(git(dir, "rev-parse", "fix-it")).toBe(first)
+    expect(git(dir, "show", branchOf(builder.id) + ":b.txt")).toBe("b")
+  }))
+
+live("checks again when the person merges what they mended by hand", () =>
+  Effect.gen(function* () {
+    const { dir, git, start, received } = yield* conversing
+    const { turns, worktrees } = yield* start()
+    const id = yield* turns.start(`Ship it now\n${commits("broken")}`, build)
+    yield* reach(turns, id, ({ conversation }) => conversation?.state === "held" && conversation.tries === 3)
+    const count = (yield* received).length
+    // Not mended, it fails again, and costs no turn.
+    expect(yield* press(turns, id)).toBe("")
+    yield* reach(turns, id, ({ conversation }) => conversation?.state === "held")
+    const cwd = worktrees.path(id)
+    git(cwd, "mv", "broken", "whole")
+    git(cwd, "commit", "-qm", "mended")
+    yield* turns.refresh(() => 1)
+    expect(yield* press(turns, id)).toBe("")
+    yield* reach(turns, id, landed)
+    expect(git(dir, "ls-files")).toBe(".gitignore\na.txt\nwhole")
+    expect(yield* received).toHaveLength(count)
+  }))
+
+live("clears what an ended commit left before the next turn, and lists a merge once", () =>
+  Effect.gen(function* () {
+    const { dir, git, start } = yield* conversing
+    const one = yield* start()
+    const id = yield* one.turns.start(`Ship it now\n${commits("a.txt", "mine")}`, build)
+    yield* reach(one.turns, id, stands("ready"))
+    yield* press(one.turns, id)
+    yield* reach(one.turns, id, landed)
+    yield* one.shutdown
+    const file = join(dir, ".adeptus-code/threads", id + ".jsonl")
+    const done = (yield* text(dir, `.adeptus-code/threads/${id}.jsonl`)).split("\n").findLast((line) => line.includes(`"state":"done"`))
+    yield* Effect.promise(() => appendFile(file, done + "\n"))
+    const two = yield* start()
+    expect((yield* reach(two.turns, id, landed)).conversation?.merges).toHaveLength(1)
+    yield* Effect.promise(() => writeFile(git(two.worktrees.path(id), "rev-parse", "--path-format=absolute", "--git-path", "index.lock"), ""))
+    yield* two.turns.reply(id, commits("b.txt"), build)
+    yield* reach(two.turns, id, stands("ready"))
+    yield* two.shutdown
   }))
 
 live("says where each thread of a conversation works, and what its helpers merged into it", () =>

@@ -19,7 +19,7 @@ import { WorkingTree } from "./tree.server"
 import { doingNow } from "./step"
 import { backgroundCommands, feeds, pulsesWire, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
 import { defaultEffort, lesserMode, providerOf, type Ask, type Conversation, type ConversationMerge, type CrewView, type HelperName, type OpenThread, type Passed, type PlanStep, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
-import { branchOf, inTheWay, makeWorktrees, resolveMarkers, worktreesDir, type Facts, type Home, type Worktrees } from "./worktree.server"
+import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Into, type Worktrees } from "./worktree.server"
 
 interface Log {
   readonly entries: ReadonlyArray<Entry>
@@ -62,6 +62,8 @@ interface Run {
   /** The merges that git was asked about for that. */
   asked?: ReadonlyArray<string>
   read?: string
+  /** Set when something in its crew ended, until git was asked again: what git last said can be wrong by now. */
+  stale?: object | undefined
   /** The checks of that conversation, and the merge after them. Whatever starts in its crew ends them. */
   checking?: { fiber?: Fiber.Fiber<void> } | undefined
   /** True once the thread is being deleted, so nothing starts in it any more. */
@@ -97,6 +99,11 @@ const parentOf = (entries: ReadonlyArray<Entry>) => promptsOf(entries)[0]?.paren
 /** The branch of the conversation that a thread leads or helps, if that has one. Its first prompt says so for
  * good, whatever the switch is now. */
 const conversationIn = (entries: ReadonlyArray<Entry>) => promptsOf(entries)[0]?.conversation
+/** The conversation that a helper's work goes into, if that has a branch of its own. */
+const intoOf = (entries: ReadonlyArray<Entry>): Into | undefined => {
+  const [lead, branch] = [parentOf(entries), conversationIn(entries)]
+  return lead === undefined || branch === undefined ? undefined : { lead, branch }
+}
 const titleOf = (entries: ReadonlyArray<Entry>) =>
   entries.flatMap(({ event }) => (event._tag === "title" ? [event.text] : [])).at(-1) ?? promptsOf(entries)[0]?.text ?? ""
 const nameOf = (entries: ReadonlyArray<Entry>) => titleOf(entries).split("\n")[0]!.trim()
@@ -245,7 +252,7 @@ const mergingOf = (entries: ReadonlyArray<Entry>) => {
       checked = now
       checkedAt = began + at * 1000
       told = now.ok
-      tries = now.ok ? 0 : tries + 1
+      tries = now.ok ? 0 : Math.min(maxTries, tries + 1)
       if (!now.ok) pending = undefined
     }),
     Match.tag("merge", (now) => {
@@ -254,6 +261,8 @@ const mergingOf = (entries: ReadonlyArray<Entry>) => {
       if (now.state !== "done" || now.commit === undefined) return
       const { commit, added, removed, packages } = now
       over = true
+      // A kill between the merge and this line has had it written twice.
+      if (merges.some((merge) => merge.commit === commit)) return
       merges.push({ commit, at: began + at * 1000, added, removed, ...(packages && { packages }) })
     }),
     Match.tag("away", (now) => { away = now.away }),
@@ -838,7 +847,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       if (worktrees === undefined || !unlanded((yield* current(run)).entries)) return
       yield* changed
       yield* Effect.uninterruptibleMask((restore) =>
-        Effect.flatMap(worktrees.land(id, restore), (landed) => append(id, run, { _tag: "landed", ...landed })))
+        Effect.flatMap(Effect.flatMap(current(run), ({ entries }) => worktrees.land(id, restore, intoOf(entries))), (landed) => append(id, run, { _tag: "landed", ...landed })))
     })
 
     /** A thread that runs has read its log, which can't fail after that. */
@@ -854,10 +863,16 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       if (!retired) yield* append(id, run, { _tag: "landed", ok: false, reason: by === "commander" ? haltedMerge : by === "crew" ? cancelledMerge : (yield* helps(id)) ? personMerge : stoppedMerge })
     }, loaded)
 
+    /** What git said of the conversation that thread `lead` leads may be wrong from now on. */
+    const outdate = (lead: string | undefined) => {
+      const run = lead === undefined ? undefined : runs.get(lead)
+      if (run) run.stale = {}
+    }
     /** Frees thread `id` once its turns have ended, then passes on what waited for that. */
     const settle = Effect.fnUntraced(function* (id: string, run: Run) {
       const unread = run.inbox
       run.inbox = undefined
+      outdate(leadOf((yield* current(run)).entries, id))
       yield* SubscriptionRef.updateEffect(yield* run.log, (was) => Effect.as(unclaim(run), { ...was, over: true }))
       yield* changed
       // The asking thread may be waiting for this result, and this one for a result that
@@ -989,7 +1004,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         `Note from the server: the user wrote this about your helper "${nameOf(entries)}" (thread ${about}). They can't write to a helper, so you decide what it needs to hear. Pass that on with send_message to that thread in this turn: the user sees what you sent and what comes of it.`)
       const work = Effect.matchEffect(opened, {
         onFailure: (reason) => append(id, run, { _tag: "failed", reason }),
-        onSuccess: (notes) => Effect.flatMap(into ? worktrees!.conversations!.home(place, into.branch, home && branchOf(id)) : Effect.succeed(undefined), (around) =>
+        onSuccess: (notes) => Effect.flatMap(into ? worktrees!.conversations!.home(place, into, home && branchOf(id)) : Effect.succeed(undefined), (around) =>
           Stream.runForEach(streamOf(continuation(before, provider, [...notes, ...named, prompt].join("\n\n")), around), (event) => event._tag === "ask" ? Effect.ignore(putQuestion(id, run, event)) : append(id, run, event))),
       })
       return Effect.suspend(() => {
@@ -1102,13 +1117,17 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** Asks git where the conversation that thread `id` leads stands, and keeps that for the page. */
     const look = Effect.fnUntraced(function* (id: string, run: Run) {
       const { entries } = yield* current(run)
-      const builders = (yield* childrenOf(entries)).flatMap(({ id, log }) => promptsOf(log.entries)[0]?.worktree && !briefOf(log.entries)?.testsOnly ? [id] : [])
+      const { stale } = run
+      const testers = new Set((yield* childrenOf(entries)).flatMap(({ id, log }) => promptsOf(log.entries)[0]?.worktree && !briefOf(log.entries)?.testsOnly ? [] : [id]))
+      // A deleted helper can have left work on its branch.
+      const builders = entries.flatMap(({ event }) => event._tag === "child" && !testers.has(event.thread) ? [event.thread] : [])
       const merges = mergingOf(entries).merges.map(({ commit }) => commit)
       const facts = yield* worktrees!.conversations!.facts(id, conversationIn(entries)!, merges, builders)
       const same = JSON.stringify(facts) === JSON.stringify(run.facts)
       run.facts = facts
       run.asked = merges
-      if (!same) yield* changed
+      if (run.stale === stale) run.stale = undefined
+      if (!same || stale) yield* changed
       return facts
     })
 
@@ -1189,7 +1208,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** Merges those builders' work. Answers why one still can't be. */
     const takeIn = Effect.fnUntraced(function* (entries: ReadonlyArray<Entry>, restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) {
       for (const { id, run, log } of yield* waitingFor(entries)) {
-        const landed = yield* worktrees!.land(id, restore)
+        const landed = yield* worktrees!.land(id, restore, intoOf(log.entries))
         yield* append(id, run, { _tag: "landed", ...landed })
         if (!landed.ok) return `The work of "${nameOf(log.entries)}" (thread ${id}) isn't in this conversation yet. ${landed.reason ?? ""}`
       }
@@ -1220,11 +1239,15 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const branch = conversationIn(entries)
       if (branch === undefined || parentOf(entries) !== undefined) return
       yield* settleMerge(id, run)
-      if ((yield* crewState(id, run)) !== "rests" || isStopped(entries) || stateOf(yield* current(run)) !== "done") return
+      const crew = yield* crewState(id, run)
+      // Also when nothing follows from it, so that the page never keeps an old state.
+      const now = run.stale && crew !== "works" ? yield* look(id, run) : seen
+      if (crew !== "rests") return
       const { checked, told, tries, pending, away } = mergingOf(yield* Effect.map(current(run), ({ entries }) => entries))
+      // The person can have asked for that after they stopped it.
       if (pending) return yield* Effect.asVoid(work(id, run, branch, pending))
-      if (away || !told || tries >= maxTries) return
-      const facts = seen ?? (yield* look(id, run))
+      if (isStopped(entries) || stateOf(yield* current(run)) !== "done" || away || !told || tries >= maxTries) return
+      const facts = now ?? (yield* look(id, run))
       const settled = facts.ahead === 0 || (checked?.ok === true && checked.head === facts.head)
       if (facts.clean ? settled && (yield* waitingFor(entries)).length === 0 : edited) return
       yield* worktrees.conversations.reopen(id, branch, false)
@@ -1248,7 +1271,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const seen = yield* Effect.forEach(all, ({ id, run, entries, branch }) => Effect.gen(function* () {
         const crew = (yield* childrenOf(entries)).map(({ id }) => heads.get(branchOf(id)))
         const now = () => [heads.get(branch), run.facts && heads.get(run.facts.target), edited(id), mergingOf(entries).merges.length, ...crew].join(" ")
-        if (run.facts && run.read === now()) return []
+        if (run.facts && !run.stale && run.read === now()) return []
         const facts = yield* Effect.option(look(id, run))
         run.read = now()
         return [{ id, facts: Option.getOrUndefined(facts) }]
@@ -1258,8 +1281,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     })
 
     /** Merges the conversation that thread `id` leads into the main branch, as one commit, if its branch is still
-     * at `head`, as the person was shown. Answers with that commit, or "" while the checks run again first,
-     * because the main branch has moved. */
+     * at `head`, as the person was shown. Answers with that commit, or "" while the checks run again first, because
+     * the main branch has moved, or because they failed before and the person may have fixed that by hand. */
     const merge = Effect.fn("Turns.merge")(function* (id: string, head: string) {
       const run = runs.get(id)
       if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
@@ -1273,8 +1296,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       if (crew !== "rests") return yield* Effect.fail(crew === "works" ? "Somebody works on this conversation again. Wait until that is done." : "This conversation asks you something first.")
       const facts = yield* look(id, run)
       if (facts.head !== head) return yield* Effect.fail("This conversation has changed since. Look at it again before you merge it.")
+      if (facts.main === undefined) return yield* Effect.fail(noTarget(facts.target))
       if (facts.ahead === 0) return yield* Effect.fail(`All of this conversation is already on ${facts.target}.`)
-      if (!facts.clean || !before.checked?.ok || before.checked.head !== head) return yield* Effect.fail("This conversation isn't ready to be merged. Look at where it stands.")
+      if (!facts.clean) return yield* Effect.fail("This conversation isn't ready to be merged: its worktree has changes that aren't committed. Commit them, or undo them.")
       const reason = yield* worktrees.conversations.away(facts.target)
       if (reason !== undefined) return yield* Effect.fail(reason)
       // The checks merge the main branch in its worktree.
@@ -1282,7 +1306,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const job = yield* work(id, run, branch, { head, main: facts.main ?? "" })
       if (Option.isNone(job)) return yield* Effect.fail("This conversation went on meanwhile. Look at it again.")
       // Without new checks it takes a moment. With them, the page follows it by itself.
-      if (before.checked.main !== facts.main) return ""
+      if (!before.checked?.ok || before.checked.head !== head || before.checked.main !== facts.main) return ""
       yield* Effect.timeoutOption(Fiber.await(job.value), "20 seconds")
       const after = mergingOf((yield* current(run)).entries)
       if (after.refused !== undefined) return yield* Effect.fail(after.refused)
@@ -1327,7 +1351,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const { checked, checkedAt, tries, pending, refused, away, over, merges } = mergingOf(entries)
       const { facts } = run
       const crew = yield* crewState(id, run)
-      const nothing = facts === undefined ? over : facts.ahead === 0 && facts.clean
+      // In doubt it isn't over: the person closes what is.
+      const gone = facts?.main === undefined ? facts && noTarget(facts.target)
+        // Long after its merge, the person can have deleted its branch.
+        : facts.head === undefined && !(over && facts.clean && merges.length > 0 && facts.landed.includes(merges.at(-1)!.commit)) ? `Its branch, ${branch}, isn't there any more. Was it renamed?` : undefined
+      const nothing = facts?.ahead === 0 && facts.clean
+      const left = facts?.left ?? []
       const ready = checked?.ok === true && checked.head === facts?.head && facts?.clean === true
       const state = stateOf(log)
       const [now, why] = Match.value({ crew, state }).pipe(
@@ -1335,14 +1364,16 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         Match.when(() => pending !== undefined, () => ["merging"]),
         Match.when(() => run.checking !== undefined, () => ["checking"]),
         Match.when({ crew: "works" }, () => ["working"]),
-        Match.when(() => nothing, () => [merges.length > 0 ? "merged" : "unchanged"]),
         // Only git knows what it changed.
-        Match.when(() => facts === undefined, () => ["working"]),
+        Match.when(() => facts === undefined || (run.stale !== undefined && (nothing || ready)), () => ["working"]),
+        Match.when(() => gone !== undefined, () => ["held", gone]),
+        Match.when(() => nothing && left.length === 0, () => [merges.length > 0 ? "merged" : "unchanged"]),
         Match.when({ crew: "asks" }, () => ["held", "It asks you something."]),
         Match.when({ crew: "helper asks" }, () => ["held", "One of its helpers asks you something."]),
         Match.when(() => ready, () => ["ready"]),
         Match.when({ state: "stopped" }, () => ["held", "It was stopped."]),
         Match.when({ state: "failed" }, () => ["held", "Its last turn failed."]),
+        Match.when(() => nothing, () => ["held", `Work of its helpers isn't in it. That is on ${left.map(branchOf).join(", ")}.`]),
         Match.when(() => checked?.ok === false, () => ["held", checked?.reason]),
         Match.when(() => facts?.clean === false, () => ["held", "It has changes that aren't committed."]),
         Match.orElse(() => ["held", "It hasn't been checked yet."]),
@@ -1350,7 +1381,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return {
         branch, target: facts?.target, state: now, why, refused, head: facts?.head, ahead: facts?.ahead, behind: facts?.behind, added: facts?.added, removed: facts?.removed,
         tries, checkedAt, checks: now === "held" && checked?.ok === false ? checked.checks : undefined,
-        merges: merges.map((merge) => ({ ...merge, on: run.asked?.includes(merge.commit) ? facts?.landed.includes(merge.commit) : undefined })), left: facts?.left ?? [], away: away || undefined,
+        merges: merges.map((merge) => ({ ...merge, on: run.asked?.includes(merge.commit) ? facts?.landed.includes(merge.commit) : undefined })), left, away: away || undefined,
       } satisfies Conversation
     })
 
@@ -1548,9 +1579,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       if (first?.worktree) yield* worktrees?.remove(id) ?? Effect.void
       else if (first?.conversation !== undefined && first.parent === undefined) yield* worktrees?.conversations?.discard(id, first.conversation) ?? Effect.void
       if (browsers !== undefined) yield* Effect.ignore(files.remove(join(browsers, id), { recursive: true, force: true }))
-      const askers = askersOf((yield* current(run)).entries)
+      const { entries } = yield* current(run)
+      const askers = askersOf(entries)
       runs.delete(id)
       yield* forget(id)
+      const lead = leadOf(entries, id)
+      outdate(lead)
+      if (lead !== undefined) yield* Effect.forkIn(consider(lead, true), scope)
       yield* changed
       yield* Effect.forEach(askers, wake, { discard: true })
     })
@@ -2000,7 +2035,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const run = runs.get(id)!
       const first = promptsOf((yield* current(run)).entries)[0]
       const main = first?.conversation === undefined || worktrees?.conversations === undefined ? {} : yield* Effect.gen(function* () {
-        const { cwd: own, root, target } = yield* worktrees.conversations!.home(first.worktree ? id : first.parent ?? id, first.conversation!)
+        const { cwd: own, root, target } = yield* worktrees.conversations!.home(first.worktree ? id : first.parent ?? id, { lead: first.parent ?? id, branch: first.conversation! })
         return mainRiskOf(command, { cwd: cwd ?? own, own, root, worktrees: join(root, worktreesDir), target })
       })
       if (main.refused !== undefined) return yield* Effect.fail("Adeptus Code did not run this. " + main.refused)
