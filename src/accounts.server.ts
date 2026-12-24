@@ -30,7 +30,7 @@ const codexLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct
 })))
 
 /** The environment of a login: without API keys, which would bill an account instead of the plan. */
-const planEnv = () => {
+export const planEnv = () => {
   const { ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, OPENAI_API_KEY, CODEX_API_KEY, ...env } = process.env
   return env
 }

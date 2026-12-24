@@ -36,11 +36,14 @@ import x from "@primer/octicons/build/svg/x-16.svg?raw"
 import xCircleFill from "@primer/octicons/build/svg/x-circle-fill-16.svg?raw"
 import zap from "@primer/octicons/build/svg/zap-16.svg?raw"
 
+/** Octicons has no microphone, so this one is drawn like them. */
+const mic = '<path d="M8 1a3 3 0 0 0-3 3v4a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Zm1.5 7a1.5 1.5 0 0 1-3 0V4a1.5 1.5 0 0 1 3 0Z"/><path d="M3.75 7.25A.75.75 0 0 1 4.5 8a3.5 3.5 0 0 0 7 0A.75.75 0 0 1 13 8a5 5 0 0 1-4.25 4.944V14.25h1.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5h1.5v-1.306A5 5 0 0 1 3 8a.75.75 0 0 1 .75-.75Z"/>'
+
 // GitHub Octicons, one file each: the package's main module would put every icon in the browser's
 // bundle.
 const files = {
   alert, arrowRight, check, chevronDown, chevronLeft, chevronRight, columns, comment, copy, eye, fileAdded, fileDiff, fileRemoved,
-  gitBranch, gitCommit, gitMerge, gitMergeQueue, hourglass, kebab, link, linkExternal, pencil, plus, question, reply,
+  gitBranch, gitCommit, gitMerge, gitMergeQueue, hourglass, kebab, link, linkExternal, mic, pencil, plus, question, reply,
   screenFull, search, squareFill, stopwatch, sync, terminal, trash, workflow, x, xCircleFill, zap,
 }
 export type IconName = keyof typeof files

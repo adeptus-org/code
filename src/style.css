@@ -641,13 +641,27 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .about .helper-chip a:hover { color: var(--text); }
 .composer:has(.mentions) { position: relative; }
 .mentions { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 220px; max-width: min(320px, 100%); max-height: min(300px, 50vh); overflow-y: auto; }
-.composer:has(textarea:placeholder-shown) .controls > .send { display: none; }
+.composer:has(textarea:placeholder-shown) .ends > .send { display: none; }
 .composer [data-slot="field-error"] { padding: 0 16px 8px; }
 .dock .notice { padding: 0 16px 8px; }
 .composer-area > .notice { padding: 0 2px 8px; }
 /* In a narrow thread the send button goes below the model, so both keep all of their words. */
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 8px 8px; }
-.controls > :is(.split, .button) { flex: none; margin-left: auto; }
+.ends { display: flex; flex: none; align-items: center; gap: 2px; margin-left: auto; }
+
+/* The recording of a message box. It takes no room without one, but its status is always there. */
+.voice { display: flex; flex-wrap: wrap; align-items: center; column-gap: 9px; margin: 0 8px; padding-left: 8px; color: var(--text2); }
+.voice:has(> :not(.visually-hidden, .notice:empty)) { min-height: 34px; }
+.voice > p { padding-block: 7px; }
+.voice .notice { flex: 1; min-width: min(260px, 100%); padding: 7px 0; }
+.voice-acts { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.voice-time { color: var(--text); font-variant-numeric: tabular-nums; }
+.voice-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+@media (prefers-reduced-motion: no-preference) { .voice-dot { animation: voice-dot 1.6s ease-in-out infinite; } }
+@keyframes voice-dot { 50% { opacity: 0.3; } }
+.controls .voice-button { margin-right: 4px; }
+.voice-button[data-on], .voice-button[data-on]:hover { color: var(--accent-text); background: var(--accent-soft); }
+.voice-button[aria-disabled="true"] { opacity: 0.55; cursor: default; }
 
 /* What the thread does, above the message box. */
 .strip { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 16px; border-bottom: 1px solid var(--line); }
@@ -755,6 +769,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 @media (max-width: 760px), (pointer: coarse) {
   .composer textarea { min-height: 48px; padding: 14px 18px 10px; line-height: 24px; }
   .controls { padding-top: 0; }
+  .controls .voice-button { margin-right: 0; }
   .about { padding-top: 14px; }
   .about .helper-chip { height: 24px; }
   .about .helper-chip a { position: relative; }
@@ -1217,7 +1232,8 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .models .choice { min-height: 48px; padding: 0 16px; gap: 12px; border-radius: 0; color: var(--text); text-decoration: none; }
   .models .choice:has(input:checked) .choice-words { font-weight: 600; }
   .setup > .notice { padding: 8px 16px 0; }
-  .setup-end { display: flex; flex: none; gap: 10px; padding: 8px 16px max(16px, env(safe-area-inset-bottom)); }
+  .setup-end { display: flex; flex: none; flex-wrap: wrap; gap: 10px 4px; padding: 8px 16px max(16px, env(safe-area-inset-bottom)); }
+  .setup-end > :not(.main) { flex: none; }
   .setup-end .button.main { flex: 1; }
   .setup-end summary.button { font-weight: 500; }
   .setup-end summary small { margin-left: 6px; color: var(--text3); font-size: inherit; font-weight: 400; }
@@ -1244,8 +1260,8 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .sheet-actions > .danger { color: var(--fault); }
 }
 @media (min-width: 761px) and (pointer: coarse) { .brand { height: 44px; } }
-/* The button's words need all of its width. */
-@media (max-width: 359px) { .setup-end .button.main > .ico { display: none; } }
+/* The button's words need all of its width, beside the microphone. */
+@media (max-width: 389px) { .setup-end .button.main > .ico { display: none; } }
 /* Details need JavaScript, so without it the menu beside the title stays. */
 @media (max-width: 760px) and (scripting: none) {
   .panes:not([data-split]) .thread-title > .actions { display: block; }

@@ -51,6 +51,7 @@ import {
   type Versions,
   type Worktree,
 } from "./threads"
+import { Dictation, tellPlan, VoiceBar, VoiceButton } from "./voice"
 import { type Anchor, anchorAt, type Block, Left, nowhere, scrollFor } from "./place"
 
 /** The reads the browser fetches from the server; the generated entries wire them. */
@@ -386,13 +387,16 @@ const Composer = Page.component(
       return act.value
     }
     const said = notice(ui, linked(ui, refused || (props.providers[provider] ? "" : setup(provider))))
+    // A thread's message box has its ID, and so do the words spoken there.
+    const box = props.thread?.id ?? newDraft
+    const microphone = VoiceButton(ui, { key: "voice", id: props.at + "voice", box })
     const send = { id: props.at + "send", submit: true, busy: pending || !props.providers[provider], class: "send" }
     return ui.el(
       "div",
       {
         class: "composer",
         ref: keepDraft({
-          id: props.thread?.id ?? newDraft, turns: props.thread?.turns ?? 0, latest: props.thread?.latest ?? "", queued: props.thread?.queued ?? [], mode, model, effort,
+          id: box, turns: props.thread?.turns ?? 0, latest: props.thread?.latest ?? "", queued: props.thread?.queued ?? [], mode, model, effort,
           accepted: run._tag === "Succeeded" ? run.input.prompt : undefined,
           refused: run._tag === "Refused",
           // The one that is open keeps its name, for the next message about it.
@@ -435,6 +439,7 @@ const Composer = Page.component(
           // The message box keeps the focus.
           on: { mousedown: (event: MouseEvent) => Effect.sync(() => event.preventDefault()), click: () => pick(helper) },
         }, ...helperChip(ui, helper))))] : []),
+      VoiceBar(ui, { key: "voice-bar", id: props.at + "voice", box, first: props.thread === undefined, linked }),
       // A new thread on a phone has the whole screen, so every choice is on it.
       ...(props.thread === undefined && room === "phone" ? [ui.el("div", { class: "setup", key: "setup" },
         ui.el("div", { class: "setup-choices" },
@@ -449,12 +454,13 @@ const Composer = Page.component(
         said,
         ui.el("div", { class: "setup-end" },
           choices(ui, { look: "plain", text: ["Effort", ui.el("small", {}, effortLabel(effort))], group: "Effort" }, ...effortItems(ui, { at: props.at, model, effort, onEffort: choose.effort })),
+          microphone,
           Button(ui, { ...send, look: "main", wide: true, icon: mark, text: pending ? "Starting…" : starts, attrs: props.intent })))] : [ui.el(
         "div",
         { class: "controls", key: "controls" },
         modelPicker(ui, { at: props.at, model, effort, providers: props.providers, onModel: choose.model, onEffort: choose.effort }),
-        spacer(ui),
-        ...(props.stop !== undefined ? [
+        // They go to a next line together.
+        ui.el("div", { class: "ends", key: "ends" }, microphone, ...(props.stop !== undefined ? [
           ui.el("input", { key: "mode", type: "hidden", name: "mode", value: mode }),
           // Only once there is something to send.
           Button(ui, { ...send, key: "send", look: "text", text: [pending ? "Sending…" : "Send", hint(ui, "↵")], attrs: props.intent }),
@@ -463,7 +469,7 @@ const Composer = Page.component(
             Button(ui, { ...send, look: "split", icon: mark, text: label, end: [hint(ui, "↵", true)],
               attrs: { "aria-label": pending ? "Starting" : `Send in ${label} mode`, ...props.intent } }),
             choices(ui, { look: "split", label: "Change mode", group: "Mode" }, ...modeOptions.map(({ value, label, icon, about }) =>
-              choice(ui, { id: props.at + "mode", name: "mode", value, label, about, icon, chosen: value === mode, onChoose: choose.mode }))))]),
+              choice(ui, { id: props.at + "mode", name: "mode", value, label, about, icon, chosen: value === mode, onChoose: choose.mode }))))])),
       ), said]),
     )
   },
@@ -4165,7 +4171,7 @@ export const shell = App.layout({
   // The tabs' width follows their names, so another font would move them after the first paint.
   head: (page) => page._tag === "Ready" && page.data.layout === "sides"
     ? { links: ["Regular", "Medium"].map((weight) => ({ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: `/fonts/allo/Allo-${weight}.woff2` })) } : {},
-  provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Tabs.layer),
+  provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Tabs.layer, Dictation.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
   actions: { commit },
   pages: [newThread, connectPage, inboxPage, threadPage],
@@ -4223,6 +4229,7 @@ export const shell = App.layout({
       // The page's toolbar leaves room for the button, whose counts are in a font of one width.
       { class: "app", "data-layout": page.data.layout, ...(sides && works && { "data-part": right ? "right" : "left" }), style: `--counts: ${counts.length}; --digits: ${changeDigits(files)}`, ref: followServer(page.data.versions) },
       Palette(ui, { ...threads, paths: page.data.paths }),
+      ui.el("span", { hidden: true, ref: tellPlan({ state: page.data.plans.codex }) }),
       ...(sides ? [
         TopBar(ui, { threads: threads.threads, newHref: threads.newHref, plans: { href: page.href(connectPage), current: page.url.pathname === "/connect" }, open, fresh: page.url.pathname === "/", shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : crewed ? partTabs[0]![1] : partTabs[2]![1], crew: crewed } : undefined }),
       ] : []),
