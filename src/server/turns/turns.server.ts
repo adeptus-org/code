@@ -1,7 +1,5 @@
 import { dirname, isAbsolute, join, sep } from "node:path"
 import { Cache, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Layer, Match, Option, Schedule, Schema, Scope, Semaphore, Stream, SubscriptionRef, type PlatformError } from "effect"
-import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
-import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { Accounts } from "../agents/accounts.server"
 import { clip, toolsFor } from "../agents/agent.server"
 import { claudeBrowser } from "../agents/browser.server"
@@ -11,621 +9,32 @@ import { fixable, requestsOf, troubleOf } from "../../model/groups"
 import { claudeGuard, guardEnv, mainRiskOf, movesFiles, real, riskOf } from "../agents/guard.server"
 import { choiceArgs, claudeCommand, claudeTurn, noEditArgs, readArgs } from "../agents/claude.server"
 import { codexTurn } from "../agents/codex.server"
-import { dueNote, failsNote, gatesOf, gateWords, looksOf, maxFails, rangesOf, sentence, unmetIn, verdictNote, type Crewed, type Gate, type Gates } from "../../model/gates"
+import { failsNote, gatesOf, gateWords, maxFails, rangesOf, sentence, unmetIn, verdictNote, type Crewed, type Gate, type Gates } from "../../model/gates"
 import { continuation } from "./history.server"
-import { actsOf, briefOf, circlesIn, actionsOf, goalsOf, limitIn, pulseOf, strayedIn, troublesIn } from "../../model/health"
-import { isOut, limitFor, planNames, planOut, ranOut, whenBack, withLimit, withoutLimit } from "../../model/limits"
+import { actsOf, briefOf, goalsOf, limitIn, pulseOf, troublesIn } from "../../model/health"
+import { isOut, limitFor, planNames, planOut, ranOut, withLimit, withoutLimit } from "../../model/limits"
 import { checkNote, maxTries, unchecked } from "../../model/main"
 import { lastSentence, previewLine } from "../../model/markdown"
 import { jobLines, standingInstructions } from "../agents/instructions.server"
 import { sameStep } from "../../model/plan"
-import { agentHeader, exchangesOf, namedIn, readPrompt, withOwnWords, type Due, type Message, type Notice, type Result } from "../../model/prompt"
-import { WorkingTree } from "../git/tree.server"
+import { agentHeader, exchangesOf, namedIn, readPrompt, withOwnWords, type Message, type Notice, type Result } from "../../model/prompt"
 import { doingNow } from "../../model/step"
-import { alive, aliveEvery, backgroundCommands, feeds, pulsesWire, readOn, tags, terminal, unread, wire, type Choice, type Entry, type TurnEvent } from "../../model/turn"
-import { defaultEffort, Jobs, lesserMode, Limits, pinnedModel, providerOf, type Ask, type Conversation, type ConversationMerge, type CrewView, type HelperName, type InLine, type Limit, type Model, type OpenThread, type Passed, type PlanStates, type PlanStep, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "../../model/threads"
-import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Into, type Survey, type Worktrees } from "../git/worktree.server"
-
-interface Log {
-  readonly entries: ReadonlyArray<Entry>
-  /** True once the last entry, `done` or `failed`, is in. */
-  readonly over: boolean
-}
-type Prompt = Extract<TurnEvent, { _tag: "prompt" }>
-/** What a turn is asked, and by whom. */
-interface Request extends Pick<Prompt, "about" | "conversation" | "decision" | "due" | "forwarded" | "from" | "gated" | "line" | "notices" | "parent" | "queued" | "results" | "resumes" | "anyway" | "stops" | "unready" | "worktree"> {
-  readonly prompt: string
-  readonly choice: Choice
-  /** How many messages between threads led here: 0 when a person asked. */
-  readonly hops: number
-  /** The threads that wait for an answer by `send_message`. */
-  readonly senders?: ReadonlyArray<string>
-  /** The command the user approved with this prompt. */
-  readonly approved?: string
-  /** Whether the log has this prompt already, from before a restart. */
-  readonly again?: boolean
-}
-/** A thread: its turns share one log, each starting with a `prompt` entry. */
-interface Run {
-  readonly modified?: number
-  /** Fails, with what to tell the reader, while the thread's file can't be read. */
-  readonly log: Effect.Effect<SubscriptionRef.SubscriptionRef<Log>, string>
-  /** How many connections are reading the log now. */
-  readonly readers: SubscriptionRef.SubscriptionRef<number>
-  /** The latest turn, running or ended. */
-  fiber?: Fiber.Fiber<void>
-  /** How many messages between threads led to the newest turn: 0 when a person asked for it. */
-  hops?: number
-  /** A command the user approved for the newest turn, until it runs. */
-  approved?: string
-  /** Exists only while this thread takes messages into its turns. Stop and shutdown cancel pending work. */
-  inbox?: Array<{ prompt: string; message: Message; hops: number; mode: Choice["mode"]; parent?: string }>
-  /** What it hasn't read yet, while its commander stops it to have it read that at once. */
-  unread?: Run["inbox"]
-  /** Who is stopping it, until that is done. Nothing starts in it meanwhile. */
-  halting?: StoppedBy | undefined
-  /** What git last said of the conversation that it leads, and of which commits and edits. */
-  facts?: Facts
-  /** The merges that git was asked about for that. */
-  asked?: ReadonlyArray<string>
-  /** Whether its branch has only the main branch new since a commit, by both commits. That never changes. */
-  still?: Map<string, boolean>
-  read?: string
-  /** How often git was asked about it. */
-  looks?: number
-  /** Set when something in its crew ended, until git was asked again: what git last said can be wrong by now. */
-  stale?: object | undefined
-  /** Set while git doesn't answer: since when, what it said, and whether that has gone on for long enough to say so. */
-  doubt?: { readonly since: number; readonly said: string; readonly told: boolean } | undefined
-  /** How many times it is being seen now whether something follows by itself, such as its checks: after something in
-   * its crew ended, and after files changed. */
-  deciding?: number
-  glancing?: number
-  /** The checks of that conversation, and the merge after them. Whatever starts in its crew ends them. */
-  checking?: { fiber?: Fiber.Fiber<void>; /** Whether the person asked for the merge. */ readonly merge: boolean } | undefined
-  /** Set while a merge that the person asked for just now is looked at, before that work starts. */
-  pressed?: boolean
-  /** Set while its turn waits in the line of its conversation. Whoever gives it the worktree completes it. */
-  place?: Deferred.Deferred<void>
-  /** For a thread that leads a conversation: why the line didn't move when it was last looked at, though nobody works
-   * in the worktree. */
-  hold?: { readonly why: "edits" | "room" | "plan"; readonly reason: string; /** The plan that ran out. */ readonly limit?: Limit } | undefined
-  /** True once the thread is being deleted, so nothing starts in it any more. */
-  removed?: boolean
-  /** Set from the moment a turn is asked for until it ends, so two follow-ups sent at once
-   * can't both start: the second sees it before either has yielded. */
-  claimed?: boolean
-}
-
-/** The parts of the newest turn's reply, in order. */
-const replyParts = ({ entries }: Log) =>
-  entries
-    .slice(entries.findLastIndex(({ event }) => event._tag === "prompt") + 1)
-    .reduce<ReadonlyArray<string>>(
-      (parts, { event }) =>
-        Match.value(event).pipe(
-          Match.tag("text-start", () => [...parts, ""]),
-          Match.tag("text", ({ text }) => (parts.length ? [...parts.slice(0, -1), parts.at(-1) + text] : [text])),
-          Match.orElse(() => parts),
-        ),
-      [],
-    )
-/** The newest turn's reply, as the page draws it. */
-const lastReply = (log: Log) => replyParts(log).join("\n\n").trim()
-
-/** Each turn's own entries, from its prompt to the next one. */
-const turnsOf = (entries: ReadonlyArray<Entry>) => {
-  const starts = entries.flatMap(({ event }, index) => (event._tag === "prompt" ? [index] : []))
-  return starts.map((start, i) => entries.slice(start, starts[i + 1]))
-}
-const promptsOf = (entries: ReadonlyArray<Entry>) => entries.flatMap(({ event }) => (event._tag === "prompt" ? [event] : []))
-const parentOf = (entries: ReadonlyArray<Entry>) => promptsOf(entries)[0]?.parent
-/** The branch of the conversation that a thread leads or helps, if that has one. Its first prompt says so for
- * good, whatever the switch is now. */
-const conversationIn = (entries: ReadonlyArray<Entry>) => promptsOf(entries)[0]?.conversation
-/** The conversation that a helper's work goes into, if that has a branch of its own. */
-const intoOf = (entries: ReadonlyArray<Entry>): Into | undefined => {
-  const [lead, branch] = [parentOf(entries), conversationIn(entries)]
-  return lead === undefined || branch === undefined ? undefined : { lead, branch }
-}
-/** Whether a thread helps in its conversation's worktree, which it shares with its commander and the other helpers.
- * Builders from before that have one of their own. */
-const isShared = (entries: ReadonlyArray<Entry>) => intoOf(entries) !== undefined && promptsOf(entries)[0]?.worktree !== true
-/** Whether the newest turn waits in the line of its conversation, and nobody has ended it. */
-const isWaiting = (entries: ReadonlyArray<Entry>) => {
-  const turn = entries.slice(Math.max(0, entries.findLastIndex(({ event }) => event._tag === "prompt")))
-  return turn[0]?.event._tag === "prompt" && turn[0].event.lined === true && !turn.some(({ event }) => event._tag === "begun" || event._tag === "failed" || event._tag === "done")
-}
-/** Whether the newest turn goes on with one that a restart of the server cut off. */
-const cutOff = (entries: ReadonlyArray<Entry>) => promptsOf(entries).at(-1)?.resumes?.restart === true
-/** Where the branch was when the newest turn got the worktree, until it is known what that left there. */
-const openedAt = (entries: ReadonlyArray<Entry>) => {
-  const event = isShared(entries) ? entries.findLast(({ event }) => event._tag === "begun" || event._tag === "worked")?.event : undefined
-  return event?._tag === "begun" ? event.head : undefined
-}
-/** Where the branch was when a builder that shares the worktree began what isn't finished yet, if anything. Its work
- * is finished once it passed the checks, or was set aside. */
-const unfinishedSince = (entries: ReadonlyArray<Entry>) => {
-  if (!isShared(entries) || onlyReads(briefOf(entries))) return undefined
-  return entries.reduce<string | undefined>((since, { event }) => event._tag === "begun" ? since ?? event.head : event._tag === "aside" || (event._tag === "landed" && event.ok) ? undefined : since, undefined)
-}
-/** When its commander set the thread's work aside, if nothing was asked of it since. */
-const asideOf = (entries: ReadonlyArray<Entry>) => {
-  const index = entries.findLastIndex(({ event }) => event._tag === "prompt")
-  const found = entries.slice(index + 1).findLast(({ event }) => event._tag === "aside")
-  return found?.event._tag === "aside" ? { at: (entries[index]?.began ?? 0) + found.at * 1000, commit: found.event.commit } : undefined
-}
-
-/** The name that a thread was given, if it was. */
-const givenOf = (entries: ReadonlyArray<Entry>) => entries.flatMap(({ event }) => (event._tag === "title" ? [event.text] : [])).at(-1)
-const titleOf = (entries: ReadonlyArray<Entry>) =>
-  givenOf(entries) ?? promptsOf(entries)[0]?.text ?? ""
-const nameOf = (entries: ReadonlyArray<Entry>) => titleOf(entries).split("\n")[0]!.trim()
-
-/** What the person wrote while the thread worked and it hasn't read yet, oldest first. */
-const queuedOf = (entries: ReadonlyArray<Entry>) => {
-  const read = new Set(promptsOf(entries).map(({ queued }) => queued))
-  return entries.flatMap(({ event }) => (event._tag === "queued" && !read.has(event.id) ? [event] : []))
-}
-
-/** When the person last wrote what the thread has read. What they wrote while it worked is older than
- * the turn that reads it. */
-const writtenAt = (entries: ReadonlyArray<Entry>) => {
-  const prompt = entries.findLast(({ event }) => event._tag === "prompt" && !event.forwarded)
-  const id = prompt?.event._tag === "prompt" ? prompt.event.queued : undefined
-  const index = id === undefined ? -1 : entries.findIndex(({ event }) => event._tag === "queued" && event.id === id)
-  const began = entries.slice(0, Math.max(0, index)).findLast(({ event }) => event._tag === "prompt")?.began
-  return began === undefined ? prompt?.began ?? 0 : began + entries[index]!.at * 1000
-}
-
-/** The question that waits for the user. Only their own prompt answers it: a helper's result can
- * start another turn meanwhile. So can what they wrote before it was asked, or about a helper. */
-const askOf = (entries: ReadonlyArray<Entry>): Ask | undefined => {
-  const index = entries.findLastIndex(({ event }) => event._tag === "ask")
-  const event = entries[index]?.event
-  const before = new Set(entries.slice(0, Math.max(0, index)).flatMap(({ event }) => (event._tag === "queued" ? [event.id] : [])))
-  const answered = promptsOf(entries.slice(index + 1)).some(({ forwarded, queued, about }) => !forwarded && about === undefined && !(queued && before.has(queued)))
-  // Stopping a helper takes back what it asked.
-  const withdrawn = parentOf(entries) !== undefined && entries.slice(index + 1).some(({ event }) => event._tag === "halted" && event.by !== "commander")
-  const off = event?._tag === "ask" && event.job !== undefined && entries.slice(index + 1).some((later) => later.event._tag === "crew" && !later.event.jobs.some(({ id, on }) => id === event.job && on))
-  const unasked = entries.slice(index + 1).some(({ event }) => event._tag === "unasked")
-  return event?._tag === "ask" && !answered && !withdrawn && !off && !unasked ? { question: event.question, recommended: event.recommended, others: event.others, command: event.command } : undefined
-}
-const askedAtOf = (entries: ReadonlyArray<Entry>) => {
-  const index = entries.findLastIndex(({ event }) => event._tag === "ask")
-  const began = entries.slice(0, index + 1).findLast(({ event }) => event._tag === "prompt")?.began
-  return began === undefined ? undefined : began + entries[index]!.at * 1000
-}
-
-/** The newest entry of a turn, past any rename, what became of its work and a question, which the server can ask after it. */
-const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed" && event._tag !== "queued" && event._tag !== "passed" && event._tag !== "goal" && event._tag !== "halted" && event._tag !== "spent" && event._tag !== "checked" && event._tag !== "merge" && event._tag !== "away" && event._tag !== "closed" && event._tag !== "crew" && event._tag !== "begun" && event._tag !== "worked" && event._tag !== "aside" && event._tag !== "verdict" && event._tag !== "ask" && event._tag !== "out" && event._tag !== "unasked")
-
-/** What a thread's agent worked and used over all its turns, as `ThreadSummary` tells it. */
-const effortOf = (entries: ReadonlyArray<Entry>): Pick<ThreadSummary, "worked" | "workingSince" | "tokens" | "cached"> => {
-  const turns = turnsOf(entries).map((turn) => {
-    let worked = 0
-    // When it began to work, in seconds since the turn's start.
-    let since: number | undefined
-    let spent: { readonly tokens?: number | undefined; readonly cached?: number | undefined } = {}
-    const rest = (at: number) => {
-      worked += since === undefined ? 0 : (at - since) * 1000
-      since = undefined
-    }
-    for (const { at, event } of turn) Match.value(event).pipe(
-      Match.tag("start", () => { since ??= at }),
-      Match.tag("waiting", "failed", () => rest(at)),
-      Match.tag("spent", (now) => { spent = now }),
-      Match.tag("done", (done) => {
-        rest(at)
-        // The agent's own count is often a bit less than the log's, which was on screen until now. The
-        // total must not go back, so the longer one counts.
-        worked = Math.max(worked, done.ms)
-        if (done.tokens !== undefined) spent = done
-      }),
-      Match.orElse(() => undefined),
-    )
-    return { worked, since: since === undefined || turn[0]?.began === undefined ? undefined : turn[0].began + since * 1000, ...spent }
-  })
-  const told = turns.filter(({ tokens }) => tokens)
-  return {
-    worked: turns.reduce((sum, { worked }) => sum + worked, 0),
-    workingSince: turns.at(-1)?.since,
-    tokens: told.reduce((sum, { tokens = 0 }) => sum + tokens, 0),
-    cached: told.length === 0 || told.some(({ cached }) => cached === undefined) ? undefined : told.reduce((sum, { cached = 0 }) => sum + cached, 0),
-  }
-}
-
-/** Who stopped the thread since its newest prompt, and when. */
-const haltOf = (entries: ReadonlyArray<Entry>) => {
-  const index = entries.findLastIndex(({ event }) => event._tag === "prompt")
-  const halt = entries.slice(index + 1).find(({ event }) => event._tag === "halted")
-  return halt?.event._tag === "halted" ? { by: halt.event.by, at: (entries[index]?.began ?? 0) + halt.at * 1000 } : undefined
-}
-
-/** What became of the newest turn's work, once that is known. */
-const landedOf = (entries: ReadonlyArray<Entry>) => {
-  const event = entries.findLast(({ event }) => event._tag === "landed" || event._tag === "prompt")?.event
-  return event?._tag === "landed" ? event : undefined
-}
-/** What stands of the thread's work: what became of the newest turn's, or, after a turn that merged
- * nothing, such as a plan, why earlier work is still held back. */
-const standingOf = (entries: ReadonlyArray<Entry>) => {
-  const last = entries.findLast(({ event }) => event._tag === "landed" || event._tag === "aside")?.event
-  return landedOf(entries) ?? (last?._tag === "landed" && !last.ok ? last : undefined)
-}
-/** The newest merge, if the thread has had one. */
-const mergedOf = (entries: ReadonlyArray<Entry>) => {
-  const event = entries.findLast(({ event }) => event._tag === "landed" && event.commit !== undefined)?.event
-  return event?._tag === "landed" ? event : undefined
-}
-/** Whether the newest turn built something in its worktree that hasn't been merged or held back
- * yet. The log alone says so, so a restart in the middle of a merge starts it again. A turn given
- * alone needs its thread's `brief`, which says whether that only tests. */
-const unlanded = (entries: ReadonlyArray<Entry>, brief = briefOf(entries)) => {
-  const asked = promptsOf(entries).at(-1)
-  const last = lastTurnEntry(entries)?.event
-  return (asked?.worktree === true || asked?.lined === true) && asked.mode !== "plan" && !onlyReads(brief) && last?._tag === "done" && last.ok && landedOf(entries) === undefined
-}
-/** What a commander can do about a builder whose work isn't finished. */
-const unblock = "Until its work is finished, no other builder, tester or reviewer starts, and you can't change files there. Find out what it is missing and tell it with send_message: it then goes on at once. " +
-  "If that doesn't help, call set_aside to take its work back out, and the next one starts."
-/** What ran out, if that ended a turn. */
-const outOf = (turn: ReadonlyArray<Entry>) => {
-  const last = lastTurnEntry(turn)?.event
-  return last?._tag === "failed" ? last.limit : undefined
-}
-/** The newest turn of a thread if it was cut off because its plan ran out, and when. What other helpers asked it since
- * doesn't count. It is over once someone stopped the thread or set its work aside. */
-const cutOf = (entries: ReadonlyArray<Entry>) => {
-  const lead = parentOf(entries)
-  const turn = turnsOf(entries).findLast((turn) => lead === undefined || !isAside(promptsOf(turn)[0]!, lead))
-  const limit = turn && outOf(turn)
-  if (turn === undefined || limit === undefined) return undefined
-  if (entries.slice(entries.indexOf(turn[0]!)).some(({ event }) => event._tag === "halted" || event._tag === "aside")) return undefined
-  return { prompt: promptsOf(turn)[0]!, limit, at: (turn[0]!.began ?? 0) + lastTurnEntry(turn)!.at * 1000 }
-}
-/** Whether a thread goes on by itself once its plan is back. A turn that the person asked for waits for them. */
-const isParked = (entries: ReadonlyArray<Entry>) => cutOf(entries)?.prompt.forwarded === true
-/** The turn that goes on with the one that `asked` began, on `model` if the person picked another. */
-const resumption = (asked: Prompt, how: Partial<Choice> = {}, leads = false): Pick<Request, "prompt" | "choice" | "forwarded" | "unready" | "resumes" | "anyway"> => ({
-  prompt: `Note from the server: ${how.model === undefined ? "your plan ran out and is back now, so you go on." : "the plan for your model ran out or isn't connected. The user has you go on with the model that you run on now."} ` +
-    "What you did before is kept. " + (leads ? "Helpers that waited for the same plan go on by themselves too, so don't ask the user about those any more. " : "") + "If you had begun, look at where you stopped first, with git status and git log when you change code. Then finish what you were asked.",
-  choice: { mode: asked.mode, model: how.model ?? asked.model, effort: how.effort ?? asked.effort ?? defaultEffort },
-  forwarded: true, unready: asked.unready, resumes: { ...(how.model !== undefined && { model: how.model }) }, ...(how.model !== undefined && { anyway: true }),
-})
-/** The same for one that `asked` began and a restart of the server cut off. */
-const afterRestart = (asked: Prompt): Pick<Request, "prompt" | "choice" | "forwarded" | "unready" | "resumes" | "anyway"> => ({
-  prompt: "Note from the server: it restarted and cut your turn off, so you go on now. What you did is kept, also what isn't committed. Look at where you stopped first, with git status and git log, then finish what you were asked.",
-  choice: { mode: asked.mode, model: asked.model, effort: asked.effort ?? defaultEffort },
-  forwarded: true, unready: asked.unready, resumes: { restart: true }, anyway: asked.anyway,
-})
-/** So often in a row a restart may cut a helper off before the commander sees to it, though it worked in between. A turn that
- * ends the server itself would else do that for ever. */
-const maxRestarts = 5
-/** The newest turn of a helper in a conversation with a branch if a restart of the server cut it off, and `times`: how often in a
- * row, without a commit or a goal in between. It `rests` once that is no use any more: it did nothing between two of them, or
- * it was cut off too often. As in `cutOf`, what other helpers asked doesn't count, and someone who stopped it ends it. */
-const restartOf = (entries: ReadonlyArray<Entry>) => {
-  const lead = parentOf(entries)
-  if (lead === undefined || conversationIn(entries) === undefined) return undefined
-  const turns = turnsOf(entries).filter((turn) => !isAside(promptsOf(turn)[0]!, lead))
-  const last = turns.at(-1)
-  if (last === undefined || reasonOf(last) !== restarted) return undefined
-  if (entries.slice(entries.indexOf(last[0]!)).some(({ event }) => event._tag === "halted" || event._tag === "aside")) return undefined
-  const lasting = (turn: ReadonlyArray<Entry>) => turn.some(({ event }) => (event._tag === "worked" && event.from !== event.to) || (event._tag === "goal" && event.done))
-  let times = 1
-  while (promptsOf(turns.at(-times)!)[0]!.resumes?.restart && !lasting(turns.at(-times)!)) times++
-  const idle = !last.some(({ event }) => event._tag === "text" || event._tag === "tool-done")
-  return { prompt: promptsOf(last)[0]!, times, rests: (times > 1 && idle) || times >= maxRestarts }
-}
-/** Whether a helper that a restart cut off goes on by itself. */
-const isBack = (entries: ReadonlyArray<Entry>) => restartOf(entries)?.rests === false
-/** The entries up to the end of the newest turn, from the first of those that it goes on with after a restart. */
-const sinceCut = (entries: ReadonlyArray<Entry>) => {
-  const turns = turnsOf(entries)
-  let first = turns.length - 1
-  while (first > 0 && promptsOf(turns[first]!)[0]?.resumes?.restart) first--
-  return turns.slice(Math.max(0, first)).flat()
-}
-/** What a commander does about work that waits for a plan. */
-const limitNote = (limit: Limit, now: number) => {
-  const back = whenBack(limit, now)
-  return `The user's ${planOut(limit)}. ${back === undefined ? "Nobody knows when it is back." : `It is ${back} (${Intl.DateTimeFormat().resolvedOptions().timeZone}).`} Nothing that was done is lost, and the helper keeps its place. ` +
-    `The user decides how it goes on, so call ask_user now, once for all of your helpers that wait for this plan, which list_threads shows: ${back === undefined ? "try again now" : "wait until then"}, or go on with another model. Name both, and which you recommend. ` +
-    (back === undefined ? "To try again, call change_model with the model that it has. " : "If they want to wait, do nothing: the server has it go on by itself then. ") +
-    "If they pick a model, call change_model with it for each of them. If the plan is back before they answer, the server takes your question back. Until then, don't give this work to another helper and don't do it yourself. Go on with what doesn't depend on it."
-}
-/** Why a builder that shares the worktree gets its work back by itself, if it does, and how many times in a row it
- * failed. It doesn't while it waits for an answer, or once it had its tries. */
-const givenBack = (entries: ReadonlyArray<Entry>) => {
-  const landed = landedOf(entries)
-  if (landed?.ok !== false || !isShared(entries) || haltOf(entries) !== undefined || askOf(entries) !== undefined || waitsOf(entries).length > 0) return undefined
-  // One that was cut off because its plan ran out, or by a restart, is no try.
-  const turns = turnsOf(entries).filter((turn) => outOf(turn) === undefined && reasonOf(turn) !== restarted)
-  let tries = 1
-  while (promptsOf(turns.at(-tries) ?? [])[0]?.unready !== undefined) tries++
-  return tries >= maxTries ? undefined : { reason: landed.reason ?? "", tries }
-}
-/** What a commander can do about the unfinished work of the helper with `entries`. */
-const unblockFor = (entries: ReadonlyArray<Entry>) => isParked(entries)
-  ? "Its plan ran out, and it goes on by itself once that is back, or with change_model once the user has picked another model. Until then no other builder, tester or reviewer starts, and you can't change files there." : unblock
-const landedNote = (entries: ReadonlyArray<Entry>, shared: boolean) => {
-  const landed = landedOf(entries)
-  if (landed === undefined) return ""
-  if (shared) return landed.commit ? `\n\nIts work is on your branch, up to commit ${landed.commit}, and passed the checks.`
-    : landed.ok ? "\n\nIt committed nothing new." : `\n\nIts work is NOT finished. ${landed.reason ?? ""}`
-  if (landed.commit) return `\n\nIts work passed the checks and was merged as ${landed.commit}.`
-  if (landed.ok) return "\n\nIt committed nothing, so there was nothing to merge."
-  return `\n\nIts work was NOT merged. ${landed.reason ?? ""}\nTo have it fixed, send it back with send_message.`
-}
-
-/** A merge of a helper, as its log keeps it. */
-export type Made = { readonly commit: string; readonly base: string | undefined; readonly at?: number }
-
-/** What the log of the thread that leads a conversation says of its way to the main branch. */
-const mergingOf = (entries: ReadonlyArray<Entry>) => {
-  let began = 0
-  let checked: Extract<TurnEvent, { _tag: "checked" }> | undefined
-  let checkedAt: number | undefined
-  // Whether its commander has had a turn since the checks failed.
-  let told = true
-  let tries = 0
-  let pending: Extract<TurnEvent, { _tag: "merge" }> | undefined
-  let refused: string | undefined
-  let away = false
-  // Whether nothing was asked of it since its last merge.
-  let over = false
-  const merges: Array<ConversationMerge> = []
-  for (const { at, began: start, event } of entries) Match.value(event).pipe(
-    Match.tag("prompt", ({ forwarded }) => {
-      began = start ?? began
-      told = true
-      pending = undefined
-      refused = undefined
-      over = false
-      if (forwarded) return
-      tries = 0
-      away = false
-    }),
-    Match.tag("checked", (now) => {
-      checked = now
-      checkedAt = began + at * 1000
-      told = now.ok
-      tries = now.ok ? 0 : Math.min(maxTries, tries + 1)
-      if (!now.ok) pending = undefined
-    }),
-    Match.tag("merge", (now) => {
-      pending = now.state === "asked" || now.state === "started" ? now : undefined
-      refused = now.state === "refused" ? now.reason : undefined
-      if (now.state !== "done" || now.commit === undefined) return
-      const { commit, added, removed, packages } = now
-      over = true
-      // A kill between the merge and this line has had it written twice.
-      if (merges.some((merge) => merge.commit === commit)) return
-      merges.push({ commit, at: began + at * 1000, added, removed, ...(packages && { packages }) })
-    }),
-    Match.tag("away", (now) => { away = now.away }),
-    Match.orElse(() => undefined),
-  )
-  return { checked, checkedAt, told, tries, pending, refused, away, over, merges }
-}
-
-/** Whether the tab of the thread with `entries` is closed. It is back once the thread, or a helper of its `crew`, needs
- * the person, and once they open it or write to it. */
-const closedOf = (entries: ReadonlyArray<Entry>, crew: ReadonlyArray<Log>) => {
-  const index = entries.findLastIndex(({ event }) => event._tag === "closed")
-  const event = entries[index]?.event
-  if (event?._tag !== "closed" || !event.closed) return false
-  const since = entries.slice(index + 1)
-  return !since.some(({ event }) => Match.value(event).pipe(
-    Match.tag("prompt", ({ forwarded }) => !forwarded),
-    Match.tag("queued", "ask", () => true),
-    Match.tag("done", ({ ok }) => !ok),
-    Match.tag("failed", ({ reason }) => !reason.startsWith("Stopped")),
-    Match.tag("landed", ({ ok }) => !ok),
-    // After its last try the server waits for the person.
-    Match.tag("checked", ({ ok }) => !ok && mergingOf(entries).tries >= maxTries),
-    Match.orElse(() => false),
-  )) && !crew.some((log) => askOf(log.entries) !== undefined && (askedAtOf(log.entries) ?? 0) > event.at)
-}
-
-/** A commander's newest plan and report. */
-const planOf = (entries: ReadonlyArray<Entry>) => {
-  const event = entries.findLast(({ event }) => event._tag === "plan")?.event
-  return event?._tag === "plan" ? event.steps : []
-}
-const reportOf = (entries: ReadonlyArray<Entry>) => {
-  const index = entries.findLastIndex(({ event }) => event._tag === "report")
-  const event = entries[index]?.event
-  const began = entries.slice(0, Math.max(0, index)).findLast(({ event }) => event._tag === "prompt")?.began
-  return event?._tag === "report" && began !== undefined ? { text: event.text, at: began + entries[index]!.at * 1000 } : undefined
-}
-
-/** The jobs of the conversation that a commander's log tells of, if it does. Those from before there were jobs don't. */
-const jobsIn = (entries: ReadonlyArray<Entry>) => {
-  const event = entries.findLast(({ event }) => event._tag === "crew")?.event
-  return event?._tag === "crew" ? completeJobs(event.jobs) : undefined
-}
-/** The jobs that `provider`'s session of a commander was last told of. None if it has no session, and
- * undefined jobs if its log doesn't say. */
-const toldJobs = (entries: ReadonlyArray<Entry>, provider: "claude" | "codex") => {
-  const began = entries.findLastIndex(({ event }) => event._tag === "start" && event.provider === provider)
-  if (began < 0) return Option.none<Jobs | undefined>()
-  return Option.some(jobsIn(entries.slice(0, entries.findLastIndex(({ event }, index) => index < began && event._tag === "prompt"))))
-}
-
-/** What a thread asked others and still waits for, oldest first. Only an answer to that question, or
- * word that none comes, ends the wait: a turn since then can be about something else. So does a Stop by
- * the person. */
-const waitsOf = (entries: ReadonlyArray<Entry>) => {
-  const halt = entries.findLastIndex(({ event }) => event._tag === "halted" && event.by !== "commander")
-  // The turn can still have asked something while it was being stopped.
-  const next = halt < 0 ? 0 : entries.findIndex(({ event }, index) => index > halt && event._tag === "prompt")
-  const since = next < 0 ? [] : entries.slice(next)
-  const answered = new Set(promptsOf(since).flatMap(({ from = [] }) => from.map(({ thread, answers }) => `${thread} ${answers}`)))
-  return since.flatMap(({ event }) => event._tag === "asked" && !answered.has(`${event.thread} ${event.at}`) ? [event] : [])
-}
-
-/** What the server does for a thread runs as the person last asked it to, not in a mode that another
- * thread's message lowered it to. */
-const ownChoice = (entries: ReadonlyArray<Entry>): Choice => {
-  const prompts = promptsOf(entries)
-  const { mode, model, effort } = prompts.findLast(({ forwarded }) => !forwarded) ?? prompts.at(-1)!
-  return { mode, model, effort: effort ?? defaultEffort }
-}
-
-/** Whether another helper's message alone started a turn of a helper. Such a turn belongs to the crew of
- * `lead`, which hears of it only when something came of it. */
-const isAside = ({ from = [] }: Pick<Prompt, "from">, lead: string) =>
-  from.length > 0 && !from.some(({ thread, answers }) => thread === lead || answers !== undefined)
-
-/** What a turn of a job that only reads and runs said of the work, or that it was to say so and didn't. Undefined when
- * nobody expects it, such as of a turn that was cut short or waits for an answer. */
-const verdictOf = (entries: ReadonlyArray<Entry>, turn: ReadonlyArray<Entry>): Result["verdict"] => {
-  const brief = briefOf(entries)
-  if (!onlyReads(brief) || promptsOf(turn)[0]?.lined !== true) return undefined
-  const said = sinceCut(entries.slice(0, entries.indexOf(turn.at(-1)!) + 1)).findLast(({ event }) => event._tag === "verdict")?.event
-  const last = lastTurnEntry(turn)?.event
-  if (last?._tag !== "done" || !last.ok) return undefined
-  if (said?._tag === "verdict") return { ok: said.ok, text: said.text }
-  if (brief?.job?.starts === undefined || turn.some(({ event }) => event._tag === "asked" || event._tag === "ask")) return undefined
-  // What it said of the same commit before still holds.
-  const head = turn.findLast(({ event }) => event._tag === "begun")?.event
-  const before = pastOf(entries).looks.findLast((look) => head?._tag === "begun" && look.head === head.head)
-  return before === undefined || before.outcome === "silent" ? {} : { ok: before.outcome === "pass", text: before.text }
-}
-
-/** What the newest turn of `entries` changed in the worktree, though it only reads and runs. */
-const leftNote = (entries: ReadonlyArray<Entry>) => {
-  const left = sinceCut(entries).flatMap(({ event }) => event._tag === "worked" ? [event] : [])
-  const files = [...new Set(left.flatMap(({ files = [] }) => files))]
-  const moved = [...new Set(left.flatMap(({ moved }) => moved ?? []))].join(" ")
-  if (files.length === 0 && moved === "") return ""
-  return `\n\nIt only reads and runs, but your worktree isn't as it was before.${moved ? " " + moved : ""}${files.length ? ` Files that differ: ${files.join(", ")}.` : ""} ` +
-    "The server deleted and restored nothing, so look at this and put it right. No other helper starts there before that is done."
-}
-
-/** What a helper's result says of its job beside its reply: its goals, and what it changed. */
-const jobNote = (entries: ReadonlyArray<Entry>, turn: ReadonlyArray<Entry>) => {
-  const goals = goalsOf(entries) ?? []
-  const missing = goals.flatMap(({ text, done }, index) => done === undefined ? [`${index + 1}. ${text}`] : [])
-  const strayed = strayedIn(entries)
-  // One that asked and has had a turn since went on, or waits for another answer.
-  const waits = waitsOf(entries).length > 0 || (haltOf(turn) === undefined && turn.at(-1) !== entries.at(-1) && turn.some(({ event }) => event._tag === "asked"))
-  return (goals.length === 0 ? "" : missing.length === 0 ? `\n\nIt marked all ${goals.length} of its goals as done.` : `\n\nIt marked ${goals.length - missing.length} of ${goals.length} goals as done. Not done:\n${missing.join("\n")}`) +
-    (strayed.length ? `\n\nIt changed files that its job doesn't name: ${strayed.join(", ")}.` : "") +
-    (waits ? "\n\nIt asked another thread something and waits for the answer. It goes on by itself once that comes." : "") +
-    leftNote(entries.slice(0, entries.indexOf(turn.at(-1)!) + 1)) +
-    (turn.at(-1) === entries.at(-1) && unfinishedSince(entries) !== undefined && outOf(turn) === undefined ? `\n\nThe line waits for it. ${unblock}` : "") +
-    (haltOf(turn)?.by === "crew" ? "\n\nThe user then stopped it with the rest of the crew. send_message starts it again." : "")
-}
-
-/** What is wrong with `helper`, and each step to take. Told in general words, half of the models only
- * wrote about it. */
-const noticeText = (helper: string, { word, reason }: Notice, entries: ReadonlyArray<Entry>) => Match.value(word).pipe(
-  Match.when("In circles", () => {
-    const circles = circlesIn(actionsOf(entries))
-    return `${helper} is going in circles. \`${circles?.check}\` failed ${circles?.count} times in a row with: ${circles?.error}\n` +
-      "1. If you know what it is missing, call stop_helper for it, because it can't read a message while it works.\n2. Call send_message to tell it. If you don't know, look at the error yourself first."
-  }),
-  Match.when("Off its brief", () => `${helper} changed files that its job doesn't name: ${strayedIn(entries).join(", ")}.\n` +
-    "1. Decide whether its job needs that change. If it does, leave the helper alone.\n2. If it doesn't, call stop_helper for it, then send_message to tell it what to undo and what to do instead."),
-  Match.when("Quiet", () => `${helper} has done nothing for 5 minutes, though its turn is running.\n` +
-    "1. Call stop_helper for it.\n2. Call send_message to have it say what it was doing and go on from there."),
-  Match.when("Running low", () => `${helper} has little room left in its memory: ${reason}.\n` +
-    "1. Call stop_helper for it.\n2. Call send_message to have it commit what works and reply with what is done, what is left and what the next helper must know. When that result arrives, give the rest to a new helper with create_thread."),
-  Match.exhaustive,
-)
-
-
-/** How the prompt that carries the user's approval starts, which the agent is told to expect. */
-const approvedPrompt = "The user approved this in the Adeptus Code inbox."
-
-/** Without it, a lead asks the user about the same command, and that answer approves nothing. */
-const heldNote = "\n\nIt waits for the user to approve a command, and that request is already in their inbox. Don't ask them about it or run it yourself: once they decide, the thread goes on and its next result comes to you."
-
-/** How the newest turn itself went, or a turn given alone with its thread's `brief`, whoever stopped
- * the thread since. */
-const turnState = ({ entries, over, brief }: Log & { readonly brief?: Message | undefined }): ThreadState => {
-  const last = lastTurnEntry(entries)?.event
-  if (last?._tag === "prompt" || unlanded(entries, brief)) return "running"
-  if (last?._tag === "done") return last.ok ? "done" : "failed"
-  if (last?._tag === "failed") return last.reason.startsWith("Stopped") ? "stopped" : "failed"
-  return over ? "failed" : "running"
-}
-const stateOf = (log: Parameters<typeof turnState>[0]): ThreadState => {
-  // It has the worktree until the server has looked at what it left there.
-  if (openedAt(log.entries) !== undefined) return "running"
-  const state = turnState(log)
-  if (state !== "running" && asideOf(log.entries) !== undefined) return "stopped"
-  // A thread of its own whose merge the person stopped has work that waits for them.
-  return state !== "running" && haltOf(log.entries) !== undefined && landedOf(log.entries)?.reason !== stoppedMerge ? "stopped" : state
-}
-
-/** Where the work in the thread's worktree stands, if it has one, and what became of it. */
-const workOf = ({ entries }: Log, state: ThreadState): { readonly state: Worktree["state"]; readonly landed: ReturnType<typeof landedOf> } | undefined => {
-  if (!(promptsOf(entries)[0]?.worktree || (isShared(entries) && promptsOf(entries).some(({ lined }) => lined))) || onlyReads(briefOf(entries))) return undefined
-  const newest = state === "running" ? landedOf(entries) : standingOf(entries)
-  // A turn that committed nothing, such as an answer to a question, leaves earlier work merged.
-  const landed = newest?.ok && !newest.commit ? mergedOf(entries) ?? newest : newest
-  return { landed, state: unlanded(entries) ? "merging" : landed === undefined ? "working" : landed.commit ? "merged" : landed.ok ? "unchanged" : "held" }
-}
-/** When the newest turn began and when the thread was last active. A log from before turns had a time
- * only has its file's, `modified`. */
-const timesIn = ({ entries }: Log, modified: number | undefined) => {
-  const began = entries.findLast(({ event }) => event._tag === "prompt")?.began ?? modified
-  return { began, updated: began === undefined ? undefined : began + (lastTurnEntry(entries)?.at ?? 0) * 1000 }
-}
-const isInactive = (state: ThreadState, updated: number | undefined, now: number) => state !== "running" && updated !== undefined && now - updated >= 72 * 3600_000
-
-/** What `needIn` found in each log. A log is replaced when it changes, so an answer never gets old. */
-const needs = new WeakMap<Log, ReturnType<typeof readNeed>>()
-const readNeed = (log: Log) => {
-  const state = stateOf(log)
-  const work = workOf(log, state)
-  const ask = askOf(log.entries)
-  return { ask, state, worktree: work && { branch: "", state: work.state }, parent: parentOf(log.entries) }
-}
-/** What decides whether a thread needs the person, from its log alone. Cheap to ask again of a log that
- * hasn't changed. */
-const needIn = (log: Log) => {
-  const known = needs.get(log) ?? readNeed(log)
-  needs.set(log, known)
-  return known
-}
-
-/** Why a turn was cut short. A result cut short by a restart is delivered; one that Stop on the
- * asking thread cancelled is not, since a person ended that work. */
-const stopped = "Stopped."
-const restarted = "Stopped when the server restarted."
-const cancelled = "Stopped with the thread that asked for it."
-const halted = "Stopped by its commander."
-const stoppedMerge = "It was stopped before the merge."
-const haltedMerge = "The commander stopped it before the merge."
-const cancelledMerge = "It was stopped with its crew before the merge."
-const personMerge = "The user stopped it before the merge."
-const reasonOf = (entries: ReadonlyArray<Entry>) => {
-  const last = lastTurnEntry(entries)?.event
-  return last?._tag === "failed" ? last.reason : undefined
-}
-/** Whether a turn was cut short by someone, rather than stopped once it had ended. */
-const isCut = (turn: ReadonlyArray<Entry>) => {
-  const reason = reasonOf(turn)
-  return reason === cancelled || reason === halted || [haltedMerge, cancelledMerge, personMerge].includes(landedOf(turn)?.reason ?? "")
-    || (haltOf(turn) !== undefined && (reason === stopped || reason === restarted))
-}
-/** Whether someone stopped the thread. What agents owe it then waits for its next turn, which only a
- * message starts. Logs from before `halted` only say it of a turn or its merge. */
-const isStopped = (entries: ReadonlyArray<Entry>) => {
-  const reason = reasonOf(entries)
-  return haltOf(entries) !== undefined || (reason !== restarted && reason?.startsWith("Stopped") === true) || [stoppedMerge, haltedMerge].includes(landedOf(entries)?.reason ?? "")
-}
+import { backgroundCommands, readOn, terminal, unread, type Choice, type Entry, type TurnEvent } from "../../model/turn"
+import { defaultEffort, Jobs, lesserMode, Limits, pinnedModel, providerOf, type Ask, type Conversation, type CrewView, type HelperName, type InLine, type Limit, type Model, type OpenThread, type Passed, type PlanStates, type PlanStep, type Pulses, type StoppedBy, type ThreadSummary, type Worktree } from "../../model/threads"
+import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Survey, type Worktrees } from "../git/worktree.server"
+import { conversationIn, decodeEntry, encodeEntry, givenOf, intoOf, isAside, isShared, lastReply, lastTurnEntry, leadOf, type Log, nameOf, ownChoice, parentOf, type Prompt, promptsOf, queuedOf, replyParts, type Request, titleOf, turnsOf } from "./log/log.server"
+import { askedAtOf, askOf, waitsOf } from "./log/asks.server"
+import { effortOf, isInactive, timesIn, writtenAt } from "./log/times.server"
+import { asideOf, landedOf, type Made, mergingOf, openedAt, standingOf, unfinishedSince, unlanded } from "./log/work.server"
+import { cancelled, cancelledMerge, halted, haltedMerge, haltOf, isCut, isStopped, personMerge, reasonOf, restarted, stopped, stoppedMerge } from "./log/stops.server"
+import { afterRestart, cutOf, cutOff, givenBack, isBack, isParked, outOf, restartOf, resumption } from "./log/resumes.server"
+import { closedOf, isWaiting, needIn, stateOf, turnState, workOf } from "./log/state.server"
+import { jobsIn, pastOf, planOf, reportOf, toldJobs, verdictOf } from "./log/crew.server"
+import { askersOf, holdOf, type Run, together } from "./run.server"
+import { approvedPrompt, dueOf, heldNote, jobNote, jobPrompt, jobSent, landedNote, leftNote, limitNote, noticeText, unblock, unblockFor } from "./notes.server"
 
 /** Limit the sidebar, never the lifetime of a bookmarked conversation. */
 const recent = 50
-
-const encodeEntry = Schema.encodeSync(wire)
-const decodeEntry = Schema.decodeUnknownOption(wire)
 
 export interface TurnsOptions {
   /** The CLI to run, for tests. */
@@ -686,14 +95,6 @@ const LimitsFile = Schema.fromJsonString(Limits)
 const decodeUsual = Schema.decodeUnknownOption(UsualCrew)
 
 const fileName = /^([\w-]+)\.jsonl$/
-/** What a helper's log says of its work and what it found, for as long as that log is the newest. */
-const pasts = new WeakMap<ReadonlyArray<Entry>, Pick<Crewed, "works" | "looks">>()
-const pastOf = (entries: ReadonlyArray<Entry>) => {
-  // The work of a builder from before there were these jobs never waits for one.
-  const past = pasts.get(entries) ?? { works: briefOf(entries)?.job?.starts === undefined ? [] : rangesOf(entries), looks: looksOf(entries) }
-  pasts.set(entries, past)
-  return past
-}
 
 /** All of `turning`. It is no limit on turns: each takes one, and there are more than can ever run. */
 const everyTurn = Number.MAX_SAFE_INTEGER
@@ -1150,9 +551,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         && told.reduce((sum, due) => sum + (due.moment === job.starts && due.jobs.some(({ id }) => id === job.id) && (due.moment === "merge" ? (job.may === "read" ? still : settled).has(due.work) : due.work === gates.work) ? due.weight : 0), 0) < 2
       return { ...gates, isDue }
     })
-    /** What the commander `run` is to be told to start now that its builders are done. */
-    const dueOf = (moment: Due["moment"], gates: ReadonlyArray<Gate>, work: string | undefined) =>
-      gates.length === 0 || work === undefined ? undefined : { note: dueNote(gates), due: { moment, jobs: gates.map(({ job: { id, name } }) => ({ id, name })), work } satisfies Due }
     const testsDue = Effect.fnUntraced(function* (run: Run, entries: ReadonlyArray<Entry>) {
       const { building, builders, work, isDue } = yield* gating(run, entries)
       return building || ownChoice(entries).mode === "plan" || askOf(entries) !== undefined ? undefined : dueOf("builders", builders.filter(isDue), work)
@@ -1341,10 +739,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       })
     })
 
-    /** The threads that asked something of the one with `entries`, which may now not answer any more. */
-    const askersOf = (entries: ReadonlyArray<Entry>, inbox: Run["inbox"] = []) =>
-      new Set([...promptsOf(entries).flatMap(({ from = [] }) => from), ...inbox.map(({ message }) => message)].flatMap(({ thread, asks }) => asks ? [thread] : []))
-
     /** The turn that tells the commander why its conversation can't be merged yet. */
     const checkTurn = Effect.fnUntraced(function* (_: string, run: Run) {
       const { entries } = yield* current(run)
@@ -1366,19 +760,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         choice: ownChoice(entries), hops: run.hops ?? 0, forwarded: true, unready: back, parent: lead !== undefined && runs.has(lead) ? lead : undefined,
       })
     })
-
-    /** What the commander `run` hasn't been told of why its line waits. Once is enough until something else happens. */
-    const holdOf = (run: Run, entries: ReadonlyArray<Entry>, next: { readonly id: string; readonly log: Log } | undefined) => {
-      const { mode, line } = promptsOf(entries).at(-1) ?? {}
-      const { hold } = run
-      if (hold === undefined || hold.why === "room" || next === undefined || mode === "plan") return undefined
-      if (hold.why === "edits") return line?.thread !== next.id ? { thread: next.id, reason: hold.reason } : undefined
-      // Nothing it does changes that a plan ran out, so it hears of it once for each turn that waits.
-      const asked = next.log.entries.findLastIndex(({ event }) => event._tag === "prompt")
-      const told = next.log.entries.slice(asked).some(({ event }) => event._tag === "out") || entries.some(({ began = 0, event }) =>
-        event._tag === "prompt" && event.line?.plan === true && event.line.thread === next.id && began >= (next.log.entries[asked]?.began ?? 0))
-      return told ? undefined : { thread: next.id, reason: hold.reason, plan: true, ...(hold.limit?.until !== undefined && { until: hold.limit.until }) }
-    }
     /** The turn that tells the commander that its worktree keeps the next helper from starting. */
     const lineTurn = Effect.fnUntraced(function* (id: string, run: Run) {
       if (conversationIn((yield* current(run)).entries) === undefined) return Option.none<Request>()
@@ -1836,21 +1217,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       run.claimed = false
     })
 
-    /** The turn for messages that waited for a thread, which last ran as `choice`. */
-    const together = (batch: NonNullable<Run["inbox"]>, choice: Choice): Request => {
-      const parent = batch.find(({ parent }) => parent)?.parent
-      return {
-        prompt: batch.map(({ prompt }) => prompt).join("\n\n"),
-        choice: { model: choice.model, effort: choice.effort, mode: batch.map(({ mode }) => mode).reduce(lesserMode) },
-        hops: Math.max(...batch.map(({ hops }) => hops)),
-        forwarded: true,
-        from: batch.map(({ message }) => message),
-        parent,
-        // A job's result goes back on its own, so only other senders wait for a message.
-        senders: [...new Set(batch.filter(({ message }) => message.thread !== parent && message.answers === undefined).map(({ message }) => message.thread))],
-      }
-    }
-
     /** Runs `request` in the claimed thread `id`, then whatever arrived for it meanwhile. The
      * turn is recorded now, and waits only while a commit is being made. */
     const launch = Effect.fnUntraced(function* (id: string, run: Run, request: Request) {
@@ -1902,9 +1268,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       runs.set(id, run)
       yield* changed
     }, Effect.uninterruptible)
-
-    /** The thread that leads the conversation of the one with `entries`, if that has a branch of its own. */
-    const leadOf = (entries: ReadonlyArray<Entry>, id: string) => conversationIn(entries) === undefined ? undefined : parentOf(entries) ?? id
 
     /** Ends the checks of the conversation that thread `id` leads, before anything starts in its crew. What is
      * about to change the main branch is done first. */
@@ -2799,29 +2162,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       }))
     })
 
-    const jobPrompt = (from: string, text: string, worktree = false, { goals = [], files = [], testsOnly = false, plans = false, does = "" }: Pick<Message, "goals" | "files"> & { readonly testsOnly?: boolean; readonly plans?: boolean; readonly does?: string } = {}, conversation?: string) =>
-      `${agentHeader}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message.` + does +
-      (conversation !== undefined
-        ? (worktree && !testsOnly
-          ? ` You work in your own git worktree, on your own branch, made from this conversation's branch, ${conversation}. Commit your work with git add and git commit before your turn ends. The server then runs the checks and merges it into ${conversation}, so don't merge or push yourself. Only the user merges the conversation into the main branch.`
-          : !testsOnly && !plans
-          ? ` You work in the worktree of this conversation, on its branch, ${conversation}, which you share with your commander and its other helpers. Nobody else changes files there while you work, and you start from the finished work of those before you. ` +
-            `Commit all of your work with git add and git commit before your turn ends, in commits of your own: don't amend, rebase or reset what is there, and don't switch branches, merge or push. Your turn isn't over while something isn't committed. The server then runs the type check and the automatic tests. If one fails, you get your work back to fix it, and the next helper waits. Only the user merges the conversation into the main branch.`
-          : (worktree
-            ? ` You work in your own git worktree, made from this conversation's branch, ${conversation}, so you can check out any commit there.`
-            : ` You work in the worktree of your commander, on this conversation's branch, ${conversation}, and see its files as they are. ` + (plans ? "Only read there. A builder can be at work beside you, so files can change while you read." : "Nobody else changes files there while you work. Don't check out anything else there, and don't commit: to compare with an older commit, use git show and git diff, or git archive into a temporary folder. The server compares the files before and after your turn, and tells your commander of each that differs.")) +
-            (testsOnly ? " Test or review what the job names, and no more: stop once you can answer each point. When you are asked to check a fix, check only that and what it touches. Report what you find with the steps and what you saw. Leave the code as it is, also when you know the fix: whoever built it fixes it. Remove any file that you add." + (plans ? "" : " " +
-              "At the end of each turn, call verdict once to say whether it passes, and what is wrong in a sentence or two. Fail it only for what has to be fixed first: when all you found is minor, pass it and name that in your reply.") : ""))
-        : worktree
-        ? (testsOnly
-          ? " You work in your own git worktree, made from the main branch. First check with git log that it has the commit to test, and check that commit out if it doesn't. Test or review what the job names, and no more: stop once you can answer each point. When you are asked to check a fix, check only that and what it touches. Report what you find with the steps and what you saw. Leave the code as it is, also when you know the fix: whoever built it fixes it. Nothing you change here is merged."
-          : " You work in your own git worktree, on your own branch. Commit your work with git add and git commit before your turn ends. The server then merges it, runs the checks and moves the main branch, so don't merge or push yourself.") +
-          " Don't add or upgrade packages: node_modules is shared. If you start a dev server, give it a free port of its own, since the usual one belongs to the main checkout. Start it as a command by itself, with nothing chained, piped or set in front, or a sandbox can crash it with EMFILE. Run it with your shell tool's own background option or session, never with nohup or &, which the server can't stop. Stop it before your turn ends: your turn isn't over while it runs."
-        : "") + `\n\n${text}` +
-      (goals.length ? `\n\nGoals:\n${goals.map((goal, index) => `${index + 1}. ${goal}`).join("\n")}\nOnce you have checked that one is reached, call goal_done with its number. Leave the others, and say in your final reply what is missing.` : "") +
-      (files.length ? `\n\nChange only these files and folders: ${files.join(", ")}. If the job needs a change elsewhere, ask the sender first, with send_message and needs_reply.` : "")
-    const jobSent = "The thread is working. Its result arrives as your next prompt, so end your turn when you have nothing else to do. Don't wait or poll."
-
     /** What `to` asked `from`, which has read it and hasn't answered. What its newest turn read comes first,
      * then the oldest. */
     const questionTo = Effect.fnUntraced(function* (to: string, from: string) {
@@ -3383,101 +2723,3 @@ export class Turns extends Context.Service<Turns, Effect.Success<ReturnType<type
   // Threads are kept in the repository they work on, which .gitignore leaves out.
   static readonly layer = (branches: boolean) => Layer.effect(Turns, Effect.flatMap(Effect.all([makeWorktrees(), Accounts]), ([worktrees, accounts]) => makeTurns({ dir: threadsDir, plans: accounts.current, crewFile: join(dirname(threadsDir), "crew.json"), messages: true, worktrees, branches, browsers: join(process.cwd(), ".adeptus-code", "browser") })))
 }
-
-const cursor = Schema.decodeUnknownOption(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))
-
-// A page can't see the comments that `keepAlive` writes, so this event tells it that the stream still works, and keeps
-// the stream open too. The browser drops an event without data.
-const Alive = Schema.Struct({ event: Schema.Literal(alive), data: Schema.Literal("yes") })
-const signs = Stream.map(Stream.tick(aliveEvery), () => ({ event: alive, data: "yes" }) as const)
-
-const events = HttpApiEndpoint.get("events", "/api/turns/:id/events", {
-  params: { id: Schema.String },
-  // A page that already drew the first entries asks for the rest: `?after=12`.
-  query: { after: Schema.optional(Schema.String) },
-  success: HttpApiSchema.StreamSse({
-    events: Schema.Union([Schema.Struct({ id: Schema.String, event: Schema.Literals(tags), data: wire }), Alive]),
-  }),
-  error: HttpApiError.NotFound,
-})
-// Says only that the thread list or the working tree changed, with a count of each; the browser
-// reads them again itself. The pulses of working helpers change all the time, so those come with it.
-// One feed for all keeps to one connection per tab.
-const changes = HttpApiEndpoint.get("changes", "/api/events", {
-  success: HttpApiSchema.StreamSse({
-    events: Schema.Union([
-      Schema.Struct({ id: Schema.String, event: Schema.Literals(feeds), data: Schema.NumberFromString }),
-      Schema.Struct({ id: Schema.String, event: Schema.Literal("pulses"), data: pulsesWire }),
-      Alive,
-    ]),
-  }),
-})
-type Announced = { readonly id: string; readonly event: (typeof feeds)[number]; readonly data: number } | { readonly id: string; readonly event: "pulses"; readonly data: Pulses } | typeof Alive.Type
-const api = HttpApi.make("harness").add(HttpApiGroup.make("turns").add(events).add(changes))
-
-// Turns comes from appLayer, read on each request, so every reader sees the same turns.
-const handlers = HttpApiBuilder.group(api, "turns", (group) =>
-  group.handle("events", ({ params, query, request }) =>
-    Effect.gen(function* () {
-      const turns = yield* Turns
-      // A browser that lost the connection resumes after the last event it saw, which is never
-      // before where it asked to start.
-      const after = cursor(request.headers["last-event-id"]).pipe(
-        Option.orElse(() => cursor(query.after)),
-        Option.getOrElse(() => 0),
-      )
-      const log = turns.read(params.id, after)
-      if (Option.isNone(log)) return yield* new HttpApiError.NotFound()
-      return Stream.map(log.value, ({ id, entry }) => ({ id, event: entry.event._tag, data: entry })).pipe(Stream.merge(signs, { haltStrategy: "left" }))
-    }),
-  ).handle("changes", () =>
-    Effect.gen(function* () {
-      const turns = yield* Turns
-      const tree = yield* WorkingTree
-      const counted = (event: (typeof feeds)[number]) => (version: number) => ({ id: event + "-" + version, event, data: version })
-      const accounts = yield* Accounts
-      return Stream.mergeAll<Announced, never, never>([
-        signs,
-        Stream.map(turns.pulses, (data) => ({ id: "pulses", event: "pulses", data })),
-        Stream.map(turns.changes, counted("threads")), Stream.map(tree.changes, counted("tree")), Stream.map(accounts.changes, counted("accounts")), Stream.map(tree.moves, counted("places")),
-      ], { concurrency: "unbounded" }).pipe(
-        // New services took over, as after a server edit in development. Ending the feed makes the
-        // browser connect again, to them.
-        Stream.interruptWhen(turns.over),
-      )
-    }),
-  ),
-)
-
-// There is no sign-in yet, so this server must only listen on this machine. Reading a turn
-// needs its random ID, which only the start form returns. These checks keep other sites
-// out: a page on another name that resolves here (DNS rebinding) still sends its own Host,
-// and a cross-site request says so in Sec-Fetch-Site or Origin.
-// HARNESS_HOSTS adds exact hosts to trust, such as "192.168.1.20:5176" to open the app from
-// a phone on the same network. Anyone who can reach such a host can start turns.
-const loopback = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/
-const extraHosts = new Set((process.env.HARNESS_HOSTS ?? "").split(",").map((host) => host.trim()).filter(Boolean))
-export const sameApp = HttpRouter.middleware((app) =>
-  Effect.gen(function* () {
-    const { headers } = yield* HttpServerRequest.HttpServerRequest
-    const host = headers.host ?? ""
-    const site = headers["sec-fetch-site"]
-    // Browsers send Sec-Fetch-Site only to secure origins, so plain http to a LAN address has
-    // none. A cross-origin EventSource or fetch still sends Origin, which must match.
-    const trusted =
-      (loopback.test(host) ? site === "same-origin" : extraHosts.has(host) && (site === undefined || site === "same-origin")) &&
-      (headers.origin === undefined || (URL.canParse(headers.origin) && new URL(headers.origin).host === host))
-    if (!trusted) return HttpServerResponse.text("Turns are read only from this app.", { status: 403 })
-    return yield* Effect.map(app, HttpServerResponse.setHeaders({ "cache-control": "no-store, no-transform" }))
-  }),
-).layer
-
-/** GET /api/turns/:id/events: a turn's log as server-sent events, then what follows live.
- * GET /api/events: a `threads` event each time a turn starts or ends, for the thread list, a
- * `tree` event each time the working tree changes, for the Changes panel, and an `accounts` event
- * each time a sign-in moves on. */
-export const routes = HttpApiBuilder.layer(api).pipe(
-  Layer.provide(handlers),
-  Layer.provide(HttpServer.layerServices),
-  Layer.provide(sameApp),
-)

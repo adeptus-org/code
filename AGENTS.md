@@ -89,6 +89,11 @@ Everything else has a folder:
   - `agents/`: running Claude Code and Codex, their accounts, instructions and browser, and the guard over their commands.
   - `git/`: git, the worktrees and the state of the working tree.
   - `turns/`: the turns and their history, the reads behind the pages, messages between threads, and the form actions in `turn.actions.server.ts`. Adeptus finds `*.actions.server.ts` anywhere in `src`.
+    - `turns.server.ts`: the `Turns` service. `makeTurns` is one closure that owns the threads, their locks and what runs. Only what needs those goes in there.
+    - `log/`: what a thread's log says, in functions that read its entries and nothing else, a file for each subject: `log` for the basics, `asks`, `times`, `work` with the merges, `stops`, `resumes` after a restart or a plan that ran out, `state`, and `crew` with the verdicts.
+    - `run.server.ts`: the type of a thread that the server has in memory. `notes.server.ts`: what the server writes to the agents.
+    - `routes.server.ts`: the event streams at `/api/events` and `/api/turns/:id/events`, and `sameApp`, which keeps other sites out.
+    - Import from the file that defines a name. `log/` imports nothing from the rest of `turns/`.
   - `voice/`: writing down a recording.
 - `src/testing/`: the stand-ins that tests share, `*.fake.ts`.
 
