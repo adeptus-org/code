@@ -277,3 +277,14 @@ it("says what isn't pushed only when there is a remote", () => {
   expect(unpushedWords({ unpushed: { merges: 1, commits: 7 } })).toBe("1 merge not pushed")
   expect(unpushedWords({ unpushed: { merges: 0, commits: 2 } })).toBe("2 commits not pushed")
 })
+
+it("only waits when a plan ran out, and says when it is back", () => {
+  const until = new Date(2099, 0, 5, 16, 40).getTime()
+  const held = conversation({ state: "held", why: "The Claude plan ran out.", limit: { provider: "claude", since: 1, until } })
+  const lead: ThreadSummary = { ...plain, state: "failed", failure: "Your Claude plan ran out.", inactive: true, conversation: held }
+  const now = new Date(2099, 0, 5, 9).getTime()
+  expect(standsOf(tabsOf([{ thread: lead }])[0]!, "main", now)).toEqual({ mark: "waits", words: "The Claude plan ran out, back at 16:40" })
+  expect(standsOf(tabsOf([{ thread: lead }])[0]!, "main", until)).toEqual({ mark: "waits", words: "The Claude plan ran out. It is back now" })
+  expect(mainView({ threads: [lead], builders: [], main: "main", now }).waiting).toMatchObject([{ mark: "ready", state: "The Claude plan ran out, back at 16:40", fault: false }])
+  expect(mergeWords(held, "main", { files: 0, crewed: true, left: [] })).toContain("You can't merge it yet. The Claude plan ran out, back on 5 Jan at 16:40.")
+})

@@ -6,10 +6,11 @@ import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, isShown, reque
 import { type Above, againText, canCheckAgain, changedBy, checksAgain, clock, distance, firstOf, holdOf, type Arrival, mainView, maxTries, mergeWords, type Places, placed, queues, type Stands, standsOf, unpushedWords } from "./main"
 import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, nothingOpen, notice, notMerged, panelHead, Press, radio, spacer, split, Switch, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
 import { aboutJob, alsoOf, builtInJobs, changeJob, crewLimit, isAway, isOwn, issuesOf, jobLimits, mayDecide, newJobId, sameJobs, withChanges, type JobChange, type JobChanges, type JobWords } from "./crew"
+import { backNote, limitFor, withBack } from "./limits"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
 import { Palette, PickBeside } from "./palette"
-import { May, readPrompt, Starts, withoutOwnWords, type Asked as Prompted, type Due, type Note, type Notice as HealthNotice, type Result, type Stopped } from "./prompt"
+import { May, readPrompt, Starts, withoutOwnWords, type Asked as Prompted, type Due, type LineNotice, type Note, type Notice as HealthNotice, type Result, type Stopped } from "./prompt"
 import { describeStep, doing, doingNow, editPreviews, isRefused, stepsSentence } from "./step"
 import { backgroundCommands, Choice, LiveFeed, SideTurn, Turn, type Landed, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
@@ -39,6 +40,7 @@ import {
   keepCrew,
   keepJobs,
   Jobs,
+  type Limits,
   Thread,
   threadEndpoint,
   Workspace,
@@ -225,14 +227,25 @@ const effortItems = (ui: Page.TemplateUI, { at, form, model, effort, onEffort }:
   effortOptions.filter(({ value }) => providerOf(model) === "claude" || value !== "max").map(({ value, label }) =>
     choice(ui, { id: at + "effort", name: "effort", value, label, chosen: value === effort, form, onChoose: onEffort, ...(value === defaultEffort && { note: "Default" }) }))
 
+/** What stands beside a model whose plan ran out, such as "back at 16:40". */
+const backOf = (model: Model, limits: Limits | undefined) => {
+  const now = Date.now()
+  const limit = limitFor(model, limits, now)
+  return limit && backNote(limit, now)
+}
+/** Why a thread's newest turn failed, with when its plan is back if that ran out. */
+const failureOf = ({ failure = "", limit }: Pick<ThreadSummary, "failure" | "limit">) => withBack(failure, limit, Date.now())
+
 /** The model and how hard it thinks, in one button. */
-const modelPicker = (ui: Page.TemplateUI, { at, form, model, effort, providers, onModel, onEffort }: {
+const modelPicker = (ui: Page.TemplateUI, { at, form, model, effort, providers, limits, onModel, onEffort }: {
   readonly at: string
   /** The form that the choices go with, when it isn't the one around them. */
   readonly form?: string
   readonly model: Model
   readonly effort: Effort
   readonly providers: Providers
+  /** The plans that ran out. */
+  readonly limits: Limits | undefined
   readonly onModel: (model: Model) => Effect.Effect<void>
   readonly onEffort: (effort: Effort) => Effect.Effect<void>
 }) =>
@@ -242,7 +255,7 @@ const modelPicker = (ui: Page.TemplateUI, { at, form, model, effort, providers, 
       const name = id === "claude" ? "Claude Code" : "Codex"
       return menuGroup(ui, name, ...(providers[id]
         ? modelOptions.filter((option) => providerOf(option.value) === id).map(({ value, label }) =>
-          choice(ui, { id: at + "model", name: "model", value, label, chosen: value === model, form, onChoose: onModel, ...(value === defaultOpus && { note: "Default" }) }))
+          choice(ui, { id: at + "model", name: "model", value, label, chosen: value === model, form, onChoose: onModel, note: backOf(value, limits) ?? (value === defaultOpus ? "Default" : undefined) }))
         : [ui.el("a", { href: "/connect" }, "Set up " + name)]))
     }),
     menuGroup(ui, "Effort", ...effortItems(ui, { at, ...(form && { form }), model, effort, onEffort })))
@@ -443,6 +456,7 @@ const Composer = Page.component(
       readonly thread?: OpenThread
       readonly about?: Addressing
       readonly providers: Providers
+      readonly limits: Limits | undefined
       /** The Stop button's form and what it posts, while a turn runs. */
       readonly stop?: Intent<"stop" | "stopBeside"> & { readonly form: string }
     },
@@ -581,7 +595,7 @@ const Composer = Page.component(
               icon(ui, mark), ui.el("b", {}, label), ui.el("small", {}, short)))),
           ui.el("div", { class: "models", role: "radiogroup", "aria-label": "Model" },
             ...modelOptions.filter(({ value }) => props.providers[providerOf(value)]).map(({ value, label }) =>
-              choice(ui, { id: props.at + "model", name: "model", value, label, icon: glyph(ui, { model: value, state: "done" }), chosen: value === model, onChoose: choose.model })),
+              choice(ui, { id: props.at + "model", name: "model", value, label, icon: glyph(ui, { model: value, state: "done" }), chosen: value === model, note: backOf(value, props.limits), onChoose: choose.model })),
             ...(["claude", "codex"] as const).filter((id) => !props.providers[id]).map((id) =>
               ui.el("a", { key: id, class: "choice", href: "/connect" }, "Set up " + (id === "claude" ? "Claude Code" : "Codex"))))),
         said,
@@ -591,7 +605,7 @@ const Composer = Page.component(
           Button(ui, { ...send, look: "main", wide: true, icon: mark, text: pending ? "Starting…" : starts, attrs: props.intent })))] : [ui.el(
         "div",
         { class: "controls", key: "controls" },
-        modelPicker(ui, { at: props.at, model, effort, providers: props.providers, onModel: choose.model, onEffort: choose.effort }),
+        modelPicker(ui, { at: props.at, model, effort, providers: props.providers, limits: props.limits, onModel: choose.model, onEffort: choose.effort }),
         // They go to a next line together. The microphone is last: what stands before it changes when a turn
         // ends or words arrive, and it must stay under the pointer that is about to press it again.
         ui.el("div", { class: "ends", key: "ends" }, ...(props.stop !== undefined ? [
@@ -655,7 +669,7 @@ const waitingFor = ({ state, helpers = 0 }: ThreadSummary) =>
   helpers > 0 && state !== "running" ? `Waiting for ${helpers} ${helpers === 1 ? "helper" : "helpers"}` : ""
 
 /** Whom a helper waits for before its turn begins. */
-const lineWords = ({ inLine }: ThreadSummary) => inLine === undefined ? "" : "Waiting for " + titleOf(inLine.name)
+const lineWords = ({ inLine }: ThreadSummary) => inLine === undefined ? "" : withBack("Waiting for " + titleOf(inLine.name), inLine.limit, Date.now()).replace(/\.$/, "")
 /** What is said of work that the checks held back. A helper that commits on the conversation's branch has nothing to merge. */
 const heldWords = (worktree: Pick<Worktree, "shared"> | undefined) => worktree?.shared ? "Not finished" : "Not merged"
 
@@ -675,7 +689,7 @@ const whyOf = (thread: ThreadSummary, need: Need) =>
   Match.value(need).pipe(
     Match.when("approval", () => "Wants to run a command"),
     Match.when("question", () => thread.ask?.question ?? ""),
-    Match.when("failed", () => thread.failure ?? "Turn failed"),
+    Match.when("failed", () => failureOf(thread) || "Turn failed"),
     Match.when("held", () => heldReason(thread.worktree?.detail).why),
     Match.exhaustive,
   )
@@ -687,8 +701,9 @@ const ageOf = (ms: number) => {
 }
 
 /** Why a helper's health is what it is, with the time that belongs to it. */
-const healthReason = ({ now, health: { word, reason, at } }: Pulse) => {
+const healthReason = ({ now, health: { word, reason, at, limit } }: Pulse) => {
   const age = at === undefined ? "" : ageOf(now - at)
+  if (limit) return withBack(reason, limit, now).replace(/\.$/, "")
   return Match.value(word).pipe(
     Match.whenOr("Done", "Stopped", () => reason + (at === undefined ? "" : " at " + sentAt(at))),
     Match.whenOr("Not merged", "Not finished", () => heldReason(reason).why),
@@ -920,7 +935,7 @@ const cardEnd = (ui: Page.TemplateUI, thread: ThreadSummary) => {
       const { why, line } = heldReason(thread.worktree?.detail)
       return end("fault", notMerged(ui), heldWords(thread.worktree) + ", " + why[0]!.toLowerCase() + why.slice(1), line && ui.el("code", {}, line))
     }),
-    Match.when("failed", () => end("fault", icon(ui, "alert"), "Turn failed", thread.failure)),
+    Match.when("failed", () => end("fault", icon(ui, "alert"), "Turn failed", failureOf(thread))),
     Match.when("question", () => end("accent", icon(ui, "question"), "Question", thread.ask?.question)),
     Match.when("approval", () => end("accent", icon(ui, "terminal"), "Wants to run a command")),
     Match.orElse(() => Match.value(thread.worktree).pipe(
@@ -1450,7 +1465,7 @@ const panes = { main: Turn, side: SideTurn }
 const problem = (status: Status): string =>
   Match.value(status).pipe(
     Match.tag("Done", ({ ok, left }) => (!ok ? "Ended with an error" : left ? `Stopped ${backgroundCommands(left)} that ran too long` : "")),
-    Match.tag("Failed", ({ reason }) => reason),
+    Match.tag("Failed", ({ reason, limit }) => withBack(reason, limit, Date.now())),
     Match.orElse(() => ""),
   )
 
@@ -1575,9 +1590,10 @@ const drawNote = (ui: Page.TemplateUI, { thread: id, name, turn, at, text, yours
 }
 
 /** What came of a helper's turn. A log from before that was kept says nothing. */
-const resultEnd = (ui: Page.TemplateUI, { ok, commit, held, verdict }: Result, branched: boolean) => {
+const resultEnd = (ui: Page.TemplateUI, { ok, cut, commit, held, verdict }: Result, branched: boolean) => {
   const end = (tone: "accent" | "fault" | "plain", mark: Page.TemplateNode | string, ...words: ReadonlyArray<Page.TemplateNode | string>) =>
     [ui.el("span", { class: "result-end", "data-tone": tone }, mark, ui.el("span", {}, ...words))]
+  if (cut) return end("plain", icon(ui, "hourglass"), "Its plan ran out")
   if (ok === false) return end("fault", icon(ui, "alert"), "Didn't finish")
   if (verdict) return verdict.ok === undefined ? end("plain", "", "No verdict") : verdict.ok ? end("accent", icon(ui, "check"), "Passes") : end("fault", icon(ui, "alert"), "Doesn't pass")
   if (held !== undefined) return end("fault", notMerged(ui), branched ? "Not finished" : "Not merged")
@@ -1638,12 +1654,12 @@ const drawCheck = (ui: Page.TemplateUI, { reason, tries }: { readonly reason: st
 }
 
 /** Why no helper can start, as the server told their commander. */
-const drawLine = (ui: Page.TemplateUI, { thread: id, reason }: { readonly thread: string; readonly reason: string }, others: Others) => {
+const drawLine = (ui: Page.TemplateUI, { thread: id, reason, until }: LineNotice, others: Others) => {
   const thread = others.find((other) => other.id === id)
   return ui.el("section", { class: "results", "aria-label": "Helpers that wait" },
     ui.el("strong", {}, "A helper can't start yet"),
     ui.el("ul", {}, ui.el("li", {}, thread ? glyph(ui, thread, true) : ui.el("span", { class: "glyph" }),
-      ui.el("div", {}, nameIn(ui, thread), ui.el("p", {}, reason[0]!.toUpperCase() + reason.slice(1))),
+      ui.el("div", {}, nameIn(ui, thread), ui.el("p", {}, withBack(reason[0]!.toUpperCase() + reason.slice(1), { until }, Date.now()))),
       ui.el("span", { class: "result-end", "data-tone": "plain" }, "Waiting"))))
 }
 
@@ -2679,6 +2695,7 @@ interface DockProps {
   readonly pane: Pane
   readonly thread: OpenThread
   readonly providers: Providers
+  readonly limits: Limits | undefined
   readonly answer: Intent<"answer">
   readonly retry: Intent<"retry">
   readonly reply: Intent<"reply" | "replyBeside">
@@ -2773,7 +2790,7 @@ const FailedDock = Page.component(
         ui.el("div", { class: "dock-acts" },
           Button(ui, { id: pane + "-retry", submit: true, icon: "sync", text: "Try again", busy, attrs: { ...props.retry, ...answering(), form: pane + "-retry-form" } }),
           modelPicker(ui, {
-            at: pane + "-failed-", form: pane + "-retry-form", model, effort, providers: props.providers,
+            at: pane + "-failed-", form: pane + "-retry-form", model, effort, providers: props.providers, limits: props.limits,
             onModel: (model) => picks.pick(thread.id, { model }, thread),
             onEffort: (effort) => picks.pick(thread.id, { effort }, thread),
           })),
@@ -2854,13 +2871,13 @@ const HelperEnd = Page.component(
       ...(running ? [ui.el("p", { class: "now", key: "now" }, glyph(ui, { ...thread, state: "running", waiting: waiting !== "" || thread.inLine !== undefined }), waiting || lineWords(thread) || (step?.state === "running" ? doingNow(step) : "Working"))]
         : merging ? [ui.el("section", { class: "merge-card", key: "checking", "aria-label": worktree.shared ? "Checks" : "Merge" }, dockHead(ui, "checking", worktree.shared ? "Checking its work" : "Checking and merging", ""), mergeSteps(ui, { ...worktree, worked }, true))]
         : [
-          ...(early && thread.failure ? [ui.el("p", { class: "outcome", key: "failure" }, ...linked(ui, thread.failure))] : []),
+          ...(early && thread.failure ? [ui.el("p", { class: "outcome", key: "failure" }, ...linked(ui, failureOf(thread)))] : []),
           // Work from an earlier turn has its card there. A turn that was stopped or failed has none of its own.
           ...(worktree?.state === "held" && mode !== "plan" && ((early ? thread.state : stateOf(status)) === "done" || !history.some(({ landed }) => landed?.ok === false && landed.reason === worktree.detail)) ? landedCard(ui, { ok: false, reason: worktree.detail, checks: worktree.checks }, { ...worktree, worked })
             : worktree?.state === "merged" && !history.some(({ landed }) => landed?.commit === worktree.detail) ? landedCard(ui, { ok: true, commit: worktree.detail }, { ...worktree, worked }) : []),
           ...(thread.aside ? [ui.el("p", { class: "halted", key: "aside" }, icon(ui, "squareFill"), "The commander set its work aside at " + sentAt(thread.aside.at))]
             : (early ? thread.state : stateOf(status)) === "stopped" || thread.stopped ? [ui.el("p", { class: "halted", key: "stopped" }, icon(ui, "squareFill"), haltedWords(thread.stopped))]
-            : thread.stuck ? [ui.el("p", { class: "now", key: "stuck" }, icon(ui, "hourglass"), "The helpers behind it wait until this is fixed or set aside")]
+            : thread.stuck ? [ui.el("p", { class: "now", key: "stuck" }, icon(ui, "hourglass"), thread.limit ? "The helpers behind it wait until its plan is back, or it goes on with another model" : "The helpers behind it wait until this is fixed or set aside")]
             : waitsFor ? [ui.el("p", { class: "now", key: "waits" }, icon(ui, "hourglass"), waitsFor)] : [])]))
   },
 )
@@ -3000,7 +3017,7 @@ const Dock = Page.component(
         Match.when("ask", () => askDock(ui, props, request!, request!.ask!, {
           helper: request!.id === thread.id ? undefined : titleOf(request!.title), more: requests.length - 1, busy, said, early, quiet: ui.state.value.quiet, strip: running || waiting ? strip : [],
         })),
-        Match.when("failed", () => FailedDock(ui, { ...props, key: "failed" + thread.turns, reason: problem(status) || thread.failure || "", busy, early, said: said || (own ? refusalOf(replied) : "") })),
+        Match.when("failed", () => FailedDock(ui, { ...props, key: "failed" + thread.turns, reason: problem(status) || failureOf(thread), busy, early, said: said || (own ? refusalOf(replied) : "") })),
         Match.when("checking", () => ui.el("section", { class: "dock", key: "checking", "aria-label": "Merge" },
           dockHead(ui, "checking", "Checking and merging", "", stopButton("text", "stop")), mergeSteps(ui, mergingOf(thread), true))),
         Match.when("held", () => heldDock(ui, props, busy, said || (own ? refusalOf(replied) : ""), early)),
@@ -3014,6 +3031,7 @@ const Dock = Page.component(
           Composer(ui, {
             at: pane === "main" ? "" : "side-",
             providers: props.providers,
+            limits: props.limits,
             // A new turn may arrive mid-keystroke. Keep the same textarea until the thread changes.
             key: thread.id,
             thread,
@@ -3601,7 +3619,7 @@ export const newThread = Page.define({
     Failed: () => ({}),
   }),
   view: (page, ui) => {
-    const { layout, providers, plans, usualJobs: usual = builtInJobs } = page.data
+    const { layout, providers, plans, limits, usualJobs: usual = builtInJobs } = page.data
     const sides = layout === "sides"
     const runs = { model: providers.claude ? defaultOpus : "gpt-6.3-astra", effort: defaultEffort } as const
     const form = ui.el(
@@ -3628,7 +3646,7 @@ export const newThread = Page.define({
         "form",
         { method: "post", class: "composer-area" },
         ...(sides ? [ui.el("p", { class: "crew-ready" }, "Say what you want and start. The crew is ready as it is, and you can change it while they work."), NewCrewField(ui, { key: "crew", usual })] : []),
-        ui.el("div", { class: "dock" }, Composer(ui, { at: "", providers, intent: page.intent("start"), placeholder: sides ? "What should they build?" : agentDoes, choice: { mode: "build", ...runs } })),
+        ui.el("div", { class: "dock" }, Composer(ui, { at: "", providers, limits, intent: page.intent("start"), placeholder: sides ? "What should they build?" : agentDoes, choice: { mode: "build", ...runs } })),
       ),
       ...(sides ? [ui.el("span", { key: "fresh", hidden: true, ref: startFresh({ runs }) })] : []),
     )
@@ -3636,7 +3654,7 @@ export const newThread = Page.define({
     // Its jobs are set on this page alone, which needs JavaScript. Without it the usual crew counts.
     return ui.el("div", { class: "panes" }, form, ui.el("section", { class: "thread crew-part js-only", key: "crew", "aria-label": "Crew" },
       toolbar(ui, {}, crewTabs(ui, "crew", { crew: page.hrefSelf({ search: { new: page.search.new, panel: "crew" } }) }, true)),
-      NewCrewJobs(ui, { key: "jobs", usual, runs, providers, plans, keep: page.intent("keepJobs"),
+      NewCrewJobs(ui, { key: "jobs", usual, runs, providers, plans, limits, keep: page.intent("keepJobs"),
         open: page.search.job, href: (job) => page.hrefSelf({ search: { new: page.search.new, panel: page.search.panel, job } }) })))
   },
 })
@@ -3991,7 +4009,7 @@ const tabCard = (ui: Page.TemplateUI, { lead: { thread }, from, need }: TabCrew,
       const [title, about] = parted(from.ask?.question ?? "")
       return [title, [helper && helper + " asks this.", about].filter(Boolean).join(" ")]
     }),
-    Match.when("failed", () => ["Turn failed", thread.failure]),
+    Match.when("failed", () => ["Turn failed", failureOf(thread)]),
     Match.when("held", () => {
       const { why, line } = heldReason(thread.worktree?.detail)
       return ["Not merged", why, line]
@@ -4620,7 +4638,7 @@ const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs, 
 })
 
 /** A model and an effort to pick for a job or for the commander, below the button that names them. */
-const runsMenu = (ui: Page.TemplateUI, { id, whose, name, runs, decides, away, also, onModel, onEffort, onToggle }: {
+const runsMenu = (ui: Page.TemplateUI, { id, whose, name, runs, decides, away, back, also, onModel, onEffort, onToggle }: {
   readonly id: string
   /** Whose they are, such as "the builder". */
   readonly whose: string
@@ -4630,6 +4648,8 @@ const runsMenu = (ui: Page.TemplateUI, { id, whose, name, runs, decides, away, a
   readonly runs: { readonly model: Model; readonly effort: Effort } | undefined
   readonly decides: boolean
   readonly away: (model: Model) => boolean
+  /** What stands beside one whose plan ran out. */
+  readonly back: (model: Model) => string | undefined
   readonly also: (model: Model) => string
   readonly onModel: (model: Model | "commander") => Effect.Effect<void>
   readonly onEffort: (effort: Effort) => Effect.Effect<void>
@@ -4646,7 +4666,7 @@ const runsMenu = (ui: Page.TemplateUI, { id, whose, name, runs, decides, away, a
   ...(decides ? [ui.el("div", {}, choice(ui, { id: id + "-model", name: name + "model", value: "commander", label: "Commander decides", note: "for each task", icon: "sparkle", chosen: runs === undefined, onChoose: onModel }))] : []),
   ui.el("div", { role: "group", "aria-label": "Model" }, ...models.map(({ value, label }) => choice(ui, {
     id: id + "-model", name: name + "model", value, label, icon: glyph(ui, { model: value, state: "done" }), chosen: value === runs?.model, onChoose: onModel,
-    ...(away(value) ? { note: "Not available", fault: true } : value !== runs?.model && { note: also(value) }),
+    ...(away(value) ? { note: "Not available", fault: true } : { note: back(value) ?? (value === runs?.model ? undefined : also(value)) }),
   }))),
   ...(runs ? [ui.el("div", { class: "efforts", key: "efforts", role: "group", "aria-label": "Effort" }, ui.el("span", { "aria-hidden": "true" }, "Effort"),
     ui.el("div", {}, ...effortOptions.filter(({ value }) => providerOf(runs.model) === "claude" || value !== "max").map(({ value, label }) =>
@@ -4663,8 +4683,8 @@ const heldForm = { on: { submit: (event: Event) => Effect.sync(() => event.preve
 /** One job: who does it, what it runs on and whether it is on, then the helpers that were started for it. */
 const JobRow = Page.component(
   { state: () => undefined as { readonly model: Model | "commander"; readonly effort: Effort } | undefined },
-  ({ job, lead, jobs, away, leads, helpers, set, href, unsaved }: {
-    readonly job: Job; readonly lead: string; readonly jobs: Jobs; readonly away: (model: Model) => boolean; /** What the commander runs on. */ readonly leads: Model
+  ({ job, lead, jobs, away, back, leads, helpers, set, href, unsaved }: {
+    readonly job: Job; readonly lead: string; readonly jobs: Jobs; readonly away: (model: Model) => boolean; readonly back: (model: Model) => string | undefined; /** What the commander runs on. */ readonly leads: Model
     readonly helpers: ReadonlyArray<ThreadSummary>; readonly set: SetJob
     /** Its form, for a job of the person's own, and whether that has text that isn't saved. */
     readonly href: string; readonly unsaved: boolean
@@ -4692,18 +4712,19 @@ const JobRow = Page.component(
       ui.el("span", { class: "job-mark", ...((!on || runs === undefined) && { "data-resting": "" }) }, glyph(ui, { model: runs?.model ?? leads, state: "done", parent: lead })),
       ui.el("div", { class: "job-words" },
         ui.el("h3", {}, isOwn(id) ? ui.el("a", { href, title: "Change this job", "data-opens": id }, name) : name, ...(unsaved ? [ui.el("small", {}, "Not saved yet")] : [])),
-        ui.el("p", { ...(isOwn(id) && { class: "job-own" }) }, aboutJob(job))),
+        ui.el("p", { ...(isOwn(id) && { class: "job-own" }) }, aboutJob(job)),
+        ...(on && now && away(now.model) ? [ui.el("p", { class: "job-note" }, mayDecide(id) ? "Until its plan is connected, the commander decides." : "It isn't started until you pick another model or connect its plan.")] : [])),
       ui.el("form", { ...form, class: "job-runs", key: "runs" }, ...fields(),
         runsMenu(ui, {
-          id: "job-" + id, whose: "the " + name.toLowerCase(), name: "", runs, decides: mayDecide(id), away, also: (model) => alsoOf(model, id, jobs, leads),
+          id: "job-" + id, whose: "the " + name.toLowerCase(), name: "", runs, decides: mayDecide(id), away, back, also: (model) => alsoOf(model, id, jobs, leads),
           onModel: (model) => ui.state.set({ ...picked, model }), onEffort: (effort) => ui.state.set({ ...picked, effort }), onToggle: send,
         }),
         ...(here ? [] : [Button(ui, { id: `job-${id}-set`, submit: true, text: "Set", class: "no-js-only", attrs: { ...intent, "aria-label": `Set the model of the ${name.toLowerCase()}` } })])),
       ui.el("form", { ...form, class: "job-on", key: "on" }, ...fields(), ...(here ? [] : [ui.el("input", { type: "hidden", name: "on", value: on ? "off" : "on" })]),
         Switch(ui, { id: `job-${id}-on`, on, label: name + " in this crew", submit: here === undefined, attrs: here ? { on: { click: () => here({ on: !on }) } } : intent })),
       ...(helpers.length === 0 ? [] : [ui.el("ul", { class: "job-helpers", key: "helpers", "aria-label": `Helpers with the job ${name}` }, ...helpers.map((helper) => {
-        const { inLine, stuck, aside, state, model, title } = helper
-        const said = [inLine ? "waiting" : stuck ? "not finished" : aside ? "set aside" : "",
+        const { inLine, stuck, aside, state, model, title, limit } = helper
+        const said = [limit && (inLine || state === "failed") ? "waiting for its plan" : inLine ? "waiting" : stuck ? "not finished" : aside ? "set aside" : "",
           state === "running" && job.runs && pinnedModel(model) !== pinnedModel(job.runs.model) ? "still on " + modelLabel(model) : ""].filter(Boolean)
         return ui.el("li", { key: helper.id }, ui.el("a", { href: threadHref(helper.id, { panel: "crew" }), ...(isResting(helper) && { "data-resting": "" }) },
           glyph(ui, helper), ui.el("span", { class: "title" }, titleOf(title)), ...(said.length ? [ui.el("small", {}, ", " + said.join(", "))] : [])))
@@ -4746,8 +4767,8 @@ const oneOf = <A extends string>(ui: Page.TemplateUI, { id, name, title, words, 
 /** The form of a job of the person's own, in its place in the list. Without `job` it adds one. */
 const JobEditor = Page.component(
   { uses: { nav: Navigator, status: RouterStatus, drafts: Drafts }, follows: ({ status }) => ({ saved: status.form(saveJob), dropped: status.form(dropJob) }), state: () => ({ tried: false, deleting: false }) },
-  ({ job, crew, jobs, away, leads, set, edit, closed, draft, working }: {
-    readonly job: Job | undefined; readonly crew: string; readonly jobs: Jobs; readonly away: (model: Model) => boolean; readonly leads: Model
+  ({ job, crew, jobs, away, back, leads, set, edit, closed, draft, working }: {
+    readonly job: Job | undefined; readonly crew: string; readonly jobs: Jobs; readonly away: (model: Model) => boolean; readonly back: (model: Model) => string | undefined; readonly leads: Model
     readonly set: SetJob; readonly edit: EditJob | undefined; readonly closed: string; readonly draft: JobDraft | undefined; /** Whether a helper of it is at work, or waits. */ readonly working: boolean
   }, { nav, drafts }, ui, { saved, dropped }) => {
     const { tried, deleting } = ui.state.value
@@ -4804,7 +4825,7 @@ const JobEditor = Page.component(
         ui.el("div", { class: "job-top" },
           TextField(ui, { id: "job-name", name: "name", label: "Job", titled: true, look: "boxed", error: issues.name ?? "", attrs: { value: now.name, autocomplete: "off", "aria-required": "true", placeholder: "Design check", on: typed("name") } }),
           ui.el("div", {}, ui.el("span", { class: "field-title", "aria-hidden": "true" }, "Model"), runsMenu(ui, {
-            id: "job-form", whose: "this job", name: "", runs, decides: true, away, also: (model) => alsoOf(model, id, jobs, leads),
+            id: "job-form", whose: "this job", name: "", runs, decides: true, away, back, also: (model) => alsoOf(model, id, jobs, leads),
             onModel: (model) => change({ model }), onEffort: (effort) => change({ effort }), onToggle: showMenu,
           }))),
         TextField(ui, { id: "job-does", name: "does", label: "What it does", titled: true, look: "boxed", error: issues.does ?? "", area: { rows: 2, value: now.does, "aria-required": "true", placeholder: "Its helper gets this word for word.", on: typed("does") } }),
@@ -4837,18 +4858,19 @@ const JobEditor = Page.component(
  * hasn't started, and `lead` only says what its first message runs on. */
 const CrewJobs = Page.component(
   { uses: { status: RouterStatus, picks: Picks, drafts: Drafts }, follows: ({ status, picks, drafts }) => ({ changed: status.form(setJob), dropped: status.form(dropJob), saved: status.form(saveJob), keptCrew: status.form(keepCrew), keptJobs: status.form(keepJobs), picked: picks.all, typed: drafts.all }) },
-  ({ lead, helpers, jobs: { list, usual }, providers, plans, set, keep, edit, open, href, fresh = false }: {
+  ({ lead, helpers, jobs: { list, usual }, providers, plans, limits, set, keep, edit, open, href, fresh = false }: {
     readonly lead: Pick<ThreadSummary, "id" | "model" | "effort">; readonly helpers: ReadonlyArray<ThreadSummary>; readonly jobs: NonNullable<OpenThread["jobs"]>
-    readonly providers: Providers; readonly plans: PlanStates | undefined; readonly set: SetJob; readonly keep: Intent<"keepCrew" | "keepJobs">; readonly fresh?: boolean
+    readonly providers: Providers; readonly plans: PlanStates | undefined; readonly limits: Limits | undefined; readonly set: SetJob; readonly keep: Intent<"keepCrew" | "keepJobs">; readonly fresh?: boolean
     readonly edit?: EditJob; /** The job whose form is open, and the address with that of another or without any. */ readonly open: string | undefined; readonly href: (job?: string) => string
   }, { picks }, ui, { changed, dropped, saved, keptCrew, keptJobs, picked, typed }) => {
     const runs = runsNext(picked[lead.id], lead)
     const away = (model: Model) => isAway(model, { providers, plans })
+    const back = (model: Model) => backOf(model, limits)
     const own = <R extends { readonly _tag: string }>(run: R) => "input" in run && (run.input as { readonly thread?: string }).thread === lead.id ? run : { _tag: "Idle" }
     const kept = fresh ? keptJobs : own(keptCrew)
     const { [lead.id]: unsaved = {} } = typed
     const helpersOf = (id: string) => helpers.filter((helper) => helper.job?.id === id)
-    const form = (job?: Job) => JobEditor(ui, { key: "form " + (job?.id ?? newJob), job, crew: lead.id, jobs: list, away, leads: runs.model, set, edit, closed: href(), draft: unsaved[job?.id ?? newJob], working: job !== undefined && helpersOf(job.id).some(({ state }) => state === "running") })
+    const form = (job?: Job) => JobEditor(ui, { key: "form " + (job?.id ?? newJob), job, crew: lead.id, jobs: list, away, back, leads: runs.model, set, edit, closed: href(), draft: unsaved[job?.id ?? newJob], working: job !== undefined && helpersOf(job.id).some(({ state }) => state === "running") })
     const adding = open === newJob
     const waiting = unsaved[newJob]
     return ui.el("section", { class: "crew-jobs", "aria-label": "Who works on this", ref: keepPlace({ at: "jobs " + lead.id, busy: false }) },
@@ -4868,12 +4890,12 @@ const CrewJobs = Page.component(
           ui.el("div", { class: "job-words" }, ui.el("h3", {}, "Commander"), ui.el("p", {}, "Plans the work, starts the others and talks to you.")),
           // It goes with the next message, which needs JavaScript to know of this one.
           ui.el("div", { class: "job-runs js-only" }, runsMenu(ui, {
-            id: "job-commander", whose: "the commander", name: "commander-", runs, decides: false, away, also: (model) => alsoOf(model, "commander", list, runs.model),
+            id: "job-commander", whose: "the commander", name: "commander-", runs, decides: false, away, back, also: (model) => alsoOf(model, "commander", list, runs.model),
             onModel: (model) => model === "commander" ? Effect.void : picks.pick(lead.id, { model }, lead), onEffort: (effort) => picks.pick(lead.id, { effort }, lead), onToggle: showMenu,
           })),
           ui.el("p", { class: "job-runs no-js-only" }, `${modelLabel(runs.model)}, ${effortLabel(runs.effort)}`)),
         ...list.map((job) => open === job.id && isOwn(job.id) ? form(job)
-          : JobRow(ui, { key: job.id, job, lead: lead.id, jobs: list, away, leads: runs.model, helpers: helpersOf(job.id), set, href: href(job.id), unsaved: unsaved[job.id] !== undefined })),
+          : JobRow(ui, { key: job.id, job, lead: lead.id, jobs: list, away, back, leads: runs.model, helpers: helpersOf(job.id), set, href: href(job.id), unsaved: unsaved[job.id] !== undefined })),
         ...(adding ? [form()] : [])),
       ...(adding ? [] : [ui.el("p", { class: "job-add", key: "add" },
         buttonLink(ui, { look: "flat", href: href(newJob), icon: "plus", text: "Add a job", attrs: { "data-opens": newJob } }),
@@ -4886,7 +4908,7 @@ const CrewJobs = Page.component(
 /** The crew of a conversation that hasn't started: the usual one, with what the person changed here. */
 const NewCrewJobs = Page.component(
   { uses: { crew: NewCrew }, follows: ({ crew }) => ({ changes: crew.changes }) },
-  ({ usual, runs, ...props }: { readonly usual: Jobs; readonly runs: { readonly model: Model; readonly effort: Effort }; readonly providers: Providers; readonly plans: PlanStates | undefined; readonly keep: Intent<"keepJobs">; readonly open: string | undefined; readonly href: (job?: string) => string }, { crew }, ui, { changes }) => {
+  ({ usual, runs, ...props }: { readonly usual: Jobs; readonly runs: { readonly model: Model; readonly effort: Effort }; readonly providers: Providers; readonly plans: PlanStates | undefined; readonly limits: Limits | undefined; readonly keep: Intent<"keepJobs">; readonly open: string | undefined; readonly href: (job?: string) => string }, { crew }, ui, { changes }) => {
     const list = withChanges(usual, changes)
     return CrewJobs(ui, { key: "jobs", ...props, lead: { id: newDraft, ...runs }, helpers: [], jobs: { list, usual: sameJobs(list, usual) }, set: crew.change, fresh: true })
   },
@@ -4955,9 +4977,10 @@ const SidePane = (
     readonly thread: OpenThread
     readonly links: StepLinks
     readonly providers: Providers
+    readonly limits: Limits | undefined
     readonly close: string
     readonly open: string
-    readonly dock: Omit<DockProps, "pane" | "thread" | "providers">
+    readonly dock: Omit<DockProps, "pane" | "thread" | "providers" | "limits">
     /** The page's own thread, which this pane's reply can be sent to, unless it is a helper. */
     readonly main: string | null
     readonly mainHelps: boolean
@@ -4990,7 +5013,7 @@ const SidePane = (
       ...drawQueued(ui, thread),
       ...(props.main === null || props.mainHelps ? [] : [SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, finished: thread.state === "done" })]),
     ),
-    ...(helps ? [] : [Dock(ui, { ...props.dock, key: thread.id, pane: "side", thread, providers: props.providers, lead: lead && props.leadAt(lead) })]),
+    ...(helps ? [] : [Dock(ui, { ...props.dock, key: thread.id, pane: "side", thread, providers: props.providers, limits: props.limits, lead: lead && props.leadAt(lead) })]),
   )
 }
 
@@ -5289,7 +5312,7 @@ export const threadPage = Page.define({
         ...(page.data.beside === null || leadOf(page.data.beside) ? [] : [SendBeside(ui, { from: page.params.id, to: page.data.beside.id, intent: page.intent("sendBeside"), finished: page.data.state === "done" })]),
       ),
       ...(page.search.write === undefined ? [] : [ui.el("span", { key: "write", hidden: true, ref: startWriting() })]),
-      Dock(ui, { ...dock, changes: panelHref(unpanelled, "changes"), key: page.params.id, pane: "main", ...((view || sides) && leads && { placeholder: "Message the commander" }), open: helper, thread: page.data, lead: lead && leadAt(lead), providers: page.data.providers, reply: page.intent("reply"), stop: page.intent("stop") }),
+      Dock(ui, { ...dock, changes: panelHref(unpanelled, "changes"), key: page.params.id, pane: "main", ...((view || sides) && leads && { placeholder: "Message the commander" }), open: helper, thread: page.data, lead: lead && leadAt(lead), providers: page.data.providers, limits: page.data.limits, reply: page.intent("reply"), stop: page.intent("stop") }),
     )
     return ui.el(
       "div",
@@ -5298,7 +5321,7 @@ export const threadPage = Page.define({
       ...(side === undefined
         ? [main, ...(part && page.data.id !== null ? [ui.el("section", { class: "thread crew-part", key: "crew", "aria-label": "Crew" },
             toolbar(ui, { ref: takeFocus() }, crewTabs(ui, part, crew ? tabs : { ...tabs, history: undefined }, true)),
-            part === "crew" ? CrewJobs(ui, { key: "jobs", lead: crew?.lead ?? page.data, helpers: crew?.helpers ?? [], jobs: jobs!, providers: page.data.providers, plans: page.data.plans, set: page.intent("setJob"), keep: page.intent("keepCrew"),
+            part === "crew" ? CrewJobs(ui, { key: "jobs", lead: crew?.lead ?? page.data, helpers: crew?.helpers ?? [], jobs: jobs!, providers: page.data.providers, plans: page.data.plans, limits: page.data.limits, set: page.intent("setJob"), keep: page.intent("keepCrew"),
               edit: { save: page.intent("saveJob"), drop: page.intent("dropJob") }, open: page.search.job, href: (job) => page.hrefSelf({ search: { with: side, panel, about, job } }) })
               : crew === null ? nowAlone(ui, page.data) : part === "now" ? CrewNow(ui, { key: "now", crew, shown: page.data.id ?? "", stop: page.intent("stopBeside") })
               : CrewHistory(ui, { key: "history", crew, part: true, ...(leads && { leadHref: tabs.history }) }))] : [])]
@@ -5310,6 +5333,7 @@ export const threadPage = Page.define({
               ? missingPane(ui, side, alone)
               : SidePane(ui, {
                   providers: page.data.providers,
+                  limits: page.data.limits,
                   key: page.data.beside.id,
                   thread: page.data.beside,
                   links: links("side"),

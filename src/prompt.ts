@@ -49,6 +49,8 @@ export const Result = Schema.Struct({
   thread: Schema.String,
   turn: Schema.Number,
   ok: Schema.optional(Schema.Boolean),
+  /** Whether it was cut off because its plan ran out. It goes on later. */
+  cut: Schema.optional(Schema.Boolean),
   /** How its reply ends. */
   said: Schema.optional(Schema.String),
   /** The commit its work was merged as. */

@@ -292,9 +292,9 @@ const resumption = (asked: Prompt, how: Partial<Choice> = {}, leads = false): Pi
 const limitNote = (limit: Limit, now: number) => {
   const back = whenBack(limit, now)
   return `The user's ${planOut(limit)}. ${back === undefined ? "Nobody knows when it is back." : `It is ${back} (${Intl.DateTimeFormat().resolvedOptions().timeZone}).`} Nothing that was done is lost, and the helper keeps its place. ` +
-    `The user decides how it goes on, so call ask_user now, once for all of your helpers that wait for this plan: ${back === undefined ? "try again now" : "wait until then"}, or go on with another model. Name both, and which you recommend. ` +
+    `The user decides how it goes on, so call ask_user now, once for all of your helpers that wait for this plan, which list_threads shows: ${back === undefined ? "try again now" : "wait until then"}, or go on with another model. Name both, and which you recommend. ` +
     (back === undefined ? "To try again, call change_model with the model that it has. " : "If they want to wait, do nothing: the server has it go on by itself then. ") +
-    "If they pick a model, call change_model with it. Until they answer, don't give this work to another helper and don't do it yourself. Go on with what doesn't depend on it."
+    "If they pick a model, call change_model with it for each of them. Until they answer, don't give this work to another helper and don't do it yourself. Go on with what doesn't depend on it."
 }
 /** Why a builder that shares the worktree gets its work back by itself, if it does, and how many times in a row it
  * failed. It doesn't while it waits for an answer, or once it had its tries. */
@@ -997,7 +997,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
           const reply = clip(lastReply({ entries: turn, over: true })) || "(It wrote no reply.)"
           const verdict = verdictOf(log.entries, turn)
           const result: Result = {
-            thread, turn: index + 1, ok: state === "done", said: lastSentence(replyParts({ entries: turn, over: true }).join("\n\n")),
+            thread, turn: index + 1, ok: state === "done", ...(out && { cut: true }), said: lastSentence(replyParts({ entries: turn, over: true }).join("\n\n")),
             commit: landed?.commit, held: landed?.ok === false ? landed.reason ?? "" : undefined, verdict,
           }
           return [{ result, text: `"${nameOf(log.entries)}" (thread ${thread}) ${outcome}\n\n${reply}${landedNote(turn, isShared(log.entries))}${jobNote(log.entries, turn)}${verdict === undefined ? "" : verdictNote(jobOf(briefOf(log.entries)), verdict)}${out ? "\n\n" + limitNote(out, now) : ""}${askOf(log.entries)?.command === undefined ? "" : heldNote}` }]
@@ -2515,7 +2515,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         const waiting = last?.event._tag === "waiting"
         const failure = state === "failed" ? reasonOf(log.entries) ?? "The agent reported an error." : undefined
         // A commander's can also be one that nobody goes on with but the person.
-        const limit = inLine?.limit ?? (state === "failed" ? yield* limitOf(log.entries) : undefined)
+        const limit = inLine?.limit ?? (inLine && latest ? yield* heldBy(latest) : state === "failed" ? yield* limitOf(log.entries) : undefined)
         const waitsForPlan = parent !== undefined && (inLine?.limit !== undefined || isParked(log.entries)) ? limit : undefined
         // Its first message is its job.
         const told = prompts.slice(1).flatMap((prompt) => prompt.from ?? []).findLast(({ thread }) => thread === parent)

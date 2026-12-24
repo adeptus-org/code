@@ -338,7 +338,7 @@ const reads = Layer.unwrap(Effect.gen(function* () {
     const all = [...listed, ...rest ?? []]
     const whole = (thread: ThreadSummary) => thread.conversation ? { ...thread, conversation: wholeOf(thread.conversation, all.filter(({ parent }) => parent === thread.id)) } : thread
     const [threads, older] = [listed.map(whole), rest?.map(whole)]
-    return { ...repository, layout: picked, versions, ...gitState, checkout: placeOf(tree, "", false), plans: yield* accounts.known, builders: helpers(), read: builders.read() && merges.read(), main: mainOf([...threads, ...older ?? []]), usualJobs: yield* turns.usualJobs, threads, ...(older && { older }) }
+    return { ...repository, layout: picked, versions, ...gitState, checkout: placeOf(tree, "", false), plans: yield* accounts.known, limits: yield* turns.limits, builders: helpers(), read: builders.read() && merges.read(), main: mainOf([...threads, ...older ?? []]), usualJobs: yield* turns.usualJobs, threads, ...(older && { older }) }
   })),
   Thread.toLayer(({ id, with: other }) =>
     Effect.gen(function* () {
@@ -350,7 +350,7 @@ const reads = Layer.unwrap(Effect.gen(function* () {
         }) })
       const thread = yield* read(id)
       const beside = other === undefined || other === id ? null : yield* read(other)
-      return { ...repository, plans: yield* accounts.known, layout: yield* layout, ...(thread ?? { id: null }), beside, crew: Option.getOrNull(yield* turns.crew(id)) }
+      return { ...repository, plans: yield* accounts.known, limits: yield* turns.limits, layout: yield* layout, ...(thread ?? { id: null }), beside, crew: Option.getOrNull(yield* turns.crew(id)) }
     }),
   ))
 }))
