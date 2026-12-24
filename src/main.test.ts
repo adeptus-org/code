@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { changedBy, distance, holdOf, mergeWords } from "./main"
-import type { Conversation } from "./threads"
+import { changedBy, distance, firstOf, headlineOf, holdOf, mainView, mergeWords, unpushedWords } from "./main"
+import type { Conversation, FileChange, HelperChanges, Piece, ThreadSummary } from "./threads"
 
 const conversation = (more: Partial<Conversation> = {}): Conversation => ({ branch: "a-branch", target: "main", state: "ready", head: "h", ahead: 6, behind: 1, tries: 0, merges: [], left: [], ...more })
 
@@ -33,4 +33,106 @@ it("says why a conversation can't be merged, or what the merge does", () => {
 
 it("names the helper that changed a file, or how many did", () => {
   expect([changedBy([]), changedBy(["Form"]), changedBy(["Form", "Tests"])]).toEqual(["", "Form", "2 helpers"])
+})
+
+// ---------------------------------------------------------------- The view of main
+
+const now = new Date(2026, 11, 23, 12, 0).getTime()
+const at = (hour: number, daysBefore = 0) => new Date(2026, 11, 23 - daysBefore, hour, 5).getTime()
+let started = 0
+const thread = (id: string, more: Partial<ThreadSummary> = {}): ThreadSummary => ({ id, prompt: id, title: id, latest: id, turns: 1, state: "done", mode: "build", model: "sonnet", created: ++started, updated: at(11), ...more })
+const lead = (id: string, state: Conversation["state"], more: Partial<Conversation> = {}, summary: Partial<ThreadSummary> = {}) =>
+  thread(id, { conversation: conversation({ state, added: 5, removed: 2, ...more }), ...summary })
+const gone = { ahead: 0, behind: 0, added: 0, removed: 0 }
+const helper = (id: string, parent: string, more: Partial<ThreadSummary> = {}) => thread(id, { parent, worktree: { branch: "builder/" + id, state: "merged" }, ...more })
+const file: FileChange = { path: "a.ts", added: 3, removed: 1, cut: false, lines: [] }
+const piece = (more: Partial<Piece> = {}): Piece => ({ commit: "abc1234", at: at(9), on: true, added: 3, removed: 1, ...more })
+const view = (threads: ReadonlyArray<ThreadSummary>, builders: ReadonlyArray<HelperChanges> = [], own = false) => mainView({ threads, builders, main: "main", now, own })
+const ids = (rows: ReadonlyArray<{ readonly thread: ThreadSummary }>) => rows.map(({ thread }) => thread.id)
+const ask = { question: "Keep it?", recommended: "Yes", others: ["No"] }
+
+it("puts what can be merged first, then what waits longest, and never moves the rest", () => {
+  const threads = [
+    lead("conflict", "held", { why: "It conflicts with main in src/diff.ts.", checkedAt: at(18, 1) }), lead("asks", "held", { why: "It asks you something." }, { ask, askedAt: at(11) }),
+    lead("ready", "ready"), lead("works", "working", {}, { state: "running" }), lead("checks", "checking"), lead("stopped", "held", { why: "It was stopped." }, { state: "stopped", stopped: { by: "person", at: at(10) } }), lead("merging", "merging"),
+  ]
+  const { headline, waiting, going } = view(threads)
+  expect(headline).toBe("7 conversations aren't on main, and 5 of them wait for you.")
+  expect(ids(waiting)).toEqual(["ready", "merging", "conflict", "asks", "stopped"])
+  expect(ids(going)).toEqual(["works", "checks"])
+  expect(ids(view([...threads].reverse()).waiting)).toEqual(ids(waiting))
+  expect(waiting.map(({ state, why, action, mark }) => [state, why, action, mark])).toEqual([
+    ["Ready to merge", "The checks passed on its branch", "merge", "ready"],
+    ["Merging", "If main has moved, the checks run again first", "merge", "ready"],
+    ["Conflict with main in src/diff.ts", "Since yesterday, 18:05", "pick", "fault"],
+    ["Keep it?", "Asked at 11:05", "answer", "question"],
+    ["Stopped", "Since 10:05", "pick", "stopped"],
+  ])
+  expect(going.every(({ action }) => action === undefined)).toBe(true)
+})
+
+it("never shows the command that waits for an approval as something to answer here", () => {
+  const { waiting } = view([lead("a", "held", {}, { helpers: 0 }), helper("h", "a", { ask: { ...ask, command: "npm publish" }, askedAt: at(9) })])
+  expect(waiting).toMatchObject([{ state: "Wants to run a command", action: "answer", asks: "h", mark: "approval" }])
+})
+
+it("says how far a crew is, and which helper isn't well", () => {
+  const pulse = { health: { word: "In circles", reason: "" } } as ThreadSummary["pulse"]
+  const { going } = view([lead("a", "working", {}, { state: "running" }), helper("Form", "a"), helper("Saved", "a", { state: "running", pulse }), helper("Theme", "a", { state: "running" })])
+  expect(going).toMatchObject([{ about: "1 of 3 helpers done", state: "Working", why: "Saved is in circles" }])
+  const { waiting } = view([lead("b", "ready"), helper("x", "b"), helper("y", "b")], ["x", "y"].map((thread) => ({ thread, files: [file], merged: "abc1234", pieces: [piece({ on: false })] })))
+  expect(waiting[0]!.about).toBe("Done at 11:05, 2 pieces of work")
+})
+
+it("lists what git still has on the main branch, by day", () => {
+  const merge = (hour: number, days: number, on = true, commit = "1234567890") => ({ commit, at: at(hour, days), on, added: 9, removed: 8 })
+  const threads = [
+    lead("today", "merged", { ...gone, merges: [merge(9, 0)] }), helper("h1", "today"), helper("h2", "today"),
+    lead("again", "ready", { merges: [merge(8, 1)] }), lead("twice", "merged", { ...gone, merges: [merge(7, 1), merge(8, 0)] }), lead("old", "merged", { ...gone, merges: [merge(8, 20)] }), lead("older", "merged", { ...gone, merges: [merge(8, 40)] }),
+    lead("three", "merged", { ...gone, merges: [merge(8, 3)] }), lead("reset", "held", { why: "It hasn't been checked yet.", merges: [merge(9, 0, false)] }), lead("nothing", "unchanged", gone), lead("nothing2", "unchanged", gone),
+  ]
+  const found = view(threads, [{ thread: "h1", files: [file], merged: "a", pieces: [piece({ at: at(8) })] }, { thread: "h2", files: [file], merged: "a", pieces: [piece({ at: at(8) }), piece({ at: at(8) })] }])
+  expect(found.today.map(({ thread, words, commit }) => [thread.id, words, commit])).toEqual([["today", "2 pieces of work", "1234567"], ["twice", "1 piece of work", "1234567"]])
+  expect(found.days.map(({ name, words, rows }) => [name, words, ids(rows)])).toEqual([["Yesterday", "2 conversations", ["again", "twice"]], ["20 Dec", "1 conversation", ["three"]], ["Earlier", "2 conversations", ["old", "older"]]])
+  // One that goes on after its merge is on both sides, and one whose merge was taken away only above.
+  expect(found.waiting.map(({ thread, why }) => [thread.id, why])).toEqual([["again", "The checks passed on its branch"], ["reset", "Its merge isn't on main any more"]])
+  expect(found.none.map(({ id }) => id)).toEqual(["nothing2", "nothing"])
+  expect(firstOf(found.none)).toBe("nothing2, and 1 more")
+})
+
+it("lists the unmerged work of older threads, and what their helpers merged piece by piece", () => {
+  const threads = [thread("old"), helper("held", "old", { worktree: { branch: "b", state: "held", detail: "`npm test` failed:\nerror x" } }), helper("one", "old"), helper("tests", "old", { worktree: undefined }), thread("alone")]
+  const found = view(threads, [{ thread: "held", files: [file] }, { thread: "one", files: [file], merged: "b", pieces: [piece({ commit: "a" }), piece({ commit: "b", at: at(10) }), piece({ commit: "c", on: false, at: at(11) })] }, { thread: "tests", files: [file] }])
+  expect(found.waiting).toMatchObject([{ state: "Tests failed", why: "held", action: "pick", awayable: false, lines: { added: 3, removed: 1 } }])
+  expect(found.today).toMatchObject([{ words: "On main, in 2 pieces", commit: "b", added: 6, removed: 2 }])
+  expect(found.none).toEqual([])
+})
+
+it("counts work that a merge left out, and leaves what was put away out of the count", () => {
+  const found = view([lead("left", "merged", { ...gone, left: ["h"] }), helper("h", "left"), lead("away", "held", { away: true })])
+  expect(found.headline).toBe("1 conversation isn't on main, and it waits for you.")
+  expect(found.waiting).toMatchObject([{ state: "Not merged", why: "The work of h", action: "pick" }])
+  expect(ids(found.away)).toEqual(["away"])
+  // Its files are read again only a moment after its merge.
+  expect(view([lead("just", "merged", gone)], [{ thread: "just", files: [file] }]).waiting).toEqual([])
+  // Git can fail to say where one is. That isn't "on main".
+  expect(view([lead("lost", "working", { ahead: undefined, behind: undefined, added: undefined, removed: undefined })]).waiting).toMatchObject([{ state: "Git couldn't say where it is" }])
+})
+
+it("counts in the headline what isn't on the main branch", () => {
+  const words = (waiting: number, going: number, away = 0, own = false) => headlineOf("main", { waiting, going, away, own })
+  expect(words(0, 0)).toBe("Everything is on main.")
+  expect(words(0, 0, 2)).toBe("Everything is on main, except what you put away.")
+  expect(words(0, 0, 0, true)).toBe("Every conversation is on main, but your own changes aren't committed.")
+  expect(words(0, 1)).toBe("1 conversation isn't on main.")
+  expect(words(1, 3)).toBe("4 conversations aren't on main, and 1 of them waits for you.")
+  expect(words(2, 0)).toBe("2 conversations aren't on main, and both of them wait for you.")
+  expect(words(3, 0)).toBe("3 conversations aren't on main, and all of them wait for you.")
+})
+
+it("says what isn't pushed only when there is a remote", () => {
+  expect(unpushedWords({})).toBe("")
+  expect(unpushedWords({ unpushed: { merges: 0, commits: 0 } })).toBe("")
+  expect(unpushedWords({ unpushed: { merges: 1, commits: 7 } })).toBe("1 merge not pushed")
+  expect(unpushedWords({ unpushed: { merges: 0, commits: 2 } })).toBe("2 commits not pushed")
 })

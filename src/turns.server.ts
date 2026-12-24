@@ -59,6 +59,8 @@ interface Run {
   halting?: StoppedBy | undefined
   /** What git last said of the conversation that it leads, and of which commits and edits. */
   facts?: Facts
+  /** The merges that git was asked about for that. */
+  asked?: ReadonlyArray<string>
   read?: string
   /** The checks of that conversation, and the merge after them. Whatever starts in its crew ends them. */
   checking?: { fiber?: Fiber.Fiber<void> } | undefined
@@ -1101,9 +1103,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const look = Effect.fnUntraced(function* (id: string, run: Run) {
       const { entries } = yield* current(run)
       const builders = (yield* childrenOf(entries)).flatMap(({ id, log }) => promptsOf(log.entries)[0]?.worktree && !briefOf(log.entries)?.testsOnly ? [id] : [])
-      const facts = yield* worktrees!.conversations!.facts(id, conversationIn(entries)!, mergingOf(entries).merges.map(({ commit }) => commit), builders)
+      const merges = mergingOf(entries).merges.map(({ commit }) => commit)
+      const facts = yield* worktrees!.conversations!.facts(id, conversationIn(entries)!, merges, builders)
       const same = JSON.stringify(facts) === JSON.stringify(run.facts)
       run.facts = facts
+      run.asked = merges
       if (!same) yield* changed
       return facts
     })
@@ -1240,14 +1244,17 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const all = yield* conversing
       if (all.length === 0 || worktrees?.conversations === undefined) return
       const heads = yield* worktrees.conversations.heads
-      for (const { id, run, entries, branch } of all) {
+      // Git is only asked here, so several at once, or forty conversations would take a minute after a start.
+      const seen = yield* Effect.forEach(all, ({ id, run, entries, branch }) => Effect.gen(function* () {
         const crew = (yield* childrenOf(entries)).map(({ id }) => heads.get(branchOf(id)))
-        const read = [heads.get(branch), run.facts && heads.get(run.facts.target), edited(id), mergingOf(entries).merges.length, ...crew].join(" ")
-        if (run.facts && run.read === read) continue
+        const now = () => [heads.get(branch), run.facts && heads.get(run.facts.target), edited(id), mergingOf(entries).merges.length, ...crew].join(" ")
+        if (run.facts && run.read === now()) return []
         const facts = yield* Effect.option(look(id, run))
-        run.read = [heads.get(branch), run.facts && heads.get(run.facts.target), edited(id), mergingOf(entries).merges.length, ...crew].join(" ")
-        yield* consider(id, true, Option.getOrUndefined(facts))
-      }
+        run.read = now()
+        return [{ id, facts: Option.getOrUndefined(facts) }]
+      }), { concurrency: 8 })
+      // What follows from it can start checks and move the main branch, so one after the other.
+      for (const { id, facts } of seen.flat()) yield* consider(id, true, facts)
     })
 
     /** Merges the conversation that thread `id` leads into the main branch, as one commit, if its branch is still
@@ -1343,7 +1350,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return {
         branch, target: facts?.target, state: now, why, refused, head: facts?.head, ahead: facts?.ahead, behind: facts?.behind, added: facts?.added, removed: facts?.removed,
         tries, checkedAt, checks: now === "held" && checked?.ok === false ? checked.checks : undefined,
-        merges: merges.map((merge) => ({ ...merge, on: facts?.landed.includes(merge.commit) })), left: facts?.left ?? [], away: away || undefined,
+        merges: merges.map((merge) => ({ ...merge, on: run.asked?.includes(merge.commit) ? facts?.landed.includes(merge.commit) : undefined })), left: facts?.left ?? [], away: away || undefined,
       } satisfies Conversation
     })
 

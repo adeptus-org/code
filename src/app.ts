@@ -3,7 +3,7 @@ import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, NavigationStatus, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
-import { changedBy, distance, mergeWords } from "./main"
+import { type Above, changedBy, clock, distance, firstOf, type Arrival, mainView, mergeWords, unpushedWords } from "./main"
 import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, nothingOpen, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
@@ -270,6 +270,8 @@ const mentionIn = (field: HTMLTextAreaElement) => /(?:^|\s)@((?:[^\s@][^\n@]*)?)
 /** Focuses the text field at the bottom of a pane. */
 const writeIn = (pane: Pane) =>
   document.querySelector<HTMLElement>(`[data-pane="${pane}"] .composer-area :is(textarea, input[name="prompt"]:not([type="hidden"]))`)?.focus()
+
+const startWriting = Page.ref<HTMLElement>()(() => Effect.sync(() => writeIn("main")))
 
 /** Naming a helper, also by a link on the same page, goes on to what to say about it. */
 const writeNext = Page.ref<HTMLElement>()((chip) => Effect.sync(() => chip.closest(".write")?.querySelector("textarea")?.focus()))
@@ -2691,7 +2693,7 @@ const ChangedFile = Page.component(
   },
 )
 
-type PanelPlace = "panel" | "drawer"
+type PanelPlace = "panel" | "drawer" | "main"
 const fileList = (ui: Page.TemplateUI, at: PanelPlace, files: ReadonlyArray<FileChange>, without?: "reading" | "failed") =>
   ui.el("ul", { class: "files" }, ...files.map((file, index) => ChangedFile(ui, { key: file.path, id: at + "-file-" + file.path.replace(/[^\w-]/g, "_"), first: index === 0, file, without })))
 
@@ -2720,20 +2722,26 @@ const showDiff = Page.ref<HTMLElement, { readonly path: string; readonly asked: 
   if (asked) diff.scrollIntoView({ block: "nearest" })
 }))
 
+/** How a merge of `thread` goes, from the form that asks for it, which all conversations share, and what the server says. */
+const mergeRun = (run: { readonly _tag: string; readonly input?: { readonly thread?: string | undefined } }, thread: string, { state, refused }: Conversation) => {
+  const own = run.input?.thread === thread
+  const busy = state === "merging" || (own && run._tag === "Pending")
+  return { busy, said: busy ? "" : (own && refusalOf(run)) || (refused ?? "") }
+}
+
 /** Asks the server to merge the conversation into the main branch, and says what became of it. */
 const MergeForm = Page.component(
   { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(merge) }) },
-  ({ id, thread, conversation: { state, head, refused }, intent, text, words }: { readonly id: string; readonly thread: string; readonly conversation: Conversation; readonly intent: Intent<"merge">; readonly text: string; readonly words?: string }, _services, ui, { run }) => {
-    // Every row with a conversation follows the same form, which one of them sent.
-    const own = run._tag !== "Idle" && run.input.thread === thread
-    const busy = state === "merging" || (own && run._tag === "Pending")
-    const said = own && run._tag === "Refused" ? run.error : own && run._tag === "Failed" ? run.message : refused ?? ""
+  ({ id, thread, conversation, intent, text, words, label }: { readonly id: string; readonly thread: string; readonly conversation: Conversation; readonly intent: Intent<"merge">; readonly text: string; readonly words?: string; /** Its name, where the text alone says too little. */ readonly label?: string }, _services, ui, { run }) => {
+    const { state, head } = conversation
+    const { busy, said } = mergeRun(run, thread, conversation)
     return ui.el("form", { method: "post", class: "merge" },
       ui.el("input", { type: "hidden", name: "thread", value: thread }), ui.el("input", { type: "hidden", name: "head", value: head ?? "" }),
       // Off, it can still be focused, which tells why.
-      Button(ui, { id, submit: true, text: busy ? "Merging" : text, busy: busy || state !== "ready" || head === undefined, attrs: { ...intent, ...(words !== undefined && { "aria-describedby": id + "-why" }) } }),
+      Button(ui, { id, submit: true, text: busy ? "Merging" : text, busy: busy || state !== "ready" || head === undefined, attrs: { ...intent, ...(words !== undefined && { "aria-describedby": id + "-why" }), ...(label !== undefined && !busy && { "aria-label": label }) } }),
       ...(words === undefined ? [] : [ui.el("p", { id: id + "-why", class: "merge-why" }, words)]),
-      notice(ui, busy ? "" : said))
+      // A list has its own place for that.
+      ...(words === undefined ? [] : [notice(ui, said)]))
   },
 )
 
@@ -2848,6 +2856,7 @@ const commitForm = (place: PanelPlace) =>
   )
 const PanelCommit = commitForm("panel")
 const DrawerCommit = commitForm("drawer")
+const MainCommit = commitForm("main")
 
 /** Below a commander's helpers: the uncommitted files of the main checkout, in one line that opens. A commit
  * takes them away, so what it did shows in their place and has the focus that was in the form. */
@@ -3228,9 +3237,110 @@ export const newThread = Page.define({
     ),
 })
 
+// ---------------------------------------------------------------- The view of main
+
+/** A little larger than beside a line of History. */
+const mainMark = (ui: Page.TemplateUI, mark: Mark) => markBeside(ui, mark, 0.93)
+/** From a row that goes to another group, to the headline that counts them. */
+const keepHeadline = followFocus((view) => view.querySelector("h1"))
+const lineCounts = (ui: Page.TemplateUI, { added, removed }: { readonly added: number; readonly removed: number }) => ui.el("span", { class: "counts" }, ...counted(ui, added, removed))
+
+/** Puts a conversation away, or takes it back. */
+const awayForm = (ui: Page.TemplateUI, id: string, thread: string, to: "away" | "back", intent: Intent<"putAway">, button: Page.TemplateNode) =>
+  ui.el("form", { method: "post", key: id },
+    ui.el("input", { type: "hidden", name: "thread", value: thread }), ui.el("input", { type: "hidden", name: "to", value: to }), button)
+
+/** A conversation that isn't on the main branch. */
+const AboveRow = Page.component(
+  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(merge) }) },
+  ({ row: { thread, mark, about, state, why, fault, lines, action, asks, awayable }, merge: intent, putAway }: { readonly row: Above; readonly merge: Intent<"merge">; readonly putAway: Intent<"putAway"> }, _services, ui, { run }) => {
+    const { id, conversation } = thread
+    const title = titleOf(thread.title)
+    const { said, busy } = conversation ? mergeRun(run, id, conversation) : { said: "", busy: false }
+    const href = action === "answer" && asks !== undefined ? threadHref(asks) : threadHref(id)
+    return ui.el("li", { class: "main-row" },
+      ui.el("span", { class: "mark" }, mark === "question" || mark === "approval" ? stateTile(ui, mark) : mainMark(ui, mark === "ready" ? "waits" : mark)),
+      ui.el("div", { class: "words" }, ui.el("a", { class: "title", href, id: "on-" + id }, title), ui.el("small", {}, about)),
+      ui.el("div", { class: "words" }, ui.el("span", { class: "state", ...(fault && { "data-tone": "fault" }), title: state }, state),
+        ui.el("small", { role: "status", ...(said && { "data-tone": "fault" }), title: said || why }, said || why)),
+      lineCounts(ui, lines),
+      ui.el("div", { class: "does" },
+        ...(!awayable || busy ? [] : [actions(ui, { label: "More for " + title, icon: "kebab" },
+          awayForm(ui, "away-" + id, id, "away", putAway, Press(ui, { id: "put-away-" + id, submit: true, content: ["Put away"], attrs: { ...putAway } })))]),
+        Match.value(action).pipe(
+          Match.when("merge", () => conversation ? MergeForm(ui, { id: "merge-" + id, thread: id, conversation, intent, text: "Merge", label: "Merge " + title }) : ""),
+          Match.when("answer", () => buttonLink(ui, { href, text: "Answer", attrs: { "aria-label": "Answer " + title } })),
+          Match.when("pick", () => buttonLink(ui, { href: threadHref(id, { write: "1" }), text: "Pick up", attrs: { "aria-label": "Pick up " + title } })),
+          Match.orElse(() => ""))))
+  },
+)
+
+const landedRow = (ui: Page.TemplateUI, { thread, words, commit, at, ...lines }: Arrival) =>
+  ui.el("li", { class: "main-row landed", key: thread.id + commit },
+    ui.el("span", { class: "mark" }, mainMark(ui, "done")),
+    ui.el("a", { class: "title", href: threadHref(thread.id) }, titleOf(thread.title)),
+    ui.el("span", { class: "pieces" }, words),
+    lineCounts(ui, lines),
+    ui.el("span", { class: "does" }, ui.el("code", {}, commit), ui.el("time", {}, at ? clock(at) : "")))
+
+/** What the person changed in the main folder, which belongs to no conversation. Its form opens below it. */
+const OwnRow = Page.component(
+  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(commit) }) },
+  ({ files, checkout, intent }: { readonly files: ReadonlyArray<FileChange>; readonly checkout: Place; readonly intent: Intent<"commit"> }, _services, ui, { run }) =>
+    ui.el("section", { class: "main-own", ref: keepSaid() },
+      files.length ? disclosure(ui, { key: "files", class: "own-files", head: "main-row", open: run._tag !== "Idle" && run._tag !== "Succeeded", words: [
+          ui.el("span", { class: "words" }, ui.el("span", { class: "title" }, "Your changes in the main folder"), ui.el("small", {}, plural(files.length, "file"))),
+          ui.el("span", { class: "words" }, ui.el("span", { class: "state" }, "Not committed"), ui.el("small", {}, checkout.branch === undefined ? "On no branch" : "On " + checkout.branch)),
+          ui.el("span", { class: "counts" }, ...changeCount(ui, files)),
+          ui.el("span", { class: "does" }, ui.el("span", { class: "button" }, ui.el("span", { class: "tx" }, "Commit")))] },
+        fileList(ui, "main", files), MainCommit(ui, { intent, checkout, files: files.length }))
+      : run._tag === "Succeeded" ? ui.el("p", { key: "said", class: "notice", role: "status", "data-tone": "ok", tabindex: "-1" }, committed(run.result, checkout)) : ""),
+)
+
+const MainScreen = Page.component(
+  { uses: { feed: LiveFeed, status: RouterStatus }, follows: ({ feed, status }) => ({ live: feed.pulses, run: status.form(putAway) }) },
+  ({ data, threads, commit, merge, away }: { readonly data: Effect.Success<ReturnType<typeof Workspace.get>>; readonly threads: ReadonlyArray<ThreadSummary>; readonly commit: Intent<"commit">; readonly merge: Intent<"merge">; readonly away: Intent<"putAway"> }, _services, ui, { live, run }) => {
+    const main = data.main?.name ?? "main"
+    if (!data.main?.read) return ui.el("div", { class: "main-view" }, ui.el("h1", focusHere, `Reading what is on ${main}…`))
+    const view = mainView({ threads, builders: data.builders, main, now: Date.now(), own: data.files.length > 0, healthOf: (thread) => newest(thread, live)?.health.word })
+    const group = (title: string, rows: ReadonlyArray<Above>, name: string) => rows.length === 0 ? [] : [ui.el("section", { key: name, class: "main-group", "data-group": name, "aria-labelledby": "main-" + name },
+      ui.el("h2", { id: "main-" + name }, title, " ", ui.el("small", {}, String(rows.length))),
+      ui.el("ul", {}, ...rows.map((row) => AboveRow(ui, { key: row.thread.id, row, merge, putAway: away }))))]
+    const landedRows = (rows: ReadonlyArray<Arrival>) => ui.el("ul", {}, ...rows.map((row) => landedRow(ui, row)))
+    const unpushed = unpushedWords(data.main)
+    return ui.el("div", { class: "main-view", ref: keepHeadline() },
+      ui.el("div", { role: "status" }, ui.el("h1", focusHere, view.headline)),
+      notice(ui, refusalOf(run)),
+      ...(data.layout === "sidebar" && data.threads.length >= 50 ? [ui.el("p", { class: "main-note" }, "This layout knows only the newest 50 threads. Older ones aren't counted.")] : []),
+      ...group(`Not on ${main}, and waiting for you`, view.waiting, "waiting"),
+      ...group("On its way", view.going, "going"),
+      OwnRow(ui, { key: "own", files: data.files, checkout: data.checkout, intent: commit }),
+      ui.el("div", { class: "main-line" }, ui.el("span", { class: "main-name" }, icon(ui, "gitBranch", { size: 14 }), main), ui.el("span", { class: "rule" }), ...(unpushed ? [ui.el("span", { class: "unpushed", title: "As of the last fetch or push" }, unpushed)] : [])),
+      ...(view.today.length === 0 ? [] : [ui.el("section", { key: "today", class: "main-group", "aria-labelledby": "main-today" },
+        ui.el("h2", { id: "main-today" }, `On ${main} today `, ui.el("small", {}, String(view.today.length))), landedRows(view.today))]),
+      ui.el("div", { class: "main-folds" },
+        ...view.days.map(({ name, words, rows }) => disclosure(ui, { key: name, words: [name, ui.el("small", {}, words)] }, landedRows(rows))),
+        ...(view.none.length === 0 ? [] : [disclosure(ui, { key: "none", words: ["Finished without changes", ui.el("small", {}, firstOf(view.none))] },
+          ui.el("ul", {}, ...view.none.map(({ id, title }) => ui.el("li", { key: id, class: "main-row landed" }, ui.el("span", { class: "mark" }, mainMark(ui, "done")), ui.el("a", { class: "title", href: threadHref(id) }, titleOf(title))))))]),
+        ...(view.away.length === 0 ? [] : [disclosure(ui, { key: "away", words: [`${view.away.length} put away`] },
+          ui.el("ul", {}, ...view.away.map(({ thread: { id, title, conversation }, lines }) => ui.el("li", { key: id, class: "main-row landed" }, ui.el("span", { class: "mark" }, mainMark(ui, "point")),
+            ui.el("a", { class: "title", href: threadHref(id) }, titleOf(title)), ui.el("span", { class: "pieces" }, conversation?.branch ?? ""), lineCounts(ui, lines),
+            ui.el("span", { class: "does" }, awayForm(ui, "back-" + id, id, "back", away, Button(ui, { id: "take-back-" + id, submit: true, look: "flat", text: "Take back", attrs: { ...away, "aria-label": "Take back " + titleOf(title) } })))))))])))
+  },
+)
+
+/** Which conversations are on the main branch, and which aren't. */
+export const mainPage = Page.define({
+  path: "/main",
+  query: () => Route.query(Workspace, {}),
+  head: () => ({ title: "What is on main · Adeptus Code" }),
+  view: (page, ui) => ui.el("div", { class: "thread main-page" },
+    MainScreen(ui, { data: page.data, threads: everyThread(page.data), commit: { name: "intent", value: "commit" }, merge: { name: "intent", value: "merge" }, away: { name: "intent", value: "putAway" } })),
+})
+
 // Its written return type keeps threadPage's own view, which links to other threads, from making the
 // page's type refer to itself.
-const threadHref = (id: string, { turn, ...search }: { readonly panel?: "crew" | "changes" | undefined; readonly turn?: number | undefined; readonly about?: string | undefined; readonly step?: string | undefined } = {}): string =>
+const threadHref = (id: string, { turn, ...search }: { readonly panel?: "crew" | "changes" | undefined; readonly turn?: number | undefined; readonly about?: string | undefined; readonly step?: string | undefined; readonly write?: "1" | undefined } = {}): string =>
   app.href(threadPage, { id }, { search }) + (turn ? "#turn-" + turn : "")
 
 /** Each of the side pane's forms names its thread, since the page's own is the other one. */
@@ -3497,9 +3607,11 @@ const stepTabs = (event: KeyboardEvent) => Effect.sync(() => {
  * which of the two parts shows. `fresh` while New thread is open, which then has the last tab. */
 const TopBar = Page.component(
   { uses: { feed: LiveFeed, tabs: Tabs, nav: Navigator, router: RouterStatus }, follows: ({ feed, tabs, router }, { fresh }: { readonly fresh: boolean }) => ({ live: feed.pulses, edges: tabs.edges, held: tabs.held, kept: tabs.kept, started: router.form(start), going: fresh ? router.navigation : tabs.still }) },
-  ({ threads, newHref, plans, parts, shown, ...props }: Pick<ThreadsProps, "threads" | "newHref"> & {
+  ({ threads, newHref, plans, main, parts, shown, ...props }: Pick<ThreadsProps, "threads" | "newHref"> & {
     /** The page that connects the plans, and whether it is open. */
     readonly plans: { readonly href: string; readonly current: boolean }
+    /** The view of the main branch, once a conversation has a branch of its own. */
+    readonly main: { readonly href: string; readonly current: boolean; readonly name: string } | undefined
     readonly open: string | undefined
     readonly fresh: boolean
     readonly parts: { readonly left: string; readonly right: string; readonly crew: boolean } | undefined
@@ -3560,6 +3672,7 @@ const TopBar = Page.component(
         { href: parts.left, text: parts.crew ? "Commander" : "Thread", current: shown === "left", end: asks && shown === "right" ? [stateTile(ui, own!.need!, true)] : [] },
         { href: parts.right, text: parts.crew ? "Crew" : "Changes", current: shown === "right" },
       ] })] : []),
+      ...(main === undefined ? [] : [buttonLink(ui, { look: "flat", class: "plans-link main-link", href: main.href, icon: "gitBranch", text: main.name, attrs: { "aria-label": "What is on " + main.name, title: "What is on " + main.name, ...(main.current && { "aria-current": "page" as const }) } })]),
       buttonLink(ui, { look: "flat", class: "plans-link", href: plans.href, text: "Plans", attrs: { "aria-label": "Connect your plans", title: "Connect your plans", ...(plans.current && { "aria-current": "page" as const }) } }))
   },
 )
@@ -3858,8 +3971,8 @@ const markAt = (ui: Page.TemplateUI, mark: Mark, x: number, y: number, scale: nu
   ))
 }
 /** The same mark beside words. */
-const markBeside = (ui: Page.TemplateUI, mark: Mark) =>
-  ui.svg("svg", { class: "state-mark", "aria-hidden": "true", width: "18", height: "18", viewBox: "0 0 18 18" }, markAt(ui, mark, 9, 9, 0.86, false))
+const markBeside = (ui: Page.TemplateUI, mark: Mark, scale = 0.86) =>
+  ui.svg("svg", { class: "state-mark", "aria-hidden": "true", width: "18", height: "18", viewBox: "0 0 18 18" }, markAt(ui, mark, 9, 9, scale, false))
 
 /** What the crew does now, then what happened in it, newest first. Beside it, each helper has a line
  * that leaves the commander's where it was started. With `tabs` it takes the conversation's place. A
@@ -4214,6 +4327,8 @@ export const threadPage = Page.define({
     panel: Panel,
     // The helper that the message box writes about, in its commander's thread.
     about: Schema.optional(Schema.String),
+    // Someone came here to write, so the message box takes the focus.
+    write: Schema.optional(Schema.Literal("1")),
   },
   query: ({ params, search }: QueryContext<{ readonly id: string }, { readonly with?: string }>) =>
     Route.query(Thread, { id: params.id, with: search.with }),
@@ -4259,8 +4374,8 @@ export const threadPage = Page.define({
       const pane = thread.id === page.params.id ? "main" as const : thread.id === side ? "side" as const : undefined
       return { thread, pane, href: pane ? address : (about) => threadHref(thread.id, { about }) }
     }
-    // The message box takes the focus when the address names a helper, and otherwise the title does.
-    const writes = [page.data, page.data.beside].some((thread) => thread && thread.id !== null && thread.crewed.some(({ id }) => id === about))
+    // The message box takes the focus when the address says so or names a helper, and otherwise the title does.
+    const writes = page.search.write !== undefined || [page.data, page.data.beside].some((thread) => thread && thread.id !== null && thread.crewed.some(({ id }) => id === about))
     const closed = page.hrefSelf({ search: keep })
     const unpanelled = page.hrefSelf({ search: { with: side, about } })
     const crewHref = page.hrefSelf({ search: { with: side, panel: "crew", about } })
@@ -4327,6 +4442,7 @@ export const threadPage = Page.define({
         ...drawQueued(ui, page.data),
         ...(page.data.beside === null || leadOf(page.data.beside) ? [] : [SendBeside(ui, { from: page.params.id, to: page.data.beside.id, intent: page.intent("sendBeside"), finished: page.data.state === "done" })]),
       ),
+      ...(page.search.write === undefined ? [] : [ui.el("span", { key: "write", hidden: true, ref: startWriting() })]),
       Dock(ui, { ...dock, changes: panelHref(unpanelled, "changes"), key: page.params.id, pane: "main", ...((view || sides) && leads && { placeholder: "Message the commander" }), open: helper, thread: page.data, lead: lead && leadAt(lead), providers: page.data.providers, reply: page.intent("reply"), stop: page.intent("stop") }),
     )
     return ui.el(
@@ -4433,7 +4549,7 @@ export const shell = App.layout({
   provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Tabs.layer, Dictation.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
   actions: { commit, merge, putAway },
-  pages: [newThread, connectPage, inboxPage, threadPage],
+  pages: [newThread, connectPage, inboxPage, mainPage, threadPage],
   view: (page, ui) => {
     const every = everyThread(page.data)
     const threads: ThreadsProps = {
@@ -4459,6 +4575,8 @@ export const shell = App.layout({
     // Changes follows the open thread.
     const open = Option.getOrUndefined(Page.paramsOf(page.under, threadPage))?.id
     const sides = page.data.layout === "sides"
+    // Without a conversation that has a branch of its own, nothing leads there.
+    const main = every.some(({ conversation }) => conversation) ? { href: page.href(mainPage), name: page.data.main?.name ?? "main" } : undefined
     // Without a sidebar, the thread on the right is the one whose changes the right part shows.
     const side = sides ? page.url.searchParams.get("with") ?? undefined : undefined
     const of = side ?? open
@@ -4490,10 +4608,11 @@ export const shell = App.layout({
       Palette(ui, { ...threads, paths: page.data.paths }),
       ui.el("span", { hidden: true, ref: tellPlan({ state: page.data.plans.codex }) }),
       ...(sides ? [
-        TopBar(ui, { threads: threads.threads, newHref: threads.newHref, plans: { href: page.href(connectPage), current: page.url.pathname === "/connect" }, open, fresh: page.url.pathname === "/", shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : crewed ? partTabs[0]![1] : partTabs[2]![1], crew: crewed } : undefined }),
+        TopBar(ui, { threads: threads.threads, newHref: threads.newHref, plans: { href: page.href(connectPage), current: page.url.pathname === "/connect" }, main: main && { ...main, current: page.url.pathname === "/main" }, open, fresh: page.url.pathname === "/", shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : crewed ? partTabs[0]![1] : partTabs[2]![1], crew: crewed } : undefined }),
       ] : []),
       ui.el("nav", { class: "sidebar", "aria-label": "Threads", ref: rememberCrews() }, Brand(ui, threads),
         ThreadList(ui, { ...threads, threads: threads.threads.slice(0, page.data.threads.length) }, ui.el("div", { class: "home-links" },
+          ...(main === undefined ? [] : [buttonLink(ui, { class: "main-link", href: main.href, icon: "gitBranch", text: "What is on " + main.name })]),
           buttonLink(ui, { href: page.href(connectPage), text: connectWords(page.data.plans)[0] ?? "Plans" }),
           // It reads the last pair when it is drawn, so each visit draws it anew.
           ...(open === undefined ? [ReopenPair(ui, {})] : []))),

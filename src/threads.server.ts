@@ -134,7 +134,7 @@ const followBuilders = Effect.fnUntraced(function* (readMerges: Effect.Effect<vo
     for (const id of known.keys()) if (!open.some((worktree) => worktree.id === id)) known.delete(id)
     const stale = open.map((worktree) => ({ ...worktree, from: worktree.base + " " + tree.edited(worktree.id) }))
       .filter(({ id, from }) => known.get(id)?.from !== from)
-    for (const { id, cwd, base, from, leads } of stale) {
+    yield* Effect.forEach(stale, ({ id, cwd, base, from, leads }) => Effect.gen(function* () {
       const files = yield* Effect.all([tracked(cwd, base), untracked(cwd)]).pipe(
         Effect.map(([changed, added]) => byPath([...changed, ...added])),
         // Its worktree can be removed while it is read.
@@ -144,7 +144,7 @@ const followBuilders = Effect.fnUntraced(function* (readMerges: Effect.Effect<vo
       const commits = leads ? yield* Effect.catchCause(Effect.flatMap(gitIn(cwd), (git) => Effect.map(git("rev-list", base + "..HEAD"), commitsIn)), () => Effect.succeed(new Set<string>())) : undefined
       known.set(id, { from, files, ...(commits && { commits }) })
       yield* tree.touch
-    }
+    }), { concurrency: 8, discard: true })
     if (read) return
     read = true
     yield* tree.touch
@@ -164,11 +164,11 @@ const followMerges = Effect.gen(function* () {
     const all = yield* turns.merges
     for (const id of known.keys()) if (!all.some(({ thread }) => thread === id)) known.delete(id)
     const fresh = all.map((merges) => ({ ...merges, from: merges.made.map(({ commit }) => commit).join(" ") })).filter(({ thread, from }) => known.get(thread)?.from !== from)
-    for (const { thread, target, made, from } of fresh) {
+    yield* Effect.forEach(fresh, ({ thread, target, made, from }) => Effect.gen(function* () {
       const ranges = yield* mergeRanges(made, target)
       const parts = yield* Effect.catchCause(readRanges(ranges, false), () => Effect.succeed([]))
       known.set(thread, { thread, files: joined(parts), parts, made, from, merged: made.at(-1)!.commit, ...(ranges.some(({ from }) => from === undefined) && { lost: true }) })
-    }
+    }), { concurrency: 8, discard: true })
     if (fresh.length > 0 || !read) {
       read = true
       yield* tree.touch

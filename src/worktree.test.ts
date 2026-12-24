@@ -3,10 +3,17 @@ import { existsSync } from "node:fs"
 import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
-import { Effect, Exit, Option, Schedule, Scope } from "effect"
-import { expect, it } from "@effect/vitest"
+import { Effect, Exit, Layer, Option, Schedule, Scope } from "effect"
+import { expect, it, vi } from "@effect/vitest"
+import { Testing } from "@adeptus/core/testing"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { Accounts, makeAccounts } from "./accounts.server"
+import { app } from "./app"
+import { options } from "./app.server"
 import { live } from "./live.fake"
-import { makeTurns } from "./turns.server"
+import { threadServices } from "./threads.server"
+import { makeWorkingTree, WorkingTree } from "./tree.server"
+import { makeTurns, Turns as TurnsService } from "./turns.server"
 import type { ThreadSummary } from "./threads"
 import { branchName, branchOf, makeWorktrees, mergeRanges, openWorktrees } from "./worktree.server"
 
@@ -1173,3 +1180,52 @@ live("keeps the folder of a merged conversation while anything in it is nowhere 
     expect(git(cwd, "log", "-1", "--format=%s")).toBe("newest")
     expect(existsSync(join(dir, "node_modules"))).toBe(true)
   }))
+
+live("shows what a conversation changed and whether git has it on the main branch, while the server runs", () =>
+  Effect.gen(function* () {
+    const { dir, git, start, call, release } = yield* conversing
+    yield* Effect.acquireRelease(Effect.sync(() => vi.spyOn(process, "cwd").mockReturnValue(dir)), (spy) => Effect.sync(() => spy.mockRestore()))
+    const remote = join(dir, ".adeptus-code", "remote.git")
+    git(dir, "init", "-q", "--bare", remote)
+    git(dir, "remote", "add", "origin", remote)
+    git(dir, "push", "-q", "origin", "main")
+    const { turns } = yield* start()
+    const server = yield* Testing.server(app, {
+      ...options,
+      services: threadServices.pipe(
+        Layer.provide(Layer.mergeAll(Layer.succeed(TurnsService, turns), Layer.effect(WorkingTree, makeWorkingTree({ cwd: dir, settle: 50 })),
+          Layer.effect(Accounts, makeAccounts({ commands: { claude: ["false"], codex: ["false"] } })))),
+        Layer.provide(NodeServices.layer)),
+    })
+    const page = (path: string, wanted: (html: string) => boolean) => Effect.flatMap(server.fetch(path), (response) => Effect.promise(() => response.text())).pipe(
+      Effect.delay("50 millis"), Effect.repeat({ until: wanted }), Effect.timeout("60 seconds"))
+    const says = (path: string, words: string) => page(path, (html) => html.includes(words))
+    const lead = yield* turns.start("Lead it\n" + commits("mine.txt") + "\nHOLD", build)
+    const leading = yield* call("Lead it")
+    const builder = yield* turns.create(leading.token, { title: "Builder", brief: commits("theirs.txt") })
+    yield* reach(turns, builder.id, rests)
+    // The commander still works, so only the merge into its branch brings the file here, with its helper's name.
+    const by = (html: string, file: string) => new RegExp(`class="path"[^>]*>${file}</span>(?:<small class="by"[^>]*>([^<]*))?`).exec(html)
+    const changed = yield* page(`/t/${lead}?panel=changes`, (html) => by(html, "theirs.txt")?.[1] === "Builder")
+    expect(by(changed, "mine.txt")).toMatchObject({ 0: expect.any(String), 1: undefined })
+    yield* says("/main", "1 conversation isn't on main.")
+    yield* release(leading)
+    yield* reach(turns, lead, stands("ready"))
+    expect(yield* says("/main", "Ready to merge")).not.toContain("not pushed")
+    yield* press(turns, lead)
+    yield* reach(turns, lead, stands("merged"))
+    const merged = yield* says("/main", "1 merge not pushed")
+    expect(merged).toContain("Everything is on main.")
+    expect(merged).toMatch(/On main today.*1 piece of work/s)
+    // The app isn't told of any of these. It sees git's files change.
+    git(dir, "push", "-q", "origin", "main")
+    yield* page("/main", (html) => !html.includes("not pushed"))
+    git(dir, "reset", "-q", "--hard", "HEAD~1")
+    const reset = yield* says("/main", "Its merge isn't on main any more")
+    expect(reset).toContain("1 conversation isn't on main, and it waits for you.")
+    expect(reset).not.toContain("On main today")
+    git(dir, "commit", "-q", "--allow-empty", "-m", "mine")
+    yield* says("/main", "1 commit not pushed")
+    git(dir, "remote", "remove", "origin")
+    yield* page("/main", (html) => !html.includes("not pushed"))
+  }), 180_000)

@@ -18,7 +18,8 @@ const set = process.argv[3] ?? "boards"
 const home = join(tmpdir(), "adeptus-code-fixture-" + port)
 const root = join(home, "adeptus-code")
 const bin = join(home, "bin")
-const threads = join(home, "threads")
+// Where the app looks by itself, so a server that loads its code again after an edit still finds them.
+const threads = join(root, ".adeptus-code/threads")
 // Another fixture on this port still serves from that folder.
 await new Promise((resolve, reject) => {
   const probe = connect(Number(port), "localhost")
@@ -314,7 +315,7 @@ if (onMain) {
       for (const file of makes) change(place(child), file)
       const event = land(cwd, mine, branch)
       if (n !== 1) git(root, "worktree", "remove", "--force", place(child))
-      write(child, name, turn(ago - 1, job(name + ".", thread), i % 2 ? astra : opus, [...makes.flatMap(([path], i) => edit(5 + i, path, "a", "b")), ...say(long - 90, "It is done."), ...done(long - 80), [long - 75, { _tag: "goal", goal: 1, done: true }], [long - 70, event]], part))
+      write(child, name, turn(ago - 1, job(name + ".", thread), n !== 1 && i % 2 ? astra : opus, [...makes.flatMap(([path], i) => edit(5 + i, path, "a", "b")), ...say(long - 90, "It is done."), ...done(long - 80), [long - 75, { _tag: "goal", goal: 1, done: true }], [long - 70, event]], part))
       return child
     })
     const results = helpers.map((thread) => ({ thread, turn: 1 }))
