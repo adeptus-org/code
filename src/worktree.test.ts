@@ -661,6 +661,8 @@ const conversing = Effect.gen(function* () {
   const named = (name: string) => ["sh", "-c", `while [ -e '${gate}' ]; do sleep 0.02; done; echo ${name} >> '${ran}'; if [ -e broken ]; then echo "a.test.ts broke"; exit 1; fi`]
   const start = (branches = true, keepFor?: "0 millis") => Effect.gen(function* () {
     const scope = yield* Scope.make()
+    // Also when the test ends without its shutdown, or no one would end the agents that hold.
+    yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
     const worktrees = yield* makeWorktrees({ root: dir, checks: [named("types"), named("tests")] })
     const turns = yield* Scope.provide(makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir: join(kept, "threads"), messages: true, worktrees, branches, ...(keepFor && { keepFor }) }), scope)
     yield* turns.resume
