@@ -6,6 +6,9 @@ import type { Layout } from "./threads"
 import { fakeThreads, thread } from "./threads.fake"
 import { SideTurn, Turn } from "./turn"
 
+/** What waits for the browser to draw. */
+let frames: Array<() => void> = []
+
 /** Stands in for what the browser gives the page, and answers how to tell it that elements came or went. */
 const watched = Effect.gen(function* () {
   const watching = new Set<() => void>()
@@ -14,8 +17,10 @@ const watched = Effect.gen(function* () {
       .stubGlobal("window", Object.assign(new EventTarget(), { innerHeight: 100 })).stubGlobal("CSS", { escape: (text: string) => text })
       .stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} })
       .stubGlobal("ResizeObserver", class { observe() {} disconnect() {} })
+      .stubGlobal("requestAnimationFrame", (draw: () => void) => { frames.push(draw) })
       .stubGlobal("MutationObserver", class {
-        constructor(readonly told: () => void) {}
+        readonly told: () => void
+        constructor(told: (records: ReadonlyArray<object>) => void) { this.told = () => told([]) }
         observe() { watching.add(this.told) }
         disconnect() { watching.delete(this.told) }
       })),
@@ -49,7 +54,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
             const listen = pane.addEventListener.bind(pane)
             pane.addEventListener = (type, listener, options) => listen(type === "click" && !(typeof options === "object" && options.capture) ? "click, later" : type, listener, options)
             const answer = { click: vi.fn(), getBoundingClientRect: () => ({ top: 0, bottom: 1 }) }
-            const area = Object.assign(new EventTarget(), { ownerDocument: doc, scrollTop: 0, closest: () => pane, querySelectorAll: () => [], getBoundingClientRect: () => ({ top: 0, bottom: 1 }),
+            const area = Object.assign(new EventTarget(), { ownerDocument: doc, scrollTop: 0, children: [], closest: () => pane, querySelectorAll: () => [], getBoundingClientRect: () => ({ top: 0, bottom: 1 }),
               querySelector: (selector: string) => /data-digit|data-answer/.test(selector) ? answer : selector === ".code-block" ? null : field })
             const dock = find(paneOf(page, name), (node) => node.attributes.class === "composer-area")!
             const connect = Effect.gen(function* () {
@@ -201,54 +206,75 @@ const ask = { question: "This publishes a package.", command: "npm publish", rec
 /** How many of the drawn buttons give an answer or start work. */
 const answersIn = (node: Drawn): number => ("data-answer" in node.attributes ? 1 : 0) + node.children.reduce((sum, child) => sum + (child._tag === "Element" ? answersIn(child) : 0), 0)
 
-/** An answer in what `node` connects, and how to press it at a time, in milliseconds from when it came. No
- * element has a real place here, so each test says where the browser would put it. */
+/** The answers in what `node` connects, one below the other, and how to press one at a time, in
+ * milliseconds from when they came. No element has a real place here, so each test says where the browser
+ * would put it. */
 const pressing = (node: Drawn, watching: ReadonlySet<() => void>) =>
   Effect.gen(function* () {
     const clock = vi.spyOn(performance, "now").mockReturnValue(10_000)
-    const doc = Object.assign(new EventTarget(), { body: {}, activeElement: {} })
-    const place = { top: 0, tall: 32 }
-    const answer = { closest: () => answer, getBoundingClientRect: () => ({ left: 0, right: 300, top: place.top, bottom: place.top + place.tall }) }
-    const mine = (selector: string) => selector === "[data-answer]" ? [answer] : []
+    frames = []
+    const dialogs: Array<object> = []
+    const doc = Object.assign(new EventTarget(), { body: {}, activeElement: {}, querySelectorAll: () => dialogs })
     /** What scrolls: the inbox, or the dock itself. */
-    const inbox = node.attributes.class === "plan ask"
-    const box = { ownerDocument: doc, scrollTop: 0, scrollHeight: 2000, clientHeight: 500, contains: () => false, getBoundingClientRect: () => ({ right: 500 }), querySelector: (selector: string) => mine(selector)[0] ?? null, querySelectorAll: mine }
-    const around: EventTarget & typeof box = Object.assign(new EventTarget(), box)
-    const area = Object.assign(new EventTarget(), box, { closest: () => around })
-    const scroller = inbox ? around : area
+    const inbox = node.attributes.class !== "composer-area"
+    const made = (asks: string, top: number) => {
+      const field = { name: "question", value: asks, matches: () => true }
+      const answer = {
+        top, tall: 32, field, form: { elements: [field] }, getAttribute: () => "", closest: () => answer, contains: (other: unknown) => other === answer,
+        getBoundingClientRect: () => ({ left: 0, right: 300, top: answer.top, bottom: answer.top + answer.tall, height: answer.tall }),
+      }
+      return answer
+    }
+    const place = made("first", 0)
+    const answers = [place]
+    const mine = (selector: string) => selector === "[data-answer]" ? answers : []
+    const box = { ownerDocument: doc, scrollTop: 0, scrollHeight: 2000, clientHeight: 500, contains: () => true, getBoundingClientRect: () => ({ right: 500 }), querySelectorAll: mine, children: answers }
+    const list = Object.assign(new EventTarget(), box, { querySelector: (selector: string) => mine(selector)[0] ?? null, closest: () => null })
+    const around = Object.assign(new EventTarget(), box, { querySelector: () => list })
+    const scroller = inbox ? around : list
     const mounted = new AbortController()
-    yield* Effect.forkScoped(run(node, area, mounted.signal), { startImmediately: true })
-    const send = (type: string, at: number, about: object) => {
-      const event = Object.defineProperties(Object.assign(new Event(type, { cancelable: true }), about), { target: { value: answer }, timeStamp: { value: 10_000 + at } })
+    yield* Effect.forkScoped(run(node, scroller, mounted.signal), { startImmediately: true })
+    const send = (type: string, at: number, about: object, target: object) => {
+      const event = Object.defineProperties(Object.assign(new Event(type, { cancelable: true }), { clientX: 10, clientY: 10 }, about), { target: { value: target }, timeStamp: { value: 10_000 + at } })
       clock.mockReturnValue(10_000 + at)
-      if (type === "pointerdown") doc.dispatchEvent(event)
-      area.dispatchEvent(event)
-      if (type === "click") doc.dispatchEvent(new Event("click"))
+      doc.dispatchEvent(event)
+      scroller.dispatchEvent(event)
       return !event.defaultPrevented
     }
     return {
-      place, scroller,
+      place, answers, made, scroller, dialogs,
       /** Whether a press that begins at `down` and ends at `up` gives the answer. */
-      press: (down: number, up = down + 50) => (send("pointerdown", down, {}), send("click", up, { detail: 1 })),
+      press: (down: number, up = down + 50, target: object = place) => {
+        send("pointerdown", down, {}, target)
+        send("pointerup", up, {}, target)
+        return send("click", up, { detail: 1 }, target)
+      },
       /** The click of a key or a screen reader. */
-      click: (at: number) => send("click", at, { detail: 0 }),
+      click: (at: number, target: object = place) => send("click", at, { detail: 0 }, target),
+      /** Whether a key does at `at` what it does by itself. */
+      key: (at: number, about: object, target: object = {}) => send("keydown", at, about, target),
       /** At `at`, elements came or went, and the answer now stands at `top`. */
       redraw: (at: number, top = place.top) => {
         clock.mockReturnValue(10_000 + at)
         place.top = top
         for (const told of watching) told()
       },
-      /** At `at`, the list is scrolled by `by`, and the answer goes the other way. The page may hear of it `later`. */
+      /** The browser draws at `at`. */
+      draws: (at: number) => {
+        clock.mockReturnValue(10_000 + at)
+        for (const draw of frames.splice(0)) draw()
+      },
+      /** At `at`, the list is scrolled by `by`, and the answers go the other way. The page may hear of it `later`. */
       scroll: (at: number, by: number, later = false) => {
         clock.mockReturnValue(10_000 + at)
         scroller.scrollTop += by
-        place.top -= by
+        for (const answer of answers) answer.top -= by
         if (!later) scroller.dispatchEvent(new Event("scroll"))
       },
       /** What the person does at `at`, such as turn the wheel. */
-      does: (at: number, type: string, about: object = {}, on: EventTarget = scroller) => {
+      does: (at: number, type: string, about: object = {}) => {
         clock.mockReturnValue(10_000 + at)
-        on.dispatchEvent(Object.assign(new Event(type), about))
+        scroller.dispatchEvent(Object.assign(new Event(type), about))
       },
       doc,
       leave: () => {
@@ -286,9 +312,8 @@ it.effect("holds back a press on an inbox answer that moved up to where another 
     const watching = yield* watched
     const waits = { ...thread, ask, askedAt: 1 }
     const inbox = yield* (yield* drawing(fakeThreads(new Set(), waits, () => false, { layout: "sidebar", threads: [waits] }), "thread fresh"))("/inbox")
-    const item = find(inbox, (node) => node.attributes.class === "plan ask")!
-    expect(answersIn(item)).toBe(2)
-    const answer = yield* pressing(item, watching)
+    expect(answersIn(inbox)).toBe(2)
+    const answer = yield* pressing(inbox, watching)
     expect([answer.press(100), answer.press(700)]).toEqual([false, true])
     answer.redraw(5000, -200)
     expect([answer.press(5010), answer.press(4990, 5700), answer.press(5700)]).toEqual([false, false, true])
@@ -300,7 +325,7 @@ const scrolled = Effect.gen(function* () {
   const watching = yield* watched
   const waits = { ...thread, ask, askedAt: 1 }
   const inbox = yield* (yield* drawing(fakeThreads(new Set(), waits, () => false, { layout: "sidebar", threads: [waits] }), "thread fresh"))("/inbox")
-  const answer = yield* pressing(find(inbox, (node) => node.attributes.class === "plan ask")!, watching)
+  const answer = yield* pressing(inbox, watching)
   answer.does(1000, "wheel")
   answer.scroll(1010, 300)
   return answer
@@ -349,34 +374,121 @@ it.effect("gives an inbox answer at the first press after the person's own scrol
     answer.does(8000, "pointermove")
     expect(answer.press(8010)).toBe(true)
     for (const [at, key] of [[9000, "PageDown"], [11_000, "Tab"]] as const) {
-      answer.does(at, "keydown", { key }, answer.doc)
+      answer.key(at, { key })
       answer.scroll(at + 20, 100)
       expect(answer.press(at + 60), key).toBe(true)
     }
     // Any other key scrolls nothing.
-    answer.does(13_000, "keydown", { key: "Enter" }, answer.doc)
+    answer.key(13_000, { key: "Enter" })
     answer.scroll(13_020, -100)
     expect(answer.press(13_060)).toBe(false)
     answer.leave()
   }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
 )
 
+const guarded = (name: string, does: (answer: Effect.Success<typeof scrolled>) => void) =>
+  it.effect(name, () => Effect.gen(function* () {
+    const answer = yield* scrolled
+    answer.draws(1500)
+    answer.draws(1600)
+    does(answer)
+    answer.leave()
+  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))))
+
+guarded("holds back a press after an item went and another came, which the browser's own scroll makes look like the wheel", (answer) => {
+  answer.answers.push(answer.made("second", 310), answer.made("third", 620))
+  answer.redraw(2000)
+  answer.draws(2100)
+  answer.draws(2200)
+  // At once: the first went, one came at the end, and the scroll went along. The room is the same.
+  const [, second, third] = answer.answers
+  answer.does(4990, "wheel")
+  answer.answers.splice(0, 1)
+  answer.answers.push(answer.made("fourth", 930))
+  answer.scroll(5000, 310, true)
+  answer.redraw(5000)
+  expect([answer.press(5030, 5040, second), answer.press(5500, 5510, second), answer.press(5610, 5620, second)]).toEqual([false, false, true])
+  // The browser scrolls only as it draws, after the page heard that the list is another one.
+  answer.draws(5700)
+  answer.draws(5800)
+  answer.answers.splice(0, 1)
+  answer.answers.push(answer.made("fifth", 930))
+  answer.redraw(8000)
+  answer.does(8005, "wheel")
+  answer.scroll(8010, 310)
+  expect([answer.press(8030, 8040, third), answer.press(8620, 8630, third)]).toEqual([false, true])
+  // Once that is drawn, the person's scrolling counts as theirs again.
+  answer.draws(8700)
+  answer.draws(8800)
+  answer.does(9000, "wheel")
+  answer.scroll(9010, -40)
+  expect(answer.press(9020, 9030, third)).toBe(true)
+})
+
+guarded("holds back a press on an answer whose request changed in its place, or that another stands for", (answer) => {
+  expect(answer.press(2000)).toBe(true)
+  // Nothing told the page of it.
+  answer.place.field.value = "another"
+  expect([answer.press(5000), answer.press(5700)]).toEqual([false, true])
+  // The same place and words, but another element.
+  const other = answer.made("another", answer.place.top)
+  answer.answers.splice(0, 1, other)
+  expect([answer.press(8000, 8010, other), answer.press(8700, 8710, other)]).toEqual([false, true])
+})
+
+guarded("holds back a press on an answer that nothing keeps track of, once", (answer) => {
+  const unknown = answer.made("unknown", 0)
+  expect([answer.press(5000, 5010, unknown), answer.click(5300, unknown), answer.press(5700, 5710, unknown)]).toEqual([false, false, true])
+})
+
+guarded("holds back a press on an answer that crept there", (answer) => {
+  for (let at = 2000; at < 2400; at += 10) answer.redraw(at, answer.place.top + 0.9)
+  expect([answer.press(2410), answer.press(3100)]).toEqual([false, true])
+})
+
+guarded("holds back a press on an answer that stood behind what the last press closed", (answer) => {
+  answer.place.top = 0
+  answer.redraw(2000)
+  const button = {}
+  answer.press(5000, 5010, button)
+  expect([answer.press(5200), answer.press(5400)]).toEqual([false, true])
+  // A finger that only scrolled there pressed nothing.
+  answer.does(7000, "touchmove")
+  expect(answer.press(7010)).toBe(true)
+})
+
+guarded("presses an answer once for an Enter that is held down", (answer) => {
+  expect([false, true].map((repeat) => answer.key(5000, { key: "Enter", repeat }, answer.place))).toEqual([true, false])
+  expect(answer.key(5000, { key: "Enter", repeat: true })).toBe(true)
+})
+
+it.live("holds back a press on an answer after the dialog over it closed", () =>
+  Effect.gen(function* () {
+    const answer = yield* scrolled
+    answer.dialogs.push({ getClientRects: () => [{}] })
+    answer.doc.dispatchEvent(new Event("focusin"))
+    answer.draws(9000)
+    answer.dialogs.pop()
+    yield* Effect.sleep("120 millis")
+    expect([answer.press(9100), answer.press(9700)]).toEqual([false, true])
+    answer.leave()
+  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+)
+
 it.effect("says of one inbox item at most that it held a press back, until an answer is sent", () =>
   Effect.gen(function* () {
-    const watching = yield* watched
+    yield* watched
     const waits = ["a1", "a2"].map((id) => ({ ...thread, id, ask, askedAt: 1 }))
     const draw = yield* drawing(fakeThreads(new Set(), waits[0]!, () => false, { layout: "sidebar", threads: waits }), "thread fresh")
     const itemsIn = (page: Drawn) => waits.map(({ id }) => find(page, (node) => node.attributes["aria-labelledby"] === "ask-" + id)!)
     const says = (page: Drawn) => itemsIn(page).map((item) => textOf(item).includes("only just appeared"))
-    const settle = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
     let page = yield* draw("/inbox")
     expect(says(page)).toEqual([false, false])
     for (const [index, now] of [[0, [true, false]], [1, [false, true]]] as const) {
-      const answer = yield* pressing(itemsIn(page)[index]!, watching)
-      yield* settle
-      expect(answer.press(100)).toBe(false)
-      yield* settle
-      answer.leave()
+      const held = Object.defineProperty(new Event("click", { cancelable: true }), "target", { value: { closest: () => ({}) } })
+      held.preventDefault()
+      const hold = itemsIn(page)[index]!.on.click!(held)
+      if (Effect.isEffect(hold)) yield* hold
       page = yield* draw("/inbox", page)
       expect(says(page)).toEqual(now)
     }
@@ -418,7 +530,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         pane.dispatchEvent(Object.defineProperty(new Event("click"), "target", { value: tapped }))
         tapped.isConnected = false
         doc.activeElement = doc.body
-        yield* Effect.forkScoped(run(dockIn(page), Object.assign(new EventTarget(), { ownerDocument: doc, scrollTop: 0, closest: () => pane, querySelector: () => null, querySelectorAll: () => [] }), mounted.signal), { startImmediately: true })
+        yield* Effect.forkScoped(run(dockIn(page), Object.assign(new EventTarget(), { ownerDocument: doc, scrollTop: 0, children: [], closest: () => pane, querySelector: () => null, querySelectorAll: () => [] }), mounted.signal), { startImmediately: true })
         // Real time, for the streams that the dock follows.
         const settle = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
         yield* settle

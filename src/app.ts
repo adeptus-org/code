@@ -1874,7 +1874,7 @@ const droppedIn = (turn: TurnState, doc: Document) => {
   return last?.isConnected === false && doc.activeElement === doc.body ? last : undefined
 }
 /** Calls `look` whenever elements of `area` come or go. */
-const whenChanged = (area: Element, look: () => void, signal: AbortSignal) => {
+const whenChanged = (area: Element, look: (records: ReadonlyArray<MutationRecord>) => void, signal: AbortSignal) => {
   const changed = new MutationObserver(look)
   changed.observe(area, { childList: true, subtree: true, characterData: true })
   signal.addEventListener("abort", () => changed.disconnect())
@@ -1882,90 +1882,202 @@ const whenChanged = (area: Element, look: () => void, signal: AbortSignal) => {
 
 /** How long, in milliseconds, an answer has to stand in its place before it can be given. */
 const moment = 600
-/** Marks a button that answers a request or starts work, for `holdEarly`. */
-const answering = { "data-answer": "" }
+/** Marks a button that answers a request or starts work, for `guardOf`. `asked` tells two requests with the
+ * same words apart. */
+const answering = (asked: string | number = "") => ({ "data-answer": String(asked) })
 /** What is said when it holds a press back. */
 const heldPress = "This only just appeared here, so nothing was sent. Press again."
-interface Input {
-  /** When the finger or mouse button that is making a click went down. */
-  at?: number | undefined
+
+/** What an answer's button would send now. What the person writes or chooses isn't in it. */
+const sends = (answer: Element) => JSON.stringify([answer.getAttribute("data-answer"),
+  ...Array.from((answer as HTMLButtonElement).form?.elements ?? []).flatMap((field) => field.matches("input[type='hidden']") ? [[(field as HTMLInputElement).name, (field as HTMLInputElement).value]] : [])])
+/** Where an answer stands on screen, for which request, and since when. */
+interface Standing {
+  readonly sends: string
+  readonly x: number
+  readonly y: number
+  readonly since: number
+  /** Where it was seen last, and since when it hasn't moved at all. */
+  readonly rest: { readonly y: number; readonly since: number }
+}
+const standsAt = (sends: string, x: number, y: number): Standing => {
+  const since = performance.now()
+  return { sends, x, y, since, rest: { y, since } }
+}
+interface Pressed { readonly at: number; readonly x: number; readonly y: number; readonly target: Node }
+interface Region { readonly list: Element; readonly check: () => void; readonly renew: () => void; readonly doubt: () => void }
+interface Guard {
+  readonly regions: Set<Region>
+  readonly standing: WeakMap<Element, Standing>
   /** When a key that scrolls or moves the focus was last pressed. */
-  key?: number
+  key: number
 }
-const pressIn = new WeakMap<Document, Input>()
-const pressOf = (doc: Document) => {
-  const known = pressIn.get(doc)
+const guards = new WeakMap<Document, Guard>()
+/** Holds back a press on any answer of the page, unless it is known that for the last moment the same
+ * answer stood there for the same request, or came there only by the person's own scrolling. It stays as
+ * long as the page does, so a press between two drawings is held too. */
+const guardOf = (doc: Document): Guard => {
+  const known = guards.get(doc)
   if (known) return known
-  const press: Input = {}
-  const forget = () => { press.at = undefined }
-  // They stay as long as the document: a press can begin before what it ends on is there.
-  doc.addEventListener("pointerdown", ({ timeStamp }) => { press.at = timeStamp }, { capture: true })
-  doc.addEventListener("pointercancel", forget)
-  doc.addEventListener("click", forget)
-  doc.addEventListener("keydown", ({ key, target }) => {
-    // In a text these keys move the caret, and Space presses a button.
-    if (key === "Tab" || /^(Arrow(Up|Down)|Page(Up|Down)|Home|End| )$/.test(key) && !(target as Partial<Element>).closest?.("input, textarea, select, [contenteditable]" + (key === " " ? ", button, a, summary" : ""))) press.key = performance.now()
+  const standing = new WeakMap<Element, Standing>()
+  const guard: Guard = { regions: new Set(), standing, key: -Infinity }
+  guards.set(doc, guard)
+  /** The press that is making a click, and the one before it. */
+  let [down, done, before] = [undefined, undefined, undefined] as [Pressed | undefined, Pressed | undefined, Pressed | undefined]
+  const checkAll = () => guard.regions.forEach((region) => region.check())
+  const renewAll = () => guard.regions.forEach((region) => region.renew())
+
+  /** While a dialog covers the page, nobody sees an answer behind it. Its closing brings them all. */
+  const covered = () => Array.from(doc.querySelectorAll("[role='dialog']:not(.hover-card), [role='alertdialog']")).some((dialog) => dialog.getClientRects().length > 0)
+  let covering = false
+  const cover = () => {
+    if (covering || !covered()) return
+    covering = true
+    const wait = () => setTimeout(() => {
+      if (covered()) return void wait()
+      covering = false
+      renewAll()
+    }, 50)
+    wait()
+  }
+  doc.addEventListener("focusin", cover)
+  doc.addEventListener("visibilitychange", renewAll)
+
+  doc.addEventListener("pointerdown", (event) => {
+    before = done
+    down = { at: event.timeStamp, x: event.clientX, y: event.clientY, target: event.target as Node }
+    cover()
+    // A press can come before the browser tells of a move.
+    checkAll()
   }, { capture: true })
-  pressIn.set(doc, press)
-  return press
+  doc.addEventListener("pointerup", () => { done = down }, { capture: true })
+  doc.addEventListener("pointercancel", () => { down = undefined })
+  doc.addEventListener("keydown", (event) => {
+    const { key, target, repeat } = event
+    const on = (selector: string) => (target as Partial<Element>).closest?.(selector)
+    // Each repeat of a held Enter would press the button again, whatever it asks by then.
+    if (repeat && key === "Enter" && on("[data-answer]")) event.preventDefault()
+    // In a text these keys move the caret, and Space presses a button.
+    if (key === "Tab" || /^(Arrow(Up|Down)|Page(Up|Down)|Home|End| )$/.test(key) && !on("input, textarea, select, [contenteditable]" + (key === " " ? ", button, a, summary" : ""))) guard.key = performance.now()
+  }, { capture: true })
+  doc.addEventListener("click", (event) => {
+    const answer = (event.target as Partial<Element>).closest?.("[data-answer]")
+    if (!answer) return
+    for (const region of guard.regions) if (region.list.contains(answer)) region.check()
+    const stands = standing.get(answer)
+    // One that no region knows is held once, and can be given a moment later.
+    if (stands?.sends !== sends(answer)) standing.set(answer, standsAt(sends(answer), 0, 0))
+    // A key's click, and most screen readers', has no pointer behind it.
+    const pressed = event.detail > 0
+    const at = pressed ? down?.at ?? event.timeStamp : event.timeStamp
+    const { left, right, top, bottom } = answer.getBoundingClientRect()
+    /** The last press was on something else, in the place that the answer has now, such as a menu that it closed. */
+    const uncovered = pressed && before !== undefined && at - before.at < moment && !answer.contains(before.target) &&
+      before.x >= left && before.x <= right && before.y >= top && before.y <= bottom
+    if (uncovered || at - standing.get(answer)!.since < moment) event.preventDefault()
+  }, { capture: true })
+  doc.addEventListener("click", () => { down = undefined })
+  return guard
 }
+/** Whether a click was one on an answer that the guard held back. */
+const isHeld = (event: Event) => event.defaultPrevented && (event.target as Element).closest("[data-answer]") !== null
+
 /** Answers whether what scrolls `scroller` now is the person: their wheel, finger, key or its scrollbar, or
  * what still runs on from that, as after a flick, which sends nothing but scrolls. */
-const scrollIn = new WeakMap<Element, () => boolean>()
-const scrollOf = (scroller: Element) => {
-  const known = scrollIn.get(scroller)
-  if (known) return known
-  const press = pressOf(scroller.ownerDocument)
+const scrollOf = (scroller: Element, guard: Guard, signal: AbortSignal) => {
   let [input, ran, bar] = [-Infinity, -Infinity, false]
   const own = () => {
     const now = performance.now()
-    return bar || now - Math.max(input, press.key ?? -Infinity) < 200 || now - ran < 150
+    return bar || now - Math.max(input, guard.key) < 200 || now - ran < 150
   }
   const moves = () => { input = performance.now() }
-  scroller.addEventListener("wheel", moves, { passive: true })
-  scroller.addEventListener("touchmove", moves, { passive: true })
+  scroller.addEventListener("wheel", moves, { passive: true, signal })
+  scroller.addEventListener("touchmove", moves, { passive: true, signal })
   scroller.addEventListener("pointerdown", (event) => {
     const { clientX, pointerType, target } = event as PointerEvent
     bar = target === scroller && pointerType === "mouse" && scroller.getBoundingClientRect().right - clientX < 18
-  })
+  }, { signal })
   // While the scrollbar is dragged, the page hears no pointer.
-  scroller.addEventListener("pointermove", () => { bar = false })
-  scroller.addEventListener("scroll", () => { if (own()) ran = performance.now() }, { passive: true })
-  scrollIn.set(scroller, own)
+  scroller.addEventListener("pointermove", () => { bar = false }, { signal })
+  scroller.addEventListener("scroll", () => { if (own()) ran = performance.now() }, { passive: true, signal })
   return own
 }
-/** Holds back a press on an answer of `area` that came to its place on screen a moment ago, or after the
- * press began: it was meant for what stood there before. It doesn't matter what moved it: the `list`
- * around it, a focus, a keyboard, or the browser, which scrolls a list that got shorter. Only the
- * person's own scrolling of `scroller` doesn't count, and a redraw that leaves it where it is. When it
- * can't tell, it holds. Answers with what to call when the area shows again. */
-const holdEarly = (area: HTMLElement, list: Element, scroller: Element, signal: AbortSignal) => {
-  const press = pressOf(area.ownerDocument)
-  const own = scrollOf(scroller)
+/** Tells the guard where the answers of `list` stand, which scrolls in `scroller`. An answer that moved
+ * begins its moment again, whatever moved it. It keeps it only when nothing but the person's scrolling can
+ * have: they do scroll, it moved by just as much, and everything in the list is still the same, for the
+ * same requests, in the same order, place and size. A list that did change stays in doubt until the browser
+ * has drawn it, since only then does it correct the scroll. Answers with what to call when the list shows
+ * again. */
+const standsIn = (list: Element, scroller: Element, signal: AbortSignal) => {
+  const guard = guardOf(list.ownerDocument)
+  const own = scrollOf(scroller, guard, signal)
   const look = () => {
     const screen = window.visualViewport
+    const scrolled = scroller.scrollTop
+    const answers = Array.from(list.querySelectorAll("[data-answer]"), (answer) => {
+      // Its middle: a button shrinks a little while it is pressed.
+      const { left, right, top, bottom } = answer.getBoundingClientRect()
+      return { answer, sends: sends(answer), x: (left + right) / 2 - (screen?.offsetLeft ?? 0), y: (top + bottom) / 2 - (screen?.offsetTop ?? 0) }
+    })
     return {
-      answers: Array.from(area.querySelectorAll("[data-answer]"), (answer) => {
-        // Its middle: a button shrinks a little while it is pressed.
-        const { left, right, top, bottom } = answer.getBoundingClientRect()
-        return { x: (left + right) / 2 - (screen?.offsetLeft ?? 0), y: (top + bottom) / 2 - (screen?.offsetTop ?? 0) }
-      }),
-      scrolled: scroller.scrollTop + (screen?.pageTop ?? 0),
-      room: scroller.scrollHeight,
-      height: scroller.clientHeight,
+      scrolled, answers,
+      // What the person's scrolling leaves as it is: each part, and its numbers.
+      parts: [
+        ...answers.map(({ answer, sends, x, y }) => ({ part: answer, sends, is: [x, y + scrolled] })),
+        ...Array.from(list.children, (part) => {
+          const { top, height } = part.getBoundingClientRect()
+          return { part, sends: "", is: [top + scrolled, height] }
+        }),
+        { part: scroller, sends: "", is: [scroller.scrollHeight, scroller.clientHeight, screen?.offsetLeft ?? 0, screen?.offsetTop ?? 0, screen?.scale ?? 1] },
+      ],
     }
   }
-  let [since, last] = [performance.now(), look()]
-  const renew = () => { since = performance.now() }
+  let last = look()
+  let doubted: object | undefined
+  const doubt = () => {
+    const [mine, began] = [{}, performance.now()]
+    doubted = mine
+    const drawn = (frames: number) => requestAnimationFrame(() => {
+      if (doubted !== mine || signal.aborted) return
+      if (frames > 1 || performance.now() - began < 100) return void drawn(frames - 1)
+      check()
+      if (doubted === mine) doubted = undefined
+    })
+    drawn(2)
+  }
   const check = () => {
     const [before, now] = [last, last = look()]
-    /** Whether every answer moved by this much, and by nothing else. */
-    const by = (far: number) => now.answers.length === before.answers.length && now.answers.every(({ x, y }, index) =>
-      Math.abs(x - before.answers[index]!.x) <= 1 && Math.abs(y + far - before.answers[index]!.y) <= 1)
-    if (by(0) || own() && now.room === before.room && now.height === before.height && by(now.scrolled - before.scrolled)) return
-    renew()
+    const same = now.parts.length === before.parts.length && now.parts.every(({ part, sends, is }, index) => {
+      const was = before.parts[index]!
+      return part === was.part && sends === was.sends && is.every((value, at) => Math.abs(value - was.is[at]!) <= 1)
+    })
+    if (!same) doubt()
+    // Only what is known to be the person's.
+    const by = same && !doubted && own() ? now.scrolled - before.scrolled : 0
+    for (const { answer, sends, x, y } of now.answers) {
+      const stood = guard.standing.get(answer)
+      const time = performance.now()
+      const rest = stood && Math.abs(y - stood.rest.y) < 0.5 ? stood.rest : { y, since: time }
+      // Measured from where it last stood still for a moment, so that no slow drift adds up unseen. A few
+      // pixels bring no other answer under a finger: a scroll that runs out leaves some, and so does a press.
+      const stands = stood && time - rest.since >= moment ? { ...stood, y: rest.y + by } : stood
+      const stays = stands !== undefined && stands.sends === sends && Math.abs(x - stands.x) <= 4 && Math.abs(y + by - stands.y) <= 4
+      guard.standing.set(answer, stays ? { ...stands, y: stands.y - by, rest } : standsAt(sends, x, y))
+    }
   }
-  whenChanged(list, check, signal)
+  const renew = () => {
+    last = look()
+    for (const { answer, sends, x, y } of last.answers) guard.standing.set(answer, standsAt(sends, x, y))
+  }
+  renew()
+  const region = { list, check, renew, doubt }
+  guard.regions.add(region)
+  signal.addEventListener("abort", () => guard.regions.delete(region))
+  whenChanged(list, (records) => {
+    // What went and came back can have moved the scroll too.
+    if (records.some(({ type }) => type === "childList")) doubt()
+    check()
+  }, signal)
   const sized = new ResizeObserver(check)
   sized.observe(list)
   sized.observe(scroller)
@@ -1975,20 +2087,8 @@ const holdEarly = (area: HTMLElement, list: Element, scroller: Element, signal: 
     window.addEventListener(name, check, { passive: true, signal })
     window.visualViewport?.addEventListener(name, check, { passive: true, signal })
   }
-  // A press can come before the browser tells of a move.
-  area.addEventListener("pointerdown", check, { capture: true, signal })
-  area.addEventListener("click", (event) => {
-    if (!(event.target as Element).closest("[data-answer]")) return
-    check()
-    // A key's click, and most screen readers', has no pointer behind it.
-    const at = event.detail > 0 ? press.at ?? event.timeStamp : event.timeStamp
-    if (at - since < moment) event.preventDefault()
-  }, { capture: true, signal })
   return renew
 }
-/** The presses that `holdEarly` held back. */
-const heldPresses = (area: HTMLElement) => Stream.fromEventListener<MouseEvent>(area, "click").pipe(
-  Stream.filter((event) => event.defaultPrevented && (event.target as Element).closest("[data-answer]") !== null))
 
 export const trackPaneFocus = (element: HTMLElement, turn: TurnState, signal: AbortSignal) => {
   const remember = () => {
@@ -2338,7 +2438,7 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
     whenChanged(dock, () => {
       if (field?.isConnected !== false) refocus()
     }, signal)
-    const renew = holdEarly(dock, dock, dock, signal)
+    const renew = standsIn(dock, dock, signal)
     // On a phone, a tab shows a pane whose request may have come long before.
     let seen = true
     const shown = new IntersectionObserver((entries) => {
@@ -2391,7 +2491,7 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
       Stream.map(() => doc.activeElement !== null && parked.has(doc.activeElement)),
       Stream.changes,
       Stream.map((quiet) => update((state) => state.quiet === quiet ? state : { ...state, quiet })))
-    yield* Stream.mergeAll([Stream.map(enters, hold("key")), Stream.map(heldPresses(dock), hold("press")), quieted], { concurrency: "unbounded" }).pipe(
+    yield* Stream.mergeAll([Stream.map(enters, hold("key")), Stream.map(Stream.filter(Stream.fromEventListener<Event>(dock, "click"), isHeld), hold("press")), quieted], { concurrency: "unbounded" }).pipe(
       Stream.runForEach((change) => change))
   }),
 )
@@ -2480,7 +2580,7 @@ const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: Threa
   const answers = [recommended, ...others].map((text, index) =>
 {
     const key = keycap(ui, String(index + 1))
-    const button = { id: `${pane}-answer-${index}`, submit: true, busy, attrs: { ...answer, ...answering, ...pressedBy(index + 1, quiet) } }
+    const button = { id: `${pane}-answer-${index}`, submit: true, busy, attrs: { ...answer, ...answering(), ...pressedBy(index + 1, quiet) } }
     return form(String(index), ui.el("input", { type: "hidden", name: "prompt", value: text }), command !== undefined
       ? Button(ui, { ...button, wide: true, text: index === 0 ? "Approve" : "Don't run it", end: [key] })
       : Press(ui, { ...button, attrs: { ...button.attrs, class: index === 0 ? "option main" : "option" },
@@ -2515,7 +2615,7 @@ const FailedDock = Page.component(
         ui.el("input", { type: "hidden", name: "model", value: model }), ui.el("input", { type: "hidden", name: "effort", value: effort }),
         notice(ui, early, { tone: "note", class: "early" }),
         ui.el("div", { class: "dock-acts" },
-          Button(ui, { id: pane + "-retry", submit: true, icon: "sync", text: "Try again", busy, attrs: { ...props.retry, ...answering, form: pane + "-retry-form" } }),
+          Button(ui, { id: pane + "-retry", submit: true, icon: "sync", text: "Try again", busy, attrs: { ...props.retry, ...answering(), form: pane + "-retry-form" } }),
           modelPicker(ui, {
             at: pane + "-failed-", form: pane + "-retry-form", model, effort, providers: props.providers,
             onModel: (model) => ui.state.update((s) => ({ ...s, model })),
@@ -2618,7 +2718,7 @@ const heldDock = (ui: Page.TemplateUI, { pane, thread, retry, reply, changes }: 
       ...(["mode", "model", "effort"] as const).map((name) => ui.el("input", { type: "hidden", name, value: thread[name] ?? defaultEffort })),
       notice(ui, early, { tone: "note", class: "early" }),
       ui.el("div", { class: "dock-acts" },
-        Button(ui, { id: pane + "-fix", submit: true, look: "main", text: fixable(detail) ? "Fix it and merge" : "Try the merge again", busy, attrs: { ...retry, ...answering, form: pane + "-retry-form" } }),
+        Button(ui, { id: pane + "-fix", submit: true, look: "main", text: fixable(detail) ? "Fix it and merge" : "Try the merge again", busy, attrs: { ...retry, ...answering(), form: pane + "-retry-form" } }),
         buttonLink(ui, { href: changes, text: "View changes" })),
       notice(ui, said),
       ownWords(ui, { id: pane + "-own-fix", placeholder: "Or say what to do instead", busy, intent: reply })))
@@ -3117,7 +3217,10 @@ const finish = FormAction.define({
 /** Moves the focus without moving the page under a pointer. Someone who uses the keyboard sees where it went. */
 const focusQuietly = (element: HTMLElement) => {
   element.focus({ preventScroll: true })
-  if (element.matches(":focus-visible")) element.scrollIntoView({ block: "center" })
+  if (!element.matches(":focus-visible")) return
+  // This scroll isn't the person's, even while they scroll.
+  guardOf(element.ownerDocument).regions.forEach((region) => region.doubt())
+  element.scrollIntoView({ block: "center" })
 }
 
 /** Moves focus to the first heading inside when the control that had it goes away, as Connect,
@@ -3231,11 +3334,8 @@ export const connectPage = Page.define({
   },
 })
 
-/** The presses of an inbox item that come too early. The list closes up when one above it is answered. */
-const inboxPresses = Page.ref<HTMLElement, { readonly asks: string; readonly hold: (asks: string) => Effect.Effect<void> }>()((item, { asks, hold }, _, signal) => {
-  holdEarly(item, item.closest(".inbox")!, item.closest(".fresh")!, signal)
-  return heldPresses(item).pipe(Stream.runForEach(() => hold(asks)))
-})
+/** Tells the guard where the inbox's answers stand. */
+const inboxStands = Page.ref<HTMLElement>()((scroller, _, signal) => Effect.sync(() => { standsIn(scroller.querySelector(".inbox")!, scroller, signal) }))
 
 /** One thread that waits for the user, with the answers its agent offers. */
 const InboxItem = Page.component(
@@ -3262,8 +3362,8 @@ const InboxItem = Page.component(
         ...(command === undefined ? [] : [ui.el("input", { type: "hidden", name: "command", value: command })]), ...controls)
     const button = (key: string, look: "main" | "plain", text: string, attrs = {}) => Button(ui, { id: `answer-${thread.id}-${key}`, submit: true, look, text, disabled: busy, attrs: { ...intent, ...attrs } })
     const offer = (key: string, look: "main" | "plain", text: string) =>
-      form(key, ui.el("input", { type: "hidden", name: "prompt", value: text }), button(key, look, text, answering))
-    return ui.el("section", { class: "plan ask", "aria-labelledby": "ask-" + thread.id, ref: inboxPresses({ asks, hold }) },
+      form(key, ui.el("input", { type: "hidden", name: "prompt", value: text }), button(key, look, text, answering(`${thread.turns} ${thread.askedAt}`)))
+    return ui.el("section", { class: "plan ask", "aria-labelledby": "ask-" + thread.id, on: { click: (event: Event) => isHeld(event) ? hold(asks) : undefined } },
       ui.el("h2", { id: "ask-" + thread.id }, ui.el("a", { href }, titleOf(thread.title)), ui.el("span", { class: "plan-state" }, command !== undefined ? "Approval" : thread.ask ? "Question" : "Turn failed")),
       ui.el("p", { class: "ask-text" }, question || thread.preview || "The agent stopped with an error. Open the thread to see it."),
       ...(command === undefined ? [] : [codeBlock(ui, command)]),
@@ -3298,7 +3398,7 @@ export const inboxPage = Page.define({
   actions: { answer },
   head: () => ({ title: "Inbox · Adeptus Code" }),
   view: (page, ui) =>
-    ui.el("div", { class: "thread fresh" }, InboxList(ui, { items: needsYou(page.data.threads), intent: page.intent("answer") })),
+    ui.el("div", { class: "thread fresh", ref: inboxStands() }, InboxList(ui, { items: needsYou(page.data.threads), intent: page.intent("answer") })),
 })
 
 /** Moves the focus to the page's heading when the link that had it is hidden, as when a phone goes
