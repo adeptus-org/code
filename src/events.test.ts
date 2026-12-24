@@ -168,7 +168,7 @@ it("draws a wait as dots from where it began to the top", () => {
     expect(lineIn(railOf(between, "lead", [waits("a"), works("b")]), "b")).toEqual(["leaves  works", "works", "works end"])
     expect(lineIn(railOf([...between, did(3, kind, "b", ["a"], 2)], "lead", [works("a")]), "a")).toEqual(["leaves  ended", "point ended", "works", "works end"])
   }
-  // A wait for the checks, or for a free slot, has no event. It gets a row, below whoever works.
+  // A wait for the checks before a merge has no event. It gets a row, below whoever works.
   const silent = railOf(asked, "lead", [works("b"), waits("c"), waits("a")])
   expect(silent.live.map(({ id }) => id)).toEqual(["c", "b"])
   expect(lineIn(silent, "c")).toEqual([undefined, undefined, undefined, "waits waits", "waits"])

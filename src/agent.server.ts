@@ -55,6 +55,8 @@ const descendants = (root: number) => {
 }
 
 const shutdown = ["exit", "SIGINT", "SIGTERM", "SIGHUP"] as const
+// Every agent at work listens for these, and any number may be. Node takes more than 10 for a leak.
+process.setMaxListeners(0)
 
 export const agentProcess = ([file, ...args]: ReadonlyArray<string>, cwd: string, grace = 3000, env = process.env) =>
   Effect.acquireRelease(

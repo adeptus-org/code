@@ -408,18 +408,16 @@ live("refuses a blank prompt or an unknown mode, and reads only from this app", 
   }),
 )
 
-live("runs four turns at a time, one per thread, and Stop ends one and its process", () =>
+live("runs as many threads at once as are started, one turn each, and Stop ends one and its process", () =>
   Effect.gen(function* () {
     const entry = yield* serve(`
       console.log(JSON.stringify({ type: "system", subtype: "init", model: String(process.pid), session_id: "s" }))
       setInterval(() => {}, 1000)`)
     const id = yield* startTurn(entry)
     const beside = yield* startTurn(entry, "beside")
-    yield* startTurn(entry, "third")
-    yield* startTurn(entry, "fourth")
-    yield* started(entry, id)
-    // A fifth thread finds no slot.
-    expect((yield* post(entry, "/", "start", { prompt: "again" })).status).toBe(422)
+    const more = yield* Effect.forEach(["third", "fourth", "fifth", "sixth", "seventh", "eighth"], (prompt) => startTurn(entry, prompt))
+    // Each has its CLI at work while the others still are.
+    yield* Effect.forEach([id, beside, ...more], (thread) => started(entry, thread))
     // A reply still being written isn't sent to another thread.
     const early = yield* post(entry, "/t/" + id + "?with=" + beside, "sendBeside", { from: id, to: beside })
     expect(early.status).toBe(422)
@@ -433,10 +431,8 @@ live("runs four turns at a time, one per thread, and Stop ends one and its proce
       { _tag: "failed", reason: "Stopped." },
     ])
     expect(yield* gone(Number(events[1]!.data.model))).toBe(true)
-    // With a slot free, a thread still running takes no second turn. The message waits for this one.
+    // A thread still running takes no second turn. The message waits for this one.
     expect((yield* post(entry, "/t/" + beside, "reply", { prompt: "more" })).status).toBe(303)
-    // The slot frees once the turn ends.
-    yield* startTurn(entry)
   }),
 )
 
@@ -457,8 +453,8 @@ live("answers two follow-ups sent to a thread at the same moment one after the o
     )
     const id = yield* startTurn(entry)
     yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
-    // Two tabs, say, both answering the finished thread. Two slots are free, so only the
-    // thread itself can make the second wait.
+    // Two tabs, say, both answering the finished thread. The
+    // thread itself makes the second wait.
     const sent = yield* Effect.all(
       ["one", "two"].map((prompt) => post(entry, "/t/" + id, "reply", { prompt })),
       { concurrency: "unbounded" },
@@ -1020,6 +1016,29 @@ live("commits from the Changes panel on any page, but not while a turn is runnin
   }),
 )
 
+live("starts a turn that is asked for during a commit once the commit is made, also one that was cut off", () =>
+  Effect.gen(function* () {
+    const turns = yield* makeTurns({ command: fake(`
+      process.stdin.resume().on("end", () => {
+        console.log(JSON.stringify({ type: "system", subtype: "init", model: "m", session_id: "s" }))
+        console.log(JSON.stringify({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 }))
+      })`), grace: 200 })
+    const tags = (id: string) => Effect.map(Stream.runCollect(Option.getOrThrow(turns.read(id, 0))), (all) => all.map(({ entry }) => entry.event._tag))
+    const stateOf = (id: string) => Effect.map(Option.getOrThrow(turns.get(id)), ({ state }) => state)
+    const during = yield* turns.whileIdle(Effect.gen(function* () {
+      const id = yield* turns.start("Meanwhile", plan)
+      yield* Effect.sleep("1 second")
+      return [id, yield* stateOf(id)] as const
+    }))
+    const [id, state] = Option.getOrThrow(during)
+    expect(state).toBe("running")
+    expect(yield* tags(id)).toEqual(["prompt", "start", "done"])
+    // The person leaves the page while their commit is being made.
+    expect(Option.isNone(yield* turns.whileIdle(Effect.never).pipe(Effect.timeoutOption("50 millis")))).toBe(true)
+    expect(yield* tags(yield* turns.start("After", plan)).pipe(Effect.timeout("10 seconds"))).toEqual(["prompt", "start", "done"])
+  }),
+)
+
 live("renames a thread, keeping its name and place over a restart, and deletes one mid-turn", () =>
   Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
@@ -1076,7 +1095,5 @@ live("renames and deletes from the thread page's forms", () =>
     expect(deleted.status).toBe(303)
     expect(deleted.headers.get("location")).toBe("/")
     expect((yield* get(entry, "/api/turns/" + id + "/events")).status).toBe(404)
-    // The slot is free again.
-    yield* startTurn(entry)
   }),
 )
