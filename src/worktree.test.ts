@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -657,13 +657,8 @@ const conversing = Effect.gen(function* () {
       if (results || !last.includes("HOLD")) return end()
       const timer = setInterval(() => { if (fs.existsSync(calls + token)) { clearInterval(timer); end() } }, 10)
     })`
-  const named = (name: string) => [process.execPath, "-e", `const fs = require("node:fs"), end = () => {
-    fs.appendFileSync(${JSON.stringify(ran)}, ${JSON.stringify(name + "\n")})
-    if (fs.existsSync("broken")) { console.log("a.test.ts broke"); process.exit(1) }
-    process.exit(0)
-  }
-  if (!fs.existsSync(${JSON.stringify(gate)})) end()
-  else setInterval(() => { if (!fs.existsSync(${JSON.stringify(gate)})) end() }, 10)`]
+  // A shell starts in a few milliseconds, and node on a Mac can take most of a second.
+  const named = (name: string) => ["sh", "-c", `while [ -e '${gate}' ]; do sleep 0.02; done; echo ${name} >> '${ran}'; if [ -e broken ]; then echo "a.test.ts broke"; exit 1; fi`]
   const start = (branches = true, keepFor?: "0 millis") => Effect.gen(function* () {
     const scope = yield* Scope.make()
     const worktrees = yield* makeWorktrees({ root: dir, checks: [named("types"), named("tests")] })
@@ -1127,14 +1122,23 @@ live("leaves main to whoever merged first when two copies of the app merge at on
     yield* Effect.promise(() => write(two.path(theirs), "two.txt", "2\n"))
     const checked = [yield* Effect.uninterruptibleMask((restore) => one.conversations.check(mine, first, restore)), yield* Effect.uninterruptibleMask((restore) => two.conversations.check(theirs, second, restore))]
     const [a, b] = [yield* one.conversations.prepare(first, "One", checked[0]!), yield* two.conversations.prepare(second, "Two", checked[1]!)]
-    const arrived = yield* Effect.all([one.conversations.arrive("main", a.commit), two.conversations.arrive("main", b.commit)], { concurrency: 2 })
-    expect(arrived.filter(({ ok }) => ok)).toHaveLength(1)
-    expect(arrived.filter(({ moved }) => moved)).toHaveLength(1)
-    expect([a.commit, b.commit]).toContain(git(dir, "rev-parse", "main"))
-    expect(git(dir, "status", "--porcelain")).toBe("")
+    // A copy that was killed while it merged leaves its lock behind.
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid
+    yield* Effect.promise(() => writeFile(join(dir, ".git/adeptus-code-merge.lock"), String(gone)))
+    // Git alone lets the one it refuses write its files first, about once in four times.
+    const base = git(dir, "rev-parse", "main")
+    for (let round = 0; round < 8; round++) {
+      git(dir, "reset", "-q", "--hard", base)
+      const arrived = yield* Effect.all([one.conversations.arrive("main", a.commit), two.conversations.arrive("main", b.commit)], { concurrency: 2 })
+      expect(arrived.filter(({ ok }) => ok)).toHaveLength(1)
+      expect(arrived.filter(({ moved }) => moved)).toHaveLength(1)
+      expect([a.commit, b.commit]).toContain(git(dir, "rev-parse", "main"))
+      expect(git(dir, "status", "--porcelain")).toBe("")
+    }
+    expect(existsSync(join(dir, ".git/adeptus-code-merge.lock"))).toBe(false)
   }))
 
-live("removes the folder of a conversation long after its merge, and makes it again for a new message", () =>
+live("keeps the folder of a merged conversation while anything in it is nowhere else", () =>
   Effect.gen(function* () {
     const { dir, git, start, call } = yield* conversing
     yield* Effect.promise(() => appendFile(join(dir, ".gitignore"), ".env*\n"))

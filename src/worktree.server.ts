@@ -1,5 +1,5 @@
 import { connect } from "node:net"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { Effect, FileSystem, Option, Result, Schedule, Semaphore } from "effect"
 import { agentProcess } from "./agent.server"
 import { makeGit, type Answer } from "./git.server"
@@ -59,6 +59,17 @@ export const branchName = (title: string) => {
     name += "-" + word
   }
   return name
+}
+
+/** Whether the process `pid` still runs. */
+const runs = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // A sandbox can hide one that does.
+    return (error as NodeJS.ErrnoException).code !== "ESRCH"
+  }
 }
 
 /** Whether something listens on `port` of this machine. */
@@ -359,11 +370,30 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     const conflicted = (target: string, files: ReadonlyArray<string>) =>
       held(`It conflicts with ${target} in ${files.join(", ")}.${resolveMarkers}`)
 
+    /** Runs `use` while nobody else moves the checkout at `cwd`, also in another copy of this app. Git alone keeps
+     * the branch right, but of two merges at once, the one it refuses can already have written its files. */
+    const alone = <A, E, R>(cwd: string, use: Effect.Effect<A, E, R>) => Effect.gen(function* () {
+      const lock = resolve(cwd, (yield* git(cwd, "rev-parse", "--git-path", "adeptus-code-merge.lock")).out)
+      const take = Effect.gen(function* () {
+        const wrote = yield* Effect.result(files.writeFileString(lock, String(process.pid), { flag: "wx" }))
+        // Where it can't be written at all, git says why the merge can't be either.
+        if (Result.isSuccess(wrote) || wrote.failure.reason._tag !== "AlreadyExists") return true
+        // A copy that was killed leaves it behind. One step takes seconds, so an old one is nobody's either.
+        const holder = Number(yield* Effect.orElseSucceed(files.readFileString(lock), () => ""))
+        const since = yield* Effect.option(files.stat(lock))
+        const age = Option.flatMap(since, ({ mtime }) => mtime).pipe(Option.map((at) => Date.now() - at.getTime()), Option.getOrElse(() => 0))
+        if (age > 120_000 || (holder > 0 && !runs(holder))) yield* Effect.ignore(files.remove(lock))
+        return false
+      })
+      yield* take.pipe(Effect.repeat({ until: (taken) => taken, schedule: Schedule.spaced("50 millis") }))
+      return yield* use.pipe(Effect.ensuring(Effect.ignore(files.remove(lock))))
+    }).pipe(Effect.uninterruptible)
+
     /** Moves the checkout at `cwd` on to `commit`, which contains what it is on. Git refuses instead of
-     * overwriting an edit there, and instead of leaving out a commit that arrived meanwhile, also from another
-     * copy of this app. An agent or a person can be running git there at the same moment. */
-    const advance = (cwd: string, commit: string) => git(cwd, "merge", "--ff-only", "--no-autostash", commit).pipe(
-      Effect.repeat({ schedule: Schedule.spaced("250 millis"), times: 20, while: ({ ok, err }) => !ok && /index\.lock|cannot lock ref/i.test(err) }))
+     * overwriting an edit there, and instead of leaving out a commit that arrived meanwhile. An agent or a person
+     * can be running git there at the same moment. */
+    const advance = (cwd: string, commit: string) => alone(cwd, git(cwd, "merge", "--ff-only", "--no-autostash", commit).pipe(
+      Effect.repeat({ schedule: Schedule.spaced("250 millis"), times: 20, while: ({ ok, err }) => !ok && /index\.lock|cannot lock ref/i.test(err) })))
 
     /** Merges builder `id`'s commits into the branch it started from, once they pass the checks
      * together with everything already there. The target is left alone unless all of it works.
@@ -416,7 +446,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
           const current = yield* git(home, "symbolic-ref", "--short", "HEAD")
           if (current.out !== target) return held(`${lead === "" ? "The main checkout" : "The commander's worktree"} is no longer on ${target}. Switch it back to merge this work.`)
           const base = (yield* git(home, "rev-parse", "HEAD")).out
-          const moved = yield* lead === "" ? git(root, "merge", "--ff-only", commit) : advance(home, commit)
+          const moved = yield* lead === "" ? alone(root, git(root, "merge", "--ff-only", commit)) : advance(home, commit)
           if (moved.ok) return { ok: true, commit: commit.slice(0, 7), base } satisfies Landed
           const behind = (yield* git(root, "merge-base", "--is-ancestor", target, commit)).ok
           if (behind && lead !== "") return held(`${inTheWay}, so its work waits on its branch, ${branchOf(id)}. Once those are committed or undone and that turn is over, the server merges it: ${said(moved)}`)
@@ -552,15 +582,23 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       const cwd = path(id)
       const target = yield* targetFor(branch)
       const [ours, theirs] = ["refs/heads/" + branch, "refs/heads/" + target]
-      const [head, main, here] = yield* Effect.all([commitOf(root, ours), commitOf(root, theirs), exists(join(cwd, ".git"))], { concurrency: 3 })
-      const landed = yield* Effect.filter(merges, (commit) => contains(root, commit, theirs))
-      const clean = !here || ((yield* git(cwd, "symbolic-ref", "--short", "HEAD")).out === branch && (yield* tools.git(cwd, "status", "--porcelain")).out === "" && !(yield* midMerge(cwd)))
+      const here = yield* exists(join(cwd, ".git"))
+      // This is asked for every conversation, often, so as few times as it can be.
+      const [refs, status, merging] = yield* Effect.all([
+        git(root, "for-each-ref", "--format=%(refname) %(objectname)", ours, theirs),
+        here ? git(cwd, "status", "--porcelain=v2", "--branch") : Effect.succeed(undefined),
+        here ? commitOf(cwd, "MERGE_HEAD") : Effect.succeed(undefined),
+      ], { concurrency: 3 })
+      const tips = new Map(refs.out.split("\n").map((line) => line.split(" ") as [string, string]))
+      const [head, main] = [tips.get(ours), tips.get(theirs)]
+      const landed = yield* Effect.filter(merges, (commit) => commit === main ? Effect.succeed(true) : contains(root, commit, theirs))
+      const said = status?.out.split("\n") ?? []
+      const clean = !here || (status?.ok === true && said.includes("# branch.head " + branch) && said.every((line) => line.startsWith("# ")) && merging === undefined)
       if (head === undefined || main === undefined) return { target, head, main, ahead: 0, behind: 0, clean, added: 0, removed: 0, landed, left: [] }
-      const [behind = 0, ahead = 0] = (yield* git(root, "rev-list", "--left-right", "--count", `${main}...${head}`)).out.split("\t").map(Number)
+      const [behind = 0, ahead = 0] = head === main ? [] : (yield* git(root, "rev-list", "--left-right", "--count", `${main}...${head}`)).out.split("\t").map(Number)
       // While it resolves a conflict, its files also hold what the target changed.
-      const merging = here ? yield* commitOf(cwd, "MERGE_HEAD") : undefined
-      const base = merging ?? (yield* git(root, "merge-base", head, main)).out
-      const changed = ahead === 0 && clean ? { added: 0, removed: 0 } : linesOf(yield* git(here ? cwd : root, "diff", "--no-renames", "--numstat", "-z", base, ...(here ? [] : [head])))
+      const base = merging ? Effect.succeed(merging) : Effect.map(git(root, "merge-base", head, main), ({ out }) => out)
+      const changed = ahead === 0 && clean ? { added: 0, removed: 0 } : linesOf(yield* git(here ? cwd : root, "diff", "--no-renames", "--numstat", "-z", yield* base, ...(here ? [] : [head])))
       const fresh = clean ? [] : (yield* git(cwd, "ls-files", "--others", "--exclude-standard", "-z")).out.split("\0").filter(Boolean)
       const counts = yield* Effect.forEach(fresh, (name) => Effect.map(Effect.orElseSucceed(files.readFileString(join(cwd, name)), () => ""), (text) => text === "" ? 0 : text.replace(/\n$/, "").split("\n").length))
       const apart = builders.length === 0 ? [] : (yield* git(root, "for-each-ref", "--format=%(refname:lstrip=2)", "--no-merged=" + ours, "refs/heads/builder/")).out.split("\n")
@@ -620,8 +658,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     }, Effect.uninterruptible)
 
     /** Moves the target to `commit` in the main folder, unless something is in the way there, or the target has
-     * `moved` on from what `commit` was made of. Git itself sees to that, also when another copy of this app
-     * merges at the same time. */
+     * `moved` on from what `commit` was made of. */
     const arrive = Effect.fn("Conversations.arrive")(function* (target: string, commit: string): Effect.fn.Return<{ readonly ok: boolean; readonly moved?: boolean; readonly reason?: string }> {
       const reason = yield* away(target)
       if (reason !== undefined) return { ok: false, reason }

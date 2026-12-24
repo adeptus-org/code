@@ -1202,8 +1202,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     }, Effect.uninterruptible)
 
     /** Sees whether the conversation that thread `id` leads is done, and if so, has it checked. `edited` is
-     * whether only files or branches changed: what a person left uncommitted there is then none of its business. */
-    const consider = Effect.fnUntraced(function* (id: string, edited = false) {
+     * whether only files or branches changed: what a person left uncommitted there is then none of its business.
+     * `seen` is what git said just now. */
+    const consider = Effect.fnUntraced(function* (id: string, edited = false, seen?: Facts) {
       const run = runs.get(id)
       if (run === undefined || retired || run.checking || run.claimed || worktrees?.conversations === undefined) return
       const { entries } = yield* current(run)
@@ -1214,7 +1215,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const { checked, told, tries, pending, away } = mergingOf(yield* Effect.map(current(run), ({ entries }) => entries))
       if (pending) return yield* Effect.asVoid(work(id, run, branch, pending))
       if (away || !told || tries >= maxTries) return
-      const facts = yield* look(id, run)
+      const facts = seen ?? (yield* look(id, run))
       const settled = facts.ahead === 0 || (checked?.ok === true && checked.head === facts.head)
       if (facts.clean ? settled && (yield* waitingFor(entries)).length === 0 : edited) return
       yield* worktrees.conversations.reopen(id, branch, false)
@@ -1238,9 +1239,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const crew = (yield* childrenOf(entries)).map(({ id }) => heads.get(branchOf(id)))
         const read = [heads.get(branch), run.facts && heads.get(run.facts.target), edited(id), mergingOf(entries).merges.length, ...crew].join(" ")
         if (run.facts && run.read === read) continue
-        yield* Effect.ignore(look(id, run))
+        const facts = yield* Effect.option(look(id, run))
         run.read = [heads.get(branch), run.facts && heads.get(run.facts.target), edited(id), mergingOf(entries).merges.length, ...crew].join(" ")
-        yield* consider(id, true)
+        yield* consider(id, true, Option.getOrUndefined(facts))
       }
     })
 
