@@ -493,11 +493,13 @@ const patience = { first: 10_000, most: 120_000 }
 
 // ADEPTUS-WORKAROUND: invalidate ends the load that already runs and starts another. While changes come faster than a
 // load takes, none ever finishes, and the page shows none of them.
-/** Answers how to ask for `query` again, which `invalidate` does. What is asked for during a load is loaded once more
+/** Answers how to `ask` for `query` again, which `invalidate` does. What is asked for during a load is loaded once more
  * after it, so each load is finished and the last change is always read. One that hangs is started again, also when
- * nothing else changes. Each try may take twice as long as the one before, so a slow server gets to answer. */
+ * nothing else changes. Each try may take twice as long as the one before, so a slow server gets to answer. After an
+ * outage, `renew` asks without waiting for what still runs from before: that load won't be answered any more. */
 const paced = Effect.fnUntraced(function* <R>(query: { readonly definition: { readonly name: string } }, invalidate: Effect.Effect<void, never, R>) {
   const asked = yield* Queue.sliding<void>(1)
+  const renewed = yield* Queue.sliding<void>(1)
   const loads = yield* Loads.Loads
   const expired = yield* (yield* Store.fromPorts).expirations
   const ended = (key: Store.DataKey): Effect.Effect<void> => Effect.flatMap(loads.current().inFlight(key), Option.match({
@@ -508,23 +510,31 @@ const paced = Effect.fnUntraced(function* <R>(query: { readonly definition: { re
   const settled = Effect.flatMap(PubSub.takeUpTo(expired, Infinity), (batches) =>
     Effect.forEach(new Set(batches.flatMap(({ keys }) => keys).filter((key) => key.includes(query.definition.name + ":"))), (key) => ended(Store.DataKey.make(key)), { discard: true }))
   let limit = patience.first
+  /** Waits for the loads that run, and tells whether they ended in time. */
+  const ending = (start: Effect.Effect<void>) => Effect.suspend(() => start.pipe(Effect.andThen(settled), Effect.timeoutOption(limit),
+    Effect.map((done) => Option.isSome(done) ? "ended" as const : "late" as const), Effect.raceFirst(Effect.as(Queue.take(renewed), "renewed" as const))))
   const load = Effect.gen(function* () {
     while (true) {
       yield* Queue.clear(asked)
+      yield* Queue.clear(renewed)
       yield* invalidate
       const began = yield* Clock.currentTimeMillis
       // The router starts the load a moment after invalidate returns.
-      const done = yield* Effect.sleep("50 millis").pipe(Effect.andThen(settled), Effect.timeoutOption(limit))
-      if (Option.isNone(done)) limit = Math.min(limit * 2, patience.most)
-      else {
+      const end = yield* ending(Effect.sleep("50 millis"))
+      if (end === "late") limit = Math.min(limit * 2, patience.most)
+      if (end === "ended") {
         // A server that needed longer gets as long the next time.
         if ((yield* Clock.currentTimeMillis) - began < patience.first) limit = patience.first
         return
       }
     }
   })
-  yield* Queue.take(asked).pipe(Effect.andThen(Effect.suspend(() => Effect.timeoutOption(settled, limit))), Effect.andThen(load), Effect.forever, Effect.forkScoped)
-  return Effect.asVoid(Queue.offer(asked, undefined))
+  yield* Queue.take(asked).pipe(Effect.andThen(ending(Effect.void)), Effect.andThen(load), Effect.forever, Effect.forkScoped)
+  const ask = Effect.asVoid(Queue.offer(asked, undefined))
+  return { ask, renew: Effect.suspend(() => {
+    limit = patience.first
+    return Effect.andThen(Queue.offer(renewed, undefined), ask)
+  }) }
 })
 
 interface ReadActs {
@@ -567,8 +577,8 @@ export class LiveFeed extends Context.Service<LiveFeed, {
       const started = yield* Deferred.make<readonly [Versions, SubscriptionRef.SubscriptionRef<RefreshStatus>]>()
       const pulses = yield* SubscriptionRef.make<Pulses>({})
       const lost = yield* SubscriptionRef.make<number | undefined>(undefined)
-      const readWorkspace = yield* paced(Workspace, Effect.ignore(Workspace.invalidate({})))
-      const readThreads = yield* paced(Thread, Effect.asVoid(Thread.invalidateAll))
+      const { ask: readWorkspace, renew: renewWorkspace } = yield* paced(Workspace, Effect.ignore(Workspace.invalidate({})))
+      const { ask: readThreads, renew: renewThreads } = yield* paced(Thread, Effect.asVoid(Thread.invalidateAll))
       const refreshThreads = Effect.andThen(readWorkspace, readThreads)
       yield* Deferred.await(started).pipe(
         Effect.flatMap(([versions, refresh]) => Effect.all([
@@ -578,7 +588,8 @@ export class LiveFeed extends Context.Service<LiveFeed, {
           // another tab, or by the thread beside, changes its count, and its pane reads it live.
           Stream.runForEach(serverChanges(versions), (feed) =>
             Match.value(feed).pipe(
-              Match.when("threads", () => refreshThreads),
+              // The first count after an outage comes before "back".
+              Match.when("threads", () => Effect.flatMap(SubscriptionRef.get(lost), (since) => since === undefined ? refreshThreads : Effect.andThen(renewWorkspace, renewThreads))),
               Match.when("tree", () => readWorkspace),
               // New thread shows which plan is missing.
               Match.when("accounts", () => Effect.andThen(Effect.ignore(Plans.invalidate({})), readWorkspace)),

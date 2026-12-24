@@ -160,3 +160,40 @@ it.effect("gets the data of a server that takes 12 seconds, and loses only the f
   yield* pass(6000)
   expect(new Set(yield* shown)).toEqual(new Set([123]))
 }))
+
+for (const href of ["/inbox", "/t/a1?with=b2"]) {
+  it.effect(`is right at ${href} within one load after the connection came back, however long the tries before took`, () => Effect.gen(function* () {
+    const { server, loads, sources, tell, change, pass, shown } = yield* opened(href)
+    const reads = href === "/inbox" ? 1 : 2
+    /** The browser connects again by itself, and the server starts with its counts. */
+    const outage = (millis: number) => Effect.gen(function* () {
+      sources[0]!.dispatchEvent(new Event("error"))
+      yield* pass(millis)
+      server.takes = 700
+      tell()
+      yield* pass(800)
+    })
+    server.takes = 3_600_000
+    yield* change
+    // After 10, 20 and 40 seconds, the fourth try has 80.
+    yield* pass(75_000)
+    expect(loads).toEqual({ started: 4 * reads, ended: 0, cut: 3 * reads })
+    yield* outage(5000)
+    expect(new Set(yield* shown)).toEqual(new Set([1]))
+    expect(loads).toEqual({ started: 5 * reads, ended: reads, cut: 4 * reads })
+
+    // The limit is short again.
+    server.takes = 3_600_000
+    yield* change
+    yield* pass(5000)
+    server.takes = 700
+    yield* pass(6000)
+    expect(new Set(yield* shown)).toEqual(new Set([2]))
+
+    // With nothing left from before, one load does.
+    Object.assign(loads, { started: 0, ended: 0, cut: 0 })
+    yield* outage(5000)
+    yield* pass(60_000)
+    expect(loads).toEqual({ started: reads, ended: reads, cut: 0 })
+  }))
+}
