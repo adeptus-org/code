@@ -1697,8 +1697,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       // Finish any log repair and the turn's last write before removing its file.
       yield* run.log
       yield* Effect.ignore(stop(id))
-      const first = promptsOf((yield* current(run)).entries)[0]
-      if (first?.worktree) yield* worktrees?.remove(id) ?? Effect.void
+      const before = (yield* current(run)).entries
+      const first = promptsOf(before)[0]
+      if (first?.worktree) yield* worktrees?.remove(id, intoOf(before)) ?? Effect.void
       else if (first?.conversation !== undefined && first.parent === undefined) yield* worktrees?.conversations?.discard(id, first.conversation) ?? Effect.void
       if (browsers !== undefined) yield* Effect.ignore(files.remove(join(browsers, id), { recursive: true, force: true }))
       const { entries } = yield* current(run)

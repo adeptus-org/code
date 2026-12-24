@@ -733,9 +733,22 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       }
     })
 
+    /** Sees to it that a branch with the name of helper `id` has the commit it has checked out, unless the conversation
+     * that it worked for has that. Whose work is left is told by those names, and it can have renamed its branch. */
+    const signed = Effect.fnUntraced(function* (cwd: string, id: string, { lead, branch }: Into) {
+      const own = branchOf(id)
+      const there = yield* git(cwd, "for-each-ref", "--format=%(refname:lstrip=2)", "--contains", "HEAD", "refs/heads")
+      const target = yield* targetFor(lead, branch)
+      if (there.ok && there.out.split("\n").some((name) => name === own || name.startsWith(own + "-") || name === branch || name === target)) return true
+      for (let nth = 1; nth < 50; nth++) if ((yield* git(cwd, "branch", "--no-track", nth === 1 ? own : `${own}-${nth}`, "HEAD")).ok) return true
+      yield* Effect.logWarning(`Kept ${cwd}: its commit could not be given a branch.`)
+      return false
+    })
+
     /** Sees to it that a branch has the commit that thread `id` has checked out, before its folder goes: without one
      * it can't be found again. One that it only looked at is on a branch already. */
-    const anchor = Effect.fnUntraced(function* (cwd: string, id: string, branch: string) {
+    const anchor = Effect.fnUntraced(function* (cwd: string, id: string, branch: string, into?: Into) {
+      if (into !== undefined && !(yield* signed(cwd, id, into))) return false
       if ((yield* git(cwd, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", "HEAD", "refs/heads", "refs/remotes", "refs/tags")).out !== "") return true
       const name = branch === branchOf(id) ? branch + "-detached" : `${branch}-${id.slice(0, 8)}`
       for (let nth = 1; nth < 50; nth++) if ((yield* git(cwd, "branch", nth === 1 ? name : `${name}-${nth}`, "HEAD")).ok) return true
@@ -777,7 +790,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     /** Takes the worktree `cwd` of the deleted thread `id` away, once its commits are on a branch and what git ignores
      * is safe. What was just stopped can still write a file: git refuses then, so that is saved too. Answers
      * whether the folder is gone. */
-    const vacate = Effect.fnUntraced(function* (cwd: string, id: string, branch: string) {
+    const vacate = Effect.fnUntraced(function* (cwd: string, id: string, branch: string, into?: Into) {
       const names = ({ out }: Answer) => out.split("\0").filter(Boolean)
       let gone: Answer | undefined
       for (let tries = 1; tries <= 10; tries++) {
@@ -789,7 +802,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
             return false
           }
         }
-        if (!(yield* anchor(cwd, id, branch))) return false
+        if (!(yield* anchor(cwd, id, branch, into))) return false
         const moved = yield* rescue(cwd, id)
         if (moved === undefined) return false
         // Another repository that was moved away leaves a change behind, which is no work of anybody.
@@ -804,11 +817,12 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       return false
     })
 
-    /** Removes builder `id`'s worktree. Work that was never merged stays on its branch. */
-    const remove = Effect.fn("Worktrees.remove")(function* (id: string) {
+    /** Removes builder `id`'s worktree. Work that was never merged stays on its branch. `into` is the conversation that
+     * it worked for, if that has a branch of its own. */
+    const remove = Effect.fn("Worktrees.remove")(function* (id: string, into?: Into) {
       const cwd = path(id)
       const branch = branchOf(id)
-      if ((yield* exists(join(cwd, ".git"))) && !(yield* vacate(cwd, id, branch))) return
+      if ((yield* exists(join(cwd, ".git"))) && !(yield* vacate(cwd, id, branch, into))) return
       const target = yield* targetOf(tools, root, branchOf(id))
       if (target !== "" && (yield* git(root, "merge-base", "--is-ancestor", "refs/heads/" + branch, "refs/heads/" + target)).ok) yield* git(root, "branch", "-D", branch)
     }, Effect.uninterruptible)
@@ -902,8 +916,8 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     }, Effect.uninterruptible)
 
     const commitOf = (cwd: string, ref: string) => Effect.map(git(cwd, "rev-parse", "--verify", "--quiet", ref + "^{commit}"), ({ ok, out }) => (ok ? out : undefined))
-    /** How many lines git says were added and removed, and in which files. */
-    const linesOf = ({ out }: Answer) => out.split("\0").filter(Boolean).map((line) => line.split("\t")).reduce((sum, [added, removed, name = ""]) =>
+    /** How many lines git says were added and removed, and in which files. Those in `without` don't count. */
+    const linesOf = ({ out }: Answer, without: ReadonlyArray<string> = []) => out.split("\0").filter(Boolean).map((line) => line.split("\t")).filter(([, , name = ""]) => !without.includes(name)).reduce((sum, [added, removed, name = ""]) =>
       ({ added: sum.added + (Number(added) || 0), removed: sum.removed + (Number(removed) || 0), names: [...sum.names, name] }), { added: 0, removed: 0, names: Array<string>() })
 
     /** Which of `commits`, short or whole, `branch` has. */
@@ -961,7 +975,12 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         ok ? out.split("\t").map(Number) as [number, number] : [1, 0] as const))
       // While it resolves a conflict, its files also hold what the target changed.
       const base = merging ? Effect.succeed(merging) : behind === 0 ? Effect.succeed(main) : mergeBase(tools, root, head, main)
-      const changed = ahead === 0 && clean ? { added: 0, removed: 0 } : linesOf(yield* git(here ? cwd : root, "diff", "--no-renames", "--numstat", "-z", yield* base, ...(here ? [] : [head])))
+      const lines = (...args: ReadonlyArray<string>) => git(here ? cwd : root, "diff", "--no-renames", "--numstat", "-z", ...args)
+      // A file with a conflict has both sides and the markers, so only what the branch itself committed counts there.
+      const torn = said.some((line) => line.startsWith("u ")) ? (yield* git(cwd, "diff", "--name-only", "--diff-filter=U", "-z")).out.split("\0").filter(Boolean) : []
+      const whole = ahead === 0 && clean ? { added: 0, removed: 0 } : linesOf(yield* lines(yield* base, ...(here ? [] : [head])), torn)
+      const own = torn.length === 0 ? { added: 0, removed: 0 } : linesOf(yield* lines(yield* mergeBase(tools, root, head, merging ?? main), head, "--", ...torn.map((name) => ":(top,literal)" + name)))
+      const changed = { added: whole.added + own.added, removed: whole.removed + own.removed }
       const fresh = clean ? [] : (yield* git(cwd, "ls-files", "--others", "--exclude-standard", "-z")).out.split("\0").filter(Boolean)
       const counts = yield* Effect.forEach(fresh, (name) => Effect.map(Effect.orElseSucceed(files.readFileString(join(cwd, name)), () => ""), (text) => text === "" ? 0 : text.replace(/\n$/, "").split("\n").length))
       // Also what the server kept of a commit that was on no branch.
@@ -973,10 +992,10 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       const found = yield* Effect.forEach(builders, Effect.fnUntraced(function* (builder) {
         const on = waiting.filter(ownOf(builder))
         const [own, place] = [branchOf(builder), places.get(builder)]
-        if (on.length > 0 || !heads.has(own) || place === undefined || place.branch === own) return { builder, on }
-        // One can also have left its branch, and then committed.
+        if (on.length > 0 || place === undefined || place.branch === own) return { builder, on }
+        // One can also have left its branch, and then committed, or given it another name.
         const strayed = yield* git(root, "rev-list", "-n1", place.commit, "--not", head, main)
-        return { builder, on: strayed.ok && strayed.out === "" ? [] : [own] }
+        return { builder, on: strayed.ok && strayed.out === "" ? [] : [place.branch ?? own] }
       }))
       const left = found.filter(({ on }) => on.length > 0)
       return { target, head, main, ahead, behind, clean, added: changed.added + counts.reduce((sum, lines) => sum + lines, 0), removed: changed.removed, landed, left: left.map(({ builder }) => builder), leftOn: left.flatMap(({ on }) => on) }

@@ -1166,6 +1166,8 @@ live("tells the commander of a conflict or a failed check, and holds it back aft
     // The stand-in does nothing about it, so the same reason comes three times.
     const { conversation: held } = yield* reach(turns, id, ({ conversation }) => conversation?.state === "held" && conversation.tries === 3)
     expect(held!.why).toContain("It conflicts with main in a.txt. The conflict markers are in its worktree")
+    // Its own line for the one that was there, without the markers and the other side.
+    expect(held).toMatchObject({ added: 1, removed: 1 })
     expect(yield* text(leading.cwd, "a.txt")).toContain("<<<<<<<")
     yield* Effect.sleep("300 millis")
     expect((yield* received).filter(({ prompt }) => prompt.includes("can't be merged into the main branch yet")).map(({ prompt }) => /try (\d) of 3/.exec(prompt)?.[1])).toEqual(["1", "2"])
@@ -1622,6 +1624,21 @@ live("says whose work a conversation leaves out, also after its merge, until tha
     for (const name of git(dir, "branch", "--list", branchOf(one.helper) + "*", "--format=%(refname:short)").split("\n")) git(dir, "branch", "-qD", name)
     yield* Effect.suspend(() => turns.refresh(() => edits))
     yield* reach(turns, one.id, stands("merged"))
+
+    // A helper that gave its branch another name. After the merge its work is still named, also once it is deleted.
+    const three = yield* lead("Ship three", commits("t.txt"), `${commits("n.txt")}\nSH git branch -m other-name\n${commits("n2.txt")}`)
+    yield* reach(turns, three.id, ({ conversation }) => conversation?.state === "ready" && conversation.left.length === 1)
+    yield* press(turns, three.id)
+    expect((yield* reach(turns, three.id, stands("held"))).conversation?.why).toContain(waits(`"Builder of Ship three"`, "other-name"))
+    yield* turns.remove(three.helper)
+    expect((yield* reach(turns, three.id, ({ conversation }) => conversation?.state === "held" && conversation.why?.includes("a deleted helper") === true)).conversation?.why)
+      .toContain(waits("a deleted helper", branchOf(three.helper)))
+    expect(git(dir, "show", branchOf(three.helper) + ":n2.txt")).toBe("n2.txt")
+    // Once its work is in, it is over.
+    yield* turns.reply(three.id, `SH git merge -q ${branchOf(three.helper)}\nTake it in`, build)
+    yield* reach(turns, three.id, stands("ready"))
+    yield* press(turns, three.id)
+    yield* reach(turns, three.id, landed)
 
     // One that never merged, whose helper committed only after it had left its branch.
     const two = yield* lead("Ship two", "", `SH git switch -q --detach\n${commits("only.txt")}`)
