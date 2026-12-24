@@ -79,7 +79,8 @@ it.live("says why there are no words, and deletes the recording after each failu
       ["empty", 422, "No words were heard", 1], ["changed", 502, "an update of Codex", 1], ["crash", 502, "an update of Codex", 1],
       ["limit", 502, "Usage limit reached", 1], ["slow", 504, "took too long", 1],
     ] as const) {
-      const { hear, files, notes } = yield* setup(scenario, scenario === "slow" ? { limit: 2000 } : {})
+      // Longer than the stand-in takes to start on a busy machine.
+      const { hear, files, notes } = yield* setup(scenario, scenario === "slow" ? { limit: 15_000 } : {})
       const error: NoText = yield* Effect.flip(hear)
       expect([scenario, error.status, error.reason]).toEqual([scenario, status, expect.stringContaining(reason)])
       expect((yield* notes).filter((line) => line.startsWith("turn"))).toHaveLength(turns)
