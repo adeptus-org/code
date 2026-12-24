@@ -50,12 +50,16 @@ const targetOf = ({ git }: Pick<Tools, "git">, root: string, branch: string) => 
 const recordOf = (lead: string, key: "branch" | "target") => `adeptus-code.${lead}.${key}`
 /** What git's config says of the branches of builders and conversations, in one call. */
 type Records = ReadonlyMap<string, string>
-const readRecords = ({ git }: Pick<Tools, "git">, root: string): Effect.Effect<Records> =>
-  Effect.map(git(root, "config", "--get-regexp", "^(branch\\..*\\.(target|thread)|adeptus-code\\..*\\.(target|branch))$"), ({ out }) =>
-    new Map(out.split("\n").filter(Boolean).map((line) => {
-      const at = line.indexOf(" ")
-      return at < 0 ? [line, ""] as const : [line.slice(0, at), line.slice(at + 1)] as const
-    })))
+const recordsIn = ({ out }: Answer): Records => new Map(out.split("\n").filter(Boolean).map((line) => {
+  const at = line.indexOf(" ")
+  return at < 0 ? [line, ""] as const : [line.slice(0, at), line.slice(at + 1)] as const
+}))
+/** Git says "none" and "I can't" the same way here. Every repository has something in `core`, so without that it
+ * didn't answer. */
+const askRecords = ({ git }: Pick<Tools, "git">, root: string) => git(root, "config", "--get-regexp", "^(core\\..*|branch\\..*\\.(target|thread)|adeptus-code\\..*\\.(target|branch))$")
+/** Asks again for a few seconds while git doesn't answer. */
+const insist = { while: ({ ok }: Answer) => !ok, times: 10, schedule: Schedule.spaced("300 millis") }
+const readRecords = (tools: Pick<Tools, "git">, root: string): Effect.Effect<Records> => Effect.map(Effect.repeat(askRecords(tools, root), insist), recordsIn)
 const targetIn = (records: Records, branch: string) => records.get(`branch.${branch}.target`) ?? ""
 /** The branch that the conversation of thread `lead` goes into, as it was when that began, or "" when nothing says
  * so any more. It is never guessed: a merge into another branch is worse than none. */
@@ -196,8 +200,9 @@ export const mergeRanges = Effect.fnUntraced(function* (made: ReadonlyArray<Merg
 
 /** What each worktree is on, by the name of its folder. Git fails while another one removes the last of them, so it
  * is asked again. */
-const placesOf = ({ git }: Pick<Tools, "git">, root: string) => git(root, "worktree", "list", "--porcelain", "-z").pipe(
-  Effect.repeat({ while: ({ ok }) => !ok, times: 3, schedule: Schedule.spaced("50 millis") }), Effect.map(placesIn))
+const askPlaces = ({ git }: Pick<Tools, "git">, root: string) => git(root, "worktree", "list", "--porcelain", "-z").pipe(
+  Effect.repeat({ while: ({ ok }) => !ok, times: 3, schedule: Schedule.spaced("50 millis") }))
+const placesOf = (tools: Pick<Tools, "git">, root: string) => Effect.map(askPlaces(tools, root), placesIn)
 const placesIn = ({ out }: Answer) => new Map(out.split("\0\0").flatMap((block) => {
   const field = (name: string) => block.split("\0").find((line) => line.startsWith(name + " "))?.slice(name.length + 1)
   const [folder, commit] = [field("worktree"), field("HEAD")]
@@ -282,6 +287,8 @@ export interface Home {
 
 /** What git says of a conversation. */
 export interface Facts {
+  /** Why nothing here may be believed: git failed, and said this. */
+  readonly doubt?: string
   readonly target: string
   /** The newest commits of its branch and of the target. */
   readonly head: string | undefined
@@ -302,6 +309,8 @@ export interface Facts {
 
 /** What git says of all branches at once. */
 export interface Survey {
+  /** As in `Facts`. */
+  readonly doubt?: string | undefined
   /** The newest commit of each branch. */
   readonly heads: ReadonlyMap<string, string>
   /** What the worktree of each thread is on. */
@@ -921,13 +930,26 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       ({ added: sum.added + (Number(added) || 0), removed: sum.removed + (Number(removed) || 0), names: [...sum.names, name] }), { added: 0, removed: 0, names: Array<string>() })
 
     /** Which of `commits`, short or whole, `branch` has. */
-    const amongst = (branch: string, commits: ReadonlyArray<string>) => commits.length === 0 ? Effect.succeed([])
-      : Effect.map(git(root, "rev-list", branch), ({ out }) => commits.filter((commit) => ("\n" + out).includes("\n" + commit)))
+    const amongst = (branch: string, commits: ReadonlyArray<string>, trust: (answer: Answer) => Answer) => commits.length === 0 ? Effect.succeed([])
+      : Effect.map(git(root, "rev-list", branch), (answer) => commits.filter((commit) => ("\n" + trust(answer).out).includes("\n" + commit)))
+    /** Passes on the answers of git, and keeps what it said when one failed. */
+    const believing = () => {
+      const failed: Array<string> = []
+      return {
+        trust: (answer: Answer) => {
+          if (!answer.ok) failed.push(said(answer).split("\n")[0]!.slice(0, 200))
+          return answer
+        },
+        doubt: () => failed[0],
+      }
+    }
     /** What git says of all branches at once, for a look at each of `conversations`, by the thread that leads it.
      * `merges` are all commits that they have on their targets so far. */
     const survey = Effect.fn("Conversations.survey")(function* (conversations: ReadonlyArray<{ readonly id: string; readonly branch: string }>, merges: ReadonlyArray<string>): Effect.fn.Return<Survey> {
+      const { trust, doubt } = believing()
       const [refs, records, places] = yield* Effect.all([
-        git(root, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads"), readRecords(tools, root), placesOf(tools, root),
+        Effect.map(git(root, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads"), trust),
+        Effect.map(askRecords(tools, root), (answer) => recordsIn(trust(answer))), Effect.map(askPlaces(tools, root), (answer) => placesIn(trust(answer))),
       ], { concurrency: 3 })
       const heads = new Map(refs.out.split("\n").filter(Boolean).map((line) => line.split(" ") as [string, string]))
       const targetFor = (id: string, branch: string) => goalIn(records, id, branch)
@@ -937,7 +959,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         const own = conversations.filter(({ id, branch }) => heads.has(branch) && targetFor(id, branch) === target)
         const [counts, there] = yield* Effect.all([
           own.length === 0 ? Effect.succeed("") : Effect.map(git(root, "for-each-ref", `--format=%(objectname) %(ahead-behind:${heads.get(target)})`, ...own.map(({ branch }) => "refs/heads/" + branch)), ({ out }) => out),
-          amongst(heads.get(target)!, merges),
+          amongst(heads.get(target)!, merges, trust),
         ], { concurrency: 2 })
         // By their commits, so that each count is of the two that it is shown with.
         for (const line of counts.split("\n").filter(Boolean)) {
@@ -946,7 +968,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         }
         landed.set(target, there)
       }), { concurrency: 4, discard: true })
-      return { heads, places, targetFor, apart, landed }
+      return { heads, places, targetFor, apart, landed, doubt: doubt() }
     })
 
     /** Asks git where the conversation of thread `id` stands. `merges` are its commits on the target so far, and
@@ -954,12 +976,15 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
      * branch has moved since. */
     const facts = Effect.fn("Conversations.facts")(function* (id: string, branch: string, merges: ReadonlyArray<string>, builders: ReadonlyArray<string>, seen?: Survey): Effect.fn.Return<Facts> {
       const cwd = path(id)
-      const { heads, places, targetFor, apart, landed: there } = seen ?? (yield* survey([{ id, branch }], merges))
+      const { heads, places, targetFor, apart, landed: there, doubt: unsure } = seen ?? (yield* survey([{ id, branch }], merges))
+      const nothing = { target: "", head: undefined, main: undefined, ahead: 0, behind: 0, clean: false, added: 0, removed: 0, landed: [], left: [] }
+      if (unsure !== undefined) return { ...nothing, doubt: unsure }
+      const { trust, doubt } = believing()
       const target = targetFor(id, branch)
       const [head, main] = [heads.get(branch), heads.get(target)]
       const here = yield* exists(join(cwd, ".git"))
       const [status, merging] = yield* Effect.all([
-        here ? git(cwd, "status", "--porcelain=v2", "--branch") : Effect.succeed(undefined),
+        here ? Effect.map(git(cwd, "status", "--porcelain=v2", "--branch"), trust) : Effect.succeed(undefined),
         here ? mergeHead(tools, cwd) : Effect.succeed(undefined),
       ], { concurrency: 2 })
       const landed = merges.filter((commit) => there.get(target)?.includes(commit))
@@ -968,9 +993,10 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       // Someone committed since the survey, which then knows nothing of that.
       if (seen && at !== undefined && at !== head && said.includes("# branch.head " + branch)) return yield* facts(id, branch, merges, builders)
       const clean = !here || (status?.ok === true && said.includes("# branch.head " + branch) && said.every((line) => line.startsWith("# ")) && merging === undefined)
+      if (doubt() !== undefined) return { ...nothing, doubt: doubt()! }
       if (head === undefined || main === undefined) return { target, head, main, ahead: 0, behind: 0, clean, added: 0, removed: 0, landed, left: [] }
       // Git before 2.41 can't count them for all branches at once.
-      const [ahead, behind] = head === main ? [0, 0] : apart.get(head + " " + main) ?? (yield* Effect.map(git(root, "rev-list", "--left-right", "--count", `${head}...${main}`), ({ ok, out }) =>
+      const [ahead, behind] = head === main ? [0, 0] : apart.get(head + " " + main) ?? (yield* Effect.map(Effect.map(git(root, "rev-list", "--left-right", "--count", `${head}...${main}`), trust), ({ ok, out }) =>
         // Without an answer nothing says that it has no commits of its own, and "merged" would.
         ok ? out.split("\t").map(Number) as [number, number] : [1, 0] as const))
       // While it resolves a conflict, its files also hold what the target changed.
@@ -986,7 +1012,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       // Also what the server kept of a commit that was on no branch.
       const ownOf = (builder: string) => (name: string) => name === branchOf(builder) || name.startsWith(branchOf(builder) + "-")
       const working = [...heads.keys()].filter((name) => builders.some((builder) => ownOf(builder)(name)))
-      const unmerged = working.length === 0 ? undefined : yield* git(root, "for-each-ref", "--format=%(refname:lstrip=2)", "--no-merged=" + head, ...working.map((name) => "refs/heads/" + name))
+      const unmerged = working.length === 0 ? undefined : trust(yield* git(root, "for-each-ref", "--format=%(refname:lstrip=2)", "--no-merged=" + head, ...working.map((name) => "refs/heads/" + name)))
       // Without an answer, all of it may be work that is left.
       const waiting = unmerged?.ok ? unmerged.out.split("\n") : working
       const found = yield* Effect.forEach(builders, Effect.fnUntraced(function* (builder) {
@@ -994,9 +1020,10 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         const [own, place] = [branchOf(builder), places.get(builder)]
         if (on.length > 0 || place === undefined || place.branch === own) return { builder, on }
         // One can also have left its branch, and then committed, or given it another name.
-        const strayed = yield* git(root, "rev-list", "-n1", place.commit, "--not", head, main)
+        const strayed = trust(yield* git(root, "rev-list", "-n1", place.commit, "--not", head, main))
         return { builder, on: strayed.ok && strayed.out === "" ? [] : [place.branch ?? own] }
       }))
+      if (doubt() !== undefined) return { ...nothing, doubt: doubt()! }
       const left = found.filter(({ on }) => on.length > 0)
       return { target, head, main, ahead, behind, clean, added: changed.added + counts.reduce((sum, lines) => sum + lines, 0), removed: changed.removed, landed, left: left.map(({ builder }) => builder), leftOn: left.flatMap(({ on }) => on) }
     })
@@ -1012,7 +1039,9 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     const unready = Effect.fn("Conversations.unready")(function* (id: string, branch: string) {
       const cwd = path(id)
       const target = yield* targetFor(id, branch)
-      if ((yield* commitOf(root, "refs/heads/" + target)) === undefined) return noTarget(target)
+      const there = target === "" ? undefined : yield* Effect.repeat(git(root, "for-each-ref", "--format=%(objectname)", "refs/heads/" + target), insist)
+      if (there?.ok === false) return `Git gives no answer. It said: ${said(there)}`
+      if (!there?.out) return noTarget(target)
       yield* mend(cwd)
       if ((yield* branchAt(cwd)) !== branch) {
         const { out: commit } = yield* git(cwd, "rev-parse", "--short", "HEAD")

@@ -40,6 +40,7 @@ export const heldBefore = (why = ""): string => {
     Match.when("It has changes that aren't committed", () => "Last time it had changes that weren't committed."),
     Match.when("It has a merge that isn't finished", () => "Last time it had a merge that wasn't finished."),
     Match.when((first) => first.startsWith("Its worktree isn't on its own branch"), () => "Last time its worktree wasn't on its own branch."),
+    Match.when("Git gives no answer", () => "Last time git gave no answer."),
     Match.when((first) => first.startsWith("The work of "), () => "Last time a helper's work wasn't in it."),
     // Its own words say what happened: it was stopped, its last turn failed, or it wasn't checked.
     Match.when((first) => /^(It was stopped|Its last turn failed|It hasn't been checked yet)$/.test(first), (first) => first + "."),

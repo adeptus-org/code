@@ -67,6 +67,8 @@ interface Run {
   looks?: number
   /** Set when something in its crew ended, until git was asked again: what git last said can be wrong by now. */
   stale?: object | undefined
+  /** Set while git doesn't answer: since when, what it said, and whether that has gone on for long enough to say so. */
+  doubt?: { readonly since: number; readonly said: string; readonly told: boolean } | undefined
   /** How many times it is being seen now whether something follows by itself, such as its checks: after something in
    * its crew ended, and after files changed. */
   deciding?: number
@@ -499,6 +501,12 @@ const messagingArgs = (origin: string, token: string, tools: ReturnType<typeof t
 const fileName = /^([\w-]+)\.jsonl$/
 /** All of `turning`. It is no limit on turns: each takes one, and there are more than can ever run. */
 const everyTurn = Number.MAX_SAFE_INTEGER
+
+/** What stands in for `stale` when nothing in the crew ended, but git gave no answer. */
+const blind = {}
+/** How long git can fail before a conversation says so. */
+const patience = 10_000
+const noAnswer = "Git gives no answer now. Try again in a moment."
 
 /** What a conversation says while others are merged before it. */
 const inTurn = "It waits until another conversation is merged."
@@ -1160,6 +1168,33 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       yield* settleMerge(id, run)
     })
 
+    /** Keeps nothing of what git said of the conversation of `run` when it failed, and has it asked again soon. */
+    const doubted = Effect.fnUntraced(function* (run: Run, said: string) {
+      const now = yield* Clock.currentTimeMillis
+      const { doubt, stale } = run
+      const since = doubt?.since ?? now
+      run.doubt = { since, said, told: now - since >= patience }
+      run.stale ??= blind
+      if (doubt?.told !== run.doubt.told || stale === undefined) yield* changed
+      yield* askAgain
+    })
+    /** What `refresh` was last told of the edits in each checkout. */
+    let editedOf: (id: string) => number = () => 0
+    let silent = false
+    let asksAgain = false
+    /** Asks git again until it answers, less often the longer that takes. */
+    const askAgain: Effect.Effect<void> = Effect.suspend(() => {
+      if (asksAgain || retired) return Effect.void
+      asksAgain = true
+      return Effect.gen(function* () {
+        for (let wait = 500; ; wait = Math.min(wait * 1.5, 30_000)) {
+          yield* Effect.sleep(wait)
+          yield* Effect.ignore(refresh(editedOf))
+          if (!silent && ![...runs.values()].some(({ doubt }) => doubt)) return
+        }
+      }).pipe(Effect.ensuring(Effect.sync(() => { asksAgain = false })), Effect.forkIn(scope), Effect.asVoid)
+    })
+
     interface Taken { readonly git: Survey; readonly of: ReadonlyMap<string, Pick<Run, "stale" | "looks"> & { readonly merges: number }> }
     /** Asks git where the conversation that thread `id` leads stands, and keeps that for the page. `survey` is what
      * git just said of all of them. It counts only if nothing ended here and git wasn't asked again since it was
@@ -1174,6 +1209,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const merges = mergingOf(entries).merges.map(({ commit }) => commit)
       const newest = seen !== undefined && seen.stale === stale && seen.looks === run.looks && seen.merges === merges.length
       const facts = yield* worktrees!.conversations!.facts(id, conversationIn(entries)!, merges, builders, newest ? survey!.git : undefined)
+      if (facts.doubt !== undefined) {
+        yield* doubted(run, facts.doubt)
+        return yield* Effect.fail(noAnswer)
+      }
+      run.doubt = undefined
       const same = JSON.stringify(facts) === JSON.stringify(run.facts)
       run.facts = facts
       run.asked = merges
@@ -1202,7 +1242,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const { pending } = mergingOf(entries)
       const conversations = worktrees?.conversations
       if (pending?.state !== "started" || pending.commit === undefined || run.checking || conversations === undefined) return
-      const { target, main } = yield* conversations.facts(id, conversationIn(entries)!, [], [])
+      const { target, main, doubt } = yield* conversations.facts(id, conversationIn(entries)!, [], [])
+      if (doubt !== undefined) return
       const there = yield* conversations.arrived(target, pending.commit)
       const now = there ? { ok: true } : main === pending.main ? yield* conversations.arrive(target, pending.commit) : { ok: false }
       yield* append(id, run, now.ok ? { ...pending, state: "done" }
@@ -1221,7 +1262,15 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const conversations = worktrees!.conversations!
       const refuse = (reason: string, { head = "", main = "" }: Partial<Pick<Facts, "head" | "main">>) => append(id, run, { _tag: "merge", state: "refused", head, main, reason })
       for (let tries = 0; tries < 3; tries++) {
-        const now = yield* look(id, run)
+        let now: Facts | undefined
+        for (let asked = 0; asked < 20 && now === undefined; asked++) {
+          if (asked > 0) yield* restore(Effect.sleep("500 millis"))
+          now = Option.getOrUndefined(yield* Effect.option(look(id, run)))
+        }
+        if (now === undefined) {
+          if (merge) yield* refuse(noAnswer, merge)
+          break
+        }
         const { entries } = yield* current(run)
         let { checked } = mergingOf(entries)
         // Before main is brought in again, which would hide that.
@@ -1245,7 +1294,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         else if (!arrived.moved || tries === 2) yield* refuse(arrived.reason ?? `${now.target} kept changing while the checks ran. Try again.`, checked)
         if (arrived.ok || !arrived.moved) break
       }
-      yield* look(id, run)
+      yield* Effect.ignore(look(id, run))
     }).pipe(Effect.scoped)).pipe(
       // After a restart, what the person asked for starts again.
       Effect.onInterrupt(() => retired || !merge ? Effect.void : Effect.flatMap(loaded(current(run)), ({ entries }) => {
@@ -1342,11 +1391,17 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return { of, git: yield* worktrees!.conversations!.survey(all, all.flatMap(({ entries }) => mergingOf(entries).merges.map(({ commit }) => commit))) }
     })
     /** Asks git again about each conversation whose commits or files changed, as `edited` counts them. */
-    const refresh = Effect.fnUntraced(function* (edited: (id: string) => number) {
+    const refresh: (edited: (id: string) => number) => Effect.Effect<void, string> = Effect.fnUntraced(function* (edited: (id: string) => number) {
+      editedOf = edited
       const all = yield* conversing
       if (all.length === 0 || worktrees?.conversations === undefined) return
       const survey = yield* surveyOf(all)
-      const { heads } = survey.git
+      const { heads, doubt } = survey.git
+      silent = doubt !== undefined
+      if (doubt !== undefined) {
+        for (const { run } of all) if (run.stale || !run.facts) yield* doubted(run, doubt)
+        return yield* askAgain
+      }
       // Git is only asked here, so several at once, or forty conversations would take a minute after a start.
       const seen = yield* Effect.forEach(all, ({ id, run, entries, branch }) => Effect.gen(function* () {
         // Also of deleted helpers, whose branches can still have work.
@@ -1355,12 +1410,15 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const now = () => [heads.get(branch), run.facts && heads.get(run.facts.target), edited(id), mergingOf(entries).merges.length, ...crew].join(" ")
         if (run.facts && !run.stale && run.read === now()) return []
         const decided = undecided(id, run.facts ? "glancing" : "deciding")
+        // Its turn ended while git didn't answer, so its commander hasn't heard yet what is wrong with it.
+        const ended = run.doubt !== undefined && run.stale !== undefined && run.stale !== blind
         const facts = yield* Effect.option(look(id, run, survey))
+        if (Option.isNone(facts)) return yield* Effect.as(decided, [])
         run.read = now()
-        return [{ id, decided, facts: Option.getOrUndefined(facts) }]
+        return [{ id, decided, ended, facts: facts.value }]
       }), { concurrency: 8 })
       // What follows from it can start checks and move the main branch, so one after the other.
-      for (const { id, decided, facts } of seen.flat()) yield* Effect.ensuring(consider(id, true, facts), decided)
+      for (const { id, decided, ended, facts } of seen.flat()) yield* Effect.ensuring(consider(id, !ended, facts), decided)
     })
 
     /** Why a conversation with nothing of its own to merge isn't over: its helpers have work that it doesn't have. */
@@ -1430,7 +1488,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const asked = to === "over" && worktrees?.conversations ? (yield* conversing).filter(({ id }) => ids.includes(id)) : []
       if (asked.length > 0) {
         const survey = yield* surveyOf(asked)
-        yield* Effect.forEach(asked, ({ id, run }) => look(id, run, survey), { concurrency: 8, discard: true })
+        yield* Effect.forEach(asked, ({ id, run }) => Effect.ignore(look(id, run, survey)), { concurrency: 8, discard: true })
       }
       for (const id of ids) {
         const run = runs.get(id)
@@ -1484,6 +1542,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         Match.when(() => pending !== undefined, () => ["merging", waitsForTurn(run) ? inTurn : undefined]),
         Match.when(() => run.checking !== undefined, () => ["checking"]),
         Match.when({ crew: "works" }, () => ["working"]),
+        Match.when(() => run.doubt?.told === true, () => ["held", `Git gives no answer. The server asks it again by itself. It said: ${run.doubt?.said}`]),
         // Only git knows what it changed.
         Match.when(() => facts === undefined || run.stale !== undefined, () => ["working"]),
         Match.when(() => gone !== undefined, () => ["held", gone]),

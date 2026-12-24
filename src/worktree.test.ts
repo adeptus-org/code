@@ -1600,6 +1600,73 @@ live("goes straight from working to checking, and back to working while its comm
     expect(edits.findIndex((state) => state.startsWith("held"))).toBe(edits.length - 1)
   }))
 
+/** Puts a git before the real one that fails while the file it answers with has a pattern for its arguments. */
+const failingGit = Effect.gen(function* () {
+  const { dir } = yield* repository
+  const [bin, fails] = [join(dir, "logs-bin"), join(dir, "logs-fails")]
+  const real = join(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "git")
+  yield* Effect.promise(async () => {
+    await mkdir(bin)
+    await writeFile(join(bin, "git"), `#!/bin/sh
+if [ "$1" = --exec-path ] && [ $# = 1 ]; then echo '${bin}'; exit; fi
+if [ -s '${fails}' ] && echo "$*" | grep -Eq "$(cat '${fails}')"; then echo "fatal: out of order" >&2; exit 128; fi
+exec '${real}' "$@"
+`, { mode: 0o755 })
+  })
+  const before = process.env.PATH
+  yield* Effect.addFinalizer(() => Effect.sync(() => { process.env.PATH = before }))
+  process.env.PATH = bin + ":" + before
+  return (pattern: string) => Effect.promise(() => writeFile(fails, pattern))
+})
+
+live("keeps nothing that a failed git says, and asks it again", () =>
+  Effect.gen(function* () {
+    const fail = yield* failingGit
+    const { start, call, release, received } = yield* conversing
+    const { turns } = yield* start()
+    const ids: Array<string> = []
+    for (const [nth, pattern] of ["for-each-ref", "config --get-regexp", "status --porcelain=v2", "worktree list"].entries()) {
+      const id = yield* turns.start(`Ship number ${nth}\n${commits(`f${nth}.txt`)}\nHOLD`, build)
+      const leading = yield* call(`Ship number ${nth}`)
+      const seen = new Set<string>()
+      yield* Effect.gen(function* () {
+        const { conversation } = yield* Option.getOrThrow(turns.get(id))
+        seen.add(conversation!.state + " " + (conversation!.why ?? ""))
+      }).pipe(Effect.andThen(Effect.sleep("5 millis")), Effect.forever, Effect.forkScoped)
+      yield* fail(pattern)
+      yield* release(leading)
+      yield* Effect.sleep("2 seconds")
+      expect((yield* Option.getOrThrow(turns.get(id))).conversation?.state).toBe("working")
+      yield* fail("")
+      // Nothing changes there that would have it asked again.
+      yield* reach(turns, id, stands("ready")).pipe(Effect.timeout("20 seconds"))
+      expect([...seen].filter((state) => state.startsWith("held"))).toEqual([])
+      ids.push(id)
+    }
+    // It fails when only files changed, too, and while the person merges or closes.
+    yield* fail("for-each-ref|config --get-regexp")
+    yield* turns.refresh(() => 1)
+    expect(yield* Effect.flip(press(turns, ids[0]!))).toContain("Git gives no answer now")
+    yield* turns.closeTabs([ids[0]!], "over")
+    expect((yield* Option.getOrThrow(turns.get(ids[0]!))).closed).not.toBe(true)
+    // After a while it says so, and still asks.
+    const { conversation: held } = yield* reach(turns, ids[0]!, stands("held")).pipe(Effect.timeout("40 seconds"))
+    expect(held?.why).toBe("Git gives no answer. The server asks it again by itself. It said: fatal: out of order")
+    yield* fail("")
+    yield* reach(turns, ids[0]!, stands("ready")).pipe(Effect.timeout("40 seconds"))
+    yield* press(turns, ids[0]!)
+    yield* reach(turns, ids[0]!, landed)
+    // A commander that left edits as git failed still hears of them.
+    const left = yield* turns.start("Leave it\nSH echo x > d.txt\nHOLD", build)
+    const leading = yield* call("Leave it")
+    yield* fail("for-each-ref")
+    yield* release(leading)
+    yield* Effect.sleep("1500 millis")
+    yield* fail("")
+    yield* reach(turns, left, ({ conversation }) => conversation?.state === "held" && conversation.tries === 3)
+    expect((yield* received).filter(({ prompt }) => prompt.includes("aren't committed. Commit them")).length).toBeGreaterThan(0)
+  }), 180_000)
+
 live("says whose work a conversation leaves out, also after its merge, until that is settled", () =>
   Effect.gen(function* () {
     const { dir, git, start, call, release } = yield* conversing

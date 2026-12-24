@@ -47,6 +47,9 @@ Felipe approved this on December 23, 2026, as the answer to "Before you build it
 - Pressing Merge on a conversation that was held back runs the checks again, without a turn, as long as nothing there is uncommitted.
 - "Merged" and "unchanged" mean that it is over, so they are shown only when git has said so since the last turn, both branches are there, and no helper, also a deleted one, has work left on its branch.
 - A conversation is shown as held back only when it is certain that nothing follows by itself. Until its checks start, or its commander hears why they failed, it is still worked on.
+- An answer of git that failed says nothing about a conversation: it isn't kept, and git is asked again, less often the longer it fails. Only after ten seconds does the conversation say that git gives no answer.
+- A helper's work is found by the commit that its worktree has, not by its branch's name. When it is deleted, a commit that the conversation doesn't have gets a branch with the helper's name.
+- The tab of a merged conversation isn't closed with those that are over while a helper has work left, committed or not.
 - With nothing of its own to merge but such work left, a conversation is held back, also after its merge, and says whose work it is and on which branch. That ends when the work gets in or the branch is deleted. The person can also put the conversation away.
 
 ## What the guard can't see
