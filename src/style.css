@@ -291,6 +291,10 @@ summary.group:hover { color: var(--text2); }
 .crew-button { flex: none; }
 .toolbar > :is(h1, h2) { flex: 1; }
 :is(.toolbar, .thread-title) > :is(h1, h2) { min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+/* Below the title: the branch, which is cut first, and whose checkout it is. */
+.place { display: flex; flex: 1 0 100%; align-items: center; gap: 6px; min-width: 0; margin-top: -4px; color: var(--text3); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.place > .octicon { flex: none; }
+.place > .branch { min-width: 0; overflow: hidden; color: var(--text2); font-family: var(--mono); text-overflow: ellipsis; }
 /* The last thing in the row leaves room for the button that opens Changes. */
 .panes:not([data-split]) .toolbar, .panes[data-split] > [data-pane="side"] > .toolbar { padding-right: var(--toggle); }
 
@@ -1054,6 +1058,20 @@ button.file:hover { background: var(--raised); }
 button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 .file-mark[data-new] { color: var(--accent-text); }
 
+.changed-by { margin: 0; padding: 0; list-style: none; }
+.helper-changes { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 1px 8px; padding: 9px 10px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
+.helper-changes:hover { background: var(--raised); }
+.helper-changes > .title { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.helper-changes > small { grid-column: 2 / -1; color: var(--text3); font-size: 11px; line-height: 16px; }
+.helper-changes [data-tone="fault"] { color: var(--fault); }
+.helper-changes [data-tone="merged"] { color: var(--accent-text); }
+.helper-changes > .counts { display: flex; gap: 5px; font: 11px/16px var(--mono); }
+/* What belongs to no helper stands apart from what does. */
+.shared { margin-top: 8px; }
+.shared > .disclosure > summary { padding: 8px 10px; }
+.shared .commit { margin: 4px -10px 0; }
+.shared > .notice { padding: 12px 10px; }
+
 /* The numbers and signs keep their columns, so a long line wraps under its own text. */
 .diff { margin: 2px 10px 8px; padding: 6px 0; overflow: hidden; border-radius: var(--inner); background: var(--sunken); font: 12px/1.65 var(--mono); }
 .diff > p { padding: 4px 12px; color: var(--text3); }
@@ -1166,6 +1184,8 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .panes:not([data-split]) .thread-title > h1, .toolbar > h1 { flex: none; max-width: 100%; font-size: 14px; line-height: 19px; }
   .panes:not([data-split]) .thread-title > :not(h1), .panes:not([data-split]) .toolbar > .icon-button { display: none; }
   .panes:not([data-split]) .head-line { display: block; max-width: 100%; overflow: hidden; color: var(--text3); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+  .panes:not([data-split]) .toolbar > .place { flex: none; max-width: 100%; margin-top: 0; }
+  .panes:not([data-split]) .toolbar { padding-block: 5px 4px !important; }
   .panes:not([data-split]) .toolbar > :is(.crew-button, .details-button) { position: absolute; inset: 8px 76px 4px; display: block; height: auto; border-radius: var(--inner); background: none; }
   .crew-button > * { visibility: hidden; }
   .panes[data-split] .crew-button > * { visibility: visible; }

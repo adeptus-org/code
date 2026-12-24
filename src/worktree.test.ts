@@ -7,7 +7,7 @@ import { Effect, Exit, Option, Schedule, Scope } from "effect"
 import { expect, it } from "@effect/vitest"
 import { live } from "./live.fake"
 import { makeTurns } from "./turns.server"
-import { branchOf, makeWorktrees, openWorktrees } from "./worktree.server"
+import { branchOf, makeWorktrees, mergeRanges, openWorktrees } from "./worktree.server"
 
 // Real git in a temporary repository. Its one check fails while a file named "broken" exists.
 const repository = Effect.acquireRelease(
@@ -50,8 +50,9 @@ live("merges what passes, and gives a conflict back to the builder to resolve", 
     yield* Effect.promise(() => write(two, "a.txt", "from two\n"))
     // A file that only shows what a conflict looks like is no conflict, wherever it comes from.
     yield* Effect.promise(() => write(one, "guide.md", "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> main\n"))
+    const base = git(dir, "rev-parse", "HEAD")
     const landed = yield* land(trees, "11111111-one")
-    expect(landed).toEqual({ ok: true, commit: git(dir, "rev-parse", "HEAD").slice(0, 7) })
+    expect(landed).toEqual({ ok: true, commit: git(dir, "rev-parse", "HEAD").slice(0, 7), base })
     expect(yield* text(dir, "a.txt")).toBe("from one\n")
 
     const conflict = yield* land(trees, "22222222-two")
@@ -119,6 +120,25 @@ live("leaves main alone when work is uncommitted, fails its checks or would over
     yield* Effect.promise(() => writeFile(join(dir, "notes.txt"), "mine\n"))
     expect(yield* land(trees, id)).toMatchObject({ ok: true })
     expect(git(dir, "status", "--porcelain")).toBe("?? notes.txt")
+  }))
+
+live("tells what a builder merged from what others did, also for logs from before merges kept their base", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    const trees = yield* makeWorktrees({ root: dir, checks: [] })
+    const [one, two] = ["11111111-one", "22222222-two"]
+    const [mine, theirs] = [yield* trees.open(one), yield* trees.open(two)]
+    yield* Effect.promise(() => write(theirs, "theirs.txt", "b\n"))
+    yield* Effect.promise(() => write(mine, "mine.txt", "a\n"))
+    yield* land(trees, two)
+    // This one also brings in what the other merged, and that isn't its work.
+    const landed = yield* land(trees, one)
+    const [range] = yield* mergeRanges([{ commit: landed.commit!, base: landed.base }], "main", dir)
+    expect(git(dir, "diff", "--name-only", range!.from!, range!.commit)).toBe("mine.txt")
+    expect(yield* mergeRanges([{ commit: landed.commit! }], "main", dir)).toEqual([range])
+    // What git has forgotten isn't guessed.
+    git(dir, "reflog", "expire", "--expire=all", "--all")
+    expect(yield* mergeRanges([{ commit: landed.commit! }, { commit: "abc1234", base: "def5678" }], "main", dir)).toEqual([{ commit: landed.commit }, { commit: "abc1234" }])
   }))
 
 live("removes a worktree, and keeps the branch only when it has work that was not merged", () =>

@@ -1252,6 +1252,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           ask,
           askedAt: ask && askedAtOf(log.entries),
           worktree,
+          apart: prompts[0]?.worktree || undefined,
           mode: latest?.mode ?? "plan",
           model: latest?.model ?? "default",
           effort: latest?.effort,
@@ -1299,6 +1300,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     })
     const get = (id: string) => Option.map(find(id), (run) => summary(id, run))
 
+    /** What each helper has merged, oldest first, and into which branch. */
+    const merges = Effect.map(Effect.forEach([...runs], ([thread, run]) => readable(Effect.gen(function* () {
+      const made = (yield* current(run)).entries.flatMap(({ event }) => event._tag === "landed" && event.ok && event.commit !== undefined ? [{ commit: event.commit, base: event.base }] : [])
+      return made.length === 0 ? [] : [{ thread, target: yield* worktrees?.target(thread) ?? Effect.succeed(""), made }]
+    }))), (read) => read.flat(2))
+
     /** The pulses of the helpers that work or wait for an answer, every two seconds. What an agent does
      * doesn't change the thread list, so the feed that reads that again doesn't tell. */
     const pulses = Stream.fromEffectSchedule(Effect.gen(function* () {
@@ -1317,7 +1324,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     })
 
     /** Thread `id` for its own page. */
-    const open = (id: string) => Option.map(find(id), (run) => Effect.gen(function* (): Effect.fn.Return<OpenThread, string> {
+    const open = (id: string) => Option.map(find(id), (run) => Effect.gen(function* (): Effect.fn.Return<Omit<OpenThread, "place">, string> {
       const { entries } = yield* current(run)
       const prompts = promptsOf(entries)
       const named = new Set([...prompts.flatMap((prompt) => namedIn(readPrompt(prompt))), ...(prompts[0]?.parent ? [prompts[0].parent] : [])])
@@ -1747,7 +1754,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return Effect.forEach([...runs.keys()].slice(-recent), (id) => Effect.andThen(reland(id), wake(id)), { discard: true }).pipe(Effect.andThen(watchHelpers), Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, reopenGoal, stopHelper, ask, guard, answer, retry, others, list, older, get, pulses, acts, open, crew, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, reopenGoal, stopHelper, ask, guard, answer, retry, others, list, older, merges, get, pulses, acts, open, crew, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not
@@ -1811,7 +1818,7 @@ const handlers = HttpApiBuilder.group(api, "turns", (group) =>
       const accounts = yield* Accounts
       return Stream.mergeAll<Announced, never, never>([
         Stream.map(turns.pulses, (data) => ({ id: "pulses", event: "pulses", data })),
-        Stream.map(turns.changes, counted("threads")), Stream.map(tree.changes, counted("tree")), Stream.map(accounts.changes, counted("accounts")),
+        Stream.map(turns.changes, counted("threads")), Stream.map(tree.changes, counted("tree")), Stream.map(accounts.changes, counted("accounts")), Stream.map(tree.moves, counted("places")),
       ], { concurrency: "unbounded" }).pipe(
         // New services took over, as after a server edit in development. Ending the feed makes the
         // browser connect again, to them.

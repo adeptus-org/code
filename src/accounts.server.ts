@@ -2,7 +2,7 @@ import { execFile, type ChildProcess } from "node:child_process"
 import { accessSync, constants } from "node:fs"
 import { delimiter, join } from "node:path"
 import { createInterface } from "node:readline"
-import { Context, Effect, FiberMap, Layer, Match, Option, Schema, SubscriptionRef } from "effect"
+import { Clock, Context, Effect, FiberMap, Layer, Match, Option, Schema, SubscriptionRef } from "effect"
 import { agentProcess } from "./agent.server"
 import type { Account, Provider } from "./threads"
 
@@ -38,15 +38,20 @@ const planEnv = () => {
 export interface AccountsOptions {
   /** The programs to run, for tests. */
   readonly commands?: Readonly<Record<Provider, ReadonlyArray<string>>>
+  /** How long an answer about the plans stands before `known` asks again, in milliseconds. */
+  readonly fresh?: number
 }
 
-export const makeAccounts = ({ commands }: AccountsOptions = {}) =>
+export const makeAccounts = ({ commands, fresh = 60_000 }: AccountsOptions = {}) =>
   Effect.gen(function* () {
     const programs = commands ?? { claude: ["claude"], codex: ["codex"] }
     /** The logins in progress, and why the last one failed. */
     const logins = yield* SubscriptionRef.make<Partial<Record<Provider, Account>>>({})
     const version = yield* SubscriptionRef.make(0)
-    const running = yield* FiberMap.make<Provider>()
+    /** What each agent said last, and when it was asked. */
+    const states = new Map<Provider, Account["state"]>()
+    let asked = -Infinity
+    const running = yield* FiberMap.make<Provider | "check">()
     const children = new Map<Provider, ChildProcess>()
 
     const show = (provider: Provider, account: Account | undefined) =>
@@ -56,27 +61,52 @@ export const makeAccounts = ({ commands }: AccountsOptions = {}) =>
       )
 
     const answer = (provider: Provider, ...args: ReadonlyArray<string>) =>
-      Effect.callback<{ readonly ok: boolean; readonly out: string }>((resume) => {
+      Effect.callback<{ readonly ok: boolean; readonly out: string; readonly late: boolean }>((resume) => {
         const [file, ...rest] = programs[provider]
         const child = execFile(file!, [...rest, ...args], { env: planEnv(), timeout: 15_000 }, (error, out, err) =>
-          resume(Effect.succeed({ ok: error === null, out: out + err })))
+          resume(Effect.succeed({
+            ok: error === null, out: out + err,
+            // It gave no answer: it took too long, or didn't start.
+            late: error !== null && typeof error.code !== "number",
+          })))
         return Effect.sync(() => { child.kill() })
       })
+    /** Whether the agent is signed in, or nothing when it didn't answer. */
     const connected = (provider: Provider) => Match.value(provider).pipe(
-      Match.when("claude", () => Effect.map(answer("claude", "auth", "status", "--json"), ({ out }) => Option.isSome(claudeStatus(out)))),
-      Match.when("codex", () => Effect.map(answer("codex", "login", "status"), ({ ok, out }) => ok && out.includes("ChatGPT"))),
+      Match.when("claude", () => Effect.map(answer("claude", "auth", "status", "--json"), ({ out, late }) => late ? undefined : Option.isSome(claudeStatus(out)))),
+      Match.when("codex", () => Effect.map(answer("codex", "login", "status"), ({ ok, out, late }) => late ? undefined : ok && out.includes("ChatGPT"))),
       Match.exhaustive,
     )
+    /** Keeps what an agent said. */
+    const learn = (provider: Provider, state: Account["state"]) => Effect.suspend(() => {
+      if (states.get(provider) === state) return Effect.void
+      states.set(provider, state)
+      return SubscriptionRef.update(version, (n) => n + 1)
+    })
 
     const read = (provider: Provider) =>
       Effect.gen(function* () {
         const login = (yield* SubscriptionRef.get(logins))[provider]
         if (login?.state === "connecting") return login
-        if (!commands && !installed(provider)) return { state: "missing" } satisfies Account
+        if (!commands && !installed(provider)) return yield* Effect.as(learn(provider, "missing"), { state: "missing" } satisfies Account)
         // A login that failed here may have been finished elsewhere since, so the agent is asked again.
-        if (yield* connected(provider)) return { state: "connected" } satisfies Account
+        const now = yield* connected(provider)
+        if (now !== undefined) yield* learn(provider, now ? "connected" : "disconnected")
+        if (now) return { state: "connected" } satisfies Account
         return login ?? ({ state: "disconnected" } satisfies Account)
       })
+    const check = Effect.all([read("claude"), read("codex")], { concurrency: 2, discard: true })
+
+    /** How the plans were when the agents were last asked, without waiting for them. An older answer has
+     * them asked again meanwhile, and `changes` tells if that is another one. */
+    const known = Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis
+      if (now - asked >= fresh) {
+        asked = now
+        yield* FiberMap.run(running, "check", check, { onlyIfMissing: true })
+      }
+      return Object.fromEntries(states) as Partial<Record<Provider, Account["state"]>>
+    })
 
     /** Runs Claude Code's login. It prints a link, then waits for the code that page shows, or for
      * a browser on this computer to finish by itself. */
@@ -132,6 +162,9 @@ export const makeAccounts = ({ commands }: AccountsOptions = {}) =>
         Effect.timeoutOption("15 minutes"),
         Effect.map(Option.getOrElse((): string | undefined => "Nobody finished the sign-in in 15 minutes.")),
         Effect.flatMap((error) => show(provider, error === undefined ? undefined : { state: "disconnected", error })),
+        // New thread asks for a plan until its agent says that it is connected.
+        Effect.andThen(read(provider)),
+        Effect.asVoid,
       )
 
     /** Starts the official login of `provider`, replacing one that is still open. */
@@ -156,10 +189,10 @@ export const makeAccounts = ({ commands }: AccountsOptions = {}) =>
       yield* show(provider, undefined)
     })
 
-    return { read, connect, finish, cancel, version: SubscriptionRef.get(version), changes: SubscriptionRef.changes(version) }
+    return { read, known, connect, finish, cancel, version: SubscriptionRef.get(version), changes: SubscriptionRef.changes(version) }
   })
 
 /** The plans the agents are signed in to, built once for the server in `appLayer`. */
 export class Accounts extends Context.Service<Accounts, Effect.Success<ReturnType<typeof makeAccounts>>>()("harness/Accounts") {
-  static readonly layer = Layer.effect(Accounts, makeAccounts())
+  static readonly layer = Layer.effect(Accounts, Effect.tap(makeAccounts(), ({ known }) => known))
 }
