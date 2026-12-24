@@ -664,6 +664,8 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .composer-area > .notice { padding: 0 2px 8px; }
 /* In a narrow thread the send button goes below the model, so both keep all of their words. */
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 8px 8px; }
+/* The model's name gets shorter before the buttons go to a next line, but "GPT-6.3" always fits. */
+.controls > .choices { flex: 1 1 160px; max-width: max-content; }
 .ends { display: flex; flex: none; align-items: center; gap: 2px; margin-left: auto; }
 
 /* The recording of a message box. It takes no room without one, but its status is always there. */

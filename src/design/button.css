@@ -72,6 +72,9 @@
 .picker, .text-button { min-width: 0; border-radius: var(--inner); background: transparent; }
 .picker { --py: 4px; --px: 7px; --pill: 14; height: 28px; color: var(--text2); font-weight: 500; }
 .picker .tx { overflow: hidden; text-overflow: ellipsis; }
+/* When room is short a `name` loses its last words, which go to a line that isn't seen. What follows it stays. */
+.picker .tx:has(> .name) { display: flex; }
+.picker .name { min-width: 0; height: 1lh; overflow: hidden; white-space: normal; }
 .picker small { margin-left: 6px; color: var(--text3); font-size: inherit; font-weight: 400; }
 .picker .ico { color: var(--text3); }
 .text-button { --py: 5px; --px: 7px; --pill: 15; flex: none; height: 30px; color: var(--text3); }

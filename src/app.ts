@@ -222,7 +222,7 @@ const modelPicker = (ui: Page.TemplateUI, { at, form, model, effort, providers, 
   readonly onModel: (model: Model) => Effect.Effect<void>
   readonly onEffort: (effort: Effort) => Effect.Effect<void>
 }) =>
-  choices(ui, { look: "flat", text: [unseen(ui, "Model: "), modelOptions.find((option) => option.value === model)?.label ?? modelName(model),
+  choices(ui, { look: "flat", text: [unseen(ui, "Model: "), ui.el("span", { class: "name" }, modelOptions.find((option) => option.value === model)?.label ?? modelName(model)),
     ui.el("small", {}, unseen(ui, "Effort: "), effortLabel(effort))] },
     ...(["claude", "codex"] as const).map((id) => {
       const name = id === "claude" ? "Claude Code" : "Codex"
