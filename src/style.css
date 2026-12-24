@@ -97,7 +97,7 @@ summary.group:hover { color: var(--text2); }
 .thread-link[data-need] .glyph { margin-top: 2px; }
 .thread-link > .tile { align-self: center; }
 /* The page that a link leads to waits for its whole conversation. */
-a[data-navigation="pending"] { opacity: 0.6; cursor: progress; }
+a:is([data-navigation="pending"], [aria-busy="true"]) { opacity: 0.6; cursor: progress; }
 .thread-link .words { flex: 1; min-width: 0; }
 .thread-link :is(.title, .why) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-link[data-strong] .title { font-weight: 500; }

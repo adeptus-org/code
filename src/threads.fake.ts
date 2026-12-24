@@ -36,11 +36,11 @@ export const fakeThreads = (removed = new Set<string>(), current = thread, offli
   Log.toLayer(({ id }) => Effect.succeed(removed.has(id) || (id !== current.id && id !== "b2") ? null : { after: 0, seen: logOf(current).length, entries: logOf(current) })),
   Merged.toLayer(() => Effect.succeed([])),
   Actions.toLayer(() => Effect.succeed({ now: 0, acts: [] })),
-  Thread.toLayer(({ id, with: side }) => offline("/_data/thread") ? Effect.fail(new Query.TransportError({ path: "/_data/thread", message: "offline" })) : Effect.succeed({
+  Thread.toLayer(({ id }) => offline("/_data/thread") ? Effect.fail(new Query.TransportError({ path: "/_data/thread", message: "offline" })) : Effect.succeed({
     ...repository,
     layout,
-    ...(id === current.id && !removed.has(id) ? open(current) : { id: null }),
+    ...(removed.has(id) ? { id: null } : id === current.id ? open(current)
+      : id === "b2" ? { ...open(current), id, ...(helper && { parent: current.id, others: [current] }) } : { id: null }),
     crew: null,
-    beside: side === "b2" && !removed.has(side) ? { ...open(current), id: side, ...(helper && { parent: current.id, others: [current] }) } : null,
   })),
 )

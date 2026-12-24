@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twenty findings are open: items 1, 2, 3, 4 and 6 to 21. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twenty-two findings are open: items 1, 2, 3, 4 and 6 to 23. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -44,6 +44,8 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | Nothing public says that the server's page isn't taken over yet | Open, item 19, with a workaround |
 | A link shows no sign while a guard waits | Open, item 20, avoided |
 | A load has no time limit, and a click joins one that was left | Open, item 21, with a workaround |
+| `invalidate` drops what was kept, and starts the load of a navigation again | Open, item 22, avoided |
+| A link that is drawn anew loses its pending mark | Open, item 23, with a workaround |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -355,7 +357,7 @@ yield* Effect.repeat(Board.invalidate({}), Schedule.spaced("500 millis"))
 
 Handling the feed's messages one at a time doesn't help, because `invalidate` doesn't wait for the read. `get` after it can wait for one query, but its caller has to know the arguments. After `invalidateAll` only the router knows which entries are on screen.
 
-**Workaround:** `paced` in `src/turn.ts`. It remembers in a sliding queue of one that something changed, waits for the loads of the keys in the store's `expirations` with `Loads.inFlight`, and only then invalidates. It takes `Loads` and `Store` from `@adeptus/core/advanced`, and finds a query's keys by its name in them. It also starts a load again that doesn't answer within 10 seconds, and gives each further try twice as long. Neither a query nor its endpoint has a time limit, so otherwise a request that hangs keeps the old data on screen until something else changes.
+**Workaround:** `paced` and `pacedWorkspace` in `src/turn.ts`. They remember in a sliding queue of one that something changed, wait for the loads of the keys in the store's `expirations` with `Loads.inFlight`, and only then invalidate. They take `Loads` and `Store` from `@adeptus/core/advanced`, and find a query's keys by its name in them. They also start a load again that doesn't answer within 10 seconds, and give each further try twice as long. Neither a query nor its endpoint has a time limit, so otherwise a request that hangs keeps the old data on screen until something else changes.
 
 **Suggested change:** an option for refreshes behind the screen, such as `invalidate(args, { during: "finish" })`: a load that runs is finished and drawn, and one more follows if the entry was expired meanwhile. Replacing it is still right for a person's own write. If that isn't wanted, an `invalidate` that can be awaited until the screen has read again would do. `live-events.md` should say what happens when messages come faster than a load. A time limit for refreshes behind the screen, with a longer one after each try, would take care of requests that hang.
 
@@ -393,7 +395,7 @@ const page = Page.define({
 
 **Reproduction:** a page whose query has `staleTime: "5 seconds"`. Open it, go to another page, let its data change on the server, wait 6 seconds and go Back.
 
-**Where the workaround is:** `loadAgain` in `src/app.ts`. Unless the page is open, its guard gives the kept entry a lifetime of zero with `store.adopt(key, data, { lifetime: Store.spent })`, so the router loads it as on a first visit. It needs `Store` from `@adeptus/core/advanced`.
+**Where the workaround is:** `loadAgain` in `src/app.ts`. Unless the page is open, its guard gives a kept entry that is stale a lifetime of zero with `store.adopt(key, data, { lifetime: Store.spent })`, so the router loads it as on a first visit. It needs `Store` from `@adeptus/core/advanced`.
 
 **Suggested change:** a `whenStale` that can tell the two apart, such as `"wait-on-arrival"`: wait when the navigation shows a new screen, and draw when it keeps the one that is there.
 
@@ -435,9 +437,33 @@ Follow a link to it: the link isn't marked during the 3 seconds.
 
 **Reproduction:** a page whose query's request hangs once. Follow a link to it, follow another link, and within 5 s the first one again. The page never opens, though a new request would be answered.
 
-**Where the workaround is:** `endLeft`, `inTime` and `endLeftLoads` in `src/turn.ts`. Each read has a limit, and then its load is ended with `Loads.inFlight(key)` and `abandon`. The same happens to a page's load when `RouterStatus.navigation` moves on to another address.
+**Where the workaround is:** `endLeft` and `endLeftLoads` in `src/turn.ts`. A page's load is ended with `Loads.inFlight(key)` and `abandon` when `RouterStatus.navigation` moves on to another address. Inside `fetch`, the page's query calls the fetchers of the queries that it needs directly (`uncached` in the same file) instead of with `get`, each with `Effect.timeout`, so that a limit also ends the request.
 
 **Suggested change:** a `timeout` for a query and for a page's load, which fails with a typed error and ends the request. And let a navigation that the reader started join a load that was left only while it is younger than, say, a second, or let a query set the grace.
+
+## 22. `invalidate` drops what was kept, and starts the load of a navigation again
+
+**Expected:** `invalidate` says that an answer is old. What was kept can still be shown if the server then fails, and a navigation that is loading goes on: it opens with its answer, and what changed meanwhile is read behind it.
+
+**What happens (0.7.1):** the entry is emptied, so `store.peek` finds nothing. A load under way whose key, or a key that it read with `get`, expires is thrown away when it lands and starts again. With a feed that says "some thread changed", the only thing to call is `invalidateAll`, so an event about one thread makes the app forget all the others and holds back every page that is opening.
+
+**Reproduction:** a page whose query takes 4 seconds. Follow a link to it, and call `invalidateAll` after 1, 2 and 3 seconds: the page opens after 8 seconds instead of 4, and later if the calls go on. For the other half: open the page, go elsewhere, call `invalidateAll`, let the server fail, and go back: `peek` gives nothing to fall back on.
+
+**What the app does instead:** it never invalidates its threads. `Logs` in `src/turn.ts` keeps the last good answer of each thread apart from the cache, the feed reads only the threads on screen, and `store.update` puts the result into the shown page's entry. That entry isn't tied to the time of the read, so the app counts the feed's events itself to know what is older than the last change.
+
+**Suggested change:** let `invalidate` keep the old value, marked as expired, for `peek` and for a fallback when the load fails. Add a way to refresh only what is on screen, such as `Query.refreshShown`, and an option by which a navigation's load isn't started again but followed by a refresh.
+
+## 23. A link that is drawn anew loses its pending mark
+
+**Expected:** a link that was followed has `data-navigation="pending"` until its page opens, also when the list around it changes meanwhile.
+
+**What happens (0.7.1):** the router marks the element that was clicked (`Marks.js`). When a refresh moves the row to another group, it is a new element without the mark, and the page looks as if the click was forgotten.
+
+**Reproduction:** two keyed lists in a layout, whose query moves an item from one to the other. Follow the item's link to a slow page, and refresh the layout's query while it loads.
+
+**Where the workaround is:** `stayPending` in `src/app.ts`. A ref on each row sets the mark on a new link while `RouterStatus.navigation` is `Pending` with its address.
+
+**Suggested change:** after a drawing, if the marked element has left the document, mark the link in it that has the same `data-router-key` or address.
 
 ## What worked
 

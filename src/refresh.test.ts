@@ -1,4 +1,4 @@
-import { Context, Effect, Fiber, Layer, Option, SubscriptionRef } from "effect"
+import { Context, Effect, Fiber, Layer, SubscriptionRef } from "effect"
 import { TestClock } from "effect/testing"
 import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
@@ -8,11 +8,9 @@ import * as Cache from "@adeptus/core/cache"
 import { Testing } from "@adeptus/core/testing"
 import type { RefreshStatus } from "@adeptus/core/web"
 import { app } from "./app"
-import { fakeThreads, logOf, thread } from "./threads.fake"
+import { feeding } from "./feed.fake"
+import { fakeThreads } from "./threads.fake"
 import { Thread, Workspace } from "./threads"
-import { LiveFeed, Logs, readOn, unread } from "./turn"
-
-const logOnScreen = (id: string) => ({ ...logOf(thread).reduce(readOn, unread(id)), seen: 3 })
 
 /** An open page at `href` over a server whose reads take 700 ms. Both of its reads tell the newest change they saw. */
 const opened = (href: string) => Effect.gen(function* () {
@@ -38,20 +36,15 @@ const opened = (href: string) => Effect.gen(function* () {
   })
   const fake = yield* Layer.build(fakeThreads())
   const [workspace, readThread] = [Context.get(fake, Workspace), Context.get(fake, Thread)]
-  // No pane is drawn here, so this tells what theirs would: that the threads are on screen.
-  const show = (ids: ReadonlyArray<string | undefined>) => Effect.map(Effect.serviceOption(Logs), Option.map((logs) => {
-    for (const id of ids) if (id !== undefined && !logs.isOpen(id)) logs.open(id, () => logOnScreen(id))
-  }))
-  const services = Layer.mergeAll(
+  const { services, feed: start } = yield* feeding(Layer.mergeAll(
     fakeThreads(),
     Layer.succeed(Workspace, (args, fetch) => slowly("/_data/workspace", (change) => Effect.map(workspace(args, fetch), (data) => ({ ...data, project: "change " + change })))),
-    Layer.succeed(Thread, (args, fetch) => slowly("/_data/thread", (change) => Effect.map(Effect.tap(readThread(args, fetch), () => show([args.id, args.with])), (data) => ({ ...data, project: "change " + change })))),
-  )
+    Layer.succeed(Thread, (args, fetch) => slowly("/_data/thread", (change) => Effect.map(readThread(args, fetch), (data) => ({ ...data, project: "change " + change })))),
+  ))
   const opening = yield* Effect.forkChild(Testing.router(app, { url: href, services: Layer.merge(services, Store.ports(Cache.memory)) }))
   yield* TestClock.adjust("2 seconds")
   const router = yield* Fiber.join(opening)
-  const feed = yield* Layer.build(LiveFeed.layer.pipe(Layer.provide(services))).pipe(
-    Effect.map((context) => Context.get(context, LiveFeed)), Store.provide(router.store))
+  const feed = yield* start(router)
   yield* feed.watch({ threads: 0, tree: 0, accounts: 0, places: 0 }, yield* SubscriptionRef.make<RefreshStatus>({ _tag: "Idle" }))
   yield* TestClock.adjust(0)
   Object.assign(loads, { started: 0, ended: 0, cut: 0 })
@@ -125,7 +118,8 @@ it.effect("shows the last change after a load that fails, and after the connecti
 for (const href of ["/inbox", "/t/a1?with=b2"]) {
   it.effect(`starts a load at ${href} that hangs again when nothing else changes, and waits longer each time`, () => Effect.gen(function* () {
     const { server, loads, change, pass, shown } = yield* opened(href)
-    const reads = href === "/inbox" ? 1 : 2
+    // The list, and each of the two threads.
+    const reads = href === "/inbox" ? 1 : 3
     server.takes = 3_600_000
     yield* change
     yield* pass(9500)
@@ -172,7 +166,8 @@ it.effect("gets the data of a server that takes 12 seconds, and loses only the f
 for (const href of ["/inbox", "/t/a1?with=b2"]) {
   it.effect(`is right at ${href} within one load after the connection came back, however long the tries before took`, () => Effect.gen(function* () {
     const { server, loads, sources, tell, change, pass, shown } = yield* opened(href)
-    const reads = href === "/inbox" ? 1 : 2
+    // The list, and each of the two threads.
+    const reads = href === "/inbox" ? 1 : 3
     /** The browser connects again by itself, and the server starts with its counts. */
     const outage = (millis: number) => Effect.gen(function* () {
       sources[0]!.dispatchEvent(new Event("error"))

@@ -341,7 +341,7 @@ const reads = Layer.unwrap(Effect.gen(function* () {
     const [threads, older] = [listed.map(whole), rest?.map(whole)]
     return { ...repository, layout: picked, versions, ...gitState, checkout: placeOf(tree, "", false), plans: yield* accounts.known, builders: helpers(), read: builders.read() && merges.read(), main: mainOf([...threads, ...older ?? []]), threads, ...(older && { older }) }
   })),
-  Thread.toLayer(({ id, with: other }) =>
+  Thread.toLayer(({ id }) =>
     Effect.gen(function* () {
       const read = (key: string) => Option.match(turns.open(key), { onNone: () => Effect.succeed(null),
         onSome: (open) => Effect.gen(function* () {
@@ -350,8 +350,7 @@ const reads = Layer.unwrap(Effect.gen(function* () {
           return { ...thread, ...(thread.conversation && { conversation: wholeOf(thread.conversation, helpers, true) }), place: placeOf(tree, thread.shares ?? key, thread.apart === true || thread.shares !== undefined, thread.conversation?.branch) }
         }) })
       const thread = yield* read(id)
-      const beside = other === undefined || other === id ? null : yield* read(other)
-      return { ...repository, layout: yield* layout, ...(thread ?? { id: null }), beside, crew: Option.getOrNull(yield* turns.crew(id)) }
+      return { ...repository, layout: yield* layout, ...(thread ?? { id: null }), crew: Option.getOrNull(yield* turns.crew(id)) }
     }),
   ))
 }))

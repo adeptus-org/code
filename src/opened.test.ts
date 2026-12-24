@@ -6,12 +6,13 @@ import { Query } from "@adeptus/core"
 import { Store } from "@adeptus/core/advanced"
 import * as Cache from "@adeptus/core/cache"
 import { Testing } from "@adeptus/core/testing"
-import type { NavigationStatus } from "@adeptus/core/web"
+import type { NavigationStatus, RefreshStatus } from "@adeptus/core/web"
 import { app } from "./app"
 import { drawing, find, paneOf, textOf } from "./page.fake"
+import { feeding } from "./feed.fake"
 import { fakeThreads, logOf, thread } from "./threads.fake"
 import { Thread } from "./threads"
-import { compact, LiveFeed, Log, Logs, Opened, readOn, SideTurn, Turn, unread, type Entry, type TurnEvent } from "./turn"
+import { compact, Log, Logs, Opened, readOn, SideTurn, Turn, unread, type Entry, type TurnEvent } from "./turn"
 
 const ask = (text: string): TurnEvent => ({ _tag: "prompt", text, mode: "build", model: "opus", effort: "high" })
 const done: TurnEvent = { _tag: "done", ok: true, ms: 100 }
@@ -139,26 +140,35 @@ it.effect("reads a thread beside on its own", () =>
   }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
 )
 
-/** The app over a server whose answers take `takes`, or fail for the logs in `broken`. */
+/** The app over a server whose answers take `takes`, or never come or fail for the reads in `hangs` and `broken`. Its
+ * project's name tells the newest change. */
 const served = Effect.gen(function* () {
-  const server = { takes: 0 as number | "forever", broken: new Set<string>(), asked: 0 }
+  const server = { takes: 0 as number | "forever", hangs: new Set<string>(), broken: new Set<string>(), asked: 0, change: 0 }
   const answer = <A, E, R>(path: string, id: string, read: Effect.Effect<A, E, R>) => Effect.suspend(() => {
     server.asked++
     const { takes } = server
-    return Effect.andThen(takes === "forever" ? Effect.never : Effect.sleep(takes), Effect.suspend((): Effect.Effect<A, E | Query.TransportError, R> =>
+    return Effect.andThen(takes === "forever" || server.hangs.has(path + id) ? Effect.never : Effect.sleep(takes), Effect.suspend((): Effect.Effect<A, E | Query.TransportError, R> =>
       server.broken.has(path + id) ? Effect.fail(new Query.TransportError({ path: "/_data/" + path, message: "500" })) : read))
   })
   const fake = yield* Layer.build(fakeThreads())
   const [read, readLog] = [Context.get(fake, Thread), Context.get(fake, Log)]
-  const services = Layer.mergeAll(fakeThreads(),
-    Layer.succeed(Thread, (args, fetch) => answer("thread", args.with ?? args.id, read(args, fetch))),
-    Layer.succeed(Log, (args, fetch) => answer("log", args.id, Effect.map(readLog(args, fetch), (log) => log && { ...log, after: args.after, entries: log.entries.slice(args.after) }))))
+  const { services, feed: start } = yield* feeding(Layer.mergeAll(fakeThreads(),
+    Layer.succeed(Thread, (args, fetch) => answer("thread", args.id, Effect.map(read(args, fetch), (data) => ({ ...data, project: "change " + server.change })))),
+    Layer.succeed(Log, (args, fetch) => answer("log", args.id, Effect.map(readLog(args, fetch), (log) => log && { ...log, after: args.after, entries: log.entries.slice(args.after) })))))
   const router = yield* Testing.router(app, { services: Layer.merge(services, Store.ports(Cache.memory)) })
   const settle = Effect.repeat(TestClock.adjust(0), { times: 9 })
   /** Follows a link, and answers with the state once all that needs no time has happened. */
   const click = (href: string) => Effect.andThen(Effect.forkChild(Effect.exit(router.navigate(href))), Effect.andThen(settle, router.state))
   const pass = (time: Parameters<typeof TestClock.adjust>[0]) => Effect.andThen(TestClock.adjust(time), Effect.andThen(settle, router.state))
-  return { server, services, router, click, pass }
+  /** Starts the feed. It answers how to tell that some thread changed. */
+  const listen = Effect.gen(function* () {
+    yield* sources
+    const feed = yield* start(router)
+    yield* feed.watch({ threads: 0, tree: 0, accounts: 0, places: 0 }, yield* SubscriptionRef.make<RefreshStatus>({ _tag: "Idle" }))
+    yield* settle
+    return { feed, change: Effect.andThen(Effect.sync(() => { Source.opened.at(-1)!.dispatchEvent(new MessageEvent("threads", { data: String(++server.change) })) }), settle) }
+  })
+  return { server, router, feed: start(router), listen, click, pass }
 })
 
 it.effect("says that a thread loads as soon when it was open before as on a first visit", () =>
@@ -189,9 +199,9 @@ it.effect("gives up on a server that doesn't answer, and asks it again on the ne
 
 it.effect("asks the server again when the reader comes back to a thread that they left while it loaded", () =>
   Effect.gen(function* () {
-    const { server, services, router, click, pass } = yield* served
+    const { server, feed: start, click, pass } = yield* served
     const navigation = yield* SubscriptionRef.make<NavigationStatus>({ _tag: "Idle" })
-    const feed = yield* Layer.build(LiveFeed.layer.pipe(Layer.provide(services))).pipe(Effect.map((context) => Context.get(context, LiveFeed)), Store.provide(router.store))
+    const feed = yield* start
     yield* Effect.forkChild(feed.endLeft(navigation))
     yield* pass(0)
     server.takes = "forever"
@@ -253,6 +263,110 @@ it.effect("draws a failure only in the pane that it is of", () =>
       expect(find(paneOf(page, failed), (node) => node.tag === "a" && textOf(node) === "Try again")?.attributes.href).toBe("/t/a1?with=b2")
       expect(textOf(find(paneOf(page, other), (node) => node.attributes.class === "reply")!)).toBe("Reply 1")
       expect(textOf(paneOf(page, other))).not.toContain("Could not load")
+    }
+  }),
+)
+
+it.effect("opens what is kept of a thread also after another one changed", () =>
+  Effect.gen(function* () {
+    const { server, listen, click, pass } = yield* served
+    yield* click("/t/a1")
+    const { change } = yield* listen
+    yield* click("/t/b2")
+    yield* pass("6 seconds")
+    yield* change
+    server.takes = "forever"
+    yield* click("/t/a1")
+    expect((yield* pass(4999)).screen.href).toBe("/t/b2")
+    expect((yield* pass(1)).screen).toMatchObject({ _tag: "Ready", href: "/t/a1", data: { id: "a1", late: true, log: { seen: 3 } } })
+    // What is missing comes behind it, once the server answers.
+    server.takes = 0
+    expect((yield* pass("20 seconds")).screen).toMatchObject({ data: { project: "change 1" } })
+    yield* click("/t/b2")
+    yield* pass("6 seconds")
+    yield* change
+    server.broken = new Set(["threada1", "loga1"])
+    expect((yield* click("/t/a1")).screen).toMatchObject({ _tag: "Ready", href: "/t/a1", data: { id: "a1", late: true } })
+  }),
+)
+
+it.effect("opens a thread after one load, however much changes meanwhile", () =>
+  Effect.gen(function* () {
+    const { server, listen, click, pass } = yield* served
+    yield* click("/t/a1")
+    const { change } = yield* listen
+    server.takes = 4000
+    // A first visit, and one to a thread that is kept.
+    for (const [href, from] of [["/t/b2", "/t/a1"], ["/t/a1", "/t/b2"]] as const) {
+      expect((yield* click(href)).origin).toMatchObject({ phase: "pending", href })
+      for (let second = 1; second < 4; second++) {
+        yield* pass(1000)
+        yield* change
+      }
+      expect((yield* pass(999)).screen.href).toBe(from)
+      expect((yield* pass(1)).screen).toMatchObject({ _tag: "Ready", href })
+      // It shows the last change soon after.
+      expect((yield* pass(9000)).screen).toMatchObject({ href, data: { project: "change " + server.change } })
+    }
+  }),
+)
+
+it.effect("asks the server for the page on screen after an action, and not what is kept here", () =>
+  Effect.gen(function* () {
+    const { server, router, listen, click, pass } = yield* served
+    yield* click("/t/a1?with=b2")
+    yield* listen
+    server.change++
+    server.takes = 600
+    // The router does the same to the page whose form was sent.
+    yield* Opened.invalidateAll.pipe(Store.provide(router.store))
+    yield* pass(599)
+    expect((yield* pass(1)).screen).toMatchObject({ _tag: "Ready", data: { id: "a1", project: "change 1", beside: { id: "b2", log: { seen: 3 } } } })
+  }),
+)
+
+it.effect("reads one thread on while the one beside hangs", () =>
+  Effect.gen(function* () {
+    for (const hangs of [["logb2"], ["logb2", "threadb2"]]) {
+      const { server, listen, click, pass } = yield* served
+      yield* click("/t/a1")
+      const { change } = yield* listen
+      server.hangs = new Set(hangs)
+      yield* click("/t/a1?with=b2")
+      expect((yield* pass("30 seconds")).screen).toMatchObject({ _tag: "Ready", href: "/t/a1?with=b2", data: { id: "a1", beside: null, failed: "side" } })
+      for (let i = 0; i < 3; i++) {
+        yield* change
+        expect((yield* pass(0)).screen).toMatchObject({ data: { id: "a1", project: "change " + server.change, failed: "side" } })
+        yield* pass(500)
+      }
+      // The other one comes by itself once the server answers.
+      server.hangs.clear()
+      expect((yield* pass("2 minutes")).screen).toMatchObject({ data: { id: "a1", beside: { id: "b2", log: { seen: 3 } } } })
+    }
+  }),
+)
+
+it.effect("tries again to load one thread, and leaves the other one on screen", () =>
+  Effect.gen(function* () {
+    // Whether the one that works was open before or not.
+    for (const before of ["/t/a1", "/inbox"]) {
+      const { server, listen, click, pass } = yield* served
+      yield* click(before)
+      server.broken = new Set(["threadb2", "logb2"])
+      expect((yield* click("/t/a1?with=b2")).screen).toMatchObject({ _tag: "Ready", data: { id: "a1", log: { seen: 3 }, beside: null, failed: "side" } })
+      const { feed } = yield* listen
+      yield* feed.tryAgain("side")
+      expect((yield* pass(0)).screen).toMatchObject({ _tag: "Ready", data: { id: "a1", beside: null, failed: "side" } })
+      expect(yield* SubscriptionRef.get(feed.trying)).toBeUndefined()
+      server.takes = 1000
+      server.broken.clear()
+      yield* feed.tryAgain("side")
+      yield* pass(999)
+      expect(yield* SubscriptionRef.get(feed.trying)).toBe("side")
+      const { screen } = yield* pass(1)
+      expect(screen).toMatchObject({ _tag: "Ready", data: { id: "a1", beside: { id: "b2", log: { seen: 3 } } } })
+      expect(screen).not.toHaveProperty("data.failed")
+      expect(yield* SubscriptionRef.get(feed.trying)).toBeUndefined()
     }
   }),
 )

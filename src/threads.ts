@@ -328,8 +328,8 @@ export const layoutIn = (cookies: string | null): Layout =>
   (cookies ?? "").split(/;\s*/).includes(layoutCookie + "=sides") ? "sides" : "sidebar"
 
 const repository = { project: Schema.String, providers: Providers, layout: Layout }
-/** A thread page's read: its thread, and the one open beside it at `?with=`, if any. Both come in
- * one read so the server draws both panes, which a page without JavaScript needs. */
+/** What one pane shows of its thread. The one beside, at `?with=`, has a read of its own, so that neither waits for
+ * the other. */
 // A failed background refresh keeps the last screen. Missing panes are successful reads
 // so the router can replace their composers even when the other pane is still live.
 /** A helper's name and mark, for a commander's message box and its messages. */
@@ -400,17 +400,17 @@ export const CrewView = Schema.Struct({
   report: Schema.optional(Schema.Struct({ text: Schema.String, at: Schema.Number })),
 })
 export type CrewView = typeof CrewView.Type
-// The crew is that of the page's own thread, if it is in one.
-const panes = { ...repository, beside: Schema.NullOr(OpenThread), crew: Schema.NullOr(CrewView) }
-export const MissingThread = Schema.Struct({ ...panes, id: Schema.Null })
+// The crew that the thread is in, if any. Only that of the page's own thread is shown.
+const page = { ...repository, crew: Schema.NullOr(CrewView) }
+export const MissingThread = Schema.Struct({ ...page, id: Schema.Null })
 export const ThreadView = Schema.Union([
-  Schema.Struct({ ...panes, ...OpenThread.fields }),
+  Schema.Struct({ ...page, ...OpenThread.fields }),
   MissingThread,
 ])
 export type ThreadView = typeof ThreadView.Type
 
 export class Thread extends Query.Service<Thread>()("harness/Thread", {
-  args: { id: Schema.String, with: Schema.optional(Schema.String) },
+  args: { id: Schema.String },
   // Long enough for the live feed to check that a reload worked without reading again.
   staleTime: "5 seconds",
   success: ThreadView,
