@@ -175,6 +175,41 @@ const modelName = (id: string) => {
 
 const seconds = (value: number) => value.toFixed(1) + " s"
 
+/** The panel open beside the page. The shell draws the changes, and a thread's page its crew: without a sidebar, `crew` are
+ * its jobs, and with one its helpers. The crew
+ * view, `now` or `history`, takes the conversation's place, or is a sheet on a phone. `map` was its address before. `thread` is
+ * the left part of the layout without a sidebar, where a narrow window has room for one. */
+const Panel = Schema.optional(Schema.Literals(["crew", "changes", "now", "history", "map", "thread"]))
+
+/** The job in the crew whose form is open, or `new` for one that is being added. So its form opens without JavaScript, and Back closes it. */
+const JobForm = Schema.optional(Schema.String)
+
+/** What the shell and a thread's page have in their addresses. They are defined with these, and so are the links to a
+ * thread below: those with `app.href` would need the whole app, which draws them. */
+const shellSearch = { panel: Panel, details: Schema.optional(Schema.String) }
+const threadPath = "/t/:id"
+const threadParams = { id: Schema.String }
+// The step whose inspector is open, so it can be shared and Back closes it.
+// `manage` opens the rename or delete dialog from a link, so they work without JavaScript.
+// `with` is a second thread, open beside this one.
+const threadSearch = {
+  step: Schema.optional(Schema.String),
+  manage: Schema.optional(Schema.Literals(["rename", "delete"])),
+  with: Schema.optional(Schema.String),
+  panel: Panel,
+  job: JobForm,
+  // The helper that the message box writes about, in its commander's thread.
+  about: Schema.optional(Schema.String),
+  // Someone came here to write, so the message box takes the focus.
+  write: Schema.optional(Schema.Literal("1")),
+}
+const threadRoute = Route.define({ params: Schema.Struct(threadParams), search: Schema.Struct(threadSearch) })
+const addresses = Route.tree([{ path: "/", layout: Route.define({ search: Schema.Struct(shellSearch) }), children: [{ path: "t/:id", route: threadRoute }] }])
+
+export const threadHref = (id: string, { turn, ...search }: { readonly panel?: "crew" | "changes" | undefined; readonly turn?: number | undefined; readonly about?: string | undefined; readonly step?: string | undefined; readonly write?: "1" | undefined } = {}): string =>
+  addresses.href(threadRoute, { id }, { search }) + (turn ? "#turn-" + turn : "")
+export const pairHref = (main: string, side: string): string => addresses.href(threadRoute, { id: main }, { search: { with: side } })
+
 /** The room the window has. A phone shows one thing at a time, and only a wide window has room for a
  * panel beside the page. The server can't know, and a page without JavaScript never does, so there
  * the panel stays and nothing covers it. */
@@ -3358,7 +3393,6 @@ const rememberPair = Page.ref<HTMLElement, { readonly id: string; readonly with:
     if (pair) saveStored(lastPair, JSON.stringify([id, side]))
   }),
 )
-const pairHref = (main: string, side: string): string => app.href(threadPage, { id: main }, { search: { with: side } })
 const readPair = Page.ref<HTMLElement, { show: (href: string) => Effect.Effect<void> }>()((_, { show }) =>
   Option.match(Option.flatMap(readStored(lastPair), decodePair), {
     onNone: () => Effect.void,
@@ -3585,15 +3619,6 @@ export const connectWords = (plans: Partial<Record<Provider, Account["state"]>>)
   return without.length === 0 ? [] : [`Connect your ${without.join(" and ")} ${without.length === 1 ? "plan" : "plans"}`]
 }
 
-/** The panel open beside the page. The shell draws the changes, and a thread's page its crew: without a sidebar, `crew` are
- * its jobs, and with one its helpers. The crew
- * view, `now` or `history`, takes the conversation's place, or is a sheet on a phone. `map` was its address before. `thread` is
- * the left part of the layout without a sidebar, where a narrow window has room for one. */
-const Panel = Schema.optional(Schema.Literals(["crew", "changes", "now", "history", "map", "thread"]))
-
-/** The job in the crew whose form is open, or `new` for one that is being added. So its form opens without JavaScript, and Back closes it. */
-const JobForm = Schema.optional(Schema.String)
-
 /** What a thread that hasn't started is called. Without a sidebar each is a conversation with a crew. */
 const newName = (layout: Layout) => layout === "sides" ? "New conversation" : "New thread"
 
@@ -3767,11 +3792,6 @@ export const mainPage = Page.define({
   view: (page, ui) => ui.el("div", { class: "thread main-page" },
     MainScreen(ui, { data: page.data, threads: everyThread(page.data), commit: { name: "intent", value: "commit" }, merge: { name: "intent", value: "merge" }, away: { name: "intent", value: "putAway" } })),
 })
-
-// Its written return type keeps threadPage's own view, which links to other threads, from making the
-// page's type refer to itself.
-const threadHref = (id: string, { turn, ...search }: { readonly panel?: "crew" | "changes" | undefined; readonly turn?: number | undefined; readonly about?: string | undefined; readonly step?: string | undefined; readonly write?: "1" | undefined } = {}): string =>
-  app.href(threadPage, { id }, { search }) + (turn ? "#turn-" + turn : "")
 
 /** Each of the side pane's forms names its thread, since the page's own is the other one. */
 const threadField = (ui: Page.TemplateUI, id: string) => ui.el("input", { type: "hidden", name: "thread", value: id })
@@ -5173,23 +5193,10 @@ const NotLoaded = Page.component({ uses: { router: RouterStatus }, follows: ({ r
     ui.el("div", { class: "not-loaded" }, buttonLink(ui, { look: "main", href: page.href, text: "Try again" }))))
 
 export const threadPage = Page.define({
-  path: "/t/:id",
+  path: threadPath,
   guard: besideLead,
-  params: { id: Schema.String },
-  // The step whose inspector is open, so it can be shared and Back closes it.
-  // `manage` opens the rename or delete dialog from a link, so they work without JavaScript.
-  // `with` is a second thread, open beside this one.
-  search: {
-    step: Schema.optional(Schema.String),
-    manage: Schema.optional(Schema.Literals(["rename", "delete"])),
-    with: Schema.optional(Schema.String),
-    panel: Panel,
-    job: JobForm,
-    // The helper that the message box writes about, in its commander's thread.
-    about: Schema.optional(Schema.String),
-    // Someone came here to write, so the message box takes the focus.
-    write: Schema.optional(Schema.Literal("1")),
-  },
+  params: threadParams,
+  search: threadSearch,
   query: ({ params, search }: QueryContext<{ readonly id: string }, { readonly with?: string }>) =>
     Route.query(Opened, { id: params.id, with: search.with }),
   provides: Layer.mergeAll(Turn.layer, SideTurn.layer, Picks.layer, Drafts.layer),
@@ -5402,7 +5409,6 @@ const fitScreen = Page.ref<HTMLElement>()((element, _, signal) => Effect.sync(()
   fit()
 }))
 
-/** The shell from design/harness.pen: threads on the left, the thread, and its changes. */
 /** Says in the address that the changes show, where a helper without its commander has nothing else beside it. So
  * they stay, with the message written there, when it starts a helper. */
 const stayOnChanges = Page.ref<HTMLElement, { readonly href: string }>()((_, { href }) => Effect.flatMap(Navigator, (nav) => {
@@ -5416,10 +5422,11 @@ const stayOnChanges = Page.ref<HTMLElement, { readonly href: string }>()((_, { h
   )
 }))
 
+/** The shell from design/harness.pen: threads on the left, the thread, and its changes. */
 export const shell = App.layout({
   path: "/",
   query: () => Route.query(Workspace, {}),
-  search: { panel: Panel, details: Schema.optional(Schema.String) },
+  search: shellSearch,
   // The tabs' width follows their names, so another font would move them after the first paint.
   head: (page) => page._tag === "Ready" && page.data.layout === "sides"
     ? { links: ["Regular", "Medium"].map((weight) => ({ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: `/fonts/allo/Allo-${weight}.woff2` })) } : {},
