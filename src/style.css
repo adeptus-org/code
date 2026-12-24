@@ -1104,6 +1104,9 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .crew-jobs h2 { margin: 0 0 3px; color: var(--text); font-size: 17px; font-weight: 500; line-height: 1.42; letter-spacing: -0.01em; outline: none; }
 .crew-jobs > header > small { flex: none; color: var(--text3); font-size: 11px; line-height: 16px; }
 .crew-jobs > .notice { padding-bottom: 16px; }
+.line-still { display: flex; gap: 8px; margin: 0; line-height: 1.45; }
+.line-still > svg { flex: none; margin-top: 3px; }
+.panel-body > .line-still { padding: 12px 0; }
 .crew-jobs :is(ol, ul) { margin: 0; padding: 0; list-style: none; }
 .job-list > ol { border-bottom: 1px solid var(--line); }
 .job { display: grid; grid-template-columns: 20px minmax(0, 1fr) 208px 34px; align-items: center; column-gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }

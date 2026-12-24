@@ -3,7 +3,7 @@ import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, NavigationStatus, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, isShown, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
-import { type Above, againText, canCheckAgain, changedBy, checksAgain, clock, distance, firstOf, holdOf, type Arrival, mainView, maxTries, mergeWords, type Places, placed, queues, type Stands, standsOf, unpushedWords } from "./main"
+import { type Above, againText, canCheckAgain, changedBy, checksAgain, clock, distance, firstOf, holdOf, type Arrival, mainView, maxTries, mergeWords, type Places, placed, queues, resultFor, type Since, sinceOf, type Stands, standsOf, stillWords, unpushedWords } from "./main"
 import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, nothingOpen, notice, notMerged, panelHead, Press, radio, spacer, split, Switch, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
 import { aboutJob, alsoOf, builtInJobs, changeJob, crewLimit, isAway, isOwn, issuesOf, jobLimits, mayDecide, newJobId, sameJobs, withChanges, type JobChange, type JobChanges, type JobWords } from "./crew"
 import { backNote, limitFor, withBack } from "./limits"
@@ -670,6 +670,14 @@ const waitingFor = ({ state, helpers = 0 }: ThreadSummary) =>
 
 /** Whom a helper waits for before its turn begins. */
 const lineWords = ({ inLine }: ThreadSummary) => inLine === undefined ? "" : withBack("Waiting for " + titleOf(inLine.name), inLine.limit, Date.now()).replace(/\.$/, "")
+/** Why nobody in the line of a crew can start, above its helpers. */
+const lineStill = (ui: Page.TemplateUI, crew: Parameters<typeof stillWords>[0]) => {
+  const words = stillWords(crew)
+  return notice(ui, words && [icon(ui, "hourglass", { size: 14 }), ui.el("span", {}, words)], { tone: "note", class: "line-still" })
+}
+/** The same at the end of its commander's thread, unless that works. What the commander itself asks is in its dock. */
+const crewStill = (ui: Page.TemplateUI, thread: ReadThread) =>
+  leadOf(thread) || thread.state === "running" || thread.ask ? [] : [lineStill(ui, { lead: thread, helpers: thread.line })]
 /** What is said of work that the checks held back. A helper that commits on the conversation's branch has nothing to merge. */
 const heldWords = (worktree: Pick<Worktree, "shared"> | undefined) => worktree?.shared ? "Not finished" : "Not merged"
 
@@ -1518,7 +1526,7 @@ const Reply = Page.component(
 
 type Others = ReadonlyArray<ThreadSummary>
 /** What an open thread knows about the threads that write to it. */
-type Known = Pick<OpenThread, "others" | "exchanges" | "crewed" | "passed" | "parent" | "goals"> & { /** Whether its helpers work for a conversation with a branch of its own. */ readonly branched: boolean }
+type Known = Pick<OpenThread, "others" | "exchanges" | "crewed" | "passed" | "parent" | "goals"> & { /** Whether its helpers work for a conversation with a branch of its own. */ readonly branched: boolean; /** What came after the turn, for one before the newest. */ readonly since?: Since }
 const knownOf = ({ others, exchanges, crewed, passed, parent, goals, conversation }: OpenThread): Known => ({ others, exchanges, crewed, passed, parent, goals, branched: conversation !== undefined })
 
 /** What the person wrote, with the helper it is about. */
@@ -1663,13 +1671,20 @@ const drawLine = (ui: Page.TemplateUI, { thread: id, reason, until }: LineNotice
       ui.el("span", { class: "result-end", "data-tone": "plain" }, "Waiting"))))
 }
 
-/** What has to pass next, as the server told the commander once it was due. */
-const drawDue = (ui: Page.TemplateUI, { moment, jobs }: Due) =>
-  ui.el("section", { class: "results", "aria-label": "What has to pass next" },
-    ui.el("strong", {}, moment === "merge" ? "The checks passed. One thing is left before you can merge" : "The builders are done"),
-    ui.el("ul", {}, ...jobs.map(({ id, name }) => ui.el("li", { key: id }, ui.el("span", { class: "glyph" }, icon(ui, "hourglass", { size: 14 })),
-      ui.el("div", {}, ui.el("strong", {}, name), ui.el("p", {}, moment === "merge" ? "Looks at all of it before the merge" : "Checks their work before it counts as done")),
-      ui.el("span", { class: "result-end", "data-tone": "plain" }, "Next")))))
+/** What had to pass next, as the server told the commander once it was due, and what came of it since. */
+const drawDue = (ui: Page.TemplateUI, { moment, jobs }: Due, { others, since }: Known) => {
+  const came = jobs.map((job) => ({ ...job, result: since && resultFor(job.id, since, others) }))
+  const open = !since?.merged && came.some(({ result }) => result === undefined)
+  return ui.el("section", { class: "results", "aria-label": open ? "What has to pass next" : "What had to pass" },
+    ui.el("strong", {}, moment === "merge" ? open ? "The checks passed. One thing is left before you can merge" : "The checks passed" : "The builders are done"),
+    ui.el("ul", {}, ...came.map(({ id, name, result }) => {
+      const over = result !== undefined || since?.merged === true
+      const ends = result ? resultEnd(ui, result, true) : []
+      return ui.el("li", { key: id }, ui.el("span", { class: "glyph" }, icon(ui, over ? "check" : "hourglass", { size: 14 })),
+        ui.el("div", {}, ui.el("strong", {}, name), ui.el("p", {}, moment === "merge" ? over ? "Looked at all of it before the merge" : "Looks at all of it before the merge" : over ? "Checked their work" : "Checks their work before it counts as done")),
+        ...(ends.length ? ends : [ui.el("span", { class: "result-end", "data-tone": "plain" }, over ? "Over" : "Next")]))
+    })))
+}
 
 /** The merge of a conversation into the main branch, below the turn it came after: what each helper brought to it. */
 const drawMerge = (ui: Page.TemplateUI, { commit, at, on, added = 0, removed = 0, packages, crew = [] }: ConversationMerge, { main, names }: MergedInto) => {
@@ -1702,9 +1717,9 @@ const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { starts, began, ...kn
     Words: (words) => drawWords(ui, words, known.crewed),
     Unready: (unready) => drawCheck(ui, unready, known.parent !== undefined),
     Line: (line) => drawLine(ui, line, known.others),
-    Due: (due) => drawDue(ui, due),
-    Resumes: ({ model }) => ui.el("section", { class: "results", "aria-label": "It goes on" },
-      ui.el("strong", {}, model === undefined ? "It goes on after its plan ran out" : `It goes on with ${modelName(model)}`)),
+    Due: (due) => drawDue(ui, due, known),
+    Resumes: ({ model, restart }) => ui.el("section", { class: "results", "aria-label": "It goes on" },
+      ui.el("strong", {}, restart ? "It goes on after the server restarted" : model === undefined ? "It goes on after its plan ran out" : `It goes on with ${modelName(model)}`)),
     Decision: ({ command, approved, text }) => ui.el("div", { class: "user-message" }, approved ? "Approved" : text, ui.el("code", {}, command)),
     Results: ({ results }) => drawResults(ui, results, known),
     Notices: ({ notices }) => drawNotices(ui, notices, known.others),
@@ -1727,8 +1742,8 @@ const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { starts, began, ...kn
 const Asked = Page.component(
   { uses: panes, follows: (turns, { pane, thread }: { readonly pane: Pane; readonly thread: ReadThread }) => ({ prompt: turns[pane].of(thread.log).prompt, asked: turns[pane].of(thread.log).asked, history: turns[pane].of(thread.log).history, began: turns[pane].of(thread.log).began }) },
   ({ thread }: { readonly thread: ReadThread; readonly pane: Pane }, _services, ui, { prompt, asked, history, began }) =>
-    prompt ? drawPrompt(ui, asked, { ...knownOf(thread), starts: history.length === 0, began })
-      : drawPrompt(ui, thread.asked, { ...knownOf(thread), starts: thread.turns === 1, began: thread.began }),
+    prompt ? drawPrompt(ui, asked, { ...knownOf(thread), starts: history.length === 0, began, since: sinceOf([], began, mergedInto(thread).merges) })
+      : drawPrompt(ui, thread.asked, { ...knownOf(thread), starts: thread.turns === 1, began: thread.began, since: sinceOf([], thread.began, mergedInto(thread).merges) }),
 )
 
 const clockTime = (began?: number) => began === undefined ? "—" : new Date(began).toTimeString().slice(0, 5)
@@ -1762,8 +1777,8 @@ const NewestEnd = Page.component(
 
 /** The turns before the newest, drawn once each as they end. */
 const History = Page.component(
-  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ history: turns[pane].of(log).history, began: turns[pane].of(log).began }) },
-  ({ known, target, helps, shared, into, log: _, ...links }: StepLinks & { readonly log: ReadThread["log"] } & { readonly known: Known; readonly into: MergedInto } & Pick<Worktree, "target" | "helps" | "shared">, _services, ui, { history, began }) =>
+  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ history: turns[pane].of(log).history, began: turns[pane].of(log).began, newest: turns[pane].of(log).asked }) },
+  ({ known, target, helps, shared, into, log: _, ...links }: StepLinks & { readonly log: ReadThread["log"] } & { readonly known: Known; readonly into: MergedInto } & Pick<Worktree, "target" | "helps" | "shared">, _services, ui, { history, began, newest }) =>
     ui.el(
       "div",
       { class: "history" },
@@ -1771,7 +1786,8 @@ const History = Page.component(
         ui.el(
           "div",
           { key: index, class: "exchange" },
-          drawPrompt(ui, exchange.asked, { ...known, starts: index === 0, began: exchange.began }),
+          drawPrompt(ui, exchange.asked, { ...known, starts: index === 0, began: exchange.began,
+            ...(exchange.asked._tag === "Due" && { since: sinceOf([...history.slice(index + 1).map(({ asked }) => asked), newest], exchange.began, into.merges) }) }),
           ui.el("div", { class: "agent-message" },
             drawTrace(ui, exchange, links), drawReply(ui, exchange.reply, false)),
           ...drawPassed(ui, known, index + 1),
@@ -2833,6 +2849,7 @@ const HelperEnd = Page.component(
     const { worktree, mode } = thread
     const merging = worktree?.state === "merging"
     const early = prompt === ""
+    const lead = leadOf(thread)
     const running = (early ? thread.state : stateOf(status)) === "running" && !merging
     const step = steps.at(-1)
     const waiting = status._tag === "Running" && status.waiting ? "Waiting for " + backgroundCommands(status.waiting) : ""
@@ -2842,7 +2859,8 @@ const HelperEnd = Page.component(
     const waitsFor = thread.state === "done" && thread.ask === undefined && health?.word === "Waiting" ? "Waiting " + health.reason[0]!.toLowerCase() + health.reason.slice(1)
       : health?.word === "Built" ? health.reason : ""
     return ui.el("div", { class: "helper-end" },
-      ...(running ? [ui.el("p", { class: "now", key: "now" }, glyph(ui, { ...thread, state: "running", waiting: waiting !== "" || thread.inLine !== undefined }), waiting || lineWords(thread) || (step?.state === "running" ? doingNow(step) : "Working"))]
+      ...(running ? [ui.el("p", { class: "now", key: "now" }, glyph(ui, { ...thread, state: "running", waiting: waiting !== "" || thread.inLine !== undefined }), waiting || lineWords(thread) || (step?.state === "running" ? doingNow(step) : "Working")),
+        ...(lead ? [lineStill(ui, { lead, helpers: thread.line })] : [])]
         : merging ? [ui.el("section", { class: "merge-card", key: "checking", "aria-label": worktree.shared ? "Checks" : "Merge" }, dockHead(ui, "checking", worktree.shared ? "Checking its work" : "Checking and merging", ""), mergeSteps(ui, { ...worktree, worked }, true))]
         : [
           ...(early && thread.failure ? [ui.el("p", { class: "outcome", key: "failure" }, ...linked(ui, failureOf(thread)))] : []),
@@ -4321,6 +4339,7 @@ const CrewPanel = Page.component(
     const total = spentLine(ui, crew.helpers.map((helper) => [helper, newest(helper, live)] as const), { read: crew.now, look: "crew" })
     return ui.el("div", { class: "panel-body", ref: keepPlace({ at: "crew " + crew.lead.id, busy: false }), on: holding((held) => ui.state.update((s) => ({ ...s, held }))) },
       ...(crew.report || total.length ? [ui.el("div", { class: "crew-report" }, ...reportOf(ui, crew, "p"), ...total)] : []),
+      lineStill(ui, crew),
       ui.el("ul", { class: "crew-list", "aria-label": "Helpers" }, ...byHealth(listed, (helper) => newest(helper, live)?.health.word).map(row)),
       ...(done.length ? [disclosure(ui, { key: "done", look: "row", words: [`${done.length} done`], open: done.some(({ id }) => id === shown) },
         ui.el("ul", { class: "crew-list", "aria-label": "Helpers that are done" }, ...done.map(row)))] : []))
@@ -4473,6 +4492,7 @@ const CrewNow = Page.component(
           ui.el("h2", {}, [...words].map(([word, { length }]) => `${length} ${word.toLowerCase()}`).join(", "))]), ...total),
         ...(tabs ? [crewTabs(ui, "now", tabs)] : [])),
       notice(ui, notStopped && "Not stopped: " + notStopped),
+      lineStill(ui, crew),
       ...foldSteps("done", done, planned ? `${plural(done.length, "step")} done` : `${plural(done.length, "helper")} done`),
       ui.el("ol", { class: "steps-now", "aria-label": planned ? "Steps" : "Helpers" }, ...rows(steps.filter((step) => !done.includes(step) && !ahead.includes(step)))),
       ...foldSteps("ahead", ahead, `${plural(ahead.length, "step")} not started`),
@@ -4835,7 +4855,7 @@ const JobEditor = Page.component(
 const CrewJobs = Page.component(
   { uses: { status: RouterStatus, picks: Picks, drafts: Drafts }, follows: ({ status, picks, drafts }) => ({ changed: status.form(setJob), dropped: status.form(dropJob), saved: status.form(saveJob), keptCrew: status.form(keepCrew), keptJobs: status.form(keepJobs), picked: picks.all, typed: drafts.all }) },
   ({ lead, helpers, jobs: { list, usual }, providers, plans, limits, set, keep, edit, open, href, fresh = false }: {
-    readonly lead: Pick<ThreadSummary, "id" | "model" | "effort">; readonly helpers: ReadonlyArray<ThreadSummary>; readonly jobs: NonNullable<OpenThread["jobs"]>
+    readonly lead: Pick<ThreadSummary, "id" | "model" | "effort" | "conversation" | "ask">; readonly helpers: ReadonlyArray<ThreadSummary>; readonly jobs: NonNullable<OpenThread["jobs"]>
     readonly providers: Providers; readonly plans: PlanStates | undefined; readonly limits: Limits | undefined; readonly set: SetJob; readonly keep: Intent<"keepCrew" | "keepJobs">; readonly fresh?: boolean
     readonly edit?: EditJob; /** The job whose form is open, and the address with that of another or without any. */ readonly open: string | undefined; readonly href: (job?: string) => string
   }, { picks }, ui, { changed, dropped, saved, keptCrew, keptJobs, picked, typed }) => {
@@ -4859,6 +4879,7 @@ const CrewJobs = Page.component(
           Button(ui, { id: "keep-crew", submit: true, text: "Keep for new conversations", busy: kept._tag === "Pending", attrs: keep }))])),
       unseen(ui, usual && kept._tag === "Succeeded" ? "New conversations start with this crew." : "", true),
       notice(ui, [refusalOf(own(changed)), refusalOf(own(dropped)), refusalOf(kept)].filter(Boolean).join(" ")),
+      ...(fresh ? [] : [lineStill(ui, { lead, helpers })]),
       ui.el("span", { hidden: true, key: "recall", ref: recallJobs({ crew: lead.id }) }),
       ui.el("div", { class: "job-list", key: "list", ref: keepOpener() }, ui.el("ol", {},
         ui.el("li", { class: "job", key: "commander", "data-job": "commander" },
@@ -4986,7 +5007,7 @@ const SidePane = (
       ui.el("div", { class: "agent-message" }, Trace(ui, { ...props.links, log: thread.log, crewed: lead !== undefined }), Reply(ui, { pane: "side", log: thread.log }), NewestEnd(ui, { pane: "side", log: thread.log })),
       NewestPassed(ui, { pane: "side", thread }),
       ...(thread.conversation?.merges.length ? [NewestMerges(ui, { key: "merges", pane: "side", thread })] : []),
-      ...(lead ? [HelperEnd(ui, { pane: "side", thread })] : []),
+      ...(lead ? [HelperEnd(ui, { pane: "side", thread })] : crewStill(ui, thread)),
       ...drawQueued(ui, thread),
       ...(props.main === null || props.mainHelps ? [] : [SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, log: thread.log, otherLog: props.mainLog })]),
     ),
@@ -5289,7 +5310,7 @@ export const threadPage = Page.define({
         ),
         NewestPassed(ui, { pane: "main", thread: page.data }),
         ...(page.data.conversation?.merges.length ? [NewestMerges(ui, { key: "merges", pane: "main", thread: page.data })] : []),
-        ...(lead ? [HelperEnd(ui, { pane: "main", thread: page.data })] : []),
+        ...(lead ? [HelperEnd(ui, { pane: "main", thread: page.data })] : crewStill(ui, page.data)),
         ...drawQueued(ui, page.data),
         ...(page.data.beside === null || leadOf(page.data.beside) ? [] : [SendBeside(ui, { from: page.params.id, to: page.data.beside.id, intent: page.intent("sendBeside"), log: page.data.log, otherLog: page.data.beside.log })]),
       ),
