@@ -236,6 +236,8 @@ it("counts the tabs past each edge of the strip whose sign can't be seen, and fi
   expect(edgesOf({ ...strip, before: 400, after: 600 }, signs)).toEqual({ left: { more: true, needs: 2, nearest: "b" }, right: { more: true, needs: 2, nearest: "d" } })
   // Nothing fades at an end of the strip, so a sign there is in sight. Less than a pixel is only rounding.
   expect(edgesOf({ ...strip, before: 0.5, after: 0.5 }, signs.slice(1, 4))).toEqual({ left: { more: false, needs: 0, nearest: undefined }, right: { more: false, needs: 0, nearest: undefined } })
+  // Beside the button of an edge, a sign can still be read.
+  expect(edgesOf({ ...strip, before: 400, after: 600 }, [sign("f", 54), sign("g", 922)])).toMatchObject({ left: { needs: 0 }, right: { needs: 0 } })
   expect(edgesOf({ ...strip, before: 400, after: 600 }, [])).toMatchObject({ left: { more: true, needs: 0 }, right: { more: true, needs: 0 } })
 })
 
