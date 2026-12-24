@@ -1770,6 +1770,12 @@ const droppedIn = (turn: TurnState, doc: Document) => {
   const last = focused.get(turn)
   return last?.isConnected === false && doc.activeElement === doc.body ? last : undefined
 }
+/** Calls `look` whenever elements of `area` come or go. */
+const whenChanged = (area: Element, look: () => void, signal: AbortSignal) => {
+  const changed = new MutationObserver(look)
+  changed.observe(area, { childList: true, subtree: true })
+  signal.addEventListener("abort", () => changed.disconnect())
+}
 export const trackPaneFocus = (element: HTMLElement, turn: TurnState, signal: AbortSignal) => {
   const remember = () => {
     const active = element.ownerDocument.activeElement
@@ -1947,11 +1953,9 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
     const moved = refocus()
     // A control can also go while the dock asks the same, as Stop does when its turn ends. When the
     // field went too, the dock asks something else, and the line above moves focus for the new one.
-    const changed = new MutationObserver(() => {
+    whenChanged(dock, () => {
       if (field?.isConnected !== false) refocus()
-    })
-    changed.observe(dock, { childList: true, subtree: true })
-    signal.addEventListener("abort", () => changed.disconnect())
+    }, signal)
     let since = performance.now()
     // Someone may still be typing a message when a request takes its place. Until they pause, the first
     // Enter doesn't send the rest of it as the answer. The dock then says so, and the next one does.
@@ -3537,6 +3541,14 @@ const takeFocus = Page.ref<HTMLElement>()((part) => Effect.gen(function* () {
 const aloneOnPhone = Page.ref<HTMLElement, { readonly id: string }>()((_, { id }) => Effect.flatMap(Navigator, (nav) =>
   matchMedia("(max-width: 760px)").matches ? nav.go(threadHref(id) + location.hash, { history: "replace" }) : Effect.void))
 
+/** A helper's name takes the focus of the Stop beside it, which goes when the helper ends by itself. */
+const takeStop = Page.ref<HTMLElement>()((name, _, signal) => Effect.gen(function* () {
+  const turn = yield* turnIn("side")
+  whenChanged(name.closest("header")!, () => {
+    if (droppedIn(turn, name.ownerDocument)?.closest(".side-stop")) name.focus()
+  }, signal)
+}))
+
 /** The top of what is open beside a thread in the layout without a sidebar. For a helper it also has its
  * Stop, what it did, its goals and its health. */
 const SideTop = Page.component(
@@ -3549,7 +3561,7 @@ const SideTop = Page.component(
     const pulse = newest(thread, live)
     const stops = helps && (thread.state === "running" || pulse?.health.word === "Waiting")
     const notStopped = helps && "input" in stopped && stopped.input.thread === thread.id ? refusalOf(stopped) : ""
-    // Its Stop goes away, so its name takes the focus.
+    // Its Stop goes away once pressed, so its name takes the focus. `takeStop` sees one that wasn't pressed.
     const keepFocus = ({ target }: Event) => Effect.sync(() => {
       if (target instanceof Element && target.contains(document.activeElement)) target.closest("header")?.querySelector("h2")?.focus()
     })
@@ -3558,7 +3570,7 @@ const SideTop = Page.component(
         ui.el("div", { class: "thread-title" },
           buttonLink(ui, { look: "flat", class: "side-back", href: back.href, icon: "chevronLeft", text: back.words }),
           glyph(ui, thread, true),
-          ui.el("h2", focusHere, title),
+          ui.el("h2", { ...focusHere, ...(helps && { ref: takeStop() }) }, title),
           ...(crew && crew.helpers.length > 1 ? [HelperSwitch(ui, crew, thread.id)] : []),
           paneActions(ui, "side",
             ...(swap === undefined ? [] : [ui.el("a", { href: swap }, "Swap sides")]),

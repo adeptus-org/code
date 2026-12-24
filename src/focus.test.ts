@@ -6,21 +6,26 @@ import type { Layout } from "./threads"
 import { fakeThreads, thread } from "./threads.fake"
 import { SideTurn, Turn } from "./turn"
 
+/** Stands in for what the browser gives the page, and answers how to tell it that elements came or went. */
+const watched = Effect.gen(function* () {
+  const watching = new Set<() => void>()
+  yield* Effect.acquireRelease(
+    Effect.sync(() => vi.stubGlobal("EventSource", class extends EventTarget { close() {} }).stubGlobal("sessionStorage", { getItem: () => null })
+      .stubGlobal("window", { innerHeight: 100 }).stubGlobal("CSS", { escape: (text: string) => text })
+      .stubGlobal("MutationObserver", class {
+        constructor(readonly told: () => void) {}
+        observe() { watching.add(this.told) }
+        disconnect() { watching.delete(this.told) }
+      })),
+    () => Effect.sync(() => vi.unstubAllGlobals()),
+  )
+  return watching
+})
+
 for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
   it.effect(`moves focus to the message box when Stop goes with it, and at no other time, in the layout "${layout}"`, () =>
     Effect.gen(function* () {
-      /** Told that elements came or went, as the browser tells it. */
-      const watching = new Set<() => void>()
-      yield* Effect.acquireRelease(
-        Effect.sync(() => vi.stubGlobal("EventSource", class extends EventTarget { close() {} }).stubGlobal("sessionStorage", { getItem: () => null })
-          .stubGlobal("window", { innerHeight: 100 }).stubGlobal("CSS", { escape: (text: string) => text })
-          .stubGlobal("MutationObserver", class {
-            constructor(readonly told: () => void) {}
-            observe() { watching.add(this.told) }
-            disconnect() { watching.delete(this.told) }
-          })),
-        () => Effect.sync(() => vi.unstubAllGlobals()),
-      )
+      const watching = yield* watched
       const working = { ...thread, state: "running" as const }
       const draw = yield* drawing(fakeThreads(new Set(), working, () => false, { layout, threads: [working] }))
 
@@ -138,3 +143,29 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
     }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
   )
 }
+
+it.effect("moves focus from a helper's Stop to its name when the helper ends by itself", () =>
+  Effect.gen(function* () {
+    const watching = yield* watched
+    const working = { ...thread, state: "running" as const }
+    const draw = yield* drawing(fakeThreads(new Set(), working, () => false, { layout: "sides", threads: [working], helper: true }))
+    const side = paneOf(yield* draw("/t/a1?with=b2"), "side")
+    expect(find(side, (node) => node.attributes.class === "side-stop")).toBeDefined()
+
+    for (const [had, then, to] of [["stop", "body", "name"], ["stop", "elsewhere", "elsewhere"], ["back", "body", "body"]] as const) {
+      const control = (within: string) => ({ isConnected: true, closest: (selector: string) => selector === within ? {} : null })
+      const doc = Object.assign(new EventTarget(), { body: {}, activeElement: {} as object })
+      const at = { stop: control(".side-stop"), back: control(".thread-title"), body: doc.body, elsewhere: {}, name: { ownerDocument: doc, closest: () => ({}), focus: () => { doc.activeElement = at.name } } }
+      doc.activeElement = at[had]
+      const mounted = new AbortController()
+      yield* run(side, Object.assign(new EventTarget(), { ownerDocument: doc, contains: (node: unknown) => node === at[had] }), mounted.signal)
+      yield* run(find(side, (node) => node.tag === "h2")!, at.name, mounted.signal)
+      doc.activeElement = at[then]
+      if (then === "elsewhere") doc.dispatchEvent(new Event("focusin"))
+      at.stop.isConnected = at.back.isConnected = false
+      for (const told of watching) told()
+      expect(doc.activeElement, had + " to " + then).toBe(at[to])
+      mounted.abort()
+    }
+  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+)
