@@ -32,6 +32,22 @@ const said = ({ out, err }: Answer) => (err || out || "git gave no reason.").sli
 /** The branch a builder's work goes to: the one the main checkout was on when it began. */
 const targetOf = ({ git }: Pick<Tools, "git">, root: string, id: string) => Effect.map(git(root, "config", `branch.${branchOf(id)}.target`), ({ out }) => out)
 
+/** What each of a builder's merges into `target` added, as the commits before and after, oldest first.
+ * A log from before merges kept their base doesn't have it, but git remembers for a while where a branch
+ * was. Without both commits, what was merged can't be told any more. */
+export const mergeRanges = Effect.fnUntraced(function* (made: ReadonlyArray<{ readonly commit: string; readonly base?: string | undefined }>, target: string, root = process.cwd()) {
+  const git = yield* makeGit
+  const old = made.some(({ base }) => base === undefined) && target !== ""
+  // Newest first.
+  const moves = old ? (yield* git(root, ["log", "-g", "--format=%H", target, "--"])).out.split("\n").filter(Boolean) : []
+  const known = (commit: string) => Effect.map(git(root, ["cat-file", "-e", commit + "^{commit}"]), ({ ok }) => ok)
+  return yield* Effect.forEach(made, Effect.fnUntraced(function* ({ commit, base }) {
+    const at = moves.findIndex((move) => move.startsWith(commit))
+    const from = base ?? (at < 0 ? undefined : moves[at + 1])
+    return from !== undefined && (yield* known(from)) && (yield* known(commit)) ? { commit, from } : { commit }
+  }))
+})
+
 /** The worktrees on disk, each with the commit its changes are counted from. */
 export const openWorktrees = (root = process.cwd()) =>
   Effect.gen(function* () {
@@ -78,6 +94,8 @@ export interface Landed {
   readonly ok: boolean
   /** The commit the target branch moved to. Without one, there was nothing to merge. */
   readonly commit?: string
+  /** Where the target branch was before, so what is between the two is the builder's work and no other. */
+  readonly base?: string
   readonly reason?: string
   /** The checks that ran, when one of them failed. */
   readonly checks?: ReadonlyArray<Check>
@@ -257,8 +275,9 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
           const commit = (yield* git(cwd, "rev-parse", "HEAD")).out
           const current = yield* git(root, "symbolic-ref", "--short", "HEAD")
           if (current.out !== target) return held(`The main checkout is no longer on ${target}. Switch it back to merge this work.`)
+          const base = (yield* git(root, "rev-parse", "HEAD")).out
           const moved = yield* git(root, "merge", "--ff-only", commit)
-          if (moved.ok) return { ok: true, commit: commit.slice(0, 7) } satisfies Landed
+          if (moved.ok) return { ok: true, commit: commit.slice(0, 7), base } satisfies Landed
           const behind = (yield* git(root, "merge-base", "--is-ancestor", target, commit)).ok
           if (behind) return held(`The main checkout has uncommitted changes in the way: ${said(moved)}`)
         }

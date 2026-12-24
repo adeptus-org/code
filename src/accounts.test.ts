@@ -44,7 +44,7 @@ const setup = Effect.gen(function* () {
       }, 10)
     })`
   const program = (script: string) => [process.execPath, "-e", script, "--"]
-  const accounts = yield* makeAccounts({ commands: { claude: program(claude), codex: program(codex) } })
+  const accounts = yield* makeAccounts({ commands: { claude: program(claude), codex: program(codex) }, fresh: 0 })
   const until = (provider: Provider, ready: (account: Account) => boolean) =>
     accounts.read(provider).pipe(Effect.delay("10 millis"), Effect.repeat({ until: ready }), Effect.timeout("20 seconds"))
   return { accounts, until, write: (name: string) => Effect.promise(() => writeFile(join(dir, name), "")), remove: (name: string) => Effect.promise(() => rm(join(dir, name))), text: (name: string) => Effect.promise(() => readFile(join(dir, name), "utf8")) }
@@ -88,3 +88,31 @@ it.live("connects ChatGPT with a device code, and can fail, start again and be c
     yield* write("codex")
     expect(yield* until("codex", ({ state }) => state !== "connecting")).toEqual({ state: "connected" })
   }), 40_000)
+
+it.live("keeps the last answer about the plans, so that nobody waits for the agents", () =>
+  Effect.gen(function* () {
+    const { accounts, until, write, remove } = yield* setup
+    // Nothing is known before an agent has answered.
+    expect(yield* accounts.known).toEqual({})
+    yield* write("codex")
+    // Each agent answers in its own time.
+    yield* accounts.known.pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ claude, codex }) => claude === "disconnected" && codex === "connected" }), Effect.timeout("20 seconds"))
+    // A login here is noticed, and so is a plan that is signed out somewhere else.
+    const before = yield* accounts.version
+    yield* accounts.connect("claude")
+    yield* until("claude", ({ url }) => url !== undefined)
+    yield* accounts.finish("all#of-it")
+    yield* Effect.map(accounts.known, ({ claude }) => claude).pipe(Effect.delay("10 millis"), Effect.repeat({ until: (claude) => claude === "connected" }), Effect.timeout("20 seconds"))
+    expect(yield* accounts.version).toBeGreaterThan(before)
+    yield* remove("codex")
+    yield* Effect.map(accounts.known, ({ codex }) => codex).pipe(Effect.delay("10 millis"), Effect.repeat({ until: (codex) => codex === "disconnected" }), Effect.timeout("20 seconds"))
+  }), 60_000)
+
+it.live("knows nothing of a plan whose agent gives no answer", () =>
+  Effect.gen(function* () {
+    const accounts = yield* makeAccounts({ commands: { claude: ["/nowhere/claude"], codex: ["/nowhere/codex"] } })
+    yield* accounts.known
+    yield* accounts.read("claude")
+    yield* accounts.read("codex")
+    expect(yield* accounts.known).toEqual({})
+  }))

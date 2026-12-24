@@ -1,7 +1,7 @@
 import { Cause, Clock, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
 import type { RefreshStatus } from "@adeptus/core/web"
 import { Decision, Message, Notice, readPrompt, Result, Stopped, type Asked } from "./prompt"
-import { Actions, Ask, Check, defaultEffort, Effort, Mode, Model, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type Versions } from "./threads"
+import { Actions, Ask, Check, defaultEffort, Effort, Merged, Mode, Model, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type FileChange, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -86,7 +86,7 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("failed", { reason: Schema.String }),
   // Whether the work of the turn that just ended was merged, as which commit, or why not. Without
   // a commit there was nothing to merge.
-  Schema.TaggedStruct("landed", { ok: Schema.Boolean, commit: Schema.optional(Schema.String), reason: Schema.optional(Schema.String), checks: Schema.optional(Schema.Array(Check)) }),
+  Schema.TaggedStruct("landed", { ok: Schema.Boolean, commit: Schema.optional(Schema.String), /** Where the target branch was before. */ base: Schema.optional(Schema.String), reason: Schema.optional(Schema.String), checks: Schema.optional(Schema.Array(Check)) }),
   // The thread's new name. It belongs to the thread, not a turn, so turns skip it.
   Schema.TaggedStruct("title", { text: Schema.String }),
   // A thread this one's agent created.
@@ -418,7 +418,7 @@ export class SideTurn extends Context.Service<SideTurn, TurnState>()("harness/Si
 export type Pane = "main" | "side"
 
 /** The server's change feed, `/api/events`: what each event says changed. */
-export const feeds = ["threads", "tree", "accounts"] as const
+export const feeds = ["threads", "tree", "accounts", "places"] as const
 type Feed = (typeof feeds)[number]
 export const pulsesWire = Schema.fromJsonString(Pulses)
 const decodePulses = Schema.decodeUnknownOption(pulsesWire)
@@ -469,6 +469,13 @@ interface ReadActs {
   readonly acts: ReadonlyArray<Act>
 }
 
+interface ReadMerged {
+  readonly thread: string
+  readonly commit: string
+  /** Missing when it couldn't be read. */
+  readonly files?: ReadonlyArray<FileChange> | undefined
+}
+
 /** Keeps the shell's reads current: the thread list, so a turn that ends after you left its page
  * still shows it, and the Changes panel, which follows edits as Claude Code makes them. */
 export class LiveFeed extends Context.Service<LiveFeed, {
@@ -483,6 +490,9 @@ export class LiveFeed extends Context.Service<LiveFeed, {
   /** What the bars of one helper's pulse were: the one that someone points at. */
   readonly acts: SubscriptionRef.SubscriptionRef<ReadActs | undefined>
   readonly readActs: (id: string) => Effect.Effect<void>
+  /** What the helper whose changes show has merged, with its lines. */
+  readonly merged: SubscriptionRef.SubscriptionRef<ReadMerged | undefined>
+  readonly readMerged: (thread: string, commit: string) => Effect.Effect<void>
 }>()("harness/LiveFeed") {
   // Given with the layout's `provides`, so it lives as long as the shell. Built during server
   // rendering too, where it only waits: the layout's ref starts it in the browser. The
@@ -504,7 +514,10 @@ export class LiveFeed extends Context.Service<LiveFeed, {
             Match.value(feed).pipe(
               Match.when("threads", () => refreshThreads),
               Match.when("tree", () => Effect.ignore(Workspace.invalidate({}))),
-              Match.when("accounts", () => Effect.ignore(Plans.invalidate({}))),
+              // New thread shows which plan is missing.
+              Match.when("accounts", () => Effect.andThen(Effect.ignore(Plans.invalidate({})), Effect.ignore(Workspace.invalidate({})))),
+              // A checkout went to another branch, which each thread there shows.
+              Match.when("places", () => refreshThreads),
               // Each failed attempt to connect says so again. The first one counts.
               Match.when("lost", () => Effect.flatMap(Clock.currentTimeMillis, (now) => SubscriptionRef.update(lost, (since) => since ?? now))),
               Match.when("back", () => Effect.flatMap(SubscriptionRef.get(lost), (since) => since === undefined ? Effect.void : SubscriptionRef.set(lost, undefined))),
@@ -515,13 +528,18 @@ export class LiveFeed extends Context.Service<LiveFeed, {
         Effect.forkScoped,
       )
       const acts = yield* SubscriptionRef.make<ReadActs | undefined>(undefined)
-      const reads = yield* Effect.context<Effect.Services<ReturnType<typeof Actions.get>>>()
+      const merged = yield* SubscriptionRef.make<ReadMerged | undefined>(undefined)
+      const reads = yield* Effect.context<Effect.Services<ReturnType<typeof Actions.get> | ReturnType<typeof Merged.get>>>()
       return {
         pulses,
         lost,
         acts,
         // A card that can't be read stays as it is, and is read again soon.
         readActs: (id) => Actions.get({ id }).pipe(Effect.flatMap((read) => SubscriptionRef.set(acts, { id, ...read })), Effect.ignore, Effect.provideContext(reads)),
+        merged,
+        readMerged: (thread, commit) => Merged.get({ thread, commit }).pipe(
+          Effect.match({ onSuccess: (files) => ({ thread, commit, files }), onFailure: () => ({ thread, commit }) }),
+          Effect.flatMap((read) => SubscriptionRef.set(merged, read)), Effect.provideContext(reads)),
         watch: (versions, refresh) => Effect.asVoid(Deferred.succeed(started, [versions, refresh])),
         readThreads: Effect.provideContext(Thread.invalidateAll, yield* Effect.context<Effect.Services<typeof Thread.invalidateAll>>()),
       }

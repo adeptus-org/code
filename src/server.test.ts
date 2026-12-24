@@ -5,7 +5,7 @@ import { Testing } from "@adeptus/core/testing"
 import { options } from "./app.server"
 import { App, Page } from "@adeptus/core/web"
 import { app, missingContent, Posted, stop, stopBeside, threadPage } from "./app"
-import { fakeThreads, thread } from "./threads.fake"
+import { checkout, fakeThreads, thread } from "./threads.fake"
 import { Thread, Workspace, type CrewEvent, type Pulse, type ThreadSummary } from "./threads"
 
 it.effect("says why a Stop was refused, above the message box of the pane it was pressed in", () =>
@@ -175,7 +175,7 @@ it.effect("draws what each helper and all of them worked and used, by the server
     ]
     const crew = { now, lead: { ...thread, worked: 9e9, tokens: 9e9 }, helpers, doing: {}, events: [], plan: [] }
     const { layout, project, providers } = { layout: "sidebar" as const, project: "demo", providers: { claude: true, codex: false } }
-    const read = Thread.toLayer(() => Effect.succeed({ layout, project, providers, beside: null, crew, ...thread, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
+    const read = Thread.toLayer(() => Effect.succeed({ layout, project, providers, beside: null, crew, ...thread, place: checkout, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
     const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(), read) })
     for (const panel of ["now", "crew"]) {
       const html = yield* Effect.flatMap(server.fetch("/t/a1?panel=" + panel), (response) => Effect.promise(() => response.text()))
@@ -195,7 +195,7 @@ it.effect("draws a tab for every conversation in the first page, and only New th
     const older: ReadonlyArray<ThreadSummary> = [{ ...thread, id: "c3", title: "Third", created: 1, prompt: "", latest: "" }, { ...thread, id: "e5", title: "Helper of Third", parent: "c3", created: 2 }]
     const read = (path: string, layout: "sides" | "sidebar" = "sides") => Effect.gen(function* () {
       const read = Workspace.toLayer(() => Effect.succeed({
-        project: "demo", providers: { claude: true, codex: false }, layout, ...(layout === "sides" && { older }), versions: { threads: 0, tree: 0, accounts: 0 }, branch: "main", threads, paths: [], builders: [], files: [] }))
+        project: "demo", providers: { claude: true, codex: false }, layout, ...(layout === "sides" && { older }), versions: { threads: 0, tree: 0, accounts: 0, places: 0 }, checkout, plans: {}, threads, paths: [], builders: [], read: true, files: [] }))
       const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(new Set(), thread, () => false, { layout, threads }), read) })
       return yield* Effect.flatMap(server.fetch(path), (response) => Effect.map(Effect.promise(() => response.text()), (html) => ({ html, to: response.headers.get("location") })))
     })
@@ -242,7 +242,7 @@ it.effect("tells in History who works, and says each outcome in words beside its
     const at = { at: now - 180_000, open: { thread: "a1", turn: 1 } }
     const events = [{ ...at, kind: "started" as const, by: "a1", to: ["works", "checked", "fell"] }, { ...at, kind: "held" as const, by: "fell", to: [], text: "Tests failed", times: 3 }]
     const historyOf = Effect.fnUntraced(function* (standing: ReadonlyArray<ThreadSummary>, happened: ReadonlyArray<CrewEvent> = events) {
-      const read = Thread.toLayer(() => Effect.succeed({ layout: "sides" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, crew: { now, lead: thread, helpers: standing, doing: { works: "Running npm test" }, events: happened, plan: [] }, ...thread, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
+      const read = Thread.toLayer(() => Effect.succeed({ layout: "sides" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, crew: { now, lead: thread, helpers: standing, doing: { works: "Running npm test" }, events: happened, plan: [] }, ...thread, place: checkout, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
       const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(), read) })
       const html = yield* Effect.flatMap(server.fetch("/t/a1?panel=history"), (response) => Effect.promise(() => response.text()))
       const history = /<section[^>]*aria-label="Crew history".*?<\/section>/s.exec(html)![0]

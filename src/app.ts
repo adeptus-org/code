@@ -15,7 +15,9 @@ import {
   CommitRefused,
   defaultEffort,
   defaultOpus,
+  branchIn,
   Effort,
+  mergedEndpoint,
   Model,
   needsYou,
   NothingToCommit,
@@ -34,11 +36,13 @@ import {
   type CrewEvent, type CrewView,
   type FileChange,
   type Goal,
+  type HelperChanges,
   type HelperName,
   type Layout,
   type Mode,
   type OpenThread,
   type Passed,
+  type Place,
   type Providers,
   type Pulse,
   type Pulses,
@@ -47,9 +51,10 @@ import {
   type Versions,
   type Worktree,
 } from "./threads"
+import { type Anchor, anchorAt, type Block, Left, nowhere, scrollFor } from "./place"
 
 /** The reads the browser fetches from the server; the generated entries wire them. */
-export const queries = [workspaceEndpoint, threadEndpoint, plansEndpoint, actionsEndpoint] as const
+export const queries = [workspaceEndpoint, threadEndpoint, plansEndpoint, actionsEndpoint, mergedEndpoint] as const
 
 /** `text`, with its advice to connect a plan as a link to that page. */
 const linked = (ui: Page.TemplateUI, text: string) => {
@@ -992,7 +997,7 @@ interface ThreadsProps {
   readonly newHref: string
   readonly layout: Layout
   /** `beside` opens the thread next to the one on screen; there is none on the new-thread page.
-   * `files` is what a helper changed in its own worktree and hasn't merged. `details` opens the
+   * `files` is what a helper changed in its own worktree: what it hasn't merged, or else what it did. `details` opens the
    * thread's details over this page. */
   readonly threads: ReadonlyArray<{ readonly thread: ThreadSummary; readonly href: string; readonly details: string; readonly beside?: string; readonly files?: ReadonlyArray<FileChange> }>
 }
@@ -1117,14 +1122,44 @@ const ThreadList = (ui: Page.TemplateUI, props: ThreadsProps, ...end: ReadonlyAr
 }
 
 interface ChangesProps {
-  readonly files: ReadonlyArray<FileChange>
-  /** True while the server still has to read a builder's files, as after it starts. */
-  readonly unread: boolean
-  readonly branch: string
+  readonly shown: ShownChanges
+  /** The uncommitted files of the main checkout, whoever made them. */
+  readonly shared: ReadonlyArray<FileChange>
+  readonly checkout: Place
   readonly intent: Intent<"commit">
-  /** Set when the changes are a builder's, in its own worktree. */
-  readonly worktree: Worktree | undefined
 }
+/** Whose changes the panel shows. A helper has its own. A commander has those of its helpers, above what is
+ * uncommitted in the main checkout, and any other thread only that. `unread` is while the server still has
+ * to read them, as after it starts. */
+export type ShownChanges =
+  | { readonly of: "helper"; readonly thread: ThreadSummary; readonly changes: HelperChanges | undefined; readonly unread: boolean }
+  | { readonly of: "crew"; readonly helpers: ReadonlyArray<{ readonly thread: ThreadSummary; readonly changes: HelperChanges }>; readonly unread: boolean }
+  | { readonly of: "checkout" }
+/** Picks what Changes shows for the thread `id`. Of a commander's helpers it lists only those that changed
+ * something, first the ones whose work isn't merged. */
+export const changesOf = (id: string | undefined, { threads, builders, read }: { readonly threads: ReadonlyArray<ThreadSummary>; readonly builders: ReadonlyArray<HelperChanges>; readonly read: boolean }): ShownChanges => {
+  const thread = threads.find((thread) => thread.id === id)
+  const by = new Map(builders.map((changes) => [changes.thread, changes]))
+  if (thread?.apart) {
+    const changes = by.get(thread.id)
+    return { of: "helper", thread, changes, unread: !read && !changes?.files.length }
+  }
+  const helpers = id === undefined ? [] : threads.filter(({ parent }) => parent === id)
+  if (helpers.length === 0) return { of: "checkout" }
+  const changed = helpers.flatMap((thread) => {
+    const changes = by.get(thread.id)
+    return changes && (changes.files.length > 0 || changes.lost) ? [{ thread, changes }] : []
+  })
+  return { of: "crew", unread: !read, helpers: changed.sort((a, b) =>
+    Number(a.changes.merged !== undefined) - Number(b.changes.merged !== undefined) || (b.thread.created ?? 0) - (a.thread.created ?? 0)) }
+}
+/** The files that the count on the Changes button stands for. Those of the main checkout belong to no thread,
+ * so they never count. */
+export const countedIn = (shown: ShownChanges): ReadonlyArray<FileChange> =>
+  shown.of === "helper" ? shown.changes?.files ?? [] : shown.of === "crew" ? shown.helpers.flatMap(({ changes }) => changes.files) : []
+/** What stands above the uncommitted files of the main checkout. */
+export const sharedWords = (count: number, checkout: Place) =>
+  `${count === 0 ? "No uncommitted files" : plural(count, "uncommitted file")} ${checkout.branch === undefined ? "in the main checkout, detached" + (checkout.commit ? " at " + checkout.commit : "") : "on " + checkout.branch}, shared by all threads here`
 
 /** What takes the commit form's place for a builder's changes, which the server merges itself. */
 const mergeStatus = (ui: Page.TemplateUI, { branch, state, detail }: Worktree) =>
@@ -1143,7 +1178,9 @@ const mergeStatus = (ui: Page.TemplateUI, { branch, state, detail }: Worktree) =
       { tone: state === "held" ? "fault" : "ok", class: "merge-said" }),
   )
 
-const fileCount = (files: ReadonlyArray<FileChange>) => (files.length ? plural(files.length, "file") : "")
+/** Two helpers can have changed the same file. */
+const fileCount = (files: ReadonlyArray<FileChange>) => (files.length ? plural(new Set(files.map(({ path }) => path)).size, "file") : "")
+const committed = (commit: string, checkout: Place) => `Committed ${commit} ${checkout.branch === undefined ? "on no branch" : "on " + checkout.branch}.`
 /** Closes a drawer that the URL opened. It goes Back when the page without it is the entry before, so
  * Back never reopens it, and replaces the URL otherwise, as after opening a shared link. */
 const closeTo = (nav: Navigator["Service"], closed: string) => Effect.suspend(() => {
@@ -1180,19 +1217,18 @@ const ChangesDrawer = Page.component(
     uses: { nav: Navigator, status: RouterStatus, room: Room },
     follows: ({ status, room }) => ({ page: status.page, room }),
   },
-  (props: ChangesProps & { readonly shown: boolean; readonly crewed: boolean; readonly closed: string; readonly thread: string | undefined; readonly sides: boolean }, { nav }, ui, { page, room }) => {
+  (props: ChangesProps & { readonly asked: boolean; readonly crewed: boolean; readonly closed: string; readonly thread: string | undefined; readonly sides: boolean }, { nav }, ui, { page, room }) => {
     const beside = new URLSearchParams(page.href.split("?")[1]).get("with")
     const phone = room === "phone"
-    const open = props.shown && room !== undefined && (!props.sides || phone) && (room !== "wide" || (beside !== null && beside !== props.thread))
+    const open = props.asked && room !== undefined && (!props.sides || phone) && (room !== "wide" || (beside !== null && beside !== props.thread))
     return Drawer(ui, {
       id: "changes-drawer", title: "Changes", look: phone ? "tall" : "side", open, finalFocus: ".changes-button",
       onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)),
       host: { ref: followRoom() },
       content: ({ close }) => [
-        sidePanelHead(ui, { shown: "changes", count: fileCount(props.files), changes: panelHref(props.closed, "changes"), ...(props.crewed && !phone && { crew: panelHref(props.closed, "crew") }) },
+        sidePanelHead(ui, { shown: "changes", count: fileCount(countedIn(props.shown)), changes: panelHref(props.closed, "changes"), ...(props.crewed && !phone && { crew: panelHref(props.closed, "crew") }) },
           close("Close changes")),
-        ChangesPanel(ui, { at: "drawer-", files: props.files, unread: props.unread }),
-        props.worktree ? mergeStatus(ui, props.worktree) : DrawerCommit(ui, { intent: props.intent, branch: props.branch, files: props.files.length, phone }),
+        ...changesPanel(ui, "drawer", { ...props, phone }),
       ],
     })
   },
@@ -1760,6 +1796,22 @@ const focused = new WeakMap<TurnState, Element>()
 const docked = new WeakSet<Element>()
 /** When a key was last pressed in a pane. */
 const typedAt = new WeakMap<TurnState, number>()
+/** The controls that were last pressed by neither a key nor a mouse, so a text field that takes their
+ * focus could open a keyboard on the screen. A screen reader's click without a press counts as one. */
+const touched = new WeakSet<Element>()
+/** The names of panes that took the focus of such a control. */
+const parked = new WeakSet<Element>()
+/** The pane's control that had focus, if it is gone and left that to the page's body. */
+const droppedIn = (turn: TurnState, doc: Document) => {
+  const last = focused.get(turn)
+  return last?.isConnected === false && doc.activeElement === doc.body ? last : undefined
+}
+/** Calls `look` whenever elements of `area` come or go. */
+const whenChanged = (area: Element, look: () => void, signal: AbortSignal) => {
+  const changed = new MutationObserver(look)
+  changed.observe(area, { childList: true, subtree: true })
+  signal.addEventListener("abort", () => changed.disconnect())
+}
 export const trackPaneFocus = (element: HTMLElement, turn: TurnState, signal: AbortSignal) => {
   const remember = () => {
     const active = element.ownerDocument.activeElement
@@ -1770,7 +1822,20 @@ export const trackPaneFocus = (element: HTMLElement, turn: TurnState, signal: Ab
   }
   remember()
   element.ownerDocument.addEventListener("focusin", remember, { signal })
-  element.addEventListener("keydown", () => typedAt.set(turn, performance.now()), { signal })
+  let press: KeyboardEvent | PointerEvent | undefined
+  element.addEventListener("keydown", (event) => {
+    press = event
+    typedAt.set(turn, performance.now())
+  }, { signal })
+  element.addEventListener("pointerdown", (event) => { press = event }, { signal })
+  element.addEventListener("click", ({ target }) => {
+    const control = (target as Element).closest("button, a")
+    if (!control) return
+    // TalkBack can press as a mouse does, but without pressure.
+    const plain = press && control.contains(press.target as Node) && (!("pointerType" in press) || press.pointerType === "mouse" && press.pressure > 0)
+    if (plain) touched.delete(control)
+    else touched.add(control)
+  }, { signal })
   // Some browsers blur a node as it is removed. Distinguish that from leaving it voluntarily.
   element.addEventListener("focusout", () => queueMicrotask(() => {
     if (focused.get(turn)?.isConnected) remember()
@@ -1785,56 +1850,138 @@ const watch = Page.ref<HTMLElement, { readonly pane: Pane; readonly id: string; 
   }),
 )
 
+/** The parts of a turn that a place in it is told by. They are the same while it runs and after, and none
+ * of them is a step, since those fold away. */
+const turnBlocks = ".user-message, .brief > *, .brief .reply > *, .results li, .note, .agent-message > .reply .part > *"
+/** What turn `turn` of a conversation is drawn as. The newest isn't in the history yet. */
+const turnParts = (conversation: HTMLElement, turn: number): ReadonlyArray<Element> => {
+  const history = conversation.querySelector(":scope > .history")
+  const past = history?.children[turn - 1]
+  if (past) return [past]
+  if (turn !== (history?.childElementCount ?? 0) + 1) return []
+  return [...conversation.children].filter((part) => part !== history && !part.matches(".queued"))
+}
+const blocksIn = (conversation: HTMLElement, turn: number): ReadonlyArray<Block> => {
+  const { top } = conversation.getBoundingClientRect()
+  return turnParts(conversation, turn).flatMap((part) => [...(part.matches(turnBlocks) ? [part] : []), ...part.querySelectorAll(turnBlocks)]).map((block) => {
+    const at = block.getBoundingClientRect()
+    return { top: at.top - top, height: at.height, shown: block.getClientRects().length > 0 }
+  })
+}
+
+const placeKey = (pane: Pane, id: string) => `adeptus-code:place:${pane}:${id}`
+const leftWire = Schema.fromJsonString(Left)
+const decodeLeft = Schema.decodeUnknownOption(leftWire)
+
 /** Keeps a conversation at its newest message as it grows, such as a turn the thread beside
  * started, while the reader is at the bottom. One who scrolled up to read stays where they are.
  * When a turn has ended, it shows its answer from the start instead of the answer's last lines,
  * until the reader scrolls: from then on the end is where they went, so it keeps them there. A link
  * to one turn, such as `#turn-2`, or to `#goals`, opens the page's own thread there instead, or the helper
- * open beside its commander. */
-const followNewest = Page.ref<HTMLElement, { readonly id: string }>()((element) =>
+ * open beside its commander.
+ *
+ * A reader who comes back finds the conversation where they left it, for as long as the tab is open. Its
+ * log is read again each time, so it stays out of sight until it has come to that place, and is held there
+ * until the reader scrolls or writes. */
+const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane: Pane }>()((element, { id, pane }) =>
   Effect.asVoid(
     Effect.acquireRelease(
       Effect.sync(() => {
+        const key = placeKey(pane, id)
+        let left = Option.getOrElse(Option.flatMap(readStored(key), decodeLeft), () => nowhere)
+        const leave = (at: Partial<Left>) => {
+          left = { ...left, ...at }
+          saveStored(key, JSON.stringify(left))
+        }
         let atEnd = true
-        // Whether the reader has scrolled since the newest turn ended.
-        let moved = false
         let height = element.scrollHeight
         let placed = -1
         let turns = 0
+        const past = () => element.querySelector(":scope > .history")?.childElementCount ?? 0
         const ended = () => element.querySelector(':scope > .agent-message > .reply[aria-busy="false"] > .part')
-        const pane = element.closest("[data-pane]")?.getAttribute("data-pane")
+        // The address changes while the page before is still there, whose turns the link doesn't mean.
+        const here = () => (pane === "main" ? location.pathname === threadHref(id) : new URLSearchParams(location.search).get("with") === id)
         /** The turn that the link names, once the log has come that far. The goals are in the first. */
-        const linkedTurn = () => pane !== (element.closest(".panes[data-helper]") ? "side" : "main") ? 0 : location.hash === "#goals" ? 1 : Number(/^#turn-(\d+)$/.exec(location.hash)?.[1] ?? 0)
+        const linkedTurn = () => pane !== (element.closest(".panes[data-helper]") ? "side" : "main") || !here() ? 0 : location.hash === "#goals" ? 1 : Number(/^#turn-(\d+)$/.exec(location.hash)?.[1] ?? 0)
+        // Back leads to the entry of a link again, and then to where the reader went from there.
+        const entry = () => { const at = window.navigation?.currentEntry?.key; return at && at + location.hash }
         let linked = linkedTurn()
+        let link = entry()
+        if (linked && left.anchor && (link ? left.links.includes(link) : returning)) linked = 0
+        /** The place that it is held at. */
+        let kept = linked ? undefined : left.anchor
+        // Longer than a log takes to arrive. After that it shows wherever it is.
+        let unseen = kept && element.animate([{ opacity: 0 }, { opacity: 0 }], 1500)
+        let rest: ReturnType<typeof setTimeout> | undefined
+        const show = () => {
+          clearTimeout(rest)
+          unseen?.cancel()
+          unseen = undefined
+        }
+        unseen?.addEventListener("finish", show)
+        const free = () => {
+          if (kept === undefined || unseen) return
+          kept = undefined
+          atEnd = false
+        }
+        const toKept = (kept: Anchor) => {
+          turns = past()
+          atEnd = false
+          // Another part of the page is in its place, as on a phone.
+          if (element.clientHeight === 0) return
+          const end = kept.turn > turns ? element.scrollHeight - element.scrollTop : blocksIn(element, kept.turn + 1).find(({ shown }) => shown)?.top ?? element.scrollHeight - element.scrollTop
+          const by = scrollFor(kept, blocksIn(element, kept.turn), end)
+          const to = by === undefined ? undefined : element.scrollTop + by
+          if (to !== undefined) element.scrollTop = to
+          placed = element.scrollTop
+          height = element.scrollHeight
+          if (!unseen) return
+          if (to !== undefined && Math.abs(placed - Math.max(0, to)) < 2) return show()
+          // The rest of the log can still make room below. Once it is all here and nothing more comes, it can't.
+          clearTimeout(rest)
+          if (turns + 1 >= Number(element.dataset.turns)) rest = setTimeout(show, 200)
+        }
+        /** Keeps where the reader is now. */
+        const leaveHere = () => {
+          if (element.clientHeight === 0) return
+          const { top } = element.getBoundingClientRect()
+          const exchanges = [...element.querySelector(":scope > .history")?.children ?? []]
+          const at = exchanges.findIndex((exchange) => exchange.getBoundingClientRect().bottom > top)
+          leave({ anchor: atEnd ? undefined : anchorAt(at < 0 ? exchanges.length + 1 : at + 1, blocksIn(element, at < 0 ? exchanges.length + 1 : at + 1)) })
+        }
         const toLinked = () => {
-          const past = element.querySelectorAll(".exchange")
-          const last = past.length + 1 >= Number(element.dataset.turns) ? element.querySelector(":scope > .history + *") : null
-          const turn = (location.hash === "#goals" ? element.querySelector(".all-goals") : null) ?? past[linked - 1] ?? (linked === past.length + 1 ? last : null)
+          turns = past()
+          const [part] = turnParts(element, linked)
+          // The newest turn that has arrived is another one's, until the log has come to it.
+          const turn = (location.hash === "#goals" ? element.querySelector(".all-goals") : null) ?? (linked <= turns || turns + 1 >= Number(element.dataset.turns) ? part : undefined)
           if (turn) element.scrollTop += turn.getBoundingClientRect().top - element.getBoundingClientRect().top - 16
           placed = element.scrollTop
           atEnd = false
-          turns = past.length
+          if (!turn) return
+          leaveHere()
+          if (link && !left.links.includes(link)) leave({ links: [...left.links, link].slice(-20) })
         }
         const followLink = () => {
           linked = linkedTurn()
-          if (linked) toLinked()
+          if (!linked) return
+          link = entry()
+          kept = undefined
+          show()
+          toLinked()
         }
         const toEnd = () => {
           if (linked) return toLinked()
+          if (kept) return toKept(kept)
           // A new turn is where the reader wants to be, wherever they were in the last one.
-          const past = element.querySelectorAll(".exchange").length
-          if (past > turns) {
-            atEnd = true
-            moved = false
-          }
-          turns = past
-          const answer = ended()
-          if (!answer) moved = false
+          if (past() > turns) atEnd = true
+          turns = past()
           if (!atEnd) return
-          element.scrollTop = answer && !moved
+          const answer = ended()
+          element.scrollTop = answer && left.read !== turns + 1
             ? element.scrollTop + answer.getBoundingClientRect().top - element.getBoundingClientRect().top - 16
             : element.scrollHeight
           placed = element.scrollTop
+          if (left.anchor) leave({ anchor: undefined })
         }
         // A scroll is the reader's when it follows their wheel, touch, key or pointer, or when the
         // content kept its height. Otherwise the content changed under it, such as a turn redrawn
@@ -1843,15 +1990,19 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string }>()((element) 
         let holding = false
         const reader = () => {
           byReader = true
+          free()
         }
         const hold = (down: boolean) => () => {
           holding = down
+          if (down) free()
         }
         const onScroll = () => {
-          if (Math.abs(element.scrollTop - placed) > 1 && (byReader || holding || element.scrollHeight === height)) {
+          if (Math.abs(element.scrollTop - placed) > 1 && !unseen && element.clientHeight > 0 && (byReader || holding || element.scrollHeight === height)) {
+            free()
             atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 80
-            moved = ended() !== null
             linked = 0
+            leaveHere()
+            leave({ read: ended() ? past() + 1 : 0 })
           }
           byReader = false
           height = element.scrollHeight
@@ -1866,9 +2017,18 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string }>()((element) 
         ] as const
         const grown = new MutationObserver(toEnd)
         // Also when the pane is shown, such as the phone's Beside tab: while hidden it had no height.
-        const resized = new ResizeObserver(toEnd)
+        let hidden = element.clientHeight === 0
+        const resized = new ResizeObserver(() => {
+          // Not every browser keeps the scroll of what is hidden.
+          if (hidden && element.clientHeight > 0 && !linked && !atEnd) kept ??= left.anchor
+          hidden = element.clientHeight === 0
+          toEnd()
+        })
         element.addEventListener("scroll", onScroll, { passive: true })
         for (const [name, listener] of inputs) element.addEventListener(name, listener, { passive: true })
+        // What the reader writes takes them to it, as any new turn does unless it is held.
+        const section = element.closest("section.thread")
+        section?.addEventListener("submit", free)
         grown.observe(element, { childList: true, subtree: true, characterData: true, attributeFilter: ["aria-busy"] })
         resized.observe(element)
         window.addEventListener("hashchange", followLink)
@@ -1882,10 +2042,12 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string }>()((element) 
         window.navigation?.addEventListener("currententrychange", followEntry)
         toEnd()
         return () => {
+          show()
           window.removeEventListener("hashchange", followLink)
           window.navigation?.removeEventListener("currententrychange", followEntry)
           grown.disconnect()
           resized.disconnect()
+          section?.removeEventListener("submit", free)
           element.removeEventListener("scroll", onScroll)
           for (const [name, listener] of inputs) element.removeEventListener(name, listener)
         }
@@ -1903,7 +2065,8 @@ const nothingOpen = (doc: Document) =>
 
 /** The dock's keys, and its focus. Escape stops the turn, and a number presses the answer it marks.
  * `shows` changes with what the dock asks: when a control that had focus went away with the last one,
- * focus moves to the new text field, where a key that is being typed can't approve anything. */
+ * focus moves to the new text field, where a key that is being typed can't approve anything. After a
+ * touch it moves to the pane's name instead, which opens no keyboard, and a number approves nothing there. */
 const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: string; readonly hold: (shows: string) => Effect.Effect<void> }>()((dock, { pane, shows, hold }, _, signal) =>
   Effect.gen(function* () {
     const turn = yield* turnIn(pane)
@@ -1911,20 +2074,21 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
     const section = dock.closest("section.thread")!
     // A helper's bar has no field, only the way to its commander.
     const field = dock.querySelector<HTMLElement>("textarea, input[name='prompt']:not([type='hidden']), .bar .main")
-    /** Whether the dock's control that had focus is gone, and left it to the page's body. */
-    const dropped = () => {
-      const last = focused.get(turn)
-      return last?.isConnected === false && docked.has(last) && doc.activeElement === doc.body
+    /** Moves the focus that a control of the dock left behind, and answers whether one did. */
+    const refocus = () => {
+      const last = droppedIn(turn, doc)
+      if (!last || !docked.has(last)) return false
+      const name = touched.has(last) && !field?.matches(".main") ? section.querySelector<HTMLElement>("h1, h2") : null
+      if (name) parked.add(name)
+      ;(name ?? field)?.focus({ preventScroll: true })
+      return true
     }
-    const moved = dropped()
-    if (moved) field?.focus({ preventScroll: true })
+    const moved = refocus()
     // A control can also go while the dock asks the same, as Stop does when its turn ends. When the
-    // field went too, the dock asks something else, and the line above moves focus to the new one.
-    const changed = new MutationObserver(() => {
-      if (field?.isConnected && dropped()) field.focus({ preventScroll: true })
-    })
-    changed.observe(dock, { childList: true, subtree: true })
-    signal.addEventListener("abort", () => changed.disconnect())
+    // field went too, the dock asks something else, and the line above moves focus for the new one.
+    whenChanged(dock, () => {
+      if (field?.isConnected !== false) refocus()
+    }, signal)
     let since = performance.now()
     // Someone may still be typing a message when a request takes its place. Until they pause, the first
     // Enter doesn't send the rest of it as the answer. The dock then says so, and the next one does.
@@ -1953,7 +2117,7 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
       const mine = section.contains(active) || (active?.contains(section) && !doc.querySelector(".panes[data-split]"))
       if (!mine || event.defaultPrevented || event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !nothingOpen(doc)) return
       if (event.key === "Escape") return dock.querySelector<HTMLButtonElement>("button:is(.stop, .halt)")?.click()
-      if (active?.matches("input:not([type='hidden']), textarea, select, [contenteditable]")) return
+      if (active && (parked.has(active) || active.matches("input:not([type='hidden']), textarea, select, [contenteditable]"))) return
       const answer = dock.querySelector<HTMLButtonElement>(`button[data-digit="${CSS.escape(event.key)}"]`)
       const command = dock.querySelector(".code-block")
       // The answer was on screen long enough to be read, and all of what it approves is.
@@ -2331,7 +2495,7 @@ const Dock = Page.component(
 /** One changed file, which opens to its diff. A closed one draws no lines, so many files stay fast. */
 const ChangedFile = Page.component(
   { state: ({ first }: { readonly first: boolean }) => first },
-  ({ id, file }: { readonly id: string; readonly first: boolean; readonly file: FileChange }, _services, ui) => {
+  ({ id, file, without }: { readonly id: string; readonly first: boolean; readonly file: FileChange; /** Why its lines aren't here. */ readonly without?: "reading" | "failed" | undefined }, _services, ui) => {
     const open = ui.state.value
     return ui.el("li", {},
       Press(ui, {
@@ -2342,7 +2506,8 @@ const ChangedFile = Page.component(
           icon(ui, open ? "chevronDown" : "chevronRight", { size: 12 })],
       }),
       ui.el("div", { id: id + "-diff", class: "diff", role: "group", "aria-label": "Diff of " + file.path, hidden: !open }, ...(!open ? [] : [
-        ...(file.lines.length ? [] : [ui.el("p", {}, "No lines to show.")]),
+        ...(file.lines.length ? [] : without === "reading" ? [ui.el("p", { class: "js-only" }, "Reading the diff…"), ui.el("p", { class: "no-js-only" }, "The diff of merged work needs JavaScript.")]
+          : [ui.el("p", {}, without ? "Could not read the diff. Open the changes again." : "No lines to show.")]),
         ...file.lines.map((line, index) => ui.el("div", { key: index, class: "line", "data-sign": line.sign },
           ui.el("span", { class: "number" }, String(line.line ?? "")),
           ui.el("span", { class: "sign" }, line.sign === "@" || line.sign === " " ? "" : line.sign === "-" ? "−" : line.sign),
@@ -2352,22 +2517,72 @@ const ChangedFile = Page.component(
   },
 )
 
-const ChangesPanel = (ui: Page.TemplateUI, { at, files, unread }: { readonly at: string; readonly files: ReadonlyArray<FileChange>; readonly unread: boolean }) =>
-  ui.el("div", { class: "panel-body" },
-    files.length ? ui.el("ul", { class: "files" }, ...files.map((file, index) => ChangedFile(ui, { key: file.path, id: at + "file-" + file.path.replace(/[^\w-]/g, "_"), first: index === 0, file })))
-      : ui.el("p", {}, unread ? "Not read yet" : "No changes"))
+type PanelPlace = "panel" | "drawer"
+const fileList = (ui: Page.TemplateUI, at: PanelPlace, files: ReadonlyArray<FileChange>, without?: "reading" | "failed") =>
+  ui.el("ul", { class: "files" }, ...files.map((file, index) => ChangedFile(ui, { key: file.path, id: at + "-file-" + file.path.replace(/[^\w-]/g, "_"), first: index === 0, file, without })))
 
-/** The Changes panel's footer: a message and a button that commit every change shown. It is
- * drawn in the desktop panel and in the phone drawer, so each gets its own control ids. A
+/** Reads the lines of what a helper merged, which don't come with the page. */
+const readMerged = Page.ref<HTMLElement, { readonly thread: string; readonly commit: string }>()((_, { thread, commit }) => Effect.flatMap(LiveFeed, ({ readMerged }) => readMerged(thread, commit)))
+const MergedFiles = Page.component(
+  { uses: { feed: LiveFeed }, follows: ({ feed }) => ({ merged: feed.merged }) },
+  ({ at, thread, commit, files }: { readonly at: PanelPlace; readonly thread: string; readonly commit: string; readonly files: ReadonlyArray<FileChange> }, _services, ui, { merged }) => {
+    const read = merged?.thread === thread && merged.commit === commit ? merged : undefined
+    return ui.el("div", { ref: readMerged({ thread, commit }) }, fileList(ui, at, read?.files ?? files, read === undefined ? "reading" : read.files ? undefined : "failed"))
+  },
+)
+
+/** A commander's helper that changed files. It opens that helper's own changes. */
+const helperChanges = (ui: Page.TemplateUI, { thread, changes: { files, merged } }: { readonly thread: ThreadSummary; readonly changes: HelperChanges }) => {
+  const { words, tone } = standing(thread)
+  return ui.el("li", { key: thread.id }, ui.el("a", { class: "helper-changes", href: threadHref(thread.id, { panel: "changes" }) },
+    glyph(ui, thread),
+    ui.el("span", { class: "title" }, titleOf(thread.title)),
+    ui.el("span", { class: "counts" }, ...changeCount(ui, files)),
+    ui.el("small", {}, ui.el("span", { "data-tone": tone }, words), files.length ? ", " + fileCount(files) : "", merged && words !== "Merged" ? " merged earlier" : "")))
+}
+
+type PanelNode = Page.TemplateNode<RouterStatus | LiveFeed, LiveFeed | Room>
+/** The panel's body, and what stands below it. */
+const changesPanel = (ui: Page.TemplateUI, at: PanelPlace, { shown, shared, checkout, intent, phone }: ChangesProps & { readonly phone?: boolean }): ReadonlyArray<PanelNode> => {
+  const body = (...content: ReadonlyArray<PanelNode>): PanelNode => ui.el("div", { class: "panel-body", key: shown.of }, ...content)
+  const Commit = at === "panel" ? PanelCommit : DrawerCommit
+  return Match.value(shown).pipe(
+    Match.when({ of: "helper" }, ({ thread: { id, worktree }, changes, unread }) => {
+      const { files = [], merged, lost } = changes ?? {}
+      return [
+        body(
+          ...(merged && files.length && worktree?.state !== "merged" ? [ui.el("p", { key: "earlier" }, "It has nothing new. This is what it merged earlier.")] : []),
+          ...(lost ? [ui.el("p", { key: "lost" }, files.length ? "Git no longer knows what some of its merges changed." : "Git no longer knows what this merge changed.")] : []),
+          files.length === 0 ? ui.el("p", { key: "none" }, unread ? "Reading its changes…" : "No changes") : merged ? MergedFiles(ui, { key: "merged " + id, at, thread: id, commit: merged, files })
+            : fileList(ui, at, files)),
+        worktree ? mergeStatus(ui, worktree) : ui.el("div", { class: "commit" }, notice(ui, "It only tests. Nothing it changes in its worktree is merged.", { tone: "note", class: "merge-said" })),
+      ]
+    }),
+    Match.when({ of: "crew" }, ({ helpers, unread }) => [
+      body(
+        helpers.length ? ui.el("ul", { class: "changed-by", "aria-label": "Helpers that changed files" }, ...helpers.map((helper) => helperChanges(ui, helper)))
+          : ui.el("p", {}, unread ? "Reading what the helpers changed…" : "No changes yet. When a helper changes files, it is listed here."),
+        SharedFiles(ui, { key: "shared", at, files: shared, checkout, intent, phone })),
+    ]),
+    Match.when({ of: "checkout" }, () => [
+      body(ui.el("p", { class: "shared-label", title: checkout.path }, sharedWords(shared.length, checkout) + "."), ...(shared.length ? [fileList(ui, at, shared)] : [])),
+      Commit(ui, { intent, checkout, files: shared.length, phone }),
+    ]),
+    Match.exhaustive,
+  )
+}
+
+/** The Changes panel's footer: a message and a button that commit every uncommitted file of the main
+ * checkout. It is drawn in the desktop panel and in the phone drawer, so each gets its own control ids. A
  * refusal or a commit's hash shows below it; a commit clears the message. */
-const commitForm = (place: "panel" | "drawer") =>
+const commitForm = (place: PanelPlace) =>
   Page.component(
     {
       uses: { status: RouterStatus },
       follows: ({ status }) => ({ run: status.form(commit) }),
     },
     (
-      props: { readonly intent: Intent<"commit">; readonly branch: string; readonly files: number; readonly phone?: boolean },
+      props: { readonly intent: Intent<"commit">; readonly checkout: Place; readonly files: number; readonly phone?: boolean | undefined },
       _services,
       ui,
       { run },
@@ -2378,7 +2593,7 @@ const commitForm = (place: "panel" | "drawer") =>
       const typed = run._tag === "Idle" || run._tag === "Succeeded" ? "" : (run.input.message ?? "")
       const said =
         run._tag === "Succeeded"
-          ? `Committed ${run.result} on ${props.branch}.`
+          ? committed(run.result, props.checkout)
           : run._tag === "Refused"
             ? run.error.message
             : run._tag === "Failed"
@@ -2402,6 +2617,19 @@ const commitForm = (place: "panel" | "drawer") =>
   )
 const PanelCommit = commitForm("panel")
 const DrawerCommit = commitForm("drawer")
+
+/** Below a commander's helpers: the uncommitted files of the main checkout, in one line that opens. A commit
+ * takes them away, so what it did shows in their place and has the focus that was in the form. */
+const SharedFiles = Page.component(
+  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(commit) }) },
+  ({ at, files, checkout, intent, phone }: { readonly at: PanelPlace; readonly files: ReadonlyArray<FileChange>; readonly checkout: Place; readonly intent: Intent<"commit">; readonly phone?: boolean | undefined }, _services, ui, { run }) => {
+    const Commit = at === "panel" ? PanelCommit : DrawerCommit
+    return ui.el("div", { class: "shared", ref: followFocus((part) => part.querySelector<HTMLElement>(".notice"))() },
+      files.length ? disclosure(ui, { key: "files", look: "row", words: [ui.el("span", {}, sharedWords(files.length, checkout))], open: run._tag !== "Idle" && run._tag !== "Succeeded" },
+        fileList(ui, at, files), Commit(ui, { intent, checkout, files: files.length, phone }))
+      : run._tag === "Succeeded" ? ui.el("p", { key: "said", class: "notice", role: "status", "data-tone": "ok", tabindex: "-1" }, committed(run.result, checkout)) : "")
+  },
+)
 
 // ---------------------------------------------------------------- Pages
 
@@ -2705,6 +2933,12 @@ const followShown = Page.ref<HTMLElement, { readonly form: boolean }>()((heading
   if (active instanceof HTMLElement && active !== heading.ownerDocument.body && !active.checkVisibility()) heading.focus()
 }))
 
+/** Asks for the plans that aren't connected, or for none. A plan whose agent hasn't answered yet isn't asked for. */
+export const connectWords = (plans: Partial<Record<Provider, Account["state"]>>) => {
+  const without = Provider.literals.filter((provider) => plans[provider] !== undefined && plans[provider] !== "connected").map((provider) => planNames[provider].name)
+  return without.length === 0 ? [] : [`Connect your ${without.join(" and ")} ${without.length === 1 ? "plan" : "plans"}`]
+}
+
 export const newThread = Page.define({
   path: "/",
   // On a phone the threads are the home screen, and `new` shows the form instead. A wider screen has
@@ -2734,7 +2968,7 @@ export const newThread = Page.define({
           {},
           "Choose a Claude model for Claude Code or a GPT model for Codex on your ChatGPT plan. Plan is read-only. Build edits files and runs commands, except risky ones. Full runs anything.",
         ),
-        buttonLink(ui, { class: "connect-button", href: "/connect", text: "Connect your Claude and ChatGPT plans" }),
+        ...connectWords(page.data.plans).map((text) => buttonLink(ui, { class: "connect-button", href: "/connect", text })),
         ReopenPair(ui, {}),
       ),
       ui.el(
@@ -2748,7 +2982,7 @@ export const newThread = Page.define({
 
 // Its written return type keeps threadPage's own view, which links to other threads, from making the
 // page's type refer to itself.
-const threadHref = (id: string, { turn, ...search }: { readonly panel?: "crew" | undefined; readonly turn?: number | undefined; readonly about?: string | undefined; readonly step?: string | undefined } = {}): string =>
+const threadHref = (id: string, { turn, ...search }: { readonly panel?: "crew" | "changes" | undefined; readonly turn?: number | undefined; readonly about?: string | undefined; readonly step?: string | undefined } = {}): string =>
   app.href(threadPage, { id }, { search }) + (turn ? "#turn-" + turn : "")
 
 /** Each of the side pane's forms names its thread, since the page's own is the other one. */
@@ -3091,6 +3325,10 @@ const HeadLine = Page.component(
   },
 )
 
+/** Where a thread works: the branch, and whose checkout that is. */
+const placeLine = (ui: Page.TemplateUI, place: Place) =>
+  ui.el("p", { class: "place", title: place.path }, icon(ui, "gitBranch", { size: 12, label: "Branch" }), ui.el("span", { class: "branch" }, branchIn(place)), ui.el("span", {}, place.own ? "Own worktree" : "Main checkout"))
+
 /** What can be done with the thread of a pane. */
 const paneActions = <R, C>(ui: Page.TemplateUI, pane: Pane, ...items: ReadonlyArray<Page.TemplateNode<R, C>>) =>
   actions(ui, { label: pane === "main" ? "Thread actions" : "Beside actions", icon: "kebab" }, ...items)
@@ -3103,7 +3341,7 @@ const leadLink = (ui: Page.TemplateUI, lead: ThreadSummary, href: string) => [
 
 const sideHead = (
   ui: Page.TemplateUI,
-  props: { readonly title: string; readonly lead?: ReadonlyArray<Page.TemplateNode>; readonly close: string; readonly open?: string; readonly swap?: string },
+  props: { readonly title: string; readonly place?: Place; readonly lead?: ReadonlyArray<Page.TemplateNode>; readonly close: string; readonly open?: string; readonly swap?: string },
 ) =>
   toolbar(ui, {},
     ui.el("div", { class: "thread-title" },
@@ -3114,6 +3352,7 @@ const sideHead = (
         ...(props.open === undefined ? [] : [ui.el("a", { href: props.open }, "Open full")]),
         ui.el("a", { href: props.close, "aria-label": "Close the thread beside" }, "Close"),
       )),
+    ...(props.place ? [placeLine(ui, props.place)] : []),
   )
 
 /** A helper's title opens a list of the others that its commander started. */
@@ -3537,12 +3776,12 @@ const SidePane = (
     "section",
     { ...sideAttrs, key: props.key, ref: watch({ pane: "side", id: thread.id, turns: thread.turns }) },
     back ? SideTop(ui, { thread, helps, crew: helps ? back.crew : null, back: { href: props.close, words: back.words }, stop: "stopBeside",
-      ...(helps ? {} : { open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }) }) : sideHead(ui, { title: titleOf(thread.title), close: props.close,
+      ...(helps ? {} : { open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }) }) : sideHead(ui, { title: titleOf(thread.title), place: thread.place, close: props.close,
       // The commander takes the helper's place, unless it is the thread on the left.
       ...(lead && { lead: leadLink(ui, lead, props.main === null || props.main === lead.id ? threadHref(lead.id) : pairHref(props.main, lead.id)) }), open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }),
     ui.el(
       "div",
-      { class: "conversation", "data-turns": String(thread.turns), ref: followNewest({ id: thread.id }) },
+      { class: "conversation", "data-turns": String(thread.turns), ref: followNewest({ id: thread.id, pane: "side" }) },
       History(ui, { ...props.links, known: knownOf(thread), target: thread.worktree?.target }),
       Asked(ui, { pane: "side", thread }),
       ui.el("div", { class: "agent-message" }, Trace(ui, { ...props.links, crewed: lead !== undefined }), Reply(ui, { pane: "side" }), NewestEnd(ui, { pane: "side" })),
@@ -3569,19 +3808,27 @@ const takeFocus = Page.ref<HTMLElement>()((part) => Effect.gen(function* () {
 const aloneOnPhone = Page.ref<HTMLElement, { readonly id: string }>()((_, { id }) => Effect.flatMap(Navigator, (nav) =>
   matchMedia("(max-width: 760px)").matches ? nav.go(threadHref(id) + location.hash, { history: "replace" }) : Effect.void))
 
+/** A helper's name takes the focus of the Stop beside it, which goes when the helper ends by itself. */
+const takeStop = Page.ref<HTMLElement>()((name, _, signal) => Effect.gen(function* () {
+  const turn = yield* turnIn("side")
+  whenChanged(name.closest("header")!, () => {
+    if (droppedIn(turn, name.ownerDocument)?.closest(".side-stop")) name.focus()
+  }, signal)
+}))
+
 /** The top of what is open beside a thread in the layout without a sidebar. For a helper it also has its
  * Stop, what it did, its goals and its health. */
 const SideTop = Page.component(
   { uses: { feed: LiveFeed, router: RouterStatus }, follows: ({ feed, router }) => ({ live: feed.pulses, stopped: router.form(stopBeside) }) },
   ({ thread, helps, crew, back, open, swap, stop }: {
-    readonly thread: ThreadSummary; readonly helps: boolean; readonly crew: CrewView | null; readonly back: { readonly href: string; readonly words: string }
+    readonly thread: OpenThread; readonly helps: boolean; readonly crew: CrewView | null; readonly back: { readonly href: string; readonly words: string }
     readonly open?: string; readonly swap?: string; readonly stop: "stopBeside"
   }, _services, ui, { live, stopped }) => {
     const title = titleOf(thread.title)
     const pulse = newest(thread, live)
     const stops = helps && (thread.state === "running" || pulse?.health.word === "Waiting")
     const notStopped = helps && "input" in stopped && stopped.input.thread === thread.id ? refusalOf(stopped) : ""
-    // Its Stop goes away, so its name takes the focus.
+    // Its Stop goes away once pressed, so its name takes the focus. `takeStop` sees one that wasn't pressed.
     const keepFocus = ({ target }: Event) => Effect.sync(() => {
       if (target instanceof Element && target.contains(document.activeElement)) target.closest("header")?.querySelector("h2")?.focus()
     })
@@ -3590,7 +3837,7 @@ const SideTop = Page.component(
         ui.el("div", { class: "thread-title" },
           buttonLink(ui, { look: "flat", class: "side-back", href: back.href, icon: "chevronLeft", text: back.words }),
           glyph(ui, thread, true),
-          ui.el("h2", focusHere, title),
+          ui.el("h2", { ...focusHere, ...(helps && { ref: takeStop() }) }, title),
           ...(crew && crew.helpers.length > 1 ? [HelperSwitch(ui, crew, thread.id)] : []),
           paneActions(ui, "side",
             ...(swap === undefined ? [] : [ui.el("a", { href: swap }, "Swap sides")]),
@@ -3600,7 +3847,8 @@ const SideTop = Page.component(
             ui.el("a", { class: "danger", href: threadHref(thread.id) + "?manage=delete" }, "Delete"))),
         ...(stops ? [ui.el("form", { method: "post", class: "side-stop", key: "stop", on: { submit: keepFocus } },
           threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) }),
-          Button(ui, { id: "side-stop-" + thread.id, submit: true, text: "Stop", attrs: { name: "intent", value: stop, "aria-label": "Stop " + title } }))] : [])),
+          Button(ui, { id: "side-stop-" + thread.id, submit: true, text: "Stop", attrs: { name: "intent", value: stop, "aria-label": "Stop " + title } }))] : []),
+        placeLine(ui, thread.place)),
       notice(ui, notStopped && "Not stopped: " + notStopped),
       ...(helps && pulse ? [ui.el("div", { class: "side-state" },
         ...(stripOf(pulse, "now").slots ? [PulseBars(ui, { key: "pulse " + thread.id, id: thread.id, title, pulse, size: "now" })] : []),
@@ -3631,7 +3879,7 @@ export const noticeFor = (turn: TurnState, id: string, node: HTMLElement) =>
   Effect.gen(function* () {
     const deleted = yield* turn.missing(id)
     const doc = node.ownerDocument
-    if (deleted && focused.get(turn)?.isConnected === false && doc.activeElement === doc.body) {
+    if (deleted && droppedIn(turn, doc)) {
       node.closest("section")?.querySelector<HTMLElement>("h1, h2")?.focus()
     }
     focused.delete(turn)
@@ -3805,13 +4053,14 @@ export const threadPage = Page.define({
           rename: page.intent("rename"),
           remove: page.intent("remove"),
         }),
+        placeLine(ui, page.data.place),
       ),
       ...(sides ? [] : crew && view === "now" ? [CrewNow(ui, { key: "now", crew, shown: page.data.id, tabs, stop: page.intent("stopBeside") })]
         : crew && view === "history" ? [CrewHistory(ui, { key: "history", crew, tabs })] : []),
       // The styles hide it where the crew view takes its place, which isn't so on a phone.
       ui.el(
         "div",
-        { class: "conversation", key: "conversation", "data-turns": String(page.data.turns), ref: followNewest({ id: page.params.id }) },
+        { class: "conversation", key: "conversation", "data-turns": String(page.data.turns), ref: followNewest({ id: page.params.id, pane: "main" }) },
         History(ui, { ...links("main"), known: knownOf(page.data), target: page.data.worktree?.target }),
         Asked(ui, { pane: "main", thread: page.data }),
         ui.el(
@@ -3937,7 +4186,7 @@ export const shell = App.layout({
     const every = everyThread(page.data)
     const threads: ThreadsProps = {
       project: page.data.project,
-      branch: page.data.branch,
+      branch: branchIn(page.data.checkout),
       layout: page.data.layout,
       newHref: page.href(newThread, { search: { new: "1" } }),
       threads: every.map((thread) => ({
@@ -3955,16 +4204,14 @@ export const shell = App.layout({
         }),
       })),
     }
-    // Changes follows the open thread: a builder's are in its own worktree.
+    // Changes follows the open thread.
     const open = Option.getOrUndefined(Page.paramsOf(page.under, threadPage))?.id
     const sides = page.data.layout === "sides"
     // Without a sidebar, the thread on the right is the one whose changes the right part shows.
     const side = sides ? page.url.searchParams.get("with") ?? undefined : undefined
     const of = side ?? open
-    const worktree = every.find(({ id }) => id === of)?.worktree
-    const read = worktree ? page.data.builders.find(({ thread }) => thread === of)?.files : page.data.files
-    const files = read ?? []
-    const unread = read === undefined
+    const changes: ChangesProps = { shown: changesOf(of, { ...page.data, threads: every }), shared: page.data.files, checkout: page.data.checkout, intent: page.intent("commit") }
+    const files = countedIn(changes.shown)
     const counts = changeCount(ui, files)
     const asked = page.search.panel === "changes"
     const closed = page.hrefSelf({ search: {} })
@@ -3994,7 +4241,7 @@ export const shell = App.layout({
       ] : []),
       ui.el("nav", { class: "sidebar", "aria-label": "Threads", ref: rememberCrews() }, Brand(ui, threads),
         ThreadList(ui, { ...threads, threads: threads.threads.slice(0, page.data.threads.length) }, ui.el("div", { class: "home-links" },
-          buttonLink(ui, { href: page.href(connectPage), text: "Connect your plans" }),
+          buttonLink(ui, { href: page.href(connectPage), text: connectWords(page.data.plans)[0] ?? "Plans" }),
           // It reads the last pair when it is drawn, so each visit draws it anew.
           ...(open === undefined ? [ReopenPair(ui, {})] : []))),
         ui.el("a", { class: "dock start-thread", href: threads.newHref }, icon(ui, "plus", { size: 18 }), "Start a thread")),
@@ -4010,7 +4257,7 @@ export const shell = App.layout({
           look: "flat", class: "changes-button", href: asked ? closed : page.hrefSelf({ search: { panel: "changes" } }), icon: "fileDiff", text: counts.length ? counts : undefined,
           attrs: { "aria-label": changesLabel(files), ...(shown && { "aria-current": "true" }) },
         }),
-        ChangesDrawer(ui, { shown: asked, sides, closed, crewed, thread: open, files, unread, worktree, branch: page.data.branch, intent: page.intent("commit") }),
+        ChangesDrawer(ui, { ...changes, asked, sides, closed, crewed, thread: open }),
       ),
       ui.outlet(),
       DetailsSheet(ui, { row: detailed, commander: page.data.threads.find(({ id }) => id === detailed?.thread.parent)?.title, current: detailed !== undefined && detailed.thread.id === open, closed }),
@@ -4023,9 +4270,8 @@ export const shell = App.layout({
         : sidePanelHead(ui, { shown: "changes", count: fileCount(files), changes: panelHref(closed, "changes"), ...(crewed && { crew: panelHref(closed, "crew") }) },
           // The panel goes with its button, so focus moves to the one that opens it.
           iconLink(ui, { href: closed, icon: "x", label: "Close changes", attrs: { on: { click: () => Effect.sync(() => document.querySelector<HTMLElement>(".changes-button")?.focus()) } } })),
-        // The diff scrolls; the commit form stays below it.
-        ChangesPanel(ui, { at: "panel-", files, unread }),
-        worktree ? mergeStatus(ui, worktree) : PanelCommit(ui, { intent: page.intent("commit"), branch: page.data.branch, files: files.length }),
+        // The diff scrolls. What stands below it stays.
+        ...changesPanel(ui, "panel", changes),
       )] : []),
     )
   },

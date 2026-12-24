@@ -74,6 +74,29 @@ live("counts a builder's edits apart, so they don't have the main checkout read 
   20_000,
 )
 
+live("knows the branch of each checkout, and follows a switch and a detached HEAD", () =>
+  Effect.gen(function* () {
+    const { dir, git } = yield* repository
+    git("switch", "-qc", "trunk")
+    git("worktree", "add", "-q", "-b", "builder/one", ".adeptus-code/worktrees/one")
+    git("worktree", "add", "-q", "-b", "elsewhere", ".adeptus-code/other")
+    const tree = yield* makeWorkingTree({ cwd: dir, settle: 50 })
+    expect(tree.place("")).toMatchObject({ branch: "trunk", own: false })
+    expect(tree.place("one")).toMatchObject({ branch: "builder/one", own: true, path: expect.stringMatching(/worktrees\/one$/) })
+    expect(tree.place("other")).toBeUndefined()
+    const becomes = (checkout: string, place: object) => Effect.sync(() => tree.place(checkout)).pipe(
+      Effect.delay("20 millis"), Effect.repeat({ until: (now) => JSON.stringify({ ...now, path: "" }) === JSON.stringify({ path: "", ...place }) }), Effect.timeout("15 seconds"))
+    yield* Effect.sleep("500 millis")
+    git("switch", "-qc", "next")
+    yield* becomes("", { own: false, branch: "next" })
+    expect(yield* tree.placed).toBeGreaterThan(0)
+    const commit = git("rev-parse", "HEAD").toString().slice(0, 7)
+    git("switch", "-q", "--detach")
+    yield* becomes("", { own: false, commit })
+    git("-C", ".adeptus-code/worktrees/one", "switch", "-q", "--detach")
+    yield* becomes("one", { own: true, commit })
+  }), 60_000)
+
 live("commits every change, untracked files included, and refuses a clean tree or a failing hook", () =>
   Effect.gen(function* () {
     const { dir, git } = yield* repository
