@@ -13,7 +13,7 @@ const start = ({ input: { prompt, crew, ...choice } }: { readonly input: { reado
 const toThread = { start: { redirect: (id: string) => app.href(threadPage, { id }) } }
 
 export default [
-  ...ServerActions.forPage(newThread, { start }, toThread),
+  ...ServerActions.forPage(newThread, { start, keepJobs: ({ input }) => Effect.flatMap(Turns, (turns) => turns.keepUsual(input.crew)) }, toThread),
   ...ServerActions.forPage(connectPage, {
     connect: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.connect(input.provider)),
     finish: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.finish(input.code)),

@@ -910,6 +910,7 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .crew-now { flex: 1; min-height: 0; padding: 12px max(24px, (100% - 1110px) / 2) 24px; overflow-y: auto; }
 .crew-now > header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 20px; }
 .crew-now > header > div { flex: 1; min-width: 0; }
+.crew-now > .alone { max-width: 60ch; color: var(--text2); }
 .crew-now > .notice { padding-bottom: 8px; }
 .crew-now h2 { margin: 8px 0 0; color: var(--text); font-size: 20px; font-weight: 500; line-height: 1.4; letter-spacing: -0.01em; }
 .crew-now h2.report { max-width: 760px; }
@@ -1096,6 +1097,7 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .crew-jobs > header { display: flex; align-items: flex-end; gap: 24px; padding-bottom: 20px; color: var(--text2); }
 .crew-jobs > header > div { flex: 1; min-width: 0; }
 .crew-jobs h2 { margin: 0 0 3px; color: var(--text); font-size: 17px; font-weight: 500; line-height: 1.42; letter-spacing: -0.01em; outline: none; }
+.crew-jobs > header > small { flex: none; color: var(--text3); font-size: 11px; line-height: 16px; }
 .crew-jobs > .notice { padding-bottom: 16px; }
 .crew-jobs :is(ol, ul) { margin: 0; padding: 0; list-style: none; }
 .crew-jobs > ol { border-bottom: 1px solid var(--line); }

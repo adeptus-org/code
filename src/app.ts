@@ -5,7 +5,7 @@ import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, isShown, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
 import { type Above, againText, canCheckAgain, changedBy, checksAgain, clock, distance, firstOf, holdOf, type Arrival, mainView, maxTries, mergeWords, type Places, placed, queues, type Stands, standsOf, unpushedWords } from "./main"
 import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, nothingOpen, notice, notMerged, panelHead, Press, radio, spacer, split, Switch, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
-import { aboutJob, alsoOf, changeJob, isAway, mayDecide } from "./crew"
+import { aboutJob, alsoOf, builtInJobs, changeJob, crewLimit, isAway, mayDecide, sameJobs, withChanges, type JobChange, type JobChanges } from "./crew"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
 import { Palette, PickBeside } from "./palette"
@@ -35,6 +35,7 @@ import {
   putAway,
   setJob,
   keepCrew,
+  keepJobs,
   Jobs,
   Thread,
   threadEndpoint,
@@ -314,8 +315,6 @@ class Picks extends Context.Service<Picks, {
     return {
       all,
       pick: (box, picked, runs) => Effect.andThen(set(box, picked), Effect.sync(() => {
-        // New thread starts anew each time, and its draft keeps what goes with it.
-        if (box === newDraft) return
         const picks = readPicks()
         saveStored(picksKey, JSON.stringify({ ...picks, [box]: { ...picks[box], ...picked, was: wasOn(runs) } }))
         // The message box may not be on the page. Once it is, its draft would bring back what was picked with it.
@@ -334,11 +333,47 @@ class Picks extends Context.Service<Picks, {
   }))
 }
 const recallPicks = Page.ref<HTMLElement, { readonly id: string; readonly runs: RunsOn }>()((_, { id, runs }) => Effect.flatMap(Picks, ({ recall }) => recall(id, runs)))
+/** What the person changed of the usual crew for the conversation that they are about to start. Like the draft of its
+ * message it stays in this browser tab, until the conversation has started. */
+const newCrewKey = "adeptus-code:crew:new"
+const decodeChanges = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({
+  on: Schema.optional(Schema.Boolean), model: Schema.optional(Schema.Union([Schema.Literal("commander"), Model])), effort: Schema.optional(Effort),
+}))))
+class NewCrew extends Context.Service<NewCrew, {
+  readonly changes: SubscriptionRef.SubscriptionRef<JobChanges>
+  readonly change: (job: string, change: JobChange) => Effect.Effect<void>
+  /** Takes back what this tab changed before the page was left or loaded again. */
+  readonly recall: Effect.Effect<void>
+}>()("harness/NewCrew") {
+  static readonly layer = Layer.effect(NewCrew, Effect.gen(function* () {
+    const changes = yield* SubscriptionRef.make<JobChanges>({})
+    return {
+      changes,
+      change: (job, change) => Effect.flatMap(
+        SubscriptionRef.updateAndGet(changes, (each) => ({ ...each, [job]: { ...each[job], ...change } })),
+        (all) => Effect.sync(() => { saveStored(newCrewKey, JSON.stringify(all)) })),
+      recall: Effect.suspend(() => Option.match(Option.flatMap(readStored(newCrewKey), decodeChanges), {
+        onNone: () => Effect.void,
+        onSome: (saved) => SubscriptionRef.set(changes, saved),
+      })),
+    }
+  }))
+}
+/** Once its message has started a conversation, New thread begins anew: with the usual crew and models. */
+const forgetNew = Effect.sync(() => {
+  const { [newDraft]: _, ...others } = readPicks()
+  saveStored(picksKey, JSON.stringify(others))
+  saveStored(newCrewKey, "")
+})
+
 /** What the next message of a thread runs on. One that last ran on "default" or the retired "opus" goes on with Opus 5.6. */
 const runsNext = (picked: PickedModel | undefined, runs: RunsOn) => {
   const model = pinnedModel(picked?.model ?? runs.model)
   return { model, effort: effortOn(model, picked?.effort ?? runs.effort ?? defaultEffort) }
 }
+
+/** What New thread's message box asks where no crew stands beside it. */
+const agentDoes = "What should the agent do?"
 
 // The field's error and the button's pending state come from the form's status.
 // The mode and model start from `choice`, the thread's last, until the user picks another;
@@ -477,7 +512,7 @@ const Composer = Page.component(
           }, icon(ui, "x", { size: 12 })))),
       ] : [])),
       TextField(ui, { id: props.at + "prompt-field", name: "prompt", label: "Message", look: "flat", error: issues.issues.map((issue) => issue.message).join(" "), area: {
-        rows: 1, required: true, placeholder: props.placeholder,
+        rows: 1, required: true, placeholder: props.thread === undefined && room === "phone" ? agentDoes : props.placeholder,
         // A link that names a helper goes on to what to say about it.
         ...(chosen && { "data-router-focus": "" }),
         ...(found.length > 0 && { "aria-autocomplete": "list", "aria-controls": props.at + "mentions", "aria-activedescendant": `${props.at}mention-${active}` }),
@@ -3209,6 +3244,7 @@ const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "lates
       const left = begun && leftOf(begun, { turns, latest })
       if (left !== undefined) {
         saveStored("adeptus-code:draft:" + newDraft, left && JSON.stringify({ ...begun, text: left, submitted: undefined }))
+        yield* forgetNew
         // What was being said there was for this thread.
         yield* Effect.flatMap(Dictation, ({ move }) => move(newDraft, id))
       } else if (turns === 1) yield* Effect.flatMap(Dictation, ({ began }) => began(newDraft, id, latest))
@@ -3226,7 +3262,7 @@ const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "lates
     if (submitted && saved?.turns !== undefined && (waits || accepted?.trim() === submitted.trim() || (turns > saved.turns && latest === submitted.trim()))) {
       if (!field.value) field.value = saved.text
       if (field.value.startsWith(submitted)) field.setRangeText("", 0, submitted.length, "preserve")
-      if (id === newDraft) yield* Effect.flatMap(Dictation, ({ starts }) => starts(submitted!))
+      if (id === newDraft) yield* Effect.andThen(forgetNew, Effect.flatMap(Dictation, ({ starts }) => starts(submitted!)))
       submitted = undefined
       write()
       field.dispatchEvent(new Event("input", { bubbles: true }))
@@ -3487,46 +3523,65 @@ export const connectWords = (plans: Partial<Record<Provider, Account["state"]>>)
   return without.length === 0 ? [] : [`Connect your ${without.join(" and ")} ${without.length === 1 ? "plan" : "plans"}`]
 }
 
+/** The panel open beside the page. The shell draws the changes, and a thread's page its crew: without a sidebar, `crew` are
+ * its jobs, and with one its helpers. The crew
+ * view, `now` or `history`, takes the conversation's place, or is a sheet on a phone. `map` was its address before. `thread` is
+ * the left part of the layout without a sidebar, where a narrow window has room for one. */
+const Panel = Schema.optional(Schema.Literals(["crew", "changes", "now", "history", "map", "thread"]))
+
+/** What a thread that hasn't started is called. Without a sidebar each is a conversation with a crew. */
+const newName = (layout: Layout) => layout === "sides" ? "New conversation" : "New thread"
+
 export const newThread = Page.define({
   path: "/",
   // On a phone the threads are the home screen, and `new` shows the form instead. A wider screen has
   // room for both, so there the form shows either way.
-  search: { new: Schema.optional(Schema.Literal("1")) },
+  search: { new: Schema.optional(Schema.Literal("1")), panel: Panel },
   query: () => Route.query(Workspace, {}),
-  provides: Picks.layer,
-  actions: { start },
+  provides: Layer.merge(Picks.layer, NewCrew.layer),
+  actions: { start, keepJobs },
   head: (page) => Match.valueTags(page, {
-    Ready: ({ search }) => ({ title: search.new ? "New thread · Adeptus Code" : "Adeptus Code" }),
+    Ready: ({ search, data }) => ({ title: search.new ? newName(data.layout) + " · Adeptus Code" : "Adeptus Code" }),
     Failed: () => ({}),
   }),
-  view: (page, ui) =>
-    ui.el(
+  view: (page, ui) => {
+    const { layout, providers, plans, usualJobs: usual = builtInJobs } = page.data
+    const sides = layout === "sides"
+    const runs = { model: providers.claude ? defaultOpus : "gpt-6.3-astra", effort: defaultEffort } as const
+    const form = ui.el(
       "div",
-      { class: "thread fresh start", ...(!page.search.new && { "data-list": "" }) },
+      { class: "thread fresh start", ...(sides && { key: "main", "data-pane": "main" }), ...(!page.search.new && { "data-list": "" }) },
       ui.el("header", { class: "start-head" },
         iconLink(ui, { href: page.hrefSelf({ search: {} }), icon: "x", size: 20, label: "Close" }),
         ui.el("span", {}, page.data.project)),
       // Where a thread has its title. The heading below says the same to a screen reader.
-      ...(page.data.layout === "sides" ? [toolbar(ui, { class: "new-head", "aria-hidden": "true" }, ui.el("p", {}, "New thread"))] : []),
+      ...(sides ? [toolbar(ui, { class: "new-head", "aria-hidden": "true" }, ui.el("p", {}, newName(layout)))] : []),
       ui.el(
         "div",
         { class: "welcome" },
-        ui.el("h1", { ...focusHere, ref: followShown({ form: page.search.new !== undefined }) }, ui.el("span", { class: "form-title" }, "New thread"), ui.el("span", { class: "list-title" }, "Threads")),
+        ui.el("h1", { ...focusHere, ref: followShown({ form: page.search.new !== undefined }) }, ui.el("span", { class: "form-title" }, newName(layout)), ui.el("span", { class: "list-title" }, "Threads")),
         ui.el(
           "p",
           {},
           "Choose a Claude model for Claude Code or a GPT model for Codex on your ChatGPT plan. Plan is read-only. Build edits files and runs commands, except risky ones. Full runs anything.",
         ),
-        ...connectWords(page.data.plans).map((text) => buttonLink(ui, { class: "connect-button", href: "/connect", text })),
+        ...connectWords(plans).map((text) => buttonLink(ui, { class: "connect-button", href: "/connect", text })),
         ReopenPair(ui, {}),
       ),
       ui.el(
         "form",
         { method: "post", class: "composer-area" },
-        ui.el("div", { class: "dock" }, Composer(ui, { at: "", providers: page.data.providers, intent: page.intent("start"), placeholder: "What should the agent do?",
-          choice: { mode: "build", model: page.data.providers.claude ? defaultOpus : "gpt-6.3-astra", effort: defaultEffort } })),
+        ...(sides ? [ui.el("p", { class: "crew-ready" }, "Say what you want and start. The crew is ready as it is, and you can change it while they work."), NewCrewField(ui, { key: "crew", usual })] : []),
+        ui.el("div", { class: "dock" }, Composer(ui, { at: "", providers, intent: page.intent("start"), placeholder: sides ? "What should they build?" : agentDoes, choice: { mode: "build", ...runs } })),
       ),
-    ),
+      ...(sides ? [ui.el("span", { key: "fresh", hidden: true, ref: startFresh({ runs }) })] : []),
+    )
+    if (!sides) return form
+    // Its jobs are set on this page alone, which needs JavaScript. Without it the usual crew counts.
+    return ui.el("div", { class: "panes" }, form, ui.el("section", { class: "thread crew-part js-only", key: "crew", "aria-label": "Crew" },
+      toolbar(ui, {}, crewTabs(ui, "crew", { crew: page.hrefSelf({ search: { new: page.search.new, panel: "crew" } }) }, true)),
+      NewCrewJobs(ui, { key: "jobs", usual, runs, providers, plans, keep: page.intent("keepJobs") })))
+  },
 })
 
 // ---------------------------------------------------------------- The view of main
@@ -4065,10 +4120,10 @@ const TopBar = Page.component(
           ...(main ? [mainTab(ui, main, stop === "main", kept?.widths.main)] : []),
           ...every.flatMap((crew): ReadonlyArray<ReturnType<typeof tabFor> | Page.TemplateNode> => crews.includes(crew) ? [tabFor(crew)] : place(kept?.widths[crew.lead.thread.id], crew.lead.thread.id)),
           ...(fresh ? [ui.el("li", { key: "new", class: "tab tab-fresh", "data-open": "" },
-            ui.el("a", { class: "tab-link", href: newHref, "aria-current": "page", ...(stop !== "new" && { tabindex: "-1" }) }, icon(ui, "pencil"), ui.el("span", { class: "title" }, "New thread")),
-            ...(last ? [IconButton(ui, { id: "tab-close-new", class: "tab-close", icon: "x", size: 12, label: "Close the tab of New thread", attrs: { title: "Close tab", on: { click: leave } } })] : []))] : [])),
+            ui.el("a", { class: "tab-link", href: newHref, "aria-current": "page", ...(stop !== "new" && { tabindex: "-1" }) }, icon(ui, "pencil"), ui.el("span", { class: "title" }, "New conversation")),
+            ...(last ? [IconButton(ui, { id: "tab-close-new", class: "tab-close", icon: "x", size: 12, label: "Close the tab of New conversation", attrs: { title: "Close tab", on: { click: leave } } })] : []))] : [])),
         ...(edges?.right.needs ? [edgeButton(ui, "right", edges.right)] : [])),
-      iconLink(ui, { class: "tab-new", href: newHref, icon: "plus", label: "New thread", attrs: { title: "New thread" } }),
+      iconLink(ui, { class: "tab-new", href: newHref, icon: "plus", label: "New conversation", attrs: { title: "New conversation" } }),
       ...(main ? [actions(ui, { class: "tab-menu", label: "More for the tabs", icon: "chevronDown", size: 12 },
         Press(ui, { id: "close-over", content: ["Close the ones that are over"], disabled: over.length === 0, attrs: { on: { click: (event: MouseEvent) => shutTabs(event, over, "over") } } }))] : []),
       spacer(ui),
@@ -4229,15 +4284,16 @@ const takeTabFocus = Page.ref<HTMLElement>()((tab) => Effect.sync(() => {
   if (tabbed) tab.focus()
   tabbed = false
 }))
-/** The tabs of what is beside a commander, and the first two in the crew view of the other layout. One without helpers has
+/** The tabs of what is beside a commander, with `all` also those that have nothing yet, which are off, and the first two in the crew view of the other layout. One without helpers has
  * neither of those. Each view on the page brings its own. */
 type CrewTabs = Readonly<Record<"now" | "history", string>>
-type PartTabs = Partial<CrewTabs> & { readonly changes?: string; readonly crew?: string }
+type PartTabs = { readonly [name in "now" | "history" | "changes" | "crew"]?: string | undefined }
 const tabNames = { now: "Now", history: "History", changes: "Changes", crew: "Crew" } as const
-const crewTabs = (ui: Page.TemplateUI, shown: keyof PartTabs, hrefs: PartTabs) =>
-  tabs(ui, { label: "Crew view", items: (["now", "history", "changes", "crew"] as const).filter((name) => hrefs[name] !== undefined).map((name) => ({
-    href: hrefs[name]!, text: tabNames[name], current: name === shown,
-    attrs: { key: name, "data-router-history": "replace", ...(name === shown && { ref: takeTabFocus() }), on: tabClicked },
+const crewTabs = (ui: Page.TemplateUI, shown: keyof PartTabs, hrefs: PartTabs, all = false) =>
+  tabs(ui, { label: "Crew view", items: (["now", "history", "changes", "crew"] as const).filter((name) => all || hrefs[name] !== undefined).map((name) => ({
+    href: hrefs[name], text: tabNames[name], current: name === shown,
+    // The one that shows doesn't go when it is clicked.
+    attrs: { key: name, ...(hrefs[name] !== undefined && { "data-router-history": "replace" }), ...(name === shown ? { ref: takeTabFocus() } : { on: tabClicked }) },
   })) })
 
 /** How many steps the crew view lists before it folds the ones that are done or haven't started. */
@@ -4541,39 +4597,48 @@ const runsMenu = (ui: Page.TemplateUI, { id, whose, name, runs, decides, away, a
 /** The menu opens over what is below it, which can end sooner than it does. */
 const showMenu = (menu: HTMLDetailsElement) => Effect.sync(() => { if (menu.open) menu.querySelector(".menu")?.scrollIntoView({ block: "nearest" }) })
 
+/** What sets a job: the form of a conversation, or before there is one this page itself. */
+type SetJob = Intent<"setJob"> | ((job: string, change: JobChange) => Effect.Effect<void>)
+/** Nothing is sent, but its radio buttons are still a group of their own. */
+const heldForm = { on: { submit: (event: Event) => Effect.sync(() => event.preventDefault()) } }
+
 /** One job: who does it, what it runs on and whether it is on, then the helpers that were started for it. */
 const JobRow = Page.component(
   { state: () => undefined as { readonly model: Model | "commander"; readonly effort: Effort } | undefined },
   ({ job, lead, jobs, away, leads, helpers, set }: {
     readonly job: Job; readonly lead: string; readonly jobs: Jobs; readonly away: (model: Model) => boolean; /** What the commander runs on. */ readonly leads: Model
-    readonly helpers: ReadonlyArray<ThreadSummary>; readonly set: Intent<"setJob">
+    readonly helpers: ReadonlyArray<ThreadSummary>; readonly set: SetJob
   }, _services, ui) => {
     const { id, name, on } = job
     const now = job.runs && { model: pinnedModel(job.runs.model), effort: effortOn(job.runs.model, job.runs.effort) }
     // The arrow keys go through the choices, so what they are on is sent once the menu closes.
     const picked = ui.state.value ?? { model: now?.model ?? "commander" as const, effort: now?.effort ?? defaultEffort }
     const runs = picked.model === "commander" ? undefined : { model: picked.model, effort: effortOn(picked.model, picked.effort) }
-    const fields = () => [threadField(ui, lead), ui.el("input", { type: "hidden", name: "job", value: id })]
+    const [here, intent] = typeof set === "function" ? [(change: JobChange) => set(id, change), undefined] : [undefined, set]
+    const form = here ? heldForm : { method: "post" as const }
+    const fields = () => here ? [] : [threadField(ui, lead), ui.el("input", { type: "hidden", name: "job", value: id })]
     const send = (menu: HTMLDetailsElement) => Effect.suspend(() => {
       if (menu.open) return showMenu(menu)
       const form = menu.closest("form")!
       // From the form, as a choice made with the pointer closes the menu before it is drawn.
       const posted = new FormData(form)
-      const [model, effort] = [posted.get("model"), posted.get("effort")]
-      if (model !== (now?.model ?? "commander") || (now && effort !== null && effort !== now.effort)) form.requestSubmit(form.querySelector<HTMLButtonElement>("button[name]"))
+      const [model, effort] = [posted.get("model"), posted.get("effort")] as [Model | "commander", Effort | null]
+      const differs = model !== (now?.model ?? "commander") || (now && effort !== null && effort !== now.effort)
+      if (differs && here) return Effect.andThen(here({ model, effort: effort ?? undefined }), ui.state.set(undefined))
+      if (differs) form.requestSubmit(form.querySelector<HTMLButtonElement>("button[name]"))
       return ui.state.set(undefined)
     })
     return ui.el("li", { class: "job", "data-job": id, ...(!on && { "data-off": "" }) },
       ui.el("span", { class: "job-mark", ...((!on || runs === undefined) && { "data-resting": "" }) }, glyph(ui, { model: runs?.model ?? leads, state: "done", parent: lead })),
       ui.el("div", { class: "job-words" }, ui.el("h3", {}, name), ui.el("p", {}, aboutJob(job))),
-      ui.el("form", { method: "post", class: "job-runs", key: "runs" }, ...fields(),
+      ui.el("form", { ...form, class: "job-runs", key: "runs" }, ...fields(),
         runsMenu(ui, {
           id: "job-" + id, whose: "the " + name.toLowerCase(), name: "", runs, decides: mayDecide(id), away, also: (model) => alsoOf(model, id, jobs, leads),
           onModel: (model) => ui.state.set({ ...picked, model }), onEffort: (effort) => ui.state.set({ ...picked, effort }), onToggle: send,
         }),
-        Button(ui, { id: `job-${id}-set`, submit: true, text: "Set", class: "no-js-only", attrs: { ...set, "aria-label": `Set the model of the ${name.toLowerCase()}` } })),
-      ui.el("form", { method: "post", class: "job-on", key: "on" }, ...fields(), ui.el("input", { type: "hidden", name: "on", value: on ? "off" : "on" }),
-        Switch(ui, { id: `job-${id}-on`, on, label: name + " in this crew", attrs: set })),
+        ...(here ? [] : [Button(ui, { id: `job-${id}-set`, submit: true, text: "Set", class: "no-js-only", attrs: { ...intent, "aria-label": `Set the model of the ${name.toLowerCase()}` } })])),
+      ui.el("form", { ...form, class: "job-on", key: "on" }, ...fields(), ...(here ? [] : [ui.el("input", { type: "hidden", name: "on", value: on ? "off" : "on" })]),
+        Switch(ui, { id: `job-${id}-on`, on, label: name + " in this crew", submit: here === undefined, attrs: here ? { on: { click: () => here({ on: !on }) } } : intent })),
       ...(helpers.length === 0 ? [] : [ui.el("ul", { class: "job-helpers", key: "helpers", "aria-label": `Helpers with the job ${name}` }, ...helpers.map((helper) => {
         const { inLine, stuck, aside, state, model, title } = helper
         const said = [inLine ? "waiting" : stuck ? "not finished" : aside ? "set aside" : "",
@@ -4587,25 +4652,28 @@ const JobRow = Page.component(
 /** "Keep for new conversations" goes away once pressed, and the heading beside it takes its focus. */
 const keepHeading = followFocus((head) => head.querySelector<HTMLElement>("h2"))
 
-/** Who may work on a conversation, and on which model: its jobs, as the person set them. */
+/** Who may work on a conversation, and on which model: its jobs, as the person set them. With `fresh` the conversation
+ * hasn't started, and `lead` only says what its first message runs on. */
 const CrewJobs = Page.component(
-  { uses: { status: RouterStatus, picks: Picks }, follows: ({ status, picks }) => ({ changed: status.form(setJob), kept: status.form(keepCrew), picked: picks.all }) },
-  ({ lead, helpers, jobs: { list, usual }, providers, plans, set, keep }: {
-    readonly lead: ThreadSummary; readonly helpers: ReadonlyArray<ThreadSummary>; readonly jobs: NonNullable<OpenThread["jobs"]>
-    readonly providers: Providers; readonly plans: PlanStates | undefined; readonly set: Intent<"setJob">; readonly keep: Intent<"keepCrew">
-  }, { picks }, ui, { changed, kept, picked }) => {
+  { uses: { status: RouterStatus, picks: Picks }, follows: ({ status, picks }) => ({ changed: status.form(setJob), keptCrew: status.form(keepCrew), keptJobs: status.form(keepJobs), picked: picks.all }) },
+  ({ lead, helpers, jobs: { list, usual }, providers, plans, set, keep, fresh = false }: {
+    readonly lead: Pick<ThreadSummary, "id" | "model" | "effort">; readonly helpers: ReadonlyArray<ThreadSummary>; readonly jobs: NonNullable<OpenThread["jobs"]>
+    readonly providers: Providers; readonly plans: PlanStates | undefined; readonly set: SetJob; readonly keep: Intent<"keepCrew" | "keepJobs">; readonly fresh?: boolean
+  }, { picks }, ui, { changed, keptCrew, keptJobs, picked }) => {
     const runs = runsNext(picked[lead.id], lead)
     const away = (model: Model) => isAway(model, { providers, plans })
     const own = <R extends { readonly _tag: string }>(run: R) => "input" in run && (run.input as { readonly thread?: string }).thread === lead.id ? run : { _tag: "Idle" }
+    const kept = fresh ? keptJobs : own(keptCrew)
     return ui.el("section", { class: "crew-jobs", "aria-label": "Who works on this", ref: keepPlace({ at: "jobs " + lead.id, busy: false }) },
       ui.el("header", { ref: keepHeading() },
         ui.el("div", {}, ui.el("h2", { tabindex: "-1" }, "Who works on this"),
-          ui.el("p", {}, helpers.length ? "A change counts for the helpers it starts from now on. Those at work keep their model."
+          ui.el("p", {}, fresh ? `The commander starts them when it needs them, up to ${crewLimit} at once.` : helpers.length ? "A change counts for the helpers it starts from now on. Those at work keep their model."
             : "The commander works alone until it starts somebody. A change counts from then on.")),
-        ...(usual ? [] : [ui.el("form", { method: "post", key: "keep" }, threadField(ui, lead.id),
+        ...(usual ? fresh ? [ui.el("small", { key: "usual" }, "Your usual crew")] : [] : [ui.el("form", { method: "post", key: "keep" },
+          fresh ? ui.el("input", { type: "hidden", name: "crew", value: JSON.stringify(list) }) : threadField(ui, lead.id),
           Button(ui, { id: "keep-crew", submit: true, text: "Keep for new conversations", busy: kept._tag === "Pending", attrs: keep }))])),
-      unseen(ui, usual && own(kept)._tag === "Succeeded" ? "New conversations start with this crew." : "", true),
-      notice(ui, [refusalOf(own(changed)), refusalOf(own(kept))].filter(Boolean).join(" ")),
+      unseen(ui, usual && kept._tag === "Succeeded" ? "New conversations start with this crew." : "", true),
+      notice(ui, [refusalOf(own(changed)), refusalOf(kept)].filter(Boolean).join(" ")),
       ui.el("ol", {},
         ui.el("li", { class: "job", key: "commander", "data-job": "commander" },
           ui.el("span", { class: "job-mark" }, glyph(ui, { model: runs.model, state: "done" })),
@@ -4619,6 +4687,39 @@ const CrewJobs = Page.component(
         ...list.map((job) => JobRow(ui, { key: job.id, job, lead: lead.id, jobs: list, away, leads: runs.model, helpers: helpers.filter((helper) => helper.job?.id === job.id), set }))))
   },
 )
+
+/** The crew of a conversation that hasn't started: the usual one, with what the person changed here. */
+const NewCrewJobs = Page.component(
+  { uses: { crew: NewCrew }, follows: ({ crew }) => ({ changes: crew.changes }) },
+  ({ usual, runs, ...props }: { readonly usual: Jobs; readonly runs: { readonly model: Model; readonly effort: Effort }; readonly providers: Providers; readonly plans: PlanStates | undefined; readonly keep: Intent<"keepJobs"> }, { crew }, ui, { changes }) => {
+    const list = withChanges(usual, changes)
+    return CrewJobs(ui, { key: "jobs", ...props, lead: { id: newDraft, ...runs }, helpers: [], jobs: { list, usual: sameJobs(list, usual) }, set: crew.change, fresh: true })
+  },
+)
+/** That crew, sent with the first message once something in it was changed. Without it, the usual one counts, as on a
+ * phone, which doesn't show the crew. */
+const NewCrewField = Page.component(
+  { uses: { crew: NewCrew, room: Room }, follows: ({ crew, room }) => ({ changes: crew.changes, room }) },
+  ({ usual }: { readonly usual: Jobs }, _services, ui, { changes, room }) => room === "phone" || Object.keys(changes).length === 0 ? ui.el("span", { hidden: true })
+    : ui.el("input", { type: "hidden", name: "crew", value: JSON.stringify(withChanges(usual, changes)) }),
+)
+/** Brings back what was set here before, and starts the focus in the message box, unless the person already put it
+ * somewhere. A phone has neither the crew nor room for its keyboard. */
+const startFresh = Page.ref<HTMLElement, { readonly runs: RunsOn }>()((_, { runs }) => Effect.gen(function* () {
+  if (matchMedia("(max-width: 760px)").matches) return
+  yield* Effect.flatMap(NewCrew, ({ recall }) => recall)
+  yield* Effect.flatMap(Picks, ({ recall }) => recall(newDraft, runs))
+  const { activeElement, body } = document
+  // What was pressed to come here doesn't keep it.
+  if (activeElement === null || activeElement === body || activeElement.closest(".tab-new, .tab-link")) writeIn("main")
+}))
+
+/** Now for a commander that hasn't started anybody. */
+const nowAlone = (ui: Page.TemplateUI, thread: ThreadSummary) => ui.el("section", { class: "crew-now", key: "alone", "aria-label": "Crew", "data-part": "" },
+  ui.el("header", {}, ui.el("div", {},
+    ui.el("p", { class: "report-head" }, glyph(ui, thread), "Commander"),
+    ui.el("h2", {}, thread.state === "running" ? "The commander is at work" : "No helpers so far"))),
+  ui.el("p", { class: "alone" }, "When the commander starts a helper, it shows here with what it does and how it is doing. What the commander changes itself is in Changes."))
 
 /** The crew where its panel has no room beside the page. */
 const CrewDrawer = Page.component(
@@ -4825,12 +4926,6 @@ const missingPane = (ui: Page.TemplateUI, id: string, close?: string) =>
     MissingNotice(ui, { key: id, pane: close === undefined ? "main" : "side", id }),
   )
 
-/** The panel open beside the page. The shell draws the changes, and a thread's page its crew: without a sidebar, `crew` are
- * its jobs, and with one its helpers. The crew
- * view, `now` or `history`, takes the conversation's place, or is a sheet on a phone. `map` was its address before. `thread` is
- * the left part of the layout without a sidebar, where a narrow window has room for one. */
-const Panel = Schema.optional(Schema.Literals(["crew", "changes", "now", "history", "map", "thread"]))
-
 /** Whether the server answers a posted form. The browser never says so. */
 export const Posted = Context.Reference<boolean>("harness/Posted", { defaultValue: () => false })
 
@@ -4931,10 +5026,10 @@ export const threadPage = Page.define({
     const crewHref = page.hrefSelf({ search: { with: side, panel: "crew", about } })
     const tabs = { now: page.hrefSelf({ search: { with: side, panel: "now", about } }), history: page.hrefSelf({ search: { with: side, panel: "history", about } }), ...(sides && { changes: page.hrefSelf({ search: { with: side, panel: "changes", about } }), ...(jobs && { crew: crewHref }) }) }
     // Closing the thread beside also closes its step, if one is open.
-    const alone = page.hrefSelf({ search: { panel: !sides || panel === "crew" ? panel : crew ? "now" : "changes", about } })
+    const alone = page.hrefSelf({ search: { panel: !sides || panel === "crew" ? panel : crew || jobs ? "now" : "changes", about } })
     const links = (pane: Pane): StepLinks => ({ pane, href: (step) => page.hrefSelf({ search: { ...keep, step } }), open: page.search.step })
     const dock = { answer: page.intent("answer"), retry: page.intent("retry"), about, address }
-    const part = !sides || side !== undefined || panel === "changes" ? undefined : panel === "crew" && jobs ? "crew" as const : crew === null ? undefined : view ?? "now"
+    const part = !sides || side !== undefined || panel === "changes" ? undefined : panel === "crew" && jobs ? "crew" as const : crew ? view ?? "now" : jobs ? "now" as const : undefined
     const main = page.data.id === null ? missingPane(ui, page.params.id) : ui.el(
       "section",
       { class: "thread", key: "main", "data-pane": "main", "aria-label": sides && leads ? "Commander" : "Thread", ref: watch({ pane: "main", id: page.params.id, turns: page.data.turns }) },
@@ -5003,9 +5098,9 @@ export const threadPage = Page.define({
         ref: rememberPair({ id: page.params.id, with: page.search.with, pair: page.data.id !== null && page.data.beside !== null }) },
       ...(side === undefined
         ? [main, ...(part && page.data.id !== null ? [ui.el("section", { class: "thread crew-part", key: "crew", "aria-label": "Crew" },
-            toolbar(ui, { ref: takeFocus() }, crewTabs(ui, part, crew ? tabs : { changes: tabs.changes, crew: tabs.crew })),
+            toolbar(ui, { ref: takeFocus() }, crewTabs(ui, part, crew ? tabs : { ...tabs, history: undefined }, true)),
             part === "crew" ? CrewJobs(ui, { key: "jobs", lead: crew?.lead ?? page.data, helpers: crew?.helpers ?? [], jobs: jobs!, providers: page.data.providers, plans: page.data.plans, set: page.intent("setJob"), keep: page.intent("keepCrew") })
-              : crew === null ? ui.el("div", {}) : part === "now" ? CrewNow(ui, { key: "now", crew, shown: page.data.id ?? "", stop: page.intent("stopBeside") })
+              : crew === null ? nowAlone(ui, page.data) : part === "now" ? CrewNow(ui, { key: "now", crew, shown: page.data.id ?? "", stop: page.intent("stopBeside") })
               : CrewHistory(ui, { key: "history", crew, part: true, ...(leads && { leadHref: tabs.history }) }))] : [])]
         : [
             // A window that gets as narrow as a phone goes on with the part that showed.
@@ -5025,7 +5120,7 @@ export const threadPage = Page.define({
                   mainHelps: lead !== undefined,
                   leadAt,
                   sendBack: page.intent("sendBack"),
-                  ...(sides && { back: { words: crew ? "Crew" : "Changes", crew } }),
+                  ...(sides && { back: { words: crew || jobs ? "Crew" : "Changes", crew } }),
                 }),
           ]),
       ...(crew && crewShown && !sides ? [
@@ -5080,7 +5175,7 @@ const fitScreen = Page.ref<HTMLElement>()((element, _, signal) => Effect.sync(()
 }))
 
 /** The shell from design/harness.pen: threads on the left, the thread, and its changes. */
-/** Says in the address that the changes show, where a thread without a crew has nothing else beside it. So
+/** Says in the address that the changes show, where a helper without its commander has nothing else beside it. So
  * they stay, with the message written there, when it starts a helper. */
 const stayOnChanges = Page.ref<HTMLElement, { readonly href: string }>()((_, { href }) => Effect.flatMap(Navigator, (nav) => {
   // A narrow window shows them once it is wider.
@@ -5146,14 +5241,14 @@ export const shell = App.layout({
     const detailed = threads.threads.find(({ thread }) => thread.id === page.search.details)
     const waiting = groupsOf(threads.threads).find(({ name }) => name === "needs")?.crews.length ?? 0
     const crewed = every.some(({ id, parent }) => (parent !== undefined && parent === open) || (id === commander))
-    // The right part of a thread without a crew has nothing else, and neither has a new thread's.
-    const works = open !== undefined || page.url.pathname === "/"
+    const fresh = page.url.pathname === "/"
+    const works = open !== undefined || fresh
     // Each thread that a person started can have one, and so has the tab for it.
     const leads = every.some(({ id, parent }) => id === open && parent === undefined)
-    const jobs = sides && page.search.panel === "crew" && (crewed || leads)
-    const shown = asked || (sides && works && !crewed && side === undefined && !jobs)
+    // A helper whose commander was deleted has nothing else for the right part.
+    const shown = asked || (sides && open !== undefined && !crewed && !leads && side === undefined)
     const tabAt = (panel: keyof PartTabs) => page.hrefSelf({ search: { panel } })
-    const partTabs: PartTabs = { ...(crewed && { now: tabAt("now"), history: tabAt("history") }), changes: tabAt("changes"), crew: tabAt("crew") }
+    const partTabs: PartTabs = { now: tabAt("now"), ...(crewed && { history: tabAt("history") }), changes: tabAt("changes"), crew: tabAt("crew") }
     const sideTitle = every.find(({ id }) => id === side)?.title
     const right = page.search.panel !== "thread" && (page.search.panel !== undefined || side !== undefined)
     // One that was just deleted isn't, while the page goes on to a new thread.
@@ -5168,7 +5263,7 @@ export const shell = App.layout({
       Palette(ui, { ...threads, paths: page.data.paths, main }),
       ui.el("span", { hidden: true, ref: tellPlan({ state: page.data.plans.codex }) }),
       ...(sides ? [
-        TopBar(ui, { main: main && above && { ...main, count: above.waiting.length + above.going.length, read: page.data.main?.read === true, current: page.url.pathname === main.href }, threads: threads.threads, newHref: threads.newHref, plans: { href: page.href(connectPage), current: page.url.pathname === "/connect" }, open, fresh: page.url.pathname === "/", shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : tabAt(crewed ? "now" : jobs ? "crew" : "changes"), crew: crewed || jobs } : undefined }),
+        TopBar(ui, { main: main && above && { ...main, count: above.waiting.length + above.going.length, read: page.data.main?.read === true, current: page.url.pathname === main.href }, threads: threads.threads, newHref: threads.newHref, plans: { href: page.href(connectPage), current: page.url.pathname === "/connect" }, open, fresh, shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : tabAt(fresh ? "crew" : crewed || leads ? "now" : "changes"), crew: fresh || crewed || leads } : undefined }),
       ] : []),
       ui.el("nav", { class: "sidebar", "aria-label": "Threads", ref: rememberCrews() }, Brand(ui, threads),
         ThreadList(ui, { ...threads, threads: threads.threads.slice(0, page.data.threads.length) }, ui.el("div", { class: "home-links" },
@@ -5197,7 +5292,7 @@ export const shell = App.layout({
         { class: "changes", "aria-label": "Changes", ...(!asked && listed && { ref: stayOnChanges({ href: tabAt("changes") }) }) },
         sides ? toolbar(ui, {},
           ...(side !== undefined ? [buttonLink(ui, { look: "flat", class: "side-back", href: closed, icon: "chevronLeft", text: titleOf(sideTitle ?? "Thread") }), ui.el("h2", {}, "Changes")]
-            : crewed || leads ? [crewTabs(ui, "changes", partTabs)] : [ui.el("h2", {}, "Changes")]))
+            : crewed || leads ? [crewTabs(ui, "changes", partTabs, true)] : [ui.el("h2", {}, "Changes")]))
         : sidePanelHead(ui, { shown: "changes", count: fileCount(files), changes: panelHref(closed, "changes"), ...(crewed && { crew: panelHref(closed, "crew") }) },
           // The panel goes with its button, so focus moves to the one that opens it.
           iconLink(ui, { href: closed, icon: "x", label: "Close changes", attrs: { on: { click: () => Effect.sync(() => document.querySelector<HTMLElement>(".changes-button")?.focus()) } } })),

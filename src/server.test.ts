@@ -6,9 +6,9 @@ import { Accounts } from "./accounts.server"
 import { options } from "./app.server"
 import { App, Page } from "@adeptus/core/web"
 import { builtInJobs } from "./crew"
-import { app, missingContent, Posted, stop, stopBeside, threadPage } from "./app"
+import { app, missingContent, newThread, Posted, stop, stopBeside, threadPage } from "./app"
 import { checkout, fakeThreads, thread } from "./threads.fake"
-import { keepCrew, setJob, Thread, Workspace, type CrewEvent, type Jobs, type Pulse, type ThreadSummary } from "./threads"
+import { keepCrew, keepJobs, setJob, Thread, Workspace, type CrewEvent, type Jobs, type Pulse, type ThreadSummary } from "./threads"
 import { WorkingTree } from "./tree.server"
 import actions from "./turn.actions.server"
 import { Turns } from "./turns.server"
@@ -254,7 +254,7 @@ it.effect("draws a tab for every conversation in the first page, which can be cl
     // The title is plain, on every screen, and the bar leads to the plans.
     for (const path of ["/t/a1", "/t/gone", "/?new=1", "/connect", "/inbox"]) {
       const { html } = yield* read(path)
-      expect(html).not.toMatch(/jobs|<h1[^>]*>(?:(?!<\/h1>).)*<button/s)
+      expect(html).not.toMatch(/(?<!crew-|router-key=")jobs|<h1[^>]*>(?:(?!<\/h1>).)*<button/s)
       expect(html).toMatch(/<a [^>]*href="\/connect"[^>]*class="picker plans-link"/)
     }
   }),
@@ -304,6 +304,45 @@ it.effect("has a Crew tab without a sidebar, where a form sets each job and none
     expect(alone.html).toContain("The commander works alone until it starts somebody.")
     expect(alone.html).not.toContain("Keep for new conversations")
     expect((yield* opened(crewed, { list: jobs, usual: false }, "sidebar")).html).not.toContain("Who works on this")
+  }),
+)
+
+it.effect("opens a new conversation at its crew without a sidebar, whose jobs go with its first message, and then at Now", () =>
+  Effect.gen(function* () {
+    const sent: Array<unknown> = []
+    const actions = ServerActions.forPage(newThread, {
+      start: ({ input }) => Effect.sync(() => { sent.push(input.crew); return "a1" }),
+      keepJobs: ({ input }) => Effect.sync(() => void sent.push(input.crew)),
+    }, { start: { redirect: (id: string) => app.href(threadPage, { id }) } })
+    const opened = Effect.fnUntraced(function* (path: string, layout: "sides" | "sidebar" = "sides") {
+      const server = yield* Testing.server(app, { ...options, services: fakeThreads(new Set(), thread, () => false, { layout, threads: [thread] }), actions })
+      return { server, html: yield* Effect.flatMap(server.fetch(path), (response) => Effect.promise(() => response.text())) }
+    })
+    const tabsOf = (html: string) => [.../<nav class="tabs" aria-label="Crew view".*?<\/nav>/s.exec(html)![0].matchAll(/<a ([^>]*)>.*?<\/a>/gs)]
+      .map(([link, attrs]) => link.replace(/<[^>]*>/g, "") + (attrs!.includes('aria-disabled="true"') && !attrs!.includes("href") ? " off" : "") + (attrs!.includes("aria-current") ? " open" : ""))
+    const { server, html } = yield* opened("/?new=1")
+    expect(tabsOf(html)).toEqual(["Now off", "History off", "Changes off", "Crew open"])
+    expect(html).toContain("Your usual crew")
+    expect(html).not.toMatch(/Keep for new conversations|<aside[^>]*class="changes"/)
+    // Nothing was changed, so the server takes the usual crew, also without JavaScript.
+    expect(html).not.toContain('name="crew"')
+    const message = { prompt: "Go", mode: "build", model: "sonnet", effort: "high" }
+    const begun = yield* server.submit("/?new=1", "start", message)
+    expect([begun.status, begun.headers.get("location")]).toEqual([303, "/t/a1"])
+    const crew = builtInJobs.map((job) => ({ ...job, on: false }))
+    yield* server.submit("/?new=1", "start", { ...message, crew: JSON.stringify(crew) })
+    expect((yield* server.submit("/?new=1", "keepJobs", { crew: JSON.stringify(crew) })).status).toBe(303)
+    expect(sent).toEqual([undefined, crew, crew])
+    expect((yield* opened("/?new=1", "sidebar")).html).not.toMatch(/Who works on this|New conversation|What should they build/)
+
+    const read = Thread.toLayer(() => Effect.succeed({ layout: "sides" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, jobs: { list: builtInJobs, usual: true }, crew: null, ...thread, place: checkout, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
+    const after = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(new Set(), thread, () => false, { layout: "sides", threads: [thread] }), read) })
+    const pageOf = (path: string) => Effect.flatMap(after.fetch(path), (response) => Effect.promise(() => response.text()))
+    const now = yield* pageOf("/t/a1")
+    expect(tabsOf(now)).toEqual(["Now open", "History off", "Changes", "Crew"])
+    expect(now).toContain("No helpers so far")
+    expect(now).not.toMatch(/<aside[^>]*class="changes"/)
+    expect(tabsOf(yield* pageOf("/t/a1?panel=changes"))).toEqual(["Now", "History off", "Changes open", "Crew"])
   }),
 )
 
