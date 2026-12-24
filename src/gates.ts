@@ -33,7 +33,8 @@ export const rangesOf = (entries: ReadonlyArray<Entry>) => {
 }
 
 /** What each turn of a helper found. One that reads says it itself. One that changes code passes once its work is
- * finished. A turn that was cut short found nothing. */
+ * finished. A turn that was cut short found nothing. One that said nothing of a commit that the helper has judged before,
+ * such as an answer to a question, leaves that verdict as it is. */
 export const looksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Look> => {
   const reads = jobOf(briefOf(entries)).may === "read"
   const looks: Array<Look> = []
@@ -47,7 +48,7 @@ export const looksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Look> => {
     else if (event._tag === "begun") begun = { at, head: event.head }
     else if (event._tag === "worked" && !reads && begun) begun = { ...begun, head: event.to }
     else if (event._tag === "verdict") said = event
-    else if (begun && (reads ? event._tag === "done" && event.ok : event._tag === "landed" && event.ok))
+    else if (begun && (reads ? event._tag === "done" && event.ok : event._tag === "landed" && event.ok) && !(reads && !said && looks.at(-1)?.head === begun.head))
       looks.push({ ...begun, ended: at, ...(!reads ? { outcome: "pass" } : said ? { outcome: said.ok ? "pass" : "fail", text: said.text } : { outcome: "silent" }) })
   }
   return looks

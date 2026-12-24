@@ -502,8 +502,15 @@ async function standIn(provider, args, ids) {
   const starts = [["tester", /\btest it\b|\bfail the test\b|\bkeep failing\b/i], ["reviewer", /\breview it\b/i]].find(([, words]) => words.test(asked))
   if (starts && !prompt.includes("Note from the server, not from the user")) {
     const [job] = starts, title = job === "tester" ? "Test all of it" : "Review all of it"
-    const [, before] = new RegExp(`([0-9a-f-]{36})\\W+title\\W+${title}`).exec(await callTool("list_threads", {})) ?? []
+    // Every conversation has threads of this name, so each keeps which one is its own, in its worktree's part of .git.
+    const { execFileSync } = await import("node:child_process")
+    const { readFileSync, writeFileSync } = await import("node:fs")
+    const kept = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { encoding: "utf8" }).trim() + "/fixture-" + job
+    let before
+    try { before = readFileSync(kept, "utf8") } catch {}
     const said = before ? await send(before, asked.trim()) : await callTool("create_thread", { title, brief: asked.trim(), goals: ["It works"], files: [], job })
+    const [made] = before ? [] : /[0-9a-f-]{36}/.exec(said) ?? []
+    if (made) writeFileSync(kept, made)
     say(/isError\W+true|Too early|was not started/.test(said) ? "It can't start now." : "It is on its way.")
     return finish()
   }
@@ -538,6 +545,10 @@ async function standIn(provider, args, ids) {
   }
   if (prompt.includes("Results from the threads") && /"(?:Write (?:one|two)\.txt|Test both files|Fail the check)" \(thread/.test(prompt)) {
     say("I have their results.")
+    return finish()
+  }
+  if (/"(?:Test|Review) all of it" \(thread/.test(prompt)) {
+    say("I have the verdict.")
     return finish()
   }
   if (prompt.includes('"Commit helper.txt" (thread')) {

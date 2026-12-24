@@ -412,7 +412,11 @@ const verdictOf = (entries: ReadonlyArray<Entry>, turn: ReadonlyArray<Entry>): R
   const last = lastTurnEntry(turn)?.event
   if (last?._tag !== "done" || !last.ok) return undefined
   if (said?._tag === "verdict") return { ok: said.ok, text: said.text }
-  return brief?.job?.starts === undefined || turn.some(({ event }) => event._tag === "asked" || event._tag === "ask") ? undefined : {}
+  if (brief?.job?.starts === undefined || turn.some(({ event }) => event._tag === "asked" || event._tag === "ask")) return undefined
+  // What it said of the same commit before still holds.
+  const head = turn.findLast(({ event }) => event._tag === "begun")?.event
+  const before = pastOf(entries).looks.findLast((look) => head?._tag === "begun" && look.head === head.head)
+  return before === undefined || before.outcome === "silent" ? {} : { ok: before.outcome === "pass", text: before.text }
 }
 
 /** What a turn that only reads and runs changed in the worktree all the same. */

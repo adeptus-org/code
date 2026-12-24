@@ -29,6 +29,10 @@ it("reads a pass, a fail and a missing verdict from a log, and nothing from a tu
     entry(0, ask(tester), 9000), entry(1, { _tag: "begun", head: "b" }), entry(4, ends),
     entry(0, ask(tester), 19_000), entry(1, { _tag: "begun", head: "c" }), entry(2, says(true, "Fine")), entry(4, { _tag: "failed", reason: "Stopped." }),
   ])).toEqual([{ at: 2000, ended: 5000, head: "a", outcome: "fail", text: "No" }, { at: 10_000, ended: 13_000, head: "b", outcome: "silent" }])
+  // An answer to a question about the same commit takes no verdict back, and one that was missing can still come.
+  const turn = (began: number, ...said: ReadonlyArray<TurnEvent>) => [entry(0, ask(tester), began), entry(1, { _tag: "begun", head: "a" }), ...said.map((event) => entry(2, event)), entry(3, ends)]
+  expect(looksOf([...turn(0, says(true, "Fine")), ...turn(9000)])).toMatchObject([{ outcome: "pass", ended: 3000 }])
+  expect(looksOf([...turn(0), ...turn(9000, says(true, "Fine"))])).toMatchObject([{ outcome: "silent" }, { outcome: "pass" }])
   // One that changes code has no verdict. It passes once its work is finished.
   const writer: Job = { ...tester, id: "docs", may: "change" }
   expect(looksOf([
