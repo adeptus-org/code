@@ -8,8 +8,13 @@ It is called **Crew**. "Settings" would sound like the whole app, and "Strategy"
 
 These win over the rest of this file and over the boards.
 
-- **One worktree for the whole crew.** In a conversation with a branch of its own, a builder works in the conversation's worktree and commits on its branch, and the server runs the type check after its turn. Only a builder that starts while another one still works gets a worktree of its own, which merges into the same branch. The server decides that when the helper starts. The row of the builder says "Writes the code."
-- **One writer at a time.** The server holds a tester or reviewer back until the builder in that folder is done. The commander doesn't edit meanwhile.
+- **One worktree for the whole crew, and one writer at a time.** In a conversation with a branch of its own, every helper works in the conversation's worktree, and no helper gets a second one. The row of the builder says "Writes the code."
+- **Builders queue in the order of the plan.** Each starts from the finished work of the one before. The server holds the others back and starts the next one by itself. Parts that should run in parallel become conversations of their own, each with its commander, branch and tab.
+- **A builder's work is committed before the next one starts**, so that each one's work can be seen, sent back or undone by itself. The server then runs the type check and the automatic tests. If they fail, the builder gets it back before the line moves on.
+- **Helpers in Plan mode don't queue.** They only read, such as one that researches the code, and run beside a builder. A waiting helper doesn't count as one of the 3 at work.
+- **A builder that is stuck** holds up the line. The commander first tries to unblock it. If it can't, it commits the unfinished work and reverts it, so that the branch's history keeps it. It lets the next one go if that doesn't depend on it, and tells the person.
+- **The tester runs once, when all the builders are done**, and not after each one. It takes a turn in the line too, since it needs files that stay still. This replaces "After each builder" everywhere, also as a choice for a job of your own: the choice is "After the builders". What the tester finds goes back to the builder, and the tester then checks only the fix.
+- **The steps of the builders count as done** once that test has passed. The reviewer comes after it, before the merge.
 - **Older conversations**, which work in the main folder, keep a worktree for each builder, so nothing unfinished lands on main.
 - **The tester's model is always the one in the Crew tab.** Its menu has no "Commander decides", and a commander can't name another. At first it is Sonnet at medium effort.
 - **A model set for another job wins too** over one that the commander names. The helper starts on the set one, and the commander is told.
