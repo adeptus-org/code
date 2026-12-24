@@ -4037,9 +4037,11 @@ const HeadLine = Page.component(
     const leads = crew?.lead.id === thread.id
     const state = prompt === "" || thread.worktree?.state === "merging" ? thread.state : stateOf(status)
     const { words } = standing({ ...thread, state })
+    // As the message box counts them: those that still work or wait. Once nobody does, all that there were.
+    const counted = thread.helpers || (state === "running" ? 0 : crew?.helpers.length ?? 0)
     return ui.el("p", { class: "head-line" },
       crew && !leads ? "Helping " + titleOf(crew.lead.title)
-        : (words === "Finished" && prompt && status._tag === "Done" ? `Finished in ${took(elapsed)}` : words) + (crew ? ", " + plural(crew.helpers.length, "helper") : ""))
+        : (words === "Finished" && prompt && status._tag === "Done" ? `Finished in ${took(elapsed)}` : words) + (crew && counted ? ", " + plural(counted, "helper") : ""))
   },
 )
 
