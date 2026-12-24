@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>QA design fixes</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.card{border:1px solid #282d28;border-radius:14px;background:#121512;padding:20px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.tag{font-size:12px;font-weight:600;color:#888e88;letter-spacing:.04em;text-transform:uppercase}
+.card h3{margin:0;font:600 18px/1.3 "Space Grotesk",sans-serif;color:#e9f1e9}
+.was{margin:0;font-size:13px;color:#888e88}
+.mock{background:#090b09;border:1px solid #282d28;border-radius:10px;padding:12px;font-size:13px;color:#b2bab2;display:flex;flex-direction:column;gap:6px}
+.rule{margin:0;font-size:13px;color:#b2bab2}
+.rule b{color:#97ca5d;font-weight:600}
+.g{font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#97ca5d;margin-top:16px}
+</style>
+</helmet>
+<div style="width: 1440px; min-height: 2400px; box-sizing: border-box; padding: 64px 72px; background: #0e100e; color: #e9f1e9; font: 14px/1.5 Inter, system-ui, sans-serif; display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; flex-direction: column; gap: 10px; max-width: 920px; margin-bottom: 8px">
+<span style="font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #97ca5d">QA findings · design first</span>
+<h1 style="margin: 0; font: 600 44px/1.1 'Space Grotesk', sans-serif">Twelve fixes that remove the debug feel</h1>
+<p style="margin: 0; color: #b2bab2; font-size: 16px">Most findings share one cause: internal values (IDs, raw tool names, empty states, markdown rules) reach the screen unformatted. Each card shows the fix and the rule to build it from.</p>
+</div>
+
+<div class="g">Thread list and header</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px">
+<div class="card">
+<span class="tag">#6 · Sidebar</span>
+<h3>Tell same-titled threads apart</h3>
+<p class="was">Was: threads with the same opening words look identical.</p>
+<div class="mock">
+<div style="display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 6px; background: #171a17"><span style="color: #e9f1e9">Reply with the build status…</span><span style="font-size: 12px; color: #888e88">Claude · 14:02 · “…for the docs site”</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px; padding: 6px 8px"><span style="color: #e9f1e9">Reply with the build status…</span><span style="font-size: 12px; color: #888e88">Codex · 09:40 · “…after the Vite upgrade”</span></div>
+</div>
+<p class="rule"><b>Rule:</b> every row gets agent and time. When titles collide, the second line shows the first words where the prompts differ.</p>
+</div>
+
+<div class="card">
+<span class="tag">#8 · Thread header</span>
+<h3>A breadcrumb, not the URL path</h3>
+<p class="was">Was: the raw path with the full thread ID.</p>
+<div class="mock">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px"><span style="color: #888e88">adeptus-code</span><span style="color: #5d635d">/</span><span style="color: #e9f1e9; font-weight: 500">Route Codex inbox replies</span><span style="flex: 1"></span><span style="font-size: 12px; border: 1px solid #282d28; border-radius: 6px; padding: 2px 8px">Copy link</span></div>
+</div>
+<p class="rule"><b>Rule:</b> show project and title. The ID only goes into the copied link and the inspector meta.</p>
+</div>
+
+<div class="card">
+<span class="tag">#33 · Pane header</span>
+<h3>The title keeps its room</h3>
+<p class="was">Was: Stop, Swap, Open and Close squeeze the title to “Reply wit…”.</p>
+<div class="mock">
+<div style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 50%; background: #97ca5d; flex: none"></span><span style="color: #e9f1e9; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">Reply with the build status</span><span style="font-size: 12px; color: #ffaba3; border: 1px solid #4d2826; background: #351c1a; border-radius: 6px; padding: 2px 8px">Stop</span><span aria-hidden="true" style="border: 1px solid #282d28; border-radius: 6px; padding: 0 8px">⋯</span></div>
+<div style="font-size: 12px; color: #888e88; padding-left: 16px">⋯ holds Swap sides · Open full · Close</div>
+</div>
+<p class="rule"><b>Rule:</b> at most two controls show: the main action and a ⋯ menu. The title has a 50% minimum width.</p>
+</div>
+</div>
+
+<div class="g">Turns</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px">
+<div class="card">
+<span class="tag">#13 · Rhythm</span>
+<h3>Mark where a turn starts</h3>
+<p class="was">Was: 20px between turns, the same as inside a turn.</p>
+<div class="mock" style="gap: 0">
+<div style="font-size: 12px; color: #888e88">…trace of turn 2 ends</div>
+<div style="display: flex; align-items: center; gap: 8px; margin: 22px 0 10px"><span style="height: 1px; flex: 1; background: #282d28"></span><span style="font-size: 11px; color: #888e88">Turn 3 · 14:02</span><span style="height: 1px; flex: 1; background: #282d28"></span></div>
+<div style="align-self: flex-end; background: #171a17; border: 1px solid #282d28; border-radius: 10px; padding: 6px 10px; color: #e9f1e9">Now add the test</div>
+</div>
+<p class="rule"><b>Rule:</b> 40px plus a divider between turns, 8–12px inside one. Spacing should show the structure.</p>
+</div>
+
+<div class="card">
+<span class="tag">#14 · Empty trace</span>
+<h3>No tools, no trace box</h3>
+<p class="was">Was: “TRACE · 0 STEPS / No tool calls.” doubles short turns.</p>
+<div class="mock">
+<span style="color: #e9f1e9">Yes, the queued path drops the sender.</span>
+<span class="mono" style="font-size: 11px; color: #888e88">2.1 s · 840 tok · $0.01</span>
+</div>
+<p class="rule"><b>Rule:</b> a turn with no steps keeps only the meta line. The trace box appears with the first tool call.</p>
+</div>
+
+<div class="card">
+<span class="tag">#9 · Narration</span>
+<h3>Narration rides on its step</h3>
+<p class="was">Was: one-line notes stack up away from the rows they describe.</p>
+<div class="mock mono" style="font-size: 12px">
+<span style="font-family: Inter, sans-serif; color: #888e88; font-style: italic">Next, src/turn.ts.</span>
+<span><span style="color: #1ec5e4">read</span>  src/turn.ts  <span style="color: #5d635d">326 lines</span></span>
+<span style="font-family: Inter, sans-serif; color: #888e88; font-style: italic; margin-top: 4px">Checking the callers.</span>
+<span><span style="color: #82b2ff">grep</span>  "routeReply"  <span style="color: #5d635d">4 hits</span></span>
+</div>
+<p class="rule"><b>Rule:</b> text under ~80 characters sitting between two tool calls becomes the caption of the next step.</p>
+</div>
+
+<div class="card">
+<span class="tag">#18 · Markdown</span>
+<h3>Insight blocks as a quiet aside</h3>
+<p class="was">Was: the “★ Insight ───” lines show as code chips and an empty pill, and wrap on a phone.</p>
+<div class="mock">
+<div style="border-radius: 8px; background: #141a10; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px">
+<span style="font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #97ca5d">Insight</span>
+<span>The queued turn never had a sender, so routing fell back to the thread.</span>
+</div>
+</div>
+<p class="rule"><b>Rule:</b> a line made only of box-drawing characters is a rule, never inline code. A “★ Label” line plus its closing rule becomes a labeled aside.</p>
+</div>
+
+<div class="card" style="grid-column: span 2">
+<span class="tag">#38 · Composer</span>
+<h3>Group the model menu by provider</h3>
+<p class="was">Was: one flat list where Claude models drop their brand and GPT models keep it.</p>
+<div style="display: flex; gap: 16px; align-items: flex-start">
+<div class="mock" style="flex: 1; padding: 6px">
+<span style="font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #888e88; padding: 4px 8px 0">Claude Code</span>
+<span style="padding: 5px 8px; border-radius: 6px; background: #232823; color: #e9f1e9; display: flex">Opus 5.5<span style="flex: 1"></span><span style="font-size: 11px; color: #888e88">default</span></span>
+<span style="padding: 5px 8px">Sonnet 5.5</span>
+<span style="padding: 5px 8px">Haiku 5.5</span>
+<span style="font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #888e88; padding: 8px 8px 0; border-top: 1px solid #282d28; margin-top: 4px">Codex</span>
+<span style="padding: 5px 8px">GPT-6.3 Astra</span>
+<span style="padding: 5px 8px">GPT-6.2 Sol</span>
+</div>
+<p class="rule" style="flex: 1">The provider is the group heading, so every item names a model in the same way. The closed button reads <span class="mono" style="font-size: 12px; color: #e9f1e9">Claude · Opus 5.5</span>, never just “default”. If a provider isn't installed, its group shows a single “Set up Codex” row.</p>
+</div>
+</div>
+</div>
+
+<div class="g">Trace and step inspector</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px">
+<div class="card">
+<span class="tag">#39 · Trace head</span>
+<h3>Same slots for every agent</h3>
+<p class="was">Was: Codex turns read only “3.0 s” next to fuller Claude heads.</p>
+<div class="mock mono" style="font-size: 12px">
+<span><span style="color: #e9f1e9">Claude</span>  6 calls · 14.2 s · 31k tok · $0.09</span>
+<span><span style="color: #e9f1e9">Codex</span>   4 calls · 3.0 s · 18k tok · <span style="color: #5d635d" title="Codex doesn't report cost">—</span></span>
+</div>
+<p class="rule"><b>Rule:</b> fixed columns in a fixed order. A value the provider doesn't report shows “—” with a tooltip saying why.</p>
+</div>
+
+<div class="card">
+<span class="tag">#20 · Tool names</span>
+<h3>Readable tool names</h3>
+<p class="was">Was: “mcp__adeptus-code__send_message” in rows and titles.</p>
+<div class="mock">
+<span style="display: flex; align-items: center; gap: 8px"><span style="color: #e9f1e9">Send message</span><span style="font-size: 11px; border: 1px solid #282d28; border-radius: 4px; padding: 0 6px; color: #888e88">adeptus-code</span></span>
+<span class="mono" style="font-size: 11px; color: #5d635d">mcp__adeptus-code__send_message (inspector only)</span>
+</div>
+<p class="rule"><b>Rule:</b> split <span class="mono" style="font-size: 12px">mcp__server__tool</span> into a sentence-case name plus a server tag. The raw name appears only in the inspector meta.</p>
+</div>
+
+<div class="card">
+<span class="tag">#21 · Results</span>
+<h3>Say what a non-text result held</h3>
+<p class="was">Was: ToolSearch results read “[non-text content]”.</p>
+<div class="mock">
+<span style="color: #e9f1e9">Loaded 3 tools</span>
+<span class="mono" style="font-size: 12px; color: #888e88">send_message · read_thread · list_threads</span>
+</div>
+<p class="rule"><b>Rule:</b> each kind of tool gets a one-line summary. Anything else shows its type and size, for example “Image · 48 KB”.</p>
+</div>
+
+<div class="card">
+<span class="tag">#19 · Inspector</span>
+<h3>Show the input once</h3>
+<p class="was">Was: the input JSON shows under the title and again in the Input block.</p>
+<div class="mock">
+<span style="color: #e9f1e9; font-weight: 500">Read src/turn.ts · lines 1–120</span>
+<span style="font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #888e88; margin-top: 4px">Input</span>
+<span class="mono" style="font-size: 12px">{ "file_path": "src/turn.ts", "limit": 120 }</span>
+</div>
+<p class="rule"><b>Rule:</b> the title is a sentence built from the input. The JSON lives only in the Input block.</p>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2400}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

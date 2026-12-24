@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sidebar study</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;600&amp;family=Space+Grotesk:wght@500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.sh{display:flex;align-items:center;gap:8px;padding:14px 8px 6px;font-size:12px;font-weight:500;color:#6b716a}
+.ln{flex:1;height:1px;background:#e3e7e3}
+.tr{display:flex;gap:10px;padding:7px 8px;border-radius:8px;color:#1a201a}
+.gl{position:relative;flex:none;width:20px;height:20px;margin-top:1px;display:flex}
+
+.st{position:absolute;right:-2px;top:-2px;width:7px;height:7px;border-radius:50%;border:2px solid #f8fbf8}
+.tx{display:flex;flex-direction:column;min-width:0}
+.tt{font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:12.5px;color:#6b716a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.p{display:flex;gap:12px;font-size:15px;color:#b2bab2}
+.p b{color:#e9f1e9;font-weight:600}
+.n{flex:none;width:24px;height:24px;border-radius:6px;font:600 12px/24px "JetBrains Mono",monospace;text-align:center}
+.lg .st{border-color:#0e100e}
+</style>
+</helmet>
+<div style="width: 1200px; height: 960px; box-sizing: border-box; padding: 64px; background: #0e100e; color: #e9f1e9; font: 14px/1.5 Inter, system-ui, sans-serif; display: flex; gap: 64px">
+
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 22px">
+<span style="font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #97ca5d">Sidebar study</span>
+<h1 style="margin: 0; font: 600 40px/1.12 'Space Grotesk', sans-serif">One idea per row: what it is, and what it's doing now</h1>
+<p style="margin: 0; color: #b2bab2; font-size: 16px">Amp's sidebar feels calm because every row has the same shape and only states that need you get color. t3code's repeats facts that never change and fills each row with metadata.</p>
+
+<span style="font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #888e88; margin-top: 8px">Keep</span>
+<div class="p"><span class="n" style="background: #1e2b0f; color: #a8d578">1</span><span><b>Two lines, fixed.</b> Title, then the agent's latest line. That line replaces timestamps, machine names and status words.</span></div>
+<div class="p"><span class="n" style="background: #1e2b0f; color: #a8d578">2</span><span><b>A shape that says where, motion that says running.</b> Drawn from the Adeptus mascot. Gear: your local workshop. Floating island: a git worktree. Goggles: a helper agent looking over the work. Moss is Claude, blue is Codex. While a turn runs the gear spins, the island floats and the goggles look around; an amber dot means it needs you.</span></div>
+<div class="p"><span class="n" style="background: #1e2b0f; color: #a8d578">3</span><span><b>Facts that never change go in the heading.</b> The project is named once in a thin-ruled section heading with a count and a +.</span></div>
+<div class="p"><span class="n" style="background: #1e2b0f; color: #a8d578">4</span><span><b>Helper agents nest.</b> A Codex review sits under its Claude thread on a tree line, not as a separate row.</span></div>
+<div class="p"><span class="n" style="background: #1e2b0f; color: #a8d578">5</span><span><b>Attention first.</b> “2 need you” at the top jumps to them; inactive threads fold into one row.</span></div>
+
+<span style="font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #888e88; margin-top: 8px">Avoid (t3code)</span>
+<div class="p"><span class="n" style="background: #351c1a; color: #ffaba3">×</span><span>Project and machine name repeated on every row, three lines per thread, a card style on only the first row, and provider logos plus branch counts that don't help you choose a thread.</span></div>
+</div>
+
+<div style="flex: 0 0 300px; display: flex; flex-direction: column; gap: 12px">
+<span style="font-size: 12px; color: #888e88">Light theme, same rules</span>
+<nav aria-label="Threads, light" style="border-radius: 14px; background: #f8fbf8; padding: 10px 12px 14px; display: flex; flex-direction: column; box-shadow: 0 0 0 1px #282d28">
+<div style="display: flex; align-items: center; gap: 10px; padding: 6px 8px; color: #1a201a; font-size: 13px">
+<span aria-hidden="true" style="display: flex"><span style="width: 7px; height: 7px; border-radius: 50%; background: #b37903"></span><span style="width: 7px; height: 7px; border-radius: 50%; background: #5685d4; margin-left: -2px"></span></span>2 need you</div>
+<div class="sh"><span>adeptus-code</span><span class="ln"></span><span>5</span><span style="font-size: 15px">+</span></div>
+<div class="tr"><span class="gl" role="img" aria-label="Claude, local checkout, needs you"><dc-import name="Glyph" kind="gear" color="#46661a" running="{{ false }}" size="{{ 20 }}" hint-size="20px,20px"></dc-import><span class="st" style="background: #b37903"></span></span><span class="tx"><span class="tt">Migrate inbox store to SQLite</span><span class="sub" style="color: #775300">Run rm -rf on the cache folder?</span></span></div>
+<div class="tr" style="background: #eef2ee"><span class="gl" role="img" aria-label="Claude, worktree, running"><dc-import name="Glyph" kind="island" color="#46661a" running="{{ true }}" size="{{ 20 }}" hint-size="20px,20px"></dc-import></span><span class="tx"><span class="tt">Route Codex inbox replies</span><span class="sub">Running npm test after the fix</span></span></div>
+<div class="tr" style="margin-left: 14px; padding-left: 16px; border-left: 1px solid #dce1dc; border-radius: 0 8px 8px 0"><span class="gl" role="img" aria-label="Codex helper, running"><dc-import name="Glyph" kind="goggles" color="#3d6bb8" running="{{ true }}" size="{{ 20 }}" hint-size="20px,20px"></dc-import></span><span class="tx"><span class="tt">Review: sender ID labels</span><span class="sub">Found one unverified path</span></span></div>
+<div class="tr"><span class="gl" role="img" aria-label="Claude, worktree, idle"><dc-import name="Glyph" kind="island" color="#46661a" running="{{ false }}" size="{{ 20 }}" hint-size="20px,20px"></dc-import></span><span class="tx"><span class="tt">Close milestone after QA</span><span class="sub">Merged · +212 −48</span></span></div>
+<div class="tr"><span class="gl" role="img" aria-label="Codex, local checkout, idle"><dc-import name="Glyph" kind="gear" color="#3d6bb8" running="{{ false }}" size="{{ 20 }}" hint-size="20px,20px"></dc-import></span><span class="tx"><span class="tt">Mixed-provider QA notes</span><span class="sub">Wrote the decision record</span></span></div>
+<div class="sh"><span>docs-site</span><span class="ln"></span><span>1</span><span style="font-size: 15px">+</span></div>
+<div class="tr"><span class="gl" role="img" aria-label="Claude, local checkout, idle"><dc-import name="Glyph" kind="gear" color="#46661a" running="{{ false }}" size="{{ 20 }}" hint-size="20px,20px"></dc-import></span><span class="tx"><span class="tt">Reply with the build status</span><span class="sub">Build green on main</span></span></div>
+<div class="sh"><span>Inactive last 72h</span><span class="ln"></span><span>4</span></div>
+</nav>
+<div class="lg" style="border: 1px solid #282d28; border-radius: 12px; padding: 14px 16px; display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)); row-gap: 12px; align-items: center; font-size: 12px; color: #b2bab2"><span></span><span style="text-align: center; color: #888e88">Idle</span><span style="text-align: center; color: #888e88">Running</span><span style="text-align: center; color: #888e88">Needs you</span><span>Gear · local</span><span style="display: flex; justify-content: center"><span class="gl" role="img" aria-label=""><dc-import name="Glyph" kind="gear" color="#97ca5d" running="{{ false }}" size="{{ 20 }}" hint-size="20px,20px"></dc-import></span></span><span style="display: flex; justify-content: center"><span class="gl" role="img" aria-label=""><dc-import name="Glyph" kind="gear" color="#97ca5d" running="{{ true }}" size="{{ 20 }}" hint-size="20px,20px"></dc-import></span></span><span style="display: flex; justify-content: center"><span class="gl" role="img" aria-label=""><dc-import name="Glyph" kind="gear" color="#97ca5d" running="{{ false }}" size="{{ 20 }}" hint-size="20px,20px"></dc-import><span class="st" style="background: #e1a447"></span></span></span><span>Island · worktree</span><span style="display: flex; justify-content: center"><span class="gl" role="img" aria-label=""><dc-import name="Glyph" kind="island" color="#97ca5d" running="{{ false }}" size="{{ 20 }}" hint-size="20px,20px"></dc-import></span></span><span style="display: flex; justify-content: center"><span class="gl" role="img" aria-label=""><dc-import name="Glyph" kind="island" color="#97ca5d" running="{{ true }}" size="{{ 20 }}" hint-size="20px,20px"></dc-import></span></span><span style="display: flex; justify-content: center"><span class="gl" role="img" aria-label=""><dc-import name="Glyph" kind="island" color="#97ca5d" running="{{ false }}" size="{{ 20 }}" hint-size="20px,20px"></dc-import><span class="st" style="background: #e1a447"></span></span></span><span>Goggles · helper</span><span style="display: flex; justify-content: center"><span class="gl" role="img" aria-label=""><dc-import name="Glyph" kind="goggles" color="#97ca5d" running="{{ false }}" size="{{ 20 }}" hint-size="20px,20px"></dc-import></span></span><span style="display: flex; justify-content: center"><span class="gl" role="img" aria-label=""><dc-import name="Glyph" kind="goggles" color="#97ca5d" running="{{ true }}" size="{{ 20 }}" hint-size="20px,20px"></dc-import></span></span><span style="display: flex; justify-content: center"><span class="gl" role="img" aria-label=""><dc-import name="Glyph" kind="goggles" color="#97ca5d" running="{{ false }}" size="{{ 20 }}" hint-size="20px,20px"></dc-import><span class="st" style="background: #e1a447"></span></span></span><span style="grid-column: span 4; color: #888e88">Shown in Claude moss; Codex uses the same shapes in blue.</span></div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1200,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

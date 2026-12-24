@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Competitive gaps and build order</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #282d28;border-radius:12px;font-size:14px}
+.t th,.t td{padding:12px 16px;border-bottom:1px solid #282d28;text-align:left;vertical-align:middle}
+.t thead th{background:#171a17;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#888e88}
+.t tbody tr:last-child th,.t tbody tr:last-child td{border-bottom:0}
+.y,.p,.n{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px}
+.y{background:#112a1d;color:#80daac}.p{background:#2b2210;color:#eabc6e}.n{background:#351c1a;color:#ffaba3}
+.col{flex:1 1 0;min-width:0;border:1px solid #282d28;border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:10px;background:#121512}
+.col li{color:#b2bab2;font-size:14px}
+</style>
+</helmet>
+<div style="width: 1440px; min-height: 1460px; box-sizing: border-box; padding: 64px 72px; background: #0e100e; color: #e9f1e9; font: 15px/1.5 Inter, system-ui, sans-serif; display: flex; flex-direction: column; gap: 32px">
+<div style="display: flex; flex-direction: column; gap: 10px; max-width: 900px">
+<span style="font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #97ca5d">Where Adeptus Code stands</span>
+<h1 style="margin: 0; font: 600 44px/1.1 'Space Grotesk', sans-serif; letter-spacing: -0.01em">Keep the trace and the handoffs. Close the speed and git gaps.</h1>
+<p style="margin: 0; color: #b2bab2; font-size: 16px">t3code wins on speed, keyboard control and git. Amp wins on collapsed tool output, cost visibility and sharing. Adeptus already has two things neither matches well: a per-turn trace waterfall and agent-to-agent handoff across Claude and Codex.</p>
+</div>
+
+<table class="t">
+<thead><tr>
+<th scope="col" style="width: 28%">Capability</th>
+<th scope="col" style="width: 12%">Adeptus today</th>
+<th scope="col" style="width: 12%">t3code</th>
+<th scope="col" style="width: 12%">Amp</th>
+<th scope="col" style="width: 36%">In the redesign</th>
+</tr></thead>
+<tbody>
+<tr><th scope="row" style="font-weight: 500">Turn trace / step waterfall</th><td><span class="y">Strong</span></td><td><span class="n">No</span></td><td><span class="p">Partial</span></td><td style="color: #b2bab2">Kept as a tab in the side panel, with a summary in every turn</td></tr>
+<tr><th scope="row" style="font-weight: 500">Agent-to-agent handoff (Claude ↔ Codex)</th><td><span class="y">Strong</span></td><td><span class="n">No</span></td><td><span class="p">Subagents</span></td><td style="color: #b2bab2">Inline subagent card, Hand off button, nested in the rail</td></tr>
+<tr><th scope="row" style="font-weight: 500">Several providers in one thread list</th><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="p">Model-routed</span></td><td style="color: #b2bab2">Agent and model named on every row and in the composer</td></tr>
+<tr><th scope="row" style="font-weight: 500">Command palette and shortcuts</th><td><span class="n">⌘↵ only</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td style="color: #b2bab2">⌘K for threads, files and commands; shortcuts shown on buttons</td></tr>
+<tr><th scope="row" style="font-weight: 500">Rail sorted by what needs attention</th><td><span class="p">State dot</span></td><td><span class="p">Partial</span></td><td><span class="p">Partial</span></td><td style="color: #b2bab2">Needs you, Running and Today groups, with the pending action shown</td></tr>
+<tr><th scope="row" style="font-weight: 500">Tool calls collapsed by default</th><td><span class="n">Flat list</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td style="color: #b2bab2">"Explored · 9 steps" group with kind chips; edits and tests stay open</td></tr>
+<tr><th scope="row" style="font-weight: 500">Inline diff and commit</th><td><span class="p">Panel</span></td><td><span class="y">+ PR</span></td><td><span class="p">Partial</span></td><td style="color: #b2bab2">Mini diff in the transcript, Commit &amp; open PR in the panel</td></tr>
+<tr><th scope="row" style="font-weight: 500">Worktree per thread</th><td><span class="n">No</span></td><td><span class="y">Yes</span></td><td><span class="n">No</span></td><td style="color: #b2bab2">Worktree chip in the header; new threads can start in one</td></tr>
+<tr><th scope="row" style="font-weight: 500">Context and cost meter</th><td><span class="n">No</span></td><td><span class="p">Partial</span></td><td><span class="y">Yes</span></td><td style="color: #b2bab2">Context ring in the composer, daily spend in the rail</td></tr>
+<tr><th scope="row" style="font-weight: 500">@file mentions and attachments</th><td><span class="n">No</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td style="color: #b2bab2">@ and / in the composer, paperclip for images</td></tr>
+<tr><th scope="row" style="font-weight: 500">Built-in terminal</th><td><span class="n">No</span></td><td><span class="y">Yes</span></td><td><span class="p">CLI-first</span></td><td style="color: #b2bab2">Terminal tab beside Changes and Trace</td></tr>
+<tr><th scope="row" style="font-weight: 500">Share a thread with the team</th><td><span class="n">No</span></td><td><span class="n">No</span></td><td><span class="y">Yes</span></td><td style="color: #b2bab2">Share button in the header (needs a hosted mode)</td></tr>
+</tbody>
+</table>
+
+<div style="display: flex; gap: 20px">
+<div class="col">
+<span style="font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #97ca5d">Now · UI only</span>
+<strong style="font: 600 20px 'Space Grotesk', sans-serif">Feels as fast as t3code</strong>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px">
+<li>Dark-first theme, denser rows</li>
+<li>⌘K palette and visible shortcuts</li>
+<li>Needs you / Running / Today groups in the rail</li>
+<li>Collapsed tool groups, inline mini diffs</li>
+</ul>
+</div>
+<div class="col">
+<span style="font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #82b2ff">Next · needs the server</span>
+<strong style="font: 600 20px 'Space Grotesk', sans-serif">Git and context</strong>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px">
+<li>Worktree per thread</li>
+<li>Commit &amp; open PR</li>
+<li>Context ring and token spend from turn usage</li>
+<li>@file mentions from the file tree</li>
+</ul>
+</div>
+<div class="col">
+<span style="font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #be9df7">Later · differentiate</span>
+<strong style="font: 600 20px 'Space Grotesk', sans-serif">What Amp has, done locally</strong>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px">
+<li>Terminal tab</li>
+<li>Shareable read-only thread links</li>
+<li>Handoff templates (review, test, explain)</li>
+<li>Trace comparison across agents</li>
+</ul>
+</div>
+</div>
+<p style="margin: 0; font-size: 12px; color: #888e88">Competitor columns reflect publicly known features as of late 2026; check them against current releases before relying on them.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1460}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

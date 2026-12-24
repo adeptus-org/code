@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Command palette</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.kbd{font-family:"JetBrains Mono",monospace;font-size:11px;color:#888e88;border:1px solid #282d28;border-radius:4px;padding:1px 5px}
+.it{display:flex;align-items:center;gap:10px;height:40px;padding:0 12px;border-radius:8px;color:#b2bab2;font-size:13px}
+.grp{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#888e88;padding:10px 12px 4px}
+</style>
+</helmet>
+<div style="width: 880px; height: 620px; box-sizing: border-box; background: #0e100e; display: flex; align-items: flex-start; justify-content: center; padding-top: 56px; font: 14px/1.5 Inter, system-ui, sans-serif; color: #e9f1e9">
+<div role="dialog" aria-label="Command palette" style="width: 620px; border: 1px solid #3a4636; border-radius: 14px; background: #171a17; box-shadow: 0 24px 64px rgba(0,0,0,.55); overflow: hidden">
+<div style="display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid #282d28">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 14 14" fill="none" stroke="#888e88" stroke-width="1.5"><circle cx="6" cy="6" r="4.5"/><path d="M9.5 9.5 13 13"/></svg>
+<label for="q" style="position: absolute; left: -9999px">Search</label>
+<input id="q" value="inbox" style="flex: 1; border: 0; background: transparent; color: #e9f1e9; font: 15px Inter, sans-serif; outline: none">
+<span class="kbd">esc</span>
+</div>
+<div style="padding: 6px">
+<div class="grp">Threads</div>
+<div class="it" style="background: #232823; color: #e9f1e9"><span style="width: 8px; height: 8px; border-radius: 50%; background: #97ca5d"></span>Route Codex <strong style="color: #97ca5d; font-weight: 600">inbox</strong> replies<span style="flex: 1"></span><span style="font-size: 12px; color: #888e88">Running · Claude</span><span class="kbd">↵</span></div>
+<div class="it"><span style="width: 8px; height: 8px; border-radius: 50%; background: #e1a447"></span>Migrate <strong style="color: #97ca5d; font-weight: 600">inbox</strong> store to SQLite<span style="flex: 1"></span><span style="font-size: 12px; color: #eabc6e">Needs you</span></div>
+<div class="grp">Files</div>
+<div class="it"><span class="mono" style="font-size: 12px">src/<strong style="color: #97ca5d; font-weight: 500">inbox</strong>.test.ts</span><span style="flex: 1"></span><span style="font-size: 12px; color: #888e88">@mention in prompt</span></div>
+<div class="grp">Commands</div>
+<div class="it">New thread in a worktree<span style="flex: 1"></span><span class="kbd">⌘N</span></div>
+<div class="it">Hand off this thread to Codex<span style="flex: 1"></span><span class="kbd">⌘⇧H</span></div>
+<div class="it">Open beside<span style="flex: 1"></span><span class="kbd">⌘\</span></div>
+<div class="it">Toggle terminal<span style="flex: 1"></span><span class="kbd">⌃`</span></div>
+</div>
+<div style="display: flex; gap: 16px; padding: 10px 16px; border-top: 1px solid #282d28; font-size: 12px; color: #888e88">
+<span><span class="kbd">↑↓</span> move</span><span><span class="kbd">↵</span> open</span><span><span class="kbd">⌘↵</span> open beside</span><span style="flex: 1"></span><span>&gt; for commands · @ for files</span>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":620}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
