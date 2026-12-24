@@ -1,7 +1,7 @@
 import { Page } from "@adeptus/core/web"
 import { Button as Control } from "@adeptus/ui/button"
-import { icon, type IconName } from "./icons"
-import { keyed } from "./keyed"
+import { icon, type IconName } from "../icons"
+import { keyed } from "../keyed"
 
 type Content = Page.TemplateNode | string
 

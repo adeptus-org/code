@@ -1,5 +1,5 @@
 import type { Page } from "@adeptus/core/web"
-import { buttonClass, buttonContent, buttonLink, type ButtonWords } from "./button"
+import { buttonClass, buttonContent, buttonLink, type ButtonWords } from "../button/button"
 
 /** Takes up the room between what stands at the start of a row and what stands at its end. */
 export const spacer = (ui: Page.TemplateUI) => ui.el("span", { class: "spacer" })

@@ -1,7 +1,7 @@
 import { Page } from "@adeptus/core/web"
 import { Effect } from "effect"
-import { buttonClass, buttonContent, iconAttrs, opens, type Look } from "./button"
-import { icon, type IconName } from "./icons"
+import { buttonClass, buttonContent, iconAttrs, opens, type Look } from "../button/button"
+import { icon, type IconName } from "../icons"
 
 // Both menus are native disclosures, so they also work without JavaScript.
 

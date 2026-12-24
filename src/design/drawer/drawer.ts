@@ -1,8 +1,8 @@
 import { Page } from "@adeptus/core/web"
 import { Drawer as Control } from "@adeptus/ui/drawer"
 import { Effect } from "effect"
-import { iconAttrs, iconContent } from "./button"
-import { keyed } from "./keyed"
+import { iconAttrs, iconContent } from "../button/button"
+import { keyed } from "../keyed"
 
 type Snapshot = Parameters<ReturnType<typeof Control.local>["render"]>[0]
 

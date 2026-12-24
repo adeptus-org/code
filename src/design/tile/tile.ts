@@ -1,5 +1,5 @@
 import type { Page } from "@adeptus/core/web"
-import { icon, type IconName } from "./icons"
+import { icon, type IconName } from "../icons"
 
 export interface TileWords {
   /** `moss` waits for the person, `rose` failed, `merged` is done, and `neutral` is under way. */

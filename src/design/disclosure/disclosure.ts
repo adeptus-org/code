@@ -1,5 +1,5 @@
 import type { Page } from "@adeptus/core/web"
-import { icon } from "./icons"
+import { icon } from "../icons"
 
 interface Disclosure {
   readonly key?: string | undefined

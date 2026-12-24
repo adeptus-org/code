@@ -1,7 +1,7 @@
 import { Page } from "@adeptus/core/web"
 import { Field } from "@adeptus/ui/field"
 import { Input, Textarea } from "@adeptus/ui/input"
-import { keyed } from "./keyed"
+import { keyed } from "../keyed"
 
 interface Asked {
   /** No two fields of a page share it. The control's id is `<id>-control` in a `TextField`. */

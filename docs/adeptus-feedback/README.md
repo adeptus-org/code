@@ -90,7 +90,7 @@ With `{ invalid: true, disabled: true }`, the nested input has no `disabled` eit
 
 **How it was checked:** both forms side by side in an app with nothing else, in the server's response and in Chrome. Only the nested input differs, and Chrome shows the right attributes after hydration. `Root` in `@adeptus/ui`'s `field.js` rewrites a nested input's `id` and copies nothing more.
 
-**Where:** `TextField` in `src/design/field.ts`, which every labelled field of the app uses. No workaround.
+**Where:** `TextField` in `src/design/field/field.ts`, which every labelled field of the app uses. No workaround.
 
 **Suggested change:** have `Field.Root` give a nested `Input` or `Textarea` the same server attributes as `Field.Control`: `aria-invalid`, `aria-describedby` and `disabled`.
 
@@ -109,7 +109,7 @@ d.render({ open, side: "end", onOpenChange }, () => /* Trigger, Backdrop, Viewpo
 
 **How it was checked:** in the small app, in Chrome, and in the server's HTML for a drawer that starts open. In `@ui-sdk/core`, the drawer's `state` reads `side` once and its `sync` leaves it out, while `attachSheet` reads it live. So the fault is in the SDK that `@adeptus/ui` wraps.
 
-**Where:** `src/design/drawer.ts`. The width of the window is known only in the browser, so the side can't be right in `local`. The workaround names a side there only for the drawer that never changes it, and the one CSS rule on `data-side`, in `src/design/drawer.css`, can count on it only for that drawer. The rest selects by the library's own classes.
+**Where:** `src/design/drawer/drawer.ts`. The width of the window is known only in the browser, so the side can't be right in `local`. The workaround names a side there only for the drawer that never changes it, and the one CSS rule on `data-side`, in `src/design/drawer/drawer.css`, can count on it only for that drawer. The rest selects by the library's own classes.
 
 **Suggested change:** add `side` to the drawer's `sync` in the SDK. Until then, say in `Drawer`'s documentation that `data-side` follows `local`.
 
@@ -196,7 +196,7 @@ The agent found it by reading the declaration of `ui.el`. Its return type can on
 
 **How it was checked:** both versions in a file of their own.
 
-**Where:** `toolbar` in `src/design/panel.ts` and `disclosure` in `src/design/disclosure.ts`.
+**Where:** `toolbar` in `src/design/panel/panel.ts` and `disclosure` in `src/design/disclosure/disclosure.ts`.
 
 **Suggested change:** show the second version in the interactions skill, under a heading on shared parts, and export the two types from `Page`.
 
@@ -220,7 +220,7 @@ The guides show every control this way and never suggest wrapping one. So `src/a
 
 **How it was checked:** by counting `.local(` before (`f7b99fd`) and after. The steps are the documented ones.
 
-**Where:** `src/design/button.ts`, `field.ts`, `dialog.ts`, `drawer.ts` and `float.ts` now do this once each.
+**Where:** `button`, `field`, `dialog`, `drawer` and `float`, each in its folder in `src/design`, now do this once each.
 
 **Suggested change:** give the controls without state of their own, `Button` and `Input` first, a form for a single use, such as `Button.simple(ui, { id, type, disabled, attrs }, "Save")`. Add a recipe to the UI skill: "Wrap each control once, in your app's own component", with a button, a labelled field and a dialog.
 
@@ -418,7 +418,7 @@ ui.el("form", { method: "post" },
     Switch.Root(ui, toggle, { attrs: { ...page.intent("save"), type: "submit" } }, Switch.Thumb(ui, toggle, {}))))
 ```
 
-**Workaround:** `src/design/switch.ts` is a `Button` with `role="switch"` and `aria-checked`, which the form's action keeps up to date.
+**Workaround:** `src/design/switch/switch.ts` is a `Button` with `role="switch"` and `aria-checked`, which the form's action keeps up to date.
 
 **Suggested change:** a `Switch.Root` of type `submit` leaves the click alone, so that the browser sends the form, and shows what `checked` says. The skill should have an example of a switch that saves at once with a form action and `optimistic`.
 

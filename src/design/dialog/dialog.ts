@@ -1,8 +1,8 @@
 import { Page } from "@adeptus/core/web"
 import { AlertDialog } from "@adeptus/ui/alert-dialog"
 import { Dialog as Control } from "@adeptus/ui/dialog"
-import { iconAttrs, iconContent, type IconWords } from "./button"
-import { keyed } from "./keyed"
+import { iconAttrs, iconContent, type IconWords } from "../button/button"
+import { keyed } from "../keyed"
 
 type Snapshot = Parameters<ReturnType<typeof Control.local>["render"]>[0]
 type FinalFocus = string | (() => HTMLElement | null | undefined)

@@ -1,5 +1,5 @@
 import type { Page } from "@adeptus/core/web"
-import { Press } from "./button"
+import { Press } from "../button/button"
 
 /** On or off, at once. It sends the form around it, so it works without JavaScript, and shows what `on` says. Where there is
  * nothing to send yet, `submit` is false and `attrs` says what a press does.

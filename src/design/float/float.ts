@@ -2,7 +2,7 @@ import { Page } from "@adeptus/core/web"
 import { HoverCard as Card } from "@adeptus/ui/hover-card"
 import { partEl } from "@adeptus/ui/primitive"
 import { Tooltip as Tip } from "@adeptus/ui/tooltip"
-import { keyed } from "./keyed"
+import { keyed } from "../keyed"
 
 interface FloatProps<N, C> {
   readonly id: string
@@ -42,7 +42,7 @@ const TooltipBase = Page.component(
   },
 )
 /** What a part of a link is, above it, at once. */
-// ADEPTUS-WORKAROUND: Page.component can't be generic. See dialog.ts.
+// ADEPTUS-WORKAROUND: Page.component can't be generic. See ../dialog/dialog.ts.
 export const Tooltip = <N, C>(ui: Page.TemplateUI, props: TooltipProps<N, C>): Page.TemplateRoot<N, C> => TooltipBase(ui, keyed(props as TooltipProps<never, never>))
 
 const HoverCardBase = Page.component(
@@ -55,5 +55,5 @@ const HoverCardBase = Page.component(
   },
 )
 /** More about what a link leads to, beside or below it, once the pointer rests there. It can hold links and buttons. */
-// ADEPTUS-WORKAROUND: Page.component can't be generic. See dialog.ts.
+// ADEPTUS-WORKAROUND: Page.component can't be generic. See ../dialog/dialog.ts.
 export const HoverCard = <N, C, H = never>(ui: Page.TemplateUI, props: HoverCardProps<N, C, H>): Page.TemplateRoot<N, C | H> => HoverCardBase(ui, keyed(props as HoverCardProps<never, never, never>))

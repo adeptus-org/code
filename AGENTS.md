@@ -84,21 +84,22 @@ Run `npm run typecheck` and `npm test` after every change. Run `npm test`, `git 
 
 ### The design system
 
-A new screen uses what `src/design` has before it writes its own. Import it only from `./design`, its one entry. Each file has the CSS of the same name beside it.
+A new screen uses what `src/design` has before it writes its own. Import it only from `src/design`, its one entry. Each component has a folder of its own with its code and its CSS, such as `button/button.ts` and `button/button.css`. A new one needs a line in `index.ts` and in `index.css`, where the order counts. What isn't a component stays directly in `src/design`.
 
-| File | What it has |
+| Part | What it has |
 | --- | --- |
 | `tokens.css`, `base.css` | Every color, radius, shadow and font. The page's defaults and the focus ring |
 | `icons.ts` | `icon`, by name. Add a new icon here |
-| `button.ts` | `Button`, `buttonLink`, `IconButton`, `iconLink`, `split`, the key hints, and `Press` for a button that a screen draws itself |
-| `field.ts` | `TextField` with a label and an error, and `TextInput` for one line without an error |
-| `switch.ts` | `Switch`: on or off at once. It sends the form around it, so it works without JavaScript |
-| `menu.ts` | `choices` with `choice` for radio buttons, and `actions` for links and buttons. Both work without JavaScript |
-| `dialog.ts`, `drawer.ts`, `float.ts` | `Dialog`, `ConfirmDialog` and `dialogForm`. `Drawer`, also as a phone's sheet. `Tooltip` and `HoverCard` |
-| `panel.ts` | `toolbar`, `panelHead`, `tabs` for views that each have a URL, and `spacer` |
-| `disclosure.ts` | `disclosure`: content that folds away below a line |
-| `tile.ts` | `tile`, the colored square of a state, and `notMerged` |
-| `text.ts` | `notice` for what became of an action, `codeBlock`, and `unseen` for a screen reader |
+| `keyed.ts` | Gives a control its `id` as its key. Only for the library itself |
+| `button/` | `Button`, `buttonLink`, `IconButton`, `iconLink`, `split`, the key hints, and `Press` for a button that a screen draws itself |
+| `field/` | `TextField` with a label and an error, and `TextInput` for one line without an error |
+| `switch/` | `Switch`: on or off at once. It sends the form around it, so it works without JavaScript |
+| `menu/` | `choices` with `choice` for radio buttons, and `actions` for links and buttons. Both work without JavaScript |
+| `dialog/`, `drawer/`, `float/` | `Dialog`, `ConfirmDialog` and `dialogForm`. `Drawer`, also as a phone's sheet. `Tooltip` and `HoverCard` |
+| `panel/` | `toolbar`, `panelHead`, `tabs` for views that each have a URL, and `spacer` |
+| `disclosure/` | `disclosure`: content that folds away below a line |
+| `tile/` | `tile`, the colored square of a state, and `notMerged` |
+| `text/` | `notice` for what became of an action, `codeBlock`, and `unseen` for a screen reader |
 
 - The library knows nothing about threads, turns, crews or agents. It gets its data and labels as arguments and imports only packages. A part made for one feature stays beside its screen and is built from the library.
 - What a second place needs moves into the library. Don't add a variant that nothing uses.
