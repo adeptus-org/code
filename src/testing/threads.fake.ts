@@ -1,6 +1,6 @@
 import { Effect, Layer } from "effect"
 import { Query } from "@adeptus/core"
-import type { connectWords } from "../app"
+import type { connectWords } from "../screens/connect/plans"
 import { Log, readOn, unread, type Entry } from "../model/turn"
 import { Actions, Merged, Plans, Thread, Workspace, type Layout, type HelperChanges, type Place, type ThreadSummary } from "../model/threads"
 

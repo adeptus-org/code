@@ -8,7 +8,11 @@ import { TestClock } from "effect/testing"
 import { layoutIn, Thread } from "./model/threads"
 import { vi } from "vitest"
 import { LiveFeed, Turn } from "./model/turn"
-import { app, edgesOf, leftOf, noticeFor, trackPaneFocus } from "./app"
+import { app } from "./app"
+import { leftOf } from "./screens/composer/drafts"
+import { trackPaneFocus } from "./screens/thread/focus"
+import { noticeFor } from "./screens/thread/missing"
+import { edgesOf } from "./screens/topbar/edges"
 import { fakeThreads, thread } from "./testing/threads.fake"
 
 // The router runs without a browser: in-memory history, no session, no cache and

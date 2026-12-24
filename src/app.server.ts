@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Accounts } from "./server/agents/accounts.server"
-import { Posted } from "./app"
+import { Posted } from "./screens/thread/thread"
 import { threadServices } from "./server/turns/threads.server"
 import { MissingThread } from "./model/threads"
 import { Effect, Layer, Option, Schema } from "effect"

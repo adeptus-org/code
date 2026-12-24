@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
-import { app, threadPage } from "./app"
-import { pairHref, threadHref } from "./app"
+import { app } from "../../app"
+import { threadPage } from "../thread/thread"
+import { pairHref, threadHref } from "./links"
 
 // The links have a tree of their own, so that they don't need the app that draws them.
 it("links to a thread where the app has its page", () => {
