@@ -3,9 +3,10 @@ import { Cache, Effect, Exit, FileSystem, Layer, Option, Stream } from "effect"
 import { CurrentRequest } from "@adeptus/core/server"
 import { Accounts, installed } from "./accounts.server"
 import { makeGit } from "./git.server"
+import { knownCommits } from "./worktree.server"
 import { WorkingTree } from "./tree.server"
 import { Turns, type Made } from "./turns.server"
-import { branchOf, knownCommits, mergeRanges, openWorktrees, worktreesDir } from "./worktree.server"
+import { branchOf, mergeRanges, openWorktrees, worktreesDir } from "./worktree.server"
 import { Actions, layoutIn, Merged, Plans, Thread, Workspace, type DiffLine, type FileChange, type HelperChanges, type MainBranch, type Piece, type Place, type ThreadSummary } from "./threads"
 
 // A git failure here is the server's fault, not the reader's, so it fails as a defect (a 500).
