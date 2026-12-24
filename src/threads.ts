@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Query } from "@adeptus/core"
+import { FormAction, Query } from "@adeptus/core"
 import { Asked, Exchange } from "./prompt"
 
 // The reads behind the thread screen. The server answers them in `threads.server.ts`; the
@@ -96,6 +96,21 @@ export const Conversation = Schema.Struct({
   away: Schema.optional(Schema.Boolean),
 })
 export type Conversation = typeof Conversation.Type
+
+/** Merges the conversation that `thread` leads into the main branch. `head` is the commit the person was shown,
+ * so a page that is behind can't merge anything else. It answers with the merge commit, or with "" when the
+ * checks run again first because the main branch moved: then `conversation` says how that goes. */
+export const merge = FormAction.define({
+  input: Schema.Struct({ thread: Schema.String, head: Schema.String }),
+  success: Schema.String,
+  error: Schema.String,
+})
+/** Puts the conversation that `thread` leads away, or takes it back. */
+export const putAway = FormAction.define({
+  input: Schema.Struct({ thread: Schema.String, to: Schema.Literals(["away", "back"]) }),
+  success: Schema.Void,
+  error: Schema.String,
+})
 /** The checkout where a thread works. */
 export const Place = Schema.Struct({
   path: Schema.String,

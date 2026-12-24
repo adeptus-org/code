@@ -56,8 +56,13 @@ export default [
         }
         return made.value
       }),
+    merge: ({ input }) => Effect.flatMap(Turns, (turns) => turns.merge(input.thread, input.head)),
+    putAway: ({ input }) => Effect.flatMap(Turns, (turns) => turns.putAway(input.thread, input.to === "away")),
   }, {
     // Without JavaScript a refusal draws the page again; this keeps the message typed.
     commit: { fields: ["message"] },
+    // These say which conversation a refusal is about.
+    merge: { fields: ["thread", "head"] },
+    putAway: { fields: ["thread", "to"] },
   }),
 ] as const
