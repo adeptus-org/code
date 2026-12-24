@@ -532,7 +532,12 @@ export const mainRiskOf = (command: string, { cwd, own, root, worktrees, target 
     const forced = sub === "branch" && rest.some((word) => /^(-[a-zA-Z]*[fMmDdC][a-zA-Z]*|--(force|move|delete|copy))$/.test(word)) && rest.some(named)
     const taken = /^(fetch|pull)$/.test(sub) && words.slice(1).some((ref) => ref.includes(":") && named(ref.split(":").at(-1)!))
     if (forced || taken || (sub === "update-ref" && (rest.includes("--stdin") || rest.some(named)))) refused ??= `This moves ${target}, and only the user merges into it.`
-    if (!moving.test(sub)) return
+    // Its next commit would then be one on that branch, from whatever folder.
+    if ((sub === "symbolic-ref" && !/^(-d|--delete)$/.test(rest[0] ?? "") && words.length > 1 && named(words[1]!)) || (/^(switch|checkout)$/.test(sub) && words.length === 1 && named(words[0]!) && !rest.some((word) => /^(--detach|-d|--)$/.test(word))))
+      refused ??= `This has your next commit move ${target}, and only the user merges into it. Stay on your own branch.`
+    const undoes = sub === "restore" || (sub === "clean" && !rest.some((word) => /^(-[a-zA-Z]*n[a-zA-Z]*|--dry-run)$/.test(word))) || (sub === "stash" && !/^(list|show)$/.test(words[0] ?? "")) || (sub === "checkout" && rest.length > 0)
+    if (undoes && inMain) refused ??= `This can throw away edits of the user in the main folder. Work in your worktree, ${own}, instead.`
+    if (!undoes && !moving.test(sub)) return
     if (inMain) refused ??= `This changes ${target} in the main folder, and only the user merges into it. Commit in your worktree, ${own}, instead.`
     if (where === undefined) refused ??= `It can't tell in which folder this git ${sub} runs, and it may not be the main one. Write the folder out in full, or run it by itself in your worktree.`
   }

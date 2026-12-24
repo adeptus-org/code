@@ -1848,39 +1848,100 @@ const moment = 600
 const answering = { "data-answer": "" }
 /** What is said when it holds a press back. */
 const heldPress = "This only just appeared here, so nothing was sent. Press again."
-/** When the finger or mouse button that is making a click went down. */
-const pressIn = new WeakMap<Document, { at?: number | undefined }>()
+interface Input {
+  /** When the finger or mouse button that is making a click went down. */
+  at?: number | undefined
+  /** When a key that scrolls or moves the focus was last pressed. */
+  key?: number
+}
+const pressIn = new WeakMap<Document, Input>()
 const pressOf = (doc: Document) => {
   const known = pressIn.get(doc)
   if (known) return known
-  const press: { at?: number | undefined } = {}
+  const press: Input = {}
   const forget = () => { press.at = undefined }
   // They stay as long as the document: a press can begin before what it ends on is there.
   doc.addEventListener("pointerdown", ({ timeStamp }) => { press.at = timeStamp }, { capture: true })
   doc.addEventListener("pointercancel", forget)
   doc.addEventListener("click", forget)
+  doc.addEventListener("keydown", ({ key, target }) => {
+    // In a text these keys move the caret, and Space presses a button.
+    if (key === "Tab" || /^(Arrow(Up|Down)|Page(Up|Down)|Home|End| )$/.test(key) && !(target as Partial<Element>).closest?.("input, textarea, select, [contenteditable]" + (key === " " ? ", button, a, summary" : ""))) press.key = performance.now()
+  }, { capture: true })
   pressIn.set(doc, press)
   return press
 }
-/** Holds back a press on an answer of `area` that came to its place a moment ago, or after the press
- * began: it was meant for what stood there before. An answer also comes to a place when `list`, which
- * scrolls in `scroller`, changes around it. Redrawing it where it is doesn't count. Answers with what
- * to call when the area shows again. */
+/** Answers whether what scrolls `scroller` now is the person: their wheel, finger, key or its scrollbar, or
+ * what still runs on from that, as after a flick, which sends nothing but scrolls. */
+const scrollIn = new WeakMap<Element, () => boolean>()
+const scrollOf = (scroller: Element) => {
+  const known = scrollIn.get(scroller)
+  if (known) return known
+  const press = pressOf(scroller.ownerDocument)
+  let [input, ran, bar] = [-Infinity, -Infinity, false]
+  const own = () => {
+    const now = performance.now()
+    return bar || now - Math.max(input, press.key ?? -Infinity) < 200 || now - ran < 150
+  }
+  const moves = () => { input = performance.now() }
+  scroller.addEventListener("wheel", moves, { passive: true })
+  scroller.addEventListener("touchmove", moves, { passive: true })
+  scroller.addEventListener("pointerdown", (event) => {
+    const { clientX, pointerType, target } = event as PointerEvent
+    bar = target === scroller && pointerType === "mouse" && scroller.getBoundingClientRect().right - clientX < 18
+  })
+  // While the scrollbar is dragged, the page hears no pointer.
+  scroller.addEventListener("pointermove", () => { bar = false })
+  scroller.addEventListener("scroll", () => { if (own()) ran = performance.now() }, { passive: true })
+  scrollIn.set(scroller, own)
+  return own
+}
+/** Holds back a press on an answer of `area` that came to its place on screen a moment ago, or after the
+ * press began: it was meant for what stood there before. It doesn't matter what moved it: the `list`
+ * around it, a focus, a keyboard, or the browser, which scrolls a list that got shorter. Only the
+ * person's own scrolling of `scroller` doesn't count, and a redraw that leaves it where it is. When it
+ * can't tell, it holds. Answers with what to call when the area shows again. */
 const holdEarly = (area: HTMLElement, list: Element, scroller: Element, signal: AbortSignal) => {
   const press = pressOf(area.ownerDocument)
-  const place = () => {
-    const answer = area.querySelector("[data-answer]")
-    return answer ? answer.getBoundingClientRect().top + scroller.scrollTop : undefined
+  const own = scrollOf(scroller)
+  const look = () => {
+    const screen = window.visualViewport
+    return {
+      answers: Array.from(area.querySelectorAll("[data-answer]"), (answer) => {
+        // Its middle: a button shrinks a little while it is pressed.
+        const { left, right, top, bottom } = answer.getBoundingClientRect()
+        return { x: (left + right) / 2 - (screen?.offsetLeft ?? 0), y: (top + bottom) / 2 - (screen?.offsetTop ?? 0) }
+      }),
+      scrolled: scroller.scrollTop + (screen?.pageTop ?? 0),
+      room: scroller.scrollHeight,
+      height: scroller.clientHeight,
+    }
   }
-  let [since, placed] = [performance.now(), place()]
+  let [since, last] = [performance.now(), look()]
   const renew = () => { since = performance.now() }
-  whenChanged(list, () => {
-    const now = place()
-    if (now !== undefined && (placed === undefined || Math.abs(now - placed) > 1)) renew()
-    placed = now
-  }, signal)
+  const check = () => {
+    const [before, now] = [last, last = look()]
+    /** Whether every answer moved by this much, and by nothing else. */
+    const by = (far: number) => now.answers.length === before.answers.length && now.answers.every(({ x, y }, index) =>
+      Math.abs(x - before.answers[index]!.x) <= 1 && Math.abs(y + far - before.answers[index]!.y) <= 1)
+    if (by(0) || own() && now.room === before.room && now.height === before.height && by(now.scrolled - before.scrolled)) return
+    renew()
+  }
+  whenChanged(list, check, signal)
+  const sized = new ResizeObserver(check)
+  sized.observe(list)
+  sized.observe(scroller)
+  signal.addEventListener("abort", () => sized.disconnect())
+  scroller.addEventListener("scroll", check, { passive: true, signal })
+  for (const name of ["scroll", "resize"]) {
+    window.addEventListener(name, check, { passive: true, signal })
+    window.visualViewport?.addEventListener(name, check, { passive: true, signal })
+  }
+  // A press can come before the browser tells of a move.
+  area.addEventListener("pointerdown", check, { capture: true, signal })
   area.addEventListener("click", (event) => {
     if (!(event.target as Element).closest("[data-answer]")) return
+    check()
     // A key's click, and most screen readers', has no pointer behind it.
     const at = event.detail > 0 ? press.at ?? event.timeStamp : event.timeStamp
     if (at - since < moment) event.preventDefault()
@@ -3008,6 +3069,12 @@ const finish = FormAction.define({
   error: Schema.String,
 })
 
+/** Moves the focus without moving the page under a pointer. Someone who uses the keyboard sees where it went. */
+const focusQuietly = (element: HTMLElement) => {
+  element.focus({ preventScroll: true })
+  if (element.matches(":focus-visible")) element.scrollIntoView({ block: "center" })
+}
+
 /** Moves focus to the first heading inside when the control that had it goes away, as Connect,
  * Cancel and the code field do when the sign-in moves on. Otherwise it would fall to the page's body.
  * A button that was disabled only while its form was sent gets focus back. */
@@ -3025,9 +3092,10 @@ const keepFocus = Page.ref<HTMLElement>()((card) =>
       const changed = new MutationObserver(() => {
         if (!(focused instanceof HTMLElement) || focused.matches(":disabled") && focused.isConnected) return
         const lost = card.ownerDocument.activeElement === card.ownerDocument.body
-        if (focused.isConnected) return lost ? focused.focus() : undefined
+        if (focused.isConnected) return lost ? focusQuietly(focused) : undefined
         focused = null
-        if (lost) card.querySelector<HTMLElement>("h1, h2")?.focus()
+        const heading = card.querySelector<HTMLElement>("h1, h2")
+        if (lost && heading) focusQuietly(heading)
       })
       card.addEventListener("focusin", enter)
       card.addEventListener("focusout", leave)
@@ -3129,25 +3197,28 @@ const InboxItem = Page.component(
   {
     uses: { status: RouterStatus },
     follows: ({ status }) => ({ run: status.form(answer) }),
-    // What it asked when it held back a press.
-    state: () => "",
   },
-  ({ thread, href, intent }: { readonly thread: ThreadSummary; readonly href: string; readonly intent: Intent<"answer"> }, _services, ui, { run }) => {
+  ({ thread, href, intent, held, hold }: {
+    readonly thread: ThreadSummary; readonly href: string; readonly intent: Intent<"answer">
+    /** What the item asked that held back a press last. */
+    readonly held: string
+    readonly hold: (asks: string) => Effect.Effect<void>
+  }, _services, ui, { run }) => {
     const { question, recommended, others, command } = thread.ask ?? { question: "", recommended: "Try again from where you stopped.", others: [], command: undefined }
     const mine = run._tag !== "Idle" && run.input.thread === thread.id
     const said = !mine ? "" : run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message
       : run._tag === "Invalid" ? run.issues.map(({ message }) => message).join(" ") : ""
     // An answer starts a turn, and a thread runs one at a time.
     const busy = thread.state === "running" || (mine && run._tag === "Pending")
-    const asks = `${thread.turns} ${thread.askedAt} ${JSON.stringify(thread.ask)}`
-    const early = !said && !busy && ui.state.value === asks
+    const asks = `${thread.id} ${thread.turns} ${thread.askedAt} ${JSON.stringify(thread.ask)}`
+    const early = !said && !busy && held === asks
     const form = (key: string, ...controls: ReadonlyArray<Page.TemplateNode>) =>
       ui.el("form", { key, method: "post", class: "answer" }, threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "question", value: question }),
         ...(command === undefined ? [] : [ui.el("input", { type: "hidden", name: "command", value: command })]), ...controls)
     const button = (key: string, look: "main" | "plain", text: string, attrs = {}) => Button(ui, { id: `answer-${thread.id}-${key}`, submit: true, look, text, disabled: busy, attrs: { ...intent, ...attrs } })
     const offer = (key: string, look: "main" | "plain", text: string) =>
       form(key, ui.el("input", { type: "hidden", name: "prompt", value: text }), button(key, look, text, answering))
-    return ui.el("section", { class: "plan ask", "aria-labelledby": "ask-" + thread.id, ref: inboxPresses({ asks, hold: ui.state.set }) },
+    return ui.el("section", { class: "plan ask", "aria-labelledby": "ask-" + thread.id, ref: inboxPresses({ asks, hold }) },
       ui.el("h2", { id: "ask-" + thread.id }, ui.el("a", { href }, titleOf(thread.title)), ui.el("span", { class: "plan-state" }, command !== undefined ? "Approval" : thread.ask ? "Question" : "Turn failed")),
       ui.el("p", { class: "ask-text" }, question || thread.preview || "The agent stopped with an error. Open the thread to see it."),
       ...(command === undefined ? [] : [codeBlock(ui, command)]),
@@ -3168,20 +3239,21 @@ const InboxItem = Page.component(
   },
 )
 
+/** The inbox. It says of one item at most that it held back a press, until an answer is sent. */
+const InboxList = Page.component({ state: () => "" }, ({ items, intent }: { readonly items: ReadonlyArray<ThreadSummary>; readonly intent: Intent<"answer"> }, _services, ui) =>
+  ui.el("div", { class: "welcome plans inbox", ref: keepFocus(), on: { submit: () => ui.state.set("") } },
+    ui.el("h1", focusHere, "Inbox"),
+    ui.el("p", { role: "status" }, items.length ? `${items.length} ${items.length === 1 ? "thread needs" : "threads need"} you.` : "Nothing needs you right now."),
+    ...items.map((thread) => InboxItem(ui, { key: thread.id, thread, href: threadHref(thread.id), intent, held: ui.state.value, hold: ui.state.set }))))
+
 /** Everything that waits for the user, in one list. */
 export const inboxPage = Page.define({
   path: "/inbox",
   query: () => Route.query(Workspace, {}),
   actions: { answer },
   head: () => ({ title: "Inbox · Adeptus Code" }),
-  view: (page, ui) => {
-    const items = needsYou(page.data.threads)
-    return ui.el("div", { class: "thread fresh" },
-      ui.el("div", { class: "welcome plans inbox", ref: keepFocus() },
-        ui.el("h1", focusHere, "Inbox"),
-        ui.el("p", { role: "status" }, items.length ? `${items.length} ${items.length === 1 ? "thread needs" : "threads need"} you.` : "Nothing needs you right now."),
-        ...items.map((thread) => InboxItem(ui, { key: thread.id, thread, href: threadHref(thread.id), intent: page.intent("answer") }))))
-  },
+  view: (page, ui) =>
+    ui.el("div", { class: "thread fresh" }, InboxList(ui, { items: needsYou(page.data.threads), intent: page.intent("answer") })),
 })
 
 /** Moves the focus to the page's heading when the link that had it is hidden, as when a phone goes
