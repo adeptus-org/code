@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest"
+import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -248,6 +249,36 @@ it("keeps the agents of a conversation off the main branch, and off packages tha
     `npm ci`,
   ]) expect([command, judge(command)]).toEqual([command, "refused"])
   expect(judge("git commit -am x", root)).toBe("refused")
+  // With real branches: what this worktree made itself, and what others did.
+  const repo = mkdtempSync(join(tmpdir(), "guard-git-"))
+  const git = (cwd: string, ...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" })
+  git(repo, "init", "-qb", "main")
+  git(repo, "commit", "-q", "--allow-empty", "-m", "first")
+  const [mine, theirs] = [join(repo, ".adeptus-code/worktrees/one"), join(repo, ".adeptus-code/worktrees/two")]
+  git(repo, "worktree", "add", "-qb", "ship-it", mine)
+  git(repo, "worktree", "add", "-qb", "builder/two", theirs)
+  const commits = (cwd: string, branch: string) => {
+    git(cwd, "switch", "-qc", branch)
+    git(cwd, "commit", "-q", "--allow-empty", "-m", branch)
+  }
+  commits(mine, "spike")
+  commits(mine, "shared")
+  commits(mine, "taken")
+  git(mine, "switch", "-q", "ship-it")
+  commits(theirs, "their-spike")
+  git(theirs, "switch", "-q", "shared")
+  git(theirs, "commit", "-q", "--allow-empty", "-m", "theirs too")
+  git(theirs, "switch", "-q", "taken")
+  git(repo, "branch", "by-hand")
+  const says = (command: string) => mainRiskOf(command, { cwd: mine, own: mine, root: repo, worktrees: join(repo, ".adeptus-code/worktrees"), target: "main", branch: "ship-it" }).refused
+  for (const packed of [false, true]) {
+    if (packed) git(repo, "pack-refs", "--all")
+    for (const command of ["git branch -D spike", "git branch -M better-name", "git branch -M ship-it better-name", "git branch -M spike", "git branch -f new-one HEAD", "git branch -C a-copy", "git branch -C by-hand a-copy"])
+      expect([command, says(command)]).toEqual([command, undefined])
+    for (const command of ["git branch -D shared", "git branch -D taken", "git branch -D their-spike", "git branch -D by-hand", "git branch -D builder/two", "git branch -D spike by-hand", "git branch -M by-hand", "git branch -M by-hand better-name", "git branch -f by-hand HEAD", `git -C ${theirs} branch -D spike`])
+      expect([command, says(command)]).toEqual([command, expect.stringContaining("can lose")])
+  }
+  rmSync(repo, { recursive: true, force: true })
   for (const command of ["git push origin main", "git push origin HEAD:main", "git push origin HEAD:refs/heads/main", "git push --all", `cd ${root} && git push`, `git -C ${root} push origin HEAD`, "gh pr merge 4 --squash"])
     expect([command, judge(command)]).toEqual([command, "asked"])
   for (const command of [

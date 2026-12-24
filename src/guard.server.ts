@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync } from "node:fs"
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join, resolve, sep } from "node:path"
 import { Match } from "effect"
@@ -488,6 +488,29 @@ const real = (path: string) => {
     return resolve(path)
   }
 }
+/** Whether nobody but the worktree `own` can lose anything when its branch `name` is deleted or given to another
+ * commit: there is no such branch, or it was made there, each commit it ever had was checked out there, and no other
+ * checkout is on it. Git's own files say so without a call of git. In doubt it isn't. */
+const isSpare = (own: string, name: string): boolean => {
+  const ref = "refs/heads/" + name.replace(/^refs\/heads\//, "")
+  const lines = (path: string) => readFileSync(path, "utf8").split("\n").filter(Boolean)
+  try {
+    const dir = resolve(own, /^gitdir: (.+)$/m.exec(readFileSync(join(own, ".git"), "utf8"))![1]!)
+    const common = resolve(dir, "../..")
+    // Another way to keep branches, which these files don't show.
+    if (/[$*?`]/.test(name) || existsSync(join(common, "reftable"))) return false
+    const packed = existsSync(join(common, "packed-refs")) && lines(join(common, "packed-refs")).some((line) => line.toLowerCase().endsWith(" " + ref.toLowerCase()))
+    if (!packed && !existsSync(join(common, ref))) return true
+    const others = [common, ...readdirSync(join(common, "worktrees")).map((id) => join(common, "worktrees", id))].filter((other) => real(other) !== real(dir))
+    if (others.some((other) => existsSync(join(other, "HEAD")) && readFileSync(join(other, "HEAD"), "utf8").trim() === "ref: " + ref)) return false
+    const [log, here] = [lines(join(common, "logs", ref)), lines(join(dir, "logs/HEAD"))]
+    const after = (line: string) => line.split(" ")[1]
+    const seen = new Set(here.map(after))
+    return /^0+ /.test(log[0] ?? "") && here.some((line) => line.endsWith(" to " + ref.slice("refs/heads/".length))) && log.every((line) => seen.has(after(line)))
+  } catch {
+    return false
+  }
+}
 /** Whether these arguments of `git clean` have it only say what it would delete. What follows an `e` is a pattern. */
 const dry = (args: ReadonlyArray<string>) => args.some((word, index) =>
   !/^(-[a-zA-Z]*e|--exclude)$/.test(args[index - 1] ?? "") && (word === "--dry-run" || /^-[a-df-zA-Z]*n/.test(word)))
@@ -557,9 +580,13 @@ export const mainRiskOf = (command: string, { cwd, own, root, worktrees, target,
       const removes = has(/^-[a-zA-Z]*D/, "") || (force && has(/^-[a-zA-Z]*d/, "--delete"))
       const moves = has(/^-[a-zA-Z]*[MC]/, "") || (force && (has(/^-[a-zA-Z]*[mc]/, "--move") || has(/^$/, "--copy")))
       const names = operands(rest, /^$/)
-      const hit = removes ? names : moves ? names.slice(-1) : force ? names.slice(0, 1) : []
-      if (hit.some((name) => name.replace(/^refs\/heads\//, "") !== branch))
-        refused ??= `This can lose the work on a branch that isn't yours. Yours is ${branch}. To delete one whose work is merged, use git branch -d.`
+      // A forced move also takes the old name away, which with one name is that of the branch that is checked out.
+      const copies = has(/^-[a-zA-Z]*[cC]/, "--copy")
+      const hit = removes ? names : moves ? names.slice(copies ? -1 : 0) : force ? names.slice(0, 1) : []
+      const here = where !== undefined && isIn(where, real(own))
+      if (hit.some((name) => name.replace(/^refs\/heads\//, "") !== branch && !(here && isSpare(own, name))))
+        refused ??= removes ? `This can lose work: it isn't certain that only you worked on that branch. git branch -d deletes one whose work is merged. Otherwise leave it, and name it in your reply.`
+          : `This can lose the work on a branch that isn't yours. Yours is ${branch}. Take a name that no branch has.`
     }
     const undoes = /^(restore|rm|mv|read-tree|checkout-index)$/.test(sub) || (sub === "clean" && !dry(rest)) || (sub === "stash" && !/^(list|show)$/.test(words[0] ?? "")) || (sub === "checkout" && rest.length > 0)
     if (undoes && inMain) refused ??= `This can throw away edits of the user in the main folder. Work in your worktree, ${own}, instead.`
