@@ -26,6 +26,10 @@ export const pinnedModel = (model: Model): Model => model === "default" || model
 export const Effort = Schema.Literals(["low", "medium", "high", "xhigh", "max"])
 export type Effort = typeof Effort.Type
 export const defaultEffort = "medium" as const
+/** What a helper that only tests runs on when its commander, which asks with `model`, names nothing else.
+ * Following steps and reporting them doesn't need Opus. */
+export const testerChoice = (model: Model): { readonly model: Model; readonly effort: Effort } =>
+  ({ model: pinnedModel(model) === defaultOpus ? "sonnet" : model, effort: "medium" })
 
 /** A command that must pass before a builder's work is merged. `ok` once it ran, with the first
  * line of its output that names an error if it failed. */

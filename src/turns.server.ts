@@ -19,7 +19,7 @@ import { agentHeader, exchangesOf, namedIn, readPrompt, type Message, type Notic
 import { WorkingTree } from "./tree.server"
 import { doingNow } from "./step"
 import { alive, aliveEvery, backgroundCommands, feeds, pulsesWire, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
-import { defaultEffort, lesserMode, providerOf, type Ask, type Conversation, type ConversationMerge, type CrewView, type HelperName, type OpenThread, type Passed, type PlanStep, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
+import { defaultEffort, lesserMode, providerOf, testerChoice, type Ask, type Conversation, type ConversationMerge, type CrewView, type HelperName, type OpenThread, type Passed, type PlanStep, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
 import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Into, type Survey, type Worktrees } from "./worktree.server"
 
 interface Log {
@@ -1990,10 +1990,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           : (worktree
             ? ` You work in your own git worktree, made from this conversation's branch, ${conversation}, so you can check out any commit there.`
             : ` You work in the worktree of your commander, on this conversation's branch, ${conversation}, and see its files as they are. Don't check out anything else there, and don't commit.`) +
-            (testsOnly ? " Test or review what the job names, and report what you find with the steps and what you saw. Leave the code as it is, also when you know the fix: whoever built it fixes it. Remove any file that you add." : ""))
+            (testsOnly ? " Test or review what the job names, and no more: stop once you can answer each point. When you are asked to check a fix, check only that and what it touches. Report what you find with the steps and what you saw. Leave the code as it is, also when you know the fix: whoever built it fixes it. Remove any file that you add." : ""))
         : worktree
         ? (testsOnly
-          ? " You work in your own git worktree, made from the main branch. First check with git log that it has the commit to test, and check that commit out if it doesn't. Test or review what the job names, and report what you find with the steps and what you saw. Leave the code as it is, also when you know the fix: whoever built it fixes it. Nothing you change here is merged."
+          ? " You work in your own git worktree, made from the main branch. First check with git log that it has the commit to test, and check that commit out if it doesn't. Test or review what the job names, and no more: stop once you can answer each point. When you are asked to check a fix, check only that and what it touches. Report what you find with the steps and what you saw. Leave the code as it is, also when you know the fix: whoever built it fixes it. Nothing you change here is merged."
           : " You work in your own git worktree, on your own branch. Commit your work with git add and git commit before your turn ends. The server then merges it, runs the checks and moves the main branch, so don't merge or push yourself.") +
           " Don't add or upgrade packages: node_modules is shared. If you start a dev server, give it a free port of its own, since the usual one belongs to the main checkout. Start it as a command by itself, with nothing chained, piped or set in front, or a sandbox can crash it with EMFILE. Run it with your shell tool's own background option or session, never with nohup or &, which the server can't stop. Stop it before your turn ends: your turn isn't over while it runs."
         : "") + `\n\n${text}` +
@@ -2126,11 +2126,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       yield* append(from, run, { _tag: "child", thread: id })
       const child = yield* fresh([])
       yield* append(id, child, { _tag: "title", text: title })
+      const usual = testsOnly ? testerChoice(asked.model) : asked
       yield* begin(id, child, {
         prompt: jobPrompt(from, brief, worktree, { goals, files, testsOnly }, conversation),
         worktree,
         conversation,
-        choice: { model: model ?? asked.model, mode: mode ?? asked.mode, effort: effort ?? asked.effort ?? defaultEffort },
+        choice: { model: model ?? usual.model, mode: mode ?? asked.mode, effort: effort ?? usual.effort ?? defaultEffort },
         hops: run.hops ?? 0,
         forwarded: true,
         from: [{ thread: from, turn: promptsOf(entries).length, at: yield* stamp, text: brief, step: step === undefined ? undefined : plan[step - 1]!.title, goals, files, ...(testsOnly && { testsOnly }) }],

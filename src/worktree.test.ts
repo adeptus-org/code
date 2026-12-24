@@ -14,7 +14,7 @@ import { live } from "./live.fake"
 import { threadServices } from "./threads.server"
 import { makeWorkingTree, WorkingTree } from "./tree.server"
 import { makeTurns, Turns as TurnsService } from "./turns.server"
-import type { ThreadSummary } from "./threads"
+import { testerChoice, type ThreadSummary } from "./threads"
 import { branchName, branchOf, keptDir, makeWorktrees, mergeRanges, openWorktrees } from "./worktree.server"
 
 // Real git in a temporary repository. Its one check fails while a file named "broken" exists.
@@ -936,6 +936,13 @@ const reach = (turns: Turns, id: string, until: (thread: ThreadSummary) => boole
 const rests = ({ state }: ThreadSummary) => state !== "running"
 const commits = (file: string, text = file) => `SH echo ${text} > ${file} && git add -A && git commit -qm "${file}"`
 
+it("tests on Sonnet instead of Opus, and otherwise on the commander's own model", () => {
+  expect(testerChoice("default")).toEqual({ model: "sonnet", effort: "medium" })
+  expect(testerChoice("claude-opus-5-6")).toEqual({ model: "sonnet", effort: "medium" })
+  expect(testerChoice("haiku")).toEqual({ model: "haiku", effort: "medium" })
+  expect(testerChoice("gpt-6.3-astra")).toEqual({ model: "gpt-6.3-astra", effort: "medium" })
+})
+
 it("names a branch after a conversation's first line", () => {
   expect(branchName("Ship the settings page\nand more")).toBe("ship-the-settings-page")
   expect(branchName("  Añade un botón: “Café”, don't wait! ")).toBe("anade-un-boton-cafe-dont-wait")
@@ -992,6 +999,11 @@ live("gives a new conversation its own worktree before its first turn, and its b
     const looking = yield* call("Look at it")
     expect(looking.cwd).toBe(leading.cwd)
     expect(looking.prompt).toContain("You work in the worktree of your commander")
+    // It tests on Sonnet, though its commander and the builder run on Opus.
+    expect(looking.args.join(" ")).toContain("--model sonnet --effort medium")
+    expect(building.args.join(" ")).toContain("--model claude-opus-5-6 --effort medium")
+    yield* turns.create(leading.token, { title: "Hard one", brief: "Look hard", testsOnly: true, model: "claude-opus-5-6", effort: "high" })
+    expect((yield* call("Look hard")).args.join(" ")).toContain("--model claude-opus-5-6 --effort high")
     yield* turns.create(leading.token, { title: "Reader", brief: "Read it", mode: "plan" })
     expect((yield* call("Read it")).cwd).toBe(leading.cwd)
     const comparing = yield* turns.create(leading.token, { title: "Comparer", brief: "SH git checkout -q " + first + "\nCompare", testsOnly: true, ownCheckout: true })

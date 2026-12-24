@@ -113,7 +113,8 @@ const leadInstructions = (home?: Home) => [
     home === undefined
       ? "- After a helper's change is merged, start another helper with tests_only to test it the way a user would. The helper that built it doesn't test it for you."
       : "- After a helper's change is in your branch, start another helper with tests_only to test it the way a user would. It works in your worktree, so don't change files while it tests. The helper that built it doesn't test it for you.",
-    "- Send what the test finds to the helper that built it, then have the same tester check the fix. When the same change fails its test three times, ask the user.",
+    "- Keep a test as small as the change: name what changed and what it could break, with 3 goals or fewer for most changes. Don't have it repeat what the automatic tests cover. Leave out its model and effort, unless the test is unusually hard.",
+    "- Send what the test finds to the helper that built it, then have the same tester check only the fix. When the same change fails its test three times, ask the user.",
     "- The work is done once its test passes. Then tell the user what changed, and what nobody could test.",
   ].join("\n"),
 ].join("\n\n")
