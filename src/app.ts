@@ -3,7 +3,7 @@ import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, NavigationStatus, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, isShown, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
-import { type Above, changedBy, clock, distance, firstOf, holdOf, type Arrival, mainView, maxTries, mergeWords, type Stands, standsOf, unpushedWords } from "./main"
+import { type Above, againText, canCheckAgain, changedBy, checksAgain, clock, distance, firstOf, holdOf, type Arrival, mainView, maxTries, mergeWords, type Stands, standsOf, unpushedWords } from "./main"
 import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, nothingOpen, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
@@ -2824,23 +2824,25 @@ const showDiff = Page.ref<HTMLElement, { readonly path: string; readonly asked: 
   if (asked) diff.scrollIntoView({ block: "nearest" })
 }))
 
-/** How a merge of `thread` goes, from the form that asks for it, which all conversations share, and what the server says. */
-const mergeRun = (run: { readonly _tag: string; readonly input?: { readonly thread?: string | undefined } }, thread: string, { state, refused }: Conversation) => {
+/** How a merge of `thread` goes, from the form that asks for it, which all conversations share, and what the server says.
+ * `pressed` is the conversation as it was drawn when that was sent: until the page has a newer one, it still goes on. */
+const mergeRun = (run: { readonly _tag: string; readonly input?: { readonly thread?: string | undefined } }, thread: string, conversation: Conversation, pressed: Conversation | undefined) => {
+  const { state, refused } = conversation
   const own = run.input?.thread === thread
-  const busy = state === "merging" || (own && run._tag === "Pending")
-  return { busy, said: busy ? "" : (own && refusalOf(run)) || (refused ?? "") }
+  const busy = state === "merging" || (own && (run._tag === "Pending" || (run._tag === "Succeeded" && pressed === conversation)))
+  return { busy, checking: busy && (state === "held" || checksAgain(conversation)), said: busy ? "" : (own && refusalOf(run)) || (refused ?? "") }
 }
 
 /** Asks the server to merge the conversation into the main branch, and says what became of it. */
 const MergeForm = Page.component(
-  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(merge) }) },
-  ({ id, thread, conversation, intent, text, words, label }: { readonly id: string; readonly thread: string; readonly conversation: Conversation; readonly intent: Intent<"merge">; readonly text: string; readonly words?: string; /** Its name, where the text alone says too little. */ readonly label?: string }, _services, ui, { run }) => {
+  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(merge) }), state: () => undefined as Conversation | undefined },
+  ({ id, thread, conversation, pressed, intent, text, again = false, words, label }: { /** What `mergeRun` asks for, when another form of the row sent it. */ readonly pressed?: Conversation | undefined; readonly id: string; readonly thread: string; readonly conversation: Conversation; readonly intent: Intent<"merge">; readonly text: string; /** Whether it takes one that was held back. */ readonly again?: boolean; readonly words?: string; /** Its name, where the text alone says too little. */ readonly label?: string }, _services, ui, { run }) => {
     const { state, head } = conversation
-    const { busy, said } = mergeRun(run, thread, conversation)
-    return ui.el("form", { method: "post", class: "merge" },
+    const { busy, checking, said } = mergeRun(run, thread, conversation, pressed ?? ui.state.value)
+    return ui.el("form", { method: "post", class: "merge", on: { submit: () => ui.state.set(conversation) } },
       ui.el("input", { type: "hidden", name: "thread", value: thread }), ui.el("input", { type: "hidden", name: "head", value: head ?? "" }),
       // Off, it can still be focused, which tells why.
-      Button(ui, { id, submit: true, text: busy ? "Merging" : text, busy: busy || state !== "ready" || head === undefined, attrs: { ...intent, ...(words !== undefined && { "aria-describedby": id + "-why" }), ...(label !== undefined && !busy && { "aria-label": label }) } }),
+      Button(ui, { id, submit: true, text: checking ? "Checking" : busy ? "Merging" : text, busy: busy || (state !== "ready" && !again) || head === undefined, attrs: { ...intent, ...(words !== undefined && { "aria-describedby": id + "-why" }), ...(label !== undefined && !busy && { "aria-label": label }) } }),
       ...(words === undefined ? [] : [ui.el("p", { id: id + "-why", class: "merge-why" }, words)]),
       // A list has its own place for that.
       ...(words === undefined ? [] : [notice(ui, said)]))
@@ -2861,9 +2863,10 @@ const BranchChanges = Page.component(
       return names.length === 0 ? [] : [ui.el("small", { class: "by", title: names.join(", ") }, changedBy(names))]
     }
     const left = conversation.left.map((id) => titleOf(helpers.find((helper) => helper.id === id)?.title ?? "a deleted helper"))
+    const again = !unread && canCheckAgain(thread, helpers)
     return ui.el("div", { class: "branch-changes" },
       ui.el("div", { class: "branch-head" }, icon(ui, "gitBranch"), ui.el("span", { class: "branch-name", title: conversation.branch }, conversation.branch), ui.el("span", { class: "distance" }, distance(conversation, main))),
-      MergeForm(ui, { id: at + "-merge", thread: thread.id, conversation, intent, text: "Merge into " + main, words: unread ? "Reading its changes…" : mergeWords(conversation, main, { files: files.length, crewed: helpers.length > 0, left }) }),
+      MergeForm(ui, { id: at + "-merge", thread: thread.id, conversation, intent, again, text: again ? againText : "Merge into " + main, words: unread ? "Reading its changes…" : mergeWords(conversation, main, { files: files.length, crewed: helpers.length > 0, left, again }) }),
       ...(file === undefined ? [] : [
         ui.el("ul", { class: "files", "aria-label": "Changed files" }, ...files.map(({ path, added, removed, created, deleted }) => ui.el("li", { key: path }, Press(ui, {
           id: at + "-branch-file-" + path.replace(/[^\w-]/g, "_"),
@@ -3354,8 +3357,13 @@ export const newThread = Page.define({
 
 /** A little larger than beside a line of History. */
 const mainMark = (ui: Page.TemplateUI, mark: Mark) => markBeside(ui, mark, 0.93)
-/** From a row that goes to another group, to the headline that counts them. */
-const keepHeadline = followFocus((view) => view.querySelector("h1"))
+/** From a row that goes to another group, to the headline that counts them. In a row that stays, what was pressed
+ * gives way to the button that says how it goes, and that to the row's title. */
+const keepHeadline = followFocus((view, last) => {
+  const thread = last.closest("form")?.querySelector<HTMLInputElement>('[name="thread"]')?.value
+  const title = thread === undefined ? null : view.querySelector<HTMLElement>("#on-" + CSS.escape(thread))
+  return title?.closest("li")?.querySelector<HTMLElement>("form.merge button") ?? title ?? view.querySelector("h1")
+})
 const lineCounts = (ui: Page.TemplateUI, { added, removed }: { readonly added: number; readonly removed: number }) => ui.el("span", { class: "counts" }, ...counted(ui, added, removed))
 
 /** Puts a conversation away, or takes it back. */
@@ -3365,11 +3373,11 @@ const awayForm = (ui: Page.TemplateUI, id: string, thread: string, to: "away" | 
 
 /** A conversation that isn't on the main branch. */
 const AboveRow = Page.component(
-  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(merge) }) },
-  ({ row: { thread, mark, about, state, why, fault, lines, action, asks, awayable }, merge: intent, putAway }: { readonly row: Above; readonly merge: Intent<"merge">; readonly putAway: Intent<"putAway"> }, _services, ui, { run }) => {
+  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(merge) }), state: () => undefined as Conversation | undefined },
+  ({ row: { thread, mark, about, state, why, fault, lines, action, again, asks, awayable }, merge: intent, putAway }: { readonly row: Above; readonly merge: Intent<"merge">; readonly putAway: Intent<"putAway"> }, _services, ui, { run }) => {
     const { id, conversation } = thread
     const title = titleOf(thread.title)
-    const { said, busy } = conversation ? mergeRun(run, id, conversation) : { said: "", busy: false }
+    const { said, busy } = conversation ? mergeRun(run, id, conversation, ui.state.value) : { said: "", busy: false }
     const href = action === "answer" && asks !== undefined ? threadHref(asks) : threadHref(id)
     return ui.el("li", { class: "main-row" },
       ui.el("span", { class: "mark" }, mark === "question" || mark === "approval" ? stateTile(ui, mark) : mainMark(ui, mark === "ready" ? "waits" : mark)),
@@ -3379,9 +3387,13 @@ const AboveRow = Page.component(
       lineCounts(ui, lines),
       ui.el("div", { class: "does" },
         ...(!awayable || busy ? [] : [actions(ui, { label: "More for " + title, icon: "kebab" },
+          ...(again && conversation?.head !== undefined ? [ui.el("form", { method: "post", key: "again-" + id, on: { submit: () => ui.state.set(conversation) } },
+            ui.el("input", { type: "hidden", name: "thread", value: id }), ui.el("input", { type: "hidden", name: "head", value: conversation.head }),
+            Press(ui, { id: "again-" + id, submit: true, content: [againText], attrs: { ...intent } }))] : []),
           awayForm(ui, "away-" + id, id, "away", putAway, Press(ui, { id: "put-away-" + id, submit: true, content: ["Put away"], attrs: { ...putAway } })))]),
-        Match.value(action).pipe(
-          Match.when("merge", () => conversation ? MergeForm(ui, { id: "merge-" + id, thread: id, conversation, intent, text: "Merge", label: "Merge " + title }) : ""),
+        // At once, so that the press is seen and what had the focus has a place to give it to.
+        Match.value(busy ? "merge" : action).pipe(
+          Match.when("merge", () => conversation ? MergeForm(ui, { id: "merge-" + id, thread: id, conversation, pressed: ui.state.value === conversation ? conversation : undefined, intent, text: "Merge", label: "Merge " + title }) : ""),
           Match.when("answer", () => buttonLink(ui, { href, text: "Answer", attrs: { "aria-label": "Answer " + title } })),
           Match.when("pick", () => buttonLink(ui, { href: threadHref(id, { write: "1" }), text: "Pick up", attrs: { "aria-label": "Pick up " + title } })),
           Match.orElse(() => ""))))

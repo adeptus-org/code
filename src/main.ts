@@ -24,16 +24,31 @@ export const holdOf = (why = "It isn't ready"): { readonly why: string; readonly
 export const distance = ({ ahead, behind }: Pick<Conversation, "ahead" | "behind">, main: string) =>
   ahead === undefined ? "" : (ahead === 0 && !behind ? `Even with ${main}` : `${plural(ahead, "commit")} ahead of ${main}${behind ? `, ${behind} behind` : ""}`)
 
-/** Whether "Merge into main" can be pressed is in `state`. This says why it can't, or what it will do. `left` are
- * the names of the helpers whose work isn't in the branch. */
-export const mergeWords = ({ state, why, ahead, away }: Conversation, main: string, { files, crewed, left }: { readonly files: number; readonly crewed: boolean; readonly left: ReadonlyArray<string> }): string => {
+/** What the button says that has a conversation checked again. */
+export const againText = "Check again and merge"
+/** Whether the person can have the conversation that `lead` leads checked again, and merged if that passes. The
+ * server refuses it while something isn't committed, which a conflict in the files is too, or while somebody
+ * asks. It would leave out what a helper still has. Right after a turn the checks start by themselves. */
+export const canCheckAgain = ({ conversation, ask }: Pick<ThreadSummary, "conversation" | "ask">, helpers: ReadonlyArray<Pick<ThreadSummary, "ask">>): boolean =>
+  conversation?.state === "held" && conversation.head !== undefined && conversation.clean === true && Boolean(conversation.ahead) && conversation.left.length === 0
+    && (conversation.why !== unchecked || conversation.away === true) && [ask, ...helpers.map(({ ask }) => ask)].every((ask) => ask === undefined)
+/** Whether the checks run again before the merge that the person asked for, because they had not passed. */
+export const checksAgain = ({ state, tries, checkedAt }: Conversation) => state === "merging" && (tries > 0 || checkedAt === undefined)
+
+/** Whether the merge can be pressed is in `state`, and for one that was held back in `again`. This says why it can't,
+ * or what it will do. `left` are the names of the helpers whose work isn't in the branch. */
+export const mergeWords = (conversation: Conversation, main: string, { files, crewed, left, again = false }: { readonly files: number; readonly crewed: boolean; readonly left: ReadonlyArray<string>; readonly again?: boolean }): string => {
+  const { state, why, ahead, away, clean } = conversation
   const hold = holdOf(why)
+  const held = `${hold.why}.${hold.line ? " " + hold.line : ""}`
+  // Its reason can be from before the edits that are in the way now.
+  const edits = clean === false && !/^It (conflicts|has) /.test(why ?? "") ? " Its worktree also has changes that aren't committed." : ""
   const next = Match.value(state).pipe(
     Match.when("working", () => ahead === undefined && why === undefined && files === 0 ? "Reading its branch…" : `You can merge once ${crewed ? "the crew" : "it"} is done.`),
     Match.when("checking", () => "The checks are running on its branch. You can merge once they pass."),
     Match.when("ready", () => "The checks passed on its branch."),
-    Match.when("merging", () => `It is being merged. If ${main} has moved, the checks run again first.`),
-    Match.when("held", () => `You can't merge it yet. ${hold.why}.${hold.line ? " " + hold.line : ""}`),
+    Match.when("merging", () => checksAgain(conversation) ? "The checks are running on its branch again. It is merged once they pass." : `It is being merged. If ${main} has moved, the checks run again first.`),
+    Match.when("held", () => again ? `The checks run again, and it is merged if they pass. It was held back: ${held}` : `You can't merge it yet. ${held}${edits}`),
     Match.when("merged", () => `Everything it changed is on ${main}.`),
     Match.when("unchanged", () => "There is nothing to merge."),
     Match.exhaustive,
@@ -99,6 +114,8 @@ export interface Above {
   readonly fault: boolean
   readonly lines: Lines
   readonly action: "merge" | "answer" | "pick" | undefined
+  /** Whether its menu offers to check it again and merge it. */
+  readonly again: boolean
   /** The thread that asks, if one does. */
   readonly asks: string | undefined
   /** Whether it can be put away: only one with a branch of its own. */
@@ -212,10 +229,11 @@ export const mainView = ({ threads, builders, main, now, own = false, healthOf =
       const about = helpers.length > 0 && (works || !resting) ? `${done} of ${plural(helpers.length, "helper")} done`
         : works ? when("Started", thread.created, now)
         : (at === undefined ? "Done" : daysAgo(at, now) <= 0 ? `Done at ${clock(at)}` : `Done ${daysAgo(at, now) === 1 ? "" : "on "}${dayName(at, now)}`) + `, ${pieces(Math.max(1, worked))}`
-      return { thread, mark, about, state, why: lost ? `Its merge isn't on ${main} any more` : why, fault, lines, action, asks: asks && crew.from.id, awayable: conversation !== undefined, waits: action !== undefined }
+      return { thread, mark, about, state, why: lost ? `Its merge isn't on ${main} any more` : why, fault, lines, action, again: action === "pick" && canCheckAgain(thread, helpers), asks: asks && crew.from.id, awayable: conversation !== undefined, waits: action !== undefined }
     }
     const hold = holdOf(conversation?.why)
     const found = Match.value({ state: conversation?.state, asks }).pipe(
+      Match.when(() => conversation !== undefined && checksAgain(conversation), () => row("ready", "Checking again", "It is merged once the checks pass", "merge")),
       Match.when({ state: "merging" }, () => row("ready", "Merging", `If ${main} has moved, the checks run again first`, "merge")),
       Match.when({ asks: "question" }, () => row("question", crew.from.ask?.question ?? "", when("Asked", crew.from.askedAt, now), "answer")),
       Match.when({ asks: "approval" }, () => row("approval", "Wants to run a command", when("Asked", crew.from.askedAt, now), "answer")),
@@ -240,8 +258,10 @@ export const mainView = ({ threads, builders, main, now, own = false, healthOf =
     else above.push(found)
   }
 
-  // Those that can be merged come first. Otherwise only when they were started counts, so nothing moves by itself.
-  const waiting = above.filter(({ waits }) => waits).sort((a, b) => Number(b.action === "merge") - Number(a.action === "merge"))
+  // Those that can be merged come first. Otherwise only when they were started counts, so nothing moves by itself,
+  // and one that is checked again stays where it was pressed.
+  const first = ({ action, thread: { conversation } }: Above) => Number(action === "merge" && !(conversation && checksAgain(conversation)))
+  const waiting = above.filter(({ waits }) => waits).sort((a, b) => first(b) - first(a))
   const going = above.filter(({ waits }) => !waits)
   landed.sort((a, b) => b.at - a.at)
   const days = Map.groupBy(landed.filter(({ at }) => daysAgo(at, now) > 0), ({ at }) => Math.min(daysAgo(at, now), week + 1))

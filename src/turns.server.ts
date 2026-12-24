@@ -1421,7 +1421,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         Match.orElse(() => ["held", unchecked]),
       )
       return {
-        branch, target: facts?.target, state: now, why, refused, head: facts?.head, ahead: facts?.ahead, behind: facts?.behind, added: facts?.added, removed: facts?.removed,
+        branch, target: facts?.target, state: now, why, refused, head: facts?.head, clean: facts?.clean, ahead: facts?.ahead, behind: facts?.behind, added: facts?.added, removed: facts?.removed,
         tries, checkedAt, checks: now === "held" && checked?.ok === false ? checked.checks : undefined,
         merges: merges.map((merge) => ({ ...merge, on: run.asked?.includes(merge.commit) ? facts?.landed.includes(merge.commit) : undefined })), left, away: away || undefined,
       } satisfies Conversation
