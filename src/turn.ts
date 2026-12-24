@@ -47,6 +47,12 @@ export const TurnEvent = Schema.Union([
     // True when the turn runs in the thread's own worktree. A build turn there that ends well
     // isn't over until `landed` says what became of its work.
     worktree: Schema.optional(Schema.Boolean),
+    // True when the server started this turn only to say why the conversation can't be merged yet, as the
+    // newest `checked` before it says.
+    check: Schema.optional(Schema.Boolean),
+    // On the first turn of a thread: the branch of the conversation that it leads or helps. The person merges
+    // that branch as a whole. Without one, the thread is from before conversations had a branch, and stays so.
+    conversation: Schema.optional(Schema.String),
     ...Choice,
     // Left out by logs written before turns recorded an effort: what they ran at isn't known.
     effort: Schema.optional(Effort),
@@ -87,6 +93,19 @@ export const TurnEvent = Schema.Union([
   // Whether the work of the turn that just ended was merged, as which commit, or why not. Without
   // a commit there was nothing to merge.
   Schema.TaggedStruct("landed", { ok: Schema.Boolean, commit: Schema.optional(Schema.String), /** Where the target branch was before. */ base: Schema.optional(Schema.String), reason: Schema.optional(Schema.String), checks: Schema.optional(Schema.Array(Check)) }),
+  // The rest is only in the log of a thread that leads a conversation with a branch of its own. First, what the
+  // checks said of it once its crew was done: on which commit of the branch, which has all of the main branch
+  // up to `main`. Each that failed is a try.
+  Schema.TaggedStruct("checked", { ok: Schema.Boolean, head: Schema.String, main: Schema.String, reason: Schema.optional(Schema.String), checks: Schema.optional(Schema.Array(Check)) }),
+  // The person's merge of it into the main branch: asked for, about to move that branch to `commit`, done, or
+  // refused. After a restart, only git knows what became of one that had started.
+  Schema.TaggedStruct("merge", {
+    state: Schema.Literals(["asked", "started", "done", "refused"]), head: Schema.String, main: Schema.String,
+    commit: Schema.optional(Schema.String), reason: Schema.optional(Schema.String),
+    added: Schema.optional(Schema.Number), removed: Schema.optional(Schema.Number), packages: Schema.optional(Schema.Boolean),
+  }),
+  // The person put it away, or took it back.
+  Schema.TaggedStruct("away", { away: Schema.Boolean }),
   // The thread's new name. It belongs to the thread, not a turn, so turns skip it.
   Schema.TaggedStruct("title", { text: Schema.String }),
   // A thread this one's agent created.
@@ -114,7 +133,7 @@ export const TurnEvent = Schema.Union([
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -354,6 +373,9 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       case "asked":
       case "halted":
       case "spent":
+      case "checked":
+      case "merge":
+      case "away":
         return Effect.void
     }
   }

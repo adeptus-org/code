@@ -25,6 +25,7 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
     const found: Array<CrewEvent> = []
     let turn = 0
     let began: number | undefined
+    const branched = entries.some(({ event }) => event._tag === "prompt" && event.conversation !== undefined)
     /** Whether the server merges what this turn did, which `landed` then tells. */
     let lands = false
     let asking = false
@@ -109,13 +110,15 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
         if (ok && commit === undefined) return finish(at)
         if (halted && !ok) return
         fell = !ok
-        if (ok) return add(at, { kind: "merged", ...ended(at), commit })
+        // In a conversation with a branch of its own, only the person merges into the main branch.
+        if (ok) return add(at, branched ? { kind: "finished", ...ended(at), text: lastSentence(text) } : { kind: "merged", ...ended(at), commit })
         const { why, line = "" } = heldReason(reason)
         // The same failure again takes the place of the one before.
         const last = found.findLastIndex(({ kind }) => kind === "held" || kind === "merged")
         const same = found[last]?.kind === "held" && found[last].text === why && found[last].error === comparable(line) ? found.splice(last, 1)[0] : undefined
         add(at, { kind: "held", ...ended(at), text: why, error: comparable(line), times: (same?.times ?? 0) + 1 })
       }),
+      Match.tag("merge", ({ state, commit }) => state === "done" ? add(at, { kind: "merged", by: id, to: [], commit: commit?.slice(0, 7) }) : undefined),
       Match.orElse(() => undefined),
     )
     return found

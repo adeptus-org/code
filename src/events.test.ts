@@ -79,6 +79,14 @@ it("tells what happened in a crew from its threads' logs", () => {
     { id: "lead", entries: turn(0, "Go", [[1, child("t")]]) },
     { id: "t", entries: [...turn(1, "Job", [[30, done]], tests), ...turn(3, "Again", [[30, done]], from("lead", 1, 2, "Again"))] },
   ]).filter(({ kind }) => kind === "finished").map(({ open }) => open.turn)).toEqual([1, 2])
+  // In a conversation with a branch of its own, a helper's work is only done, and the person's merge is the commander's.
+  const merging = { _tag: "merge", head: "h", main: "m", commit: "0123456789" } as const
+  const branched = eventsOf([
+    { id: "lead", entries: turn(0, "Go", [[1, child("a")], [200, done], [240, { ...merging, state: "started" }], [240, { ...merging, state: "done" }]], { conversation: "go" }) },
+    { id: "a", entries: turn(1, "Job", [[30, said("Built it.")], [30, done], [60, landed({ commit: "abc" })]], { ...tree, conversation: "go" }) },
+  ])
+  expect(branched.map(({ kind, by, commit, text }) => [kind, by, commit ?? text])).toEqual([["asked", undefined, "Go"], ["started", "lead", undefined], ["finished", "a", "Built it."], ["merged", "lead", "0123456"]])
+  expect(lineIn(railOf(branched, "lead", []), "lead").at(-1)).toContain("end")
   // A question isn't the end of the work, and its answer goes to who asked.
   const asked = (thread: string, more: object): Partial<Prompt> => ({ forwarded: true, from: [{ thread, turn: 1, at: 2 * minute, text: "The field?", ...more }] })
   const questions = eventsOf([

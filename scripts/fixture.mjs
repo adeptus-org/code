@@ -1,10 +1,12 @@
-// The app with the threads of the redesign's boards: `node scripts/fixture.mjs [port] [boards|cases|many|empty]`.
-// `cases` adds long titles, a crew of one and of ten, a long command and work that was held back. `many` adds 72 older ones, for 80 conversations. `empty` has no threads. It copies this
+// The app with the threads of the redesign's boards: `node scripts/fixture.mjs [port] [boards|cases|many|empty] [branches]`.
+// `cases` adds long titles, a crew of one and of ten, a long command and work that was held back. `many` adds 72 older ones, for 80 conversations. `empty` has no threads. With `branches`, each new
+// conversation gets its own worktree and branch, as with ADEPTUS_CODE_BRANCHES=1, and npm test passes at once. A Claude
+// thread told to "commit notes.txt" commits that file, and one told to "give work" has a helper do so. It copies this
 // checkout to a temporary folder and runs a dev server there, so your threads, files and Git history
 // are never touched. Write "Ask me" to a Claude thread and it asks you a question. Edits in `src` here are copied over as you make them. Stand-ins take the place
 // of Claude Code and Codex, so threads really run, merge and answer, without using a plan.
 import { execFileSync, spawn } from "node:child_process"
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs"
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs"
 import { connect } from "node:net"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
@@ -40,6 +42,11 @@ execFileSync("cp", ["-RHc", join(source, "node_modules"), join(root, "node_modul
 git(root, "init", "-q", "-b", "main")
 git(root, "config", "user.name", "Fixture")
 git(root, "config", "user.email", "fixture@localhost")
+if (process.argv[4] === "branches") {
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+  manifest.scripts.test = "node -e 0"
+  writeFileSync(join(root, "package.json"), JSON.stringify(manifest, null, 2) + "\n")
+}
 git(root, "add", "-A")
 git(root, "commit", "-q", "-m", "Fixture")
 
@@ -329,6 +336,26 @@ async function standIn(provider, args, ids) {
     await send(about[1], prompt.slice(prompt.lastIndexOf("\n\n") + 2))
     return finish()
   }
+  const asked = prompt.slice(prompt.lastIndexOf("\n\n") + 1)
+  if (prompt.includes('"Commit helper.txt" (thread')) {
+    say("The helper is done.")
+    return finish()
+  }
+  const [, file] = /Please commit (\S+)/.exec(prompt) ?? /\bcommit ([\w.-]+)/.exec(asked) ?? []
+  if (file) {
+    const { execFileSync } = await import("node:child_process")
+    const { appendFileSync } = await import("node:fs")
+    appendFileSync(file, file + "\n")
+    execFileSync("git", ["add", file])
+    execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "Add " + file])
+    say("Committed " + file + " in " + process.cwd() + ".")
+    return finish()
+  }
+  if (/\bgive work\b/i.test(asked)) {
+    await callTool("create_thread", { title: "Commit helper.txt", brief: "Please commit helper.txt", goals: ["helper.txt is committed"], files: ["helper.txt"], tests_only: false })
+    say("A helper is on it.")
+    return finish()
+  }
   if (prompt.includes("Results from the threads you gave work to")) {
     use("Read", { file_path: "src/threads.ts" }, "1\tcontents")
     await send(ids.theme, "Apply the theme before the first paint.")
@@ -375,7 +402,7 @@ for (const provider of ["claude", "codex"]) writeFileSync(join(bin, provider), a
 // ---------------------------------------------------------------- The server
 
 // HARNESS_HOSTS, such as "192.168.1.20:5310", also opens it to a phone at that address.
-const env = { ...process.env, ADEPTUS_CODE_THREADS: threads, PATH: bin + delimiter + process.env.PATH }
+const env = { ...process.env, ...(process.argv[4] === "branches" && { ADEPTUS_CODE_BRANCHES: "1" }), ADEPTUS_CODE_THREADS: threads, PATH: bin + delimiter + process.env.PATH }
 delete env.PORT
 const server = spawn(join(root, "node_modules/.bin/vp"), ["dev", "--port", port, "--strictPort", ...(env.HARNESS_HOSTS ? ["--host", "0.0.0.0"] : [])], { cwd: root, env, stdio: "inherit" })
 const end = () => server.kill("SIGTERM")

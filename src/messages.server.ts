@@ -3,7 +3,7 @@ import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { guardPath } from "./guard.server"
 import { Effort, Mode, Model } from "./threads"
-import { ServerOrigin, Turns } from "./turns.server"
+import { messagingPath, ServerOrigin, Turns } from "./turns.server"
 
 // The tools each turn's Claude Code CLI gets for talking to the other threads. The CLI sends
 // its turn's token with every call, which says which thread is calling: a turn can only speak
@@ -29,12 +29,22 @@ const SendMessage = Tool.make("send_message", {
   dependencies: [HttpServerRequest.HttpServerRequest, Turns],
 })
 
-const CreateThread = Tool.make("create_thread", {
+const ownCheckout = {
+  own_checkout: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "true for a tests_only job that has to check out another commit, such as to compare with an older one. It then gets a git worktree of its own, from the last commit of your branch. Leave it out otherwise.",
+  }),
+}
+/** The tool, as it works for a thread in the main checkout, or for one whose conversation has a branch of its own. */
+const createThread = (branched: boolean) => Tool.make("create_thread", {
   description:
     "Create a thread of this Adeptus Code workspace and give it a job, such as planning, building or checking one thing. " +
     "It works on its own while you do, with a separate context. Its final reply comes back to you as your next prompt. " +
-    "In build mode it gets its own git worktree, made from the last commit: it can't see uncommitted edits, so commit what it needs first. " +
-    "What it commits is merged into the main checkout when its turn ends, if the checks pass. Otherwise its result says why not. With tests_only nothing is merged. " +
+    (branched
+      ? "In build mode it gets its own git worktree, made from the last commit of your branch: it can't see uncommitted edits, so commit what it needs first. " +
+        "What it commits is merged into your branch when its turn ends, if the type check passes. Otherwise its result says why not. Nothing reaches the main branch: only the user merges the conversation there. " +
+        "In plan mode, or with tests_only, it works in your worktree and sees your files as they are, so leave those alone meanwhile. "
+      : "In build mode it gets its own git worktree, made from the last commit: it can't see uncommitted edits, so commit what it needs first. " +
+        "What it commits is merged into the main checkout when its turn ends, if the checks pass. Otherwise its result says why not. With tests_only nothing is merged. ") +
     "To give the same thread more work, such as a failed check to fix, use send_message with its id. " +
     "Before you start more than one, write the plan with set_plan.",
   parameters: Schema.Struct({
@@ -48,7 +58,10 @@ const CreateThread = Tool.make("create_thread", {
     files: Schema.Array(Schema.String).annotate({
       description: "The files and folders it may change, from the repository's root, such as [\"src/theme.ts\", \"docs\"]. You are told when it changes another. Leave the list empty when you can't know them.",
     }),
-    tests_only: Schema.Boolean.annotate({ description: "true for a job that only tests or reviews: nothing it changes is ever merged, so it can check out any commit to test it. false for a job whose changes you want." }),
+    tests_only: Schema.Boolean.annotate({ description: branched
+      ? "true for a job that only tests or reviews: nothing it changes is wanted. false for a job whose changes you want."
+      : "true for a job that only tests or reviews: nothing it changes is ever merged, so it can check out any commit to test it. false for a job whose changes you want." }),
+    ...(branched ? ownCheckout : {} as typeof ownCheckout),
     step: Schema.optionalKey(Schema.Number).annotate({ description: "The number of the step in your plan that it does." }),
     model: Schema.optionalKey(Model).annotate({ description: "The model to use: claude-opus-5-6, sonnet and haiku are Claude, the gpt- models are Codex. Leave it out to use yours." }),
     effort: Schema.optionalKey(Effort).annotate({ description: "How hard the thread thinks, from low to max. Codex runs max as xhigh. Leave it out to use yours." }),
@@ -147,7 +160,7 @@ const AskUser = Tool.make("ask_user", {
   // It changes no files. Claude Code refuses any tool without this in Plan.
 }).annotate(Tool.Readonly, true)
 
-const Messaging = Toolkit.make(SendMessage, CreateThread, ListThreads, AskUser, SetPlan, Report, StopHelper, GoalDone, ReopenGoal)
+const messaging = (branched: boolean) => Toolkit.make(SendMessage, createThread(branched), ListThreads, AskUser, SetPlan, Report, StopHelper, GoalDone, ReopenGoal)
 
 const bearer = /^Bearer (\S+)$/
 
@@ -160,20 +173,21 @@ const calling = Effect.map(HttpServerRequest.HttpServerRequest, (request) => ({
   ),
 }))
 
-const handlers = Messaging.toLayer(
+type Messaging = ReturnType<typeof messaging>
+const handlers = (tools: Messaging) => tools.toLayer(
   Effect.succeed(
-    Messaging.of({
+    tools.of({
       send_message: ({ thread, text, needs_reply }) =>
         Effect.gen(function* () {
           const { token, origin } = yield* calling
           const turns = yield* Turns
           return yield* turns.message(token, thread, text, needs_reply).pipe(Effect.provideService(ServerOrigin, origin))
         }),
-      create_thread: ({ tests_only: testsOnly, ...job }) =>
+      create_thread: ({ tests_only: testsOnly, own_checkout: ownCheckout, ...job }) =>
         Effect.gen(function* () {
           const { token, origin } = yield* calling
           const turns = yield* Turns
-          return yield* turns.create(token, { ...job, testsOnly }).pipe(Effect.provideService(ServerOrigin, origin))
+          return yield* turns.create(token, { ...job, testsOnly, ownCheckout }).pipe(Effect.provideService(ServerOrigin, origin))
         }),
       set_plan: ({ steps }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.setPlan(token, steps))),
       report: ({ text }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.report(token, text))),
@@ -196,28 +210,30 @@ const handlers = Messaging.toLayer(
   ),
 )
 
-const HeldCommand = HttpServerRequest.schemaBodyJson(Schema.Struct({ tool_input: Schema.Struct({ command: Schema.String }) }))
+const HeldCommand = HttpServerRequest.schemaBodyJson(Schema.Struct({ tool_input: Schema.Struct({ command: Schema.String }), cwd: Schema.optional(Schema.String) }))
 
 /** Answers the hook that asks before each shell command of a running turn. Whatever isn't let
  * through is refused, with what to tell the agent. */
 export const guardRoute = HttpRouter.add("POST", guardPath, Effect.gen(function* () {
   const { token } = yield* calling
-  const { tool_input } = yield* Effect.mapError(HeldCommand, () => "Adeptus Code could not read this command, so it did not run.")
-  yield* (yield* Turns).guard(token, tool_input.command)
+  const { tool_input, cwd } = yield* Effect.mapError(HeldCommand, () => "Adeptus Code could not read this command, so it did not run.")
+  yield* (yield* Turns).guard(token, tool_input.command, cwd)
   return HttpServerResponse.empty()
 }).pipe(Effect.catch((reason) => Effect.succeed(HttpServerResponse.text(reason, { status: 403 })))))
 
-/** The messaging tools, at `/api/mcp`, for the CLI of each running turn. The server runs in this
- * layer's scope; the routes it adds are all it gives the server entry. */
-export const messagingRoutes = Layer.effectDiscard(
+/** The messaging tools, for the CLI of each running turn. They are at one of two addresses, since what
+ * create_thread does depends on whether the thread's conversation has a branch of its own. The server runs in
+ * this layer's scope; the routes it adds are all it gives the server entry. */
+const messagingAt = (branched: boolean) => Layer.effectDiscard(
   Layer.build(
     McpServer.layerHttp({
       name: "adeptus-code",
       version: "1.0.0",
       instructions: "Tools for creating and messaging the other threads of this Adeptus Code workspace, and for asking the user to decide.",
-      path: "/api/mcp",
+      path: messagingPath(branched),
       protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26],
-      registrations: McpServer.toolkit(Messaging).pipe(Layer.provide(handlers)),
+      registrations: McpServer.toolkit(messaging(branched)).pipe(Layer.provide(handlers(messaging(branched)))),
     }),
   ),
 )
+export const messagingRoutes = Layer.mergeAll(messagingAt(false), messagingAt(true))

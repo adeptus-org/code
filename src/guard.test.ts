@@ -1,5 +1,8 @@
 import { expect, it } from "@effect/vitest"
-import { riskOf } from "./guard.server"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { mainRiskOf, riskOf } from "./guard.server"
 
 // Claude's usual way to write a commit message: a here-document in a substitution.
 const commit = (message: string) => `git add -A && git commit -m "$(cat <<'EOF'\n${message}\nEOF\n)"`
@@ -184,4 +187,55 @@ it("lets ordinary work through, also when it only mentions these", () => {
     "echo $((1 + 2)) 'unclosed",
     "",
   ]) expect.soft(riskOf(command), command).toBeUndefined()
+})
+
+it("keeps the agents of a conversation off the main branch, and off packages that others use", () => {
+  const root = mkdtempSync(join(tmpdir(), "guard-"))
+  const worktrees = join(root, ".adeptus-code/worktrees")
+  const own = join(worktrees, "one")
+  mkdirSync(join(own, "src"), { recursive: true })
+  mkdirSync(join(root, "node_modules"))
+  symlinkSync(join(root, "node_modules"), join(own, "node_modules"))
+  const judge = (command: string, cwd = own) => Object.keys(mainRiskOf(command, { cwd, own, root, worktrees, target: "main" })).join()
+  for (const command of [
+    `cd ${root} && git merge ship-it`,
+    `cd ../../.. && git commit -am x`,
+    `git -C ${root} commit -am x`,
+    `git -C ../../.. merge ship-it`,
+    `git --git-dir=${root}/.git --work-tree=${root} commit -am x`,
+    `GIT_DIR=${root}/.git git commit -am x`,
+    `bash -c "cd ${root} && git pull"`,
+    `(cd ${root}; git reset --hard HEAD~1)`,
+    `cd "$MAIN" && git commit -am x`,
+    `git update-ref refs/heads/main HEAD`,
+    `git branch -f main HEAD`,
+    `git fetch . HEAD:main`,
+    `npm install left-pad`,
+    `cd src && npm i left-pad`,
+    `npm ci`,
+  ]) expect([command, judge(command)]).toEqual([command, "refused"])
+  expect(judge("git commit -am x", root)).toBe("refused")
+  for (const command of ["git push origin main", "git push origin HEAD:main", "git push origin HEAD:refs/heads/main", "git push --all", `cd ${root} && git push`, `git -C ${root} push origin HEAD`, "gh pr merge 4 --squash"])
+    expect([command, judge(command)]).toEqual([command, "asked"])
+  for (const command of [
+    "git add -A && git commit -m 'merge main'",
+    `cd ${own} && git commit -am x`,
+    `cd src && git commit -am x`,
+    "git merge main",
+    `git -C ${root} log main`,
+    `git -C ${root} status`,
+    "git push -u origin ship-it",
+    "git push origin HEAD",
+    "git diff main...HEAD",
+    "npm test",
+    "npm run typecheck",
+    commit("cd /somewhere and git merge main"),
+  ]) expect([command, judge(command)]).toEqual([command, ""])
+  // A repository that isn't this one is none of its business.
+  expect(judge(`cd ${tmpdir()} && git commit -am x`)).toBe("")
+  // With packages of its own, it may change them.
+  rmSync(join(own, "node_modules"))
+  mkdirSync(join(own, "node_modules"))
+  expect(judge("npm install left-pad")).toBe("")
+  rmSync(root, { recursive: true, force: true })
 })

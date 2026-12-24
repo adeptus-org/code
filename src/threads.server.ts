@@ -172,6 +172,15 @@ const followMerges = Effect.gen(function* () {
   return { known, read: () => read, refresh: Effect.provideContext(refresh, yield* Effect.context<Effect.Services<typeof refresh>>()) }
 })
 
+/** Has the server ask git again about each conversation with a branch of its own when commits or its files
+ * changed. Pages show what was read last. */
+const followConversations = Effect.gen(function* () {
+  const turns = yield* Turns
+  const tree = yield* WorkingTree
+  yield* Stream.merge(tree.builders, turns.changes).pipe(
+    Stream.buffer({ capacity: 1, strategy: "sliding" }), Stream.runForEach(() => turns.refresh(tree.edited)), Effect.forkScoped)
+})
+
 const snapshot = Effect.gen(function* () {
   const git = yield* gitIn(process.cwd())
   const [changed, added, trackedPaths] = yield* Effect.all([
@@ -187,6 +196,7 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
   const turns = yield* Turns
   const tree = yield* WorkingTree
   const accounts = yield* Accounts
+  yield* followConversations
   const merges = yield* followMerges
   const builders = yield* followBuilders(merges.refresh)
   // What isn't merged yet comes first: that is what a helper does now.
@@ -210,9 +220,9 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
 }))
 
 /** Where thread `id` works, which is "" for the main checkout. `apart` is whether it has a worktree of its
- * own, which git may not have told of yet. */
-const placeOf = (tree: WorkingTree["Service"], id: string, apart: boolean): Place =>
-  apart ? tree.place(id) ?? { path: join(process.cwd(), worktreesDir, id), branch: branchOf(id), own: true } : tree.place("") ?? { path: process.cwd(), own: false }
+ * own, on `branch`, which git may not have told of yet. */
+const placeOf = (tree: WorkingTree["Service"], id: string, apart: boolean, branch = branchOf(id)): Place =>
+  apart ? tree.place(id) ?? { path: join(process.cwd(), worktreesDir, id), branch, own: true } : tree.place("") ?? { path: process.cwd(), own: false }
 
 export const threadServices = Layer.mergeAll(
   workspace,
@@ -233,7 +243,7 @@ export const threadServices = Layer.mergeAll(
       const turns = yield* Turns
       const tree = yield* WorkingTree
       const read = (key: string) => Option.match(turns.open(key), { onNone: () => Effect.succeed(null),
-        onSome: (open) => Effect.map(Effect.orDie(open), (thread) => ({ ...thread, place: placeOf(tree, key, thread.apart === true) })) })
+        onSome: (open) => Effect.map(Effect.orDie(open), (thread) => ({ ...thread, place: placeOf(tree, thread.shares ?? key, thread.apart === true || thread.shares !== undefined, thread.conversation?.branch) })) })
       const thread = yield* read(id)
       const beside = other === undefined || other === id ? null : yield* read(other)
       return { ...repository, layout: yield* layout, ...(thread ?? { id: null }), beside, crew: Option.getOrNull(yield* turns.crew(id)) }
