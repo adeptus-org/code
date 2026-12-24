@@ -2,7 +2,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { appendFile, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { delimiter, dirname, join } from "node:path"
+import { dirname, join } from "node:path"
 import { Effect, Exit, Layer, Option, Schedule, Scope } from "effect"
 import { expect, it, vi } from "@effect/vitest"
 import { Testing } from "@adeptus/core/testing"
@@ -16,10 +16,6 @@ import { makeWorkingTree, WorkingTree } from "./tree.server"
 import { makeTurns, Turns as TurnsService } from "./turns.server"
 import type { ThreadSummary } from "./threads"
 import { branchName, branchOf, keptDir, makeWorktrees, mergeRanges, openWorktrees } from "./worktree.server"
-
-// On a Mac, git is a wrapper that starts the real one, and below `npm test` the system takes about a tenth of a
-// second to let any program start. These tests start hundreds, so they take the real one, in git's own folder.
-process.env.PATH = execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim() + delimiter + process.env.PATH
 
 // Real git in a temporary repository. Its one check fails while a file named "broken" exists.
 const repository = Effect.acquireRelease(
@@ -166,6 +162,29 @@ live("looks at a conversation without locking its index, so its agent can always
     const before = yield* Effect.promise(() => readFile(index))
     expect(yield* trees.conversations.facts(id, branch, [], [])).toMatchObject({ clean: true, ahead: 0 })
     expect((yield* Effect.promise(() => readFile(index))).equals(before)).toBe(true)
+  }))
+
+live("answers from a survey of all conversations as git would now, also when someone has committed since", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    const trees = yield* makeWorktrees({ root: dir, checks: [] })
+    const { begin, facts, survey } = trees.conversations
+    const [one, two] = ["77777777-seven", "88888888-eight"]
+    const all = [{ id: one, branch: yield* begin(one, "The first one") }, { id: two, branch: yield* begin(two, "The second one") }]
+    yield* Effect.promise(() => write(trees.path(one), "one.txt", "1\n"))
+    yield* Effect.promise(() => write(dir, "main.txt", "m\n"))
+    const main = git(dir, "rev-parse", "main")
+    const seen = yield* survey(all, [main])
+    for (const { id, branch } of all) expect(yield* facts(id, branch, [main], [], seen)).toEqual(yield* facts(id, branch, [main], []))
+    expect(yield* facts(one, all[0]!.branch, [main], [], seen)).toMatchObject({ target: "main", ahead: 1, behind: 1, added: 1, clean: true, landed: [main] })
+    // To the survey it had changed nothing, which would show it as over.
+    expect(yield* facts(two, all[1]!.branch, [], [], seen)).toMatchObject({ ahead: 0 })
+    yield* Effect.promise(() => write(trees.path(two), "two.txt", "2\n"))
+    expect(yield* facts(two, all[1]!.branch, [], [], seen)).toMatchObject({ ahead: 1, added: 1, clean: true })
+    // Another branch of the name isn't its own, and its target is never guessed.
+    git(dir, "config", "--unset", `adeptus-code.${two}.target`)
+    git(dir, "config", `adeptus-code.${two}.branch`, "another")
+    expect(yield* facts(two, all[1]!.branch, [], [], yield* survey(all, []))).toMatchObject({ target: "", main: undefined })
   }))
 
 live("removes a worktree, and keeps the branch only when it has work that was not merged", () =>
@@ -1598,7 +1617,7 @@ live("removes the folder of a conversation long after its merge, and makes it ag
     expect(git(cwd, "rev-parse", "--abbrev-ref", "HEAD")).toBe("ship-it-now")
     yield* two.shutdown
     const three = yield* start(true, "0 millis")
-    yield* Effect.sync(() => git(dir, "worktree", "list")).pipe(Effect.delay("50 millis"), Effect.repeat({ until: (list) => !list.includes(id) }), Effect.timeout("90 seconds"))
+    yield* Effect.sync(() => existsSync(join(dir, ".git/worktrees", id))).pipe(Effect.delay("50 millis"), Effect.repeat({ until: (there) => !there }), Effect.timeout("90 seconds"))
     expect(git(dir, "branch", "--list", "ship-it-now")).toContain("ship-it-now")
     yield* three.turns.reply(id, commits("b.txt"), build)
     yield* reach(three.turns, id, stands("ready"))

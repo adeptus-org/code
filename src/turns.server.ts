@@ -20,7 +20,7 @@ import { WorkingTree } from "./tree.server"
 import { doingNow } from "./step"
 import { backgroundCommands, feeds, pulsesWire, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
 import { defaultEffort, lesserMode, providerOf, type Ask, type Conversation, type ConversationMerge, type CrewView, type HelperName, type OpenThread, type Passed, type PlanStep, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
-import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Into, type Worktrees } from "./worktree.server"
+import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Into, type Survey, type Worktrees } from "./worktree.server"
 
 interface Log {
   readonly entries: ReadonlyArray<Entry>
@@ -63,6 +63,8 @@ interface Run {
   /** The merges that git was asked about for that. */
   asked?: ReadonlyArray<string>
   read?: string
+  /** How often git was asked about it. */
+  looks?: number
   /** Set when something in its crew ended, until git was asked again: what git last said can be wrong by now. */
   stale?: object | undefined
   /** The checks of that conversation, and the merge after them. Whatever starts in its crew ends them. */
@@ -1127,18 +1129,24 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       yield* settleMerge(id, run)
     })
 
-    /** Asks git where the conversation that thread `id` leads stands, and keeps that for the page. */
-    const look = Effect.fnUntraced(function* (id: string, run: Run) {
+    interface Taken { readonly git: Survey; readonly of: ReadonlyMap<string, Pick<Run, "stale" | "looks"> & { readonly merges: number }> }
+    /** Asks git where the conversation that thread `id` leads stands, and keeps that for the page. `survey` is what
+     * git just said of all of them. It counts only if nothing ended here and git wasn't asked again since it was
+     * taken, so that it never takes the place of something newer. */
+    const look = Effect.fnUntraced(function* (id: string, run: Run, survey?: Taken) {
       const { entries } = yield* current(run)
       const { stale } = run
+      const seen = survey?.of.get(id)
       const testers = new Set((yield* childrenOf(entries)).flatMap(({ id, log }) => promptsOf(log.entries)[0]?.worktree && !briefOf(log.entries)?.testsOnly ? [] : [id]))
       // A deleted helper can have left work on its branch.
       const builders = entries.flatMap(({ event }) => event._tag === "child" && !testers.has(event.thread) ? [event.thread] : [])
       const merges = mergingOf(entries).merges.map(({ commit }) => commit)
-      const facts = yield* worktrees!.conversations!.facts(id, conversationIn(entries)!, merges, builders)
+      const newest = seen !== undefined && seen.stale === stale && seen.looks === run.looks && seen.merges === merges.length
+      const facts = yield* worktrees!.conversations!.facts(id, conversationIn(entries)!, merges, builders, newest ? survey!.git : undefined)
       const same = JSON.stringify(facts) === JSON.stringify(run.facts)
       run.facts = facts
       run.asked = merges
+      run.looks = (run.looks ?? 0) + 1
       if (run.stale === stale) run.stale = undefined
       if (!same || stale) yield* changed
       return facts
@@ -1244,23 +1252,25 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
 
     /** Sees whether the conversation that thread `id` leads is done, and if so, has it checked. `edited` is
      * whether only files or branches changed: what a person left uncommitted there is then none of its business.
-     * `seen` is what git said just now. */
-    const consider = Effect.fnUntraced(function* (id: string, edited = false, seen?: Facts) {
+     * `seen` is what git said just now of this one, and `survey` of all of them. */
+    const consider = Effect.fnUntraced(function* (id: string, edited = false, seen?: Facts, survey?: Taken) {
       const run = runs.get(id)
       if (run === undefined || retired || run.checking || run.claimed || worktrees?.conversations === undefined) return
       const { entries } = yield* current(run)
       const branch = conversationIn(entries)
       if (branch === undefined || parentOf(entries) !== undefined) return
+      // A merge that is settled now moves the branches after the survey.
+      const fresh = mergingOf(entries).pending === undefined ? survey : undefined
       yield* settleMerge(id, run)
       const crew = yield* crewState(id, run)
       // Also when nothing follows from it, so that the page never keeps an old state.
-      const now = run.stale && crew !== "works" ? yield* look(id, run) : seen
+      const now = run.stale && crew !== "works" ? yield* look(id, run, fresh) : seen
       if (crew !== "rests") return
       const { checked, told, tries, pending, away } = mergingOf(yield* Effect.map(current(run), ({ entries }) => entries))
       // The person can have asked for that after they stopped it.
       if (pending) return yield* Effect.asVoid(work(id, run, branch, pending))
       if (isStopped(entries) || stateOf(yield* current(run)) !== "done" || away || !told || tries >= maxTries) return
-      const facts = now ?? (yield* look(id, run))
+      const facts = now ?? (yield* look(id, run, fresh))
       const settled = facts.ahead === 0 || (checked?.ok === true && checked.head === facts.head)
       if (facts.clean ? settled && (yield* waitingFor(entries)).length === 0 : edited) return
       yield* worktrees.conversations.reopen(id, branch, false)
@@ -1275,11 +1285,17 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const conversing = Effect.map(Effect.suspend(() => Effect.forEach([...runs], ([id, run]) => readable(Effect.map(current(run), ({ entries }) =>
       leadOf(entries, id) === id ? [{ id, run, entries, branch: conversationIn(entries)! }] : [])))), (read) => read.flat(2))
 
+    /** What git says of all conversations at once, and how far each was known just before. */
+    const surveyOf = Effect.fnUntraced(function* (all: Effect.Success<typeof conversing>) {
+      const of = new Map(all.map(({ id, run: { stale, looks }, entries }) => [id, { stale, looks, merges: mergingOf(entries).merges.length }]))
+      return { of, git: yield* worktrees!.conversations!.survey(all, all.flatMap(({ entries }) => mergingOf(entries).merges.map(({ commit }) => commit))) }
+    })
     /** Asks git again about each conversation whose commits or files changed, as `edited` counts them. */
     const refresh = Effect.fnUntraced(function* (edited: (id: string) => number) {
       const all = yield* conversing
       if (all.length === 0 || worktrees?.conversations === undefined) return
-      const heads = yield* worktrees.conversations.heads
+      const survey = yield* surveyOf(all)
+      const { heads } = survey.git
       // Git is only asked here, so several at once, or forty conversations would take a minute after a start.
       const seen = yield* Effect.forEach(all, ({ id, run, entries, branch }) => Effect.gen(function* () {
         // Also of deleted helpers, whose branches can still have work.
@@ -1287,7 +1303,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const crew = theirs.length === 0 ? [] : [...heads].flatMap(([name, commit]) => theirs.some((own) => name === own || name.startsWith(own + "-")) ? [name, commit] : [])
         const now = () => [heads.get(branch), run.facts && heads.get(run.facts.target), edited(id), mergingOf(entries).merges.length, ...crew].join(" ")
         if (run.facts && !run.stale && run.read === now()) return []
-        const facts = yield* Effect.option(look(id, run))
+        const facts = yield* Effect.option(look(id, run, survey))
         run.read = now()
         return [{ id, facts: Option.getOrUndefined(facts) }]
       }), { concurrency: 8 })
@@ -2206,7 +2222,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       resumed = true
       const adopt = Effect.flatMap(conversing, (all) => worktrees?.conversations && all.length > 0 ? worktrees.conversations.adopt(all) : Effect.void)
       return Effect.andThen(adopt, Effect.forEach([...runs.keys()].slice(-recent), (id) => Effect.andThen(reland(id), wake(id)), { discard: true })).pipe(
-        Effect.andThen(Effect.flatMap(conversing, (all) => Effect.forEach(all, ({ id }) => consider(id), { discard: true }))),
+        Effect.andThen(Effect.flatMap(conversing, (all) => all.length === 0 || worktrees?.conversations === undefined ? Effect.void
+          : Effect.flatMap(surveyOf(all), (survey) => Effect.forEach(all, ({ id }) => consider(id, false, undefined, survey), { discard: true })))),
         Effect.andThen(tidy.pipe(Effect.repeat(Schedule.spaced("6 hours")), Effect.forkIn(scope))),
         Effect.andThen(watchHelpers), Effect.forkIn(scope), Effect.asVoid)
     })

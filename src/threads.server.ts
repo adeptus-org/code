@@ -3,6 +3,7 @@ import { Cache, Effect, Exit, FileSystem, Layer, Option, Stream } from "effect"
 import { CurrentRequest } from "@adeptus/core/server"
 import { Accounts, installed } from "./accounts.server"
 import { makeGit } from "./git.server"
+import { knownCommits } from "./worktree.server"
 import { WorkingTree } from "./tree.server"
 import { Turns, type Made } from "./turns.server"
 import { branchOf, mergeRanges, openWorktrees, worktreesDir } from "./worktree.server"
@@ -38,23 +39,35 @@ const diffLines = (patch: string): ReadonlyArray<DiffLine> => {
   })
 }
 
+/** Git's list of files and then each one's patch, from an answer that has both. */
+const patchesIn = (out: string): readonly [listed: string, patches: ReadonlyArray<string>] => {
+  const start = out.search(/(?<=^|\0)diff --/)
+  return start < 0 ? [out, []] : [out.slice(0, start), out.slice(start).split(/\n(?=diff --)/)]
+}
+
 /** What differs from the commit `base` in the checkout at `cwd`, in files git tracks, or else what `to` has
- * that `base` doesn't. Without `lines` it only counts them, in one call of git. */
+ * that `base` doesn't. Without `lines` it only counts them. */
 const tracked = Effect.fnUntraced(function* (cwd: string, base: string, { to, lines: full = true }: { readonly to?: string; readonly lines?: boolean } = {}) {
   const git = yield* gitIn(cwd)
   const ends = to === undefined ? [base] : [base, to]
-  // A rename is a removal and an addition here; with -z git would report one in another format.
-  const stats = (yield* git("diff", ...ends, "--no-renames", "--numstat", "-z")).split("\0").filter(Boolean)
+  // A rename is a removal and an addition here; with -z git would report one in another format. The lines or, without
+  // them, what became of each file come in the same answer.
+  const out = yield* git("diff", ...ends, "--no-renames", "--no-color", "--numstat", "-z", ...(full ? ["--patch", "-U2"] : ["--raw"]))
+  const [listed, patches] = full ? patchesIn(out) : [out, []]
+  const fields = listed.split("\0").filter(Boolean)
   // Each status, and then its path.
-  const states = full ? [] : (yield* git("diff", ...ends, "--no-renames", "--name-status", "-z")).split("\0")
-  return yield* Effect.forEach(stats, (stat) =>
+  const states = new Map(fields.flatMap((field, index) => field.startsWith(":") ? [[fields[index + 1]!, field.at(-1)] as const] : []))
+  const stats = fields.filter((field) => /^(\d+|-)\t/.test(field))
+  return yield* Effect.forEach(stats, (stat, index) =>
     Effect.gen(function* () {
-      const [added, removed, path = ""] = stat.split("\t")
+      const [added, removed, ...rest] = stat.split("\t")
+      const path = rest.join("\t")
       // Binary files report "-" and have no lines to show.
       const binary = added === "-"
-      const patch = full ? yield* git("diff", ...ends, "--no-renames", "--no-color", "-U2", "--", path) : ""
+      // One that turned into a link has two parts, so then none can be told by its place.
+      const patch = !full ? "" : patches.length === stats.length ? patches[index]! : yield* git("diff", ...ends, "--no-renames", "--no-color", "-U2", "--", path)
       const lines = binary || !full ? [] : diffLines(patch)
-      const state = full ? undefined : states[states.findIndex((name, index) => index % 2 === 1 && name === path) - 1]
+      const state = states.get(path)
       return {
         path,
         added: binary ? 0 : Number(added),
@@ -135,14 +148,14 @@ const followBuilders = Effect.fnUntraced(function* (readMerges: Effect.Effect<vo
     for (const id of known.keys()) if (!open.some((worktree) => worktree.id === id)) known.delete(id)
     const stale = open.map((worktree) => ({ ...worktree, from: worktree.base + " " + tree.edited(worktree.id) }))
       .filter(({ id, from }) => known.get(id)?.from !== from)
-    yield* Effect.forEach(stale, ({ id, cwd, base, from, leads }) => Effect.gen(function* () {
+    yield* Effect.forEach(stale, ({ id, cwd, base, head, from, leads }) => Effect.gen(function* () {
       const files = yield* Effect.all([tracked(cwd, base), untracked(cwd)]).pipe(
         Effect.map(([changed, added]) => byPath([...changed, ...added])),
         // Its worktree can be removed while it is read.
         Effect.catchCause(() => Effect.succeed([])),
       )
       if (files.length === 0 && known.get(id)?.files.length) yield* readMerges
-      const commits = leads ? yield* Effect.catchCause(Effect.flatMap(gitIn(cwd), (git) => Effect.map(git("rev-list", base + "..HEAD"), commitsIn)), () => Effect.succeed(new Set<string>())) : undefined
+      const commits = leads && head === base ? new Set<string>() : leads ? yield* Effect.catchCause(Effect.flatMap(gitIn(cwd), (git) => Effect.map(git("rev-list", base + "..HEAD"), commitsIn)), () => Effect.succeed(new Set<string>())) : undefined
       known.set(id, { from, files, ...(commits && { commits }) })
       yield* tree.touch
     }), { concurrency: 8, discard: true })
@@ -165,8 +178,9 @@ const followMerges = Effect.gen(function* () {
     const all = yield* turns.merges
     for (const id of known.keys()) if (!all.some(({ thread }) => thread === id)) known.delete(id)
     const fresh = all.map((merges) => ({ ...merges, from: merges.made.map(({ commit }) => commit).join(" ") })).filter(({ thread, from }) => known.get(thread)?.from !== from)
+    const there = yield* knownCommits(fresh.flatMap(({ made }) => made.flatMap(({ commit, base }) => base === undefined ? [] : [commit, base])))
     yield* Effect.forEach(fresh, ({ thread, target, made, from }) => Effect.gen(function* () {
-      const ranges = yield* mergeRanges(made, target)
+      const ranges = yield* mergeRanges(made, target, undefined, there)
       const parts = yield* Effect.catchCause(readRanges(ranges, false), () => Effect.succeed([]))
       known.set(thread, { thread, files: joined(parts), parts, made, from, merged: made.at(-1)!.commit, ...(ranges.some(({ from }) => from === undefined) && { lost: true }) })
     }), { concurrency: 8, discard: true })

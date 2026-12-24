@@ -164,3 +164,29 @@ live("stops git when a read is cancelled, but finishes a commit that has begun",
     expect(git("status", "--porcelain").toString()).toBe("")
   }),
 )
+
+live("starts the git that a wrapper would start, and the wrapper itself when that one isn't there", () =>
+  Effect.gen(function* () {
+    const { dir } = yield* repository
+    const [bin, core] = [join(dir, "logs/bin"), join(dir, "logs/core")]
+    const script = (words: string) => ({ text: `#!/bin/sh\nif [ "$1" = --exec-path ]; then echo '${core}'; else echo ${words}; fi\n`, mode: { mode: 0o755 } })
+    const put = (folder: string, words: string) => Effect.promise(async () => {
+      await mkdir(folder, { recursive: true })
+      await writeFile(join(folder, "git"), script(words).text, script(words).mode)
+    })
+    const before = process.env.PATH
+    yield* Effect.addFinalizer(() => Effect.sync(() => { process.env.PATH = before }))
+    const run = yield* makeGit
+    const answer = Effect.map(run(dir, ["status"]), ({ out }) => out.trim())
+    yield* put(bin, "wrapper")
+    process.env.PATH = bin + ":" + before
+    expect(yield* answer).toBe("wrapper")
+    // It is looked for once, so another PATH stands for another start of the app.
+    yield* put(core, "real")
+    process.env.PATH = bin + "::" + before
+    expect(yield* answer).toBe(process.platform === "darwin" ? "real" : "wrapper")
+    // An update can take it away while the app runs.
+    yield* Effect.promise(() => rm(core, { recursive: true }))
+    expect(yield* answer).toBe("wrapper")
+    expect(yield* run(join(dir, "gone"), ["status"])).toMatchObject({ ok: false })
+  }))
