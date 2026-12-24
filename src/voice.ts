@@ -1,6 +1,6 @@
-import { Clock, Context, Deferred, Effect, FiberMap, Layer, Match, SubscriptionRef } from "effect"
+import { Clock, Context, Deferred, Effect, FiberMap, Layer, Match, Option, Schema, SubscriptionRef } from "effect"
 import { Page } from "@adeptus/core/web"
-import { Button, IconButton, notice, spacer, unseen } from "./design"
+import { Button, IconButton, nothingOpen, notice, spacer, unseen } from "./design"
 import type { Account } from "./threads"
 
 // Speaking into a message box. A recording belongs to the box of one thread, by that thread's ID, so
@@ -28,6 +28,21 @@ export type Phase =
   | { readonly _tag: "Failed"; readonly reason: string; readonly again: boolean }
 const quiet = (said = ""): Phase => ({ _tag: "Quiet", said })
 const failed = (reason: string, again = false): Phase => ({ _tag: "Failed", reason, again })
+const lost = failed("The page was reloaded before your words were written down, so that recording is gone. Record it again.")
+
+/** What a reload of the tab leaves for each message box, beside the drafts: words that wait for it, and
+ * whether a recording ended with the page. */
+const storedAt = "adeptus-code:voice"
+const Stored = Schema.fromJsonString(Schema.Struct({ words: Schema.Record(Schema.String, Schema.String), lost: Schema.Array(Schema.String) }))
+const readStored = Option.liftThrowable(() => sessionStorage.getItem(storedAt))
+const writeStored = Option.liftThrowable((words: ReadonlyMap<string, string>, lost: ReadonlyArray<string>) => {
+  if (words.size + lost.length === 0) sessionStorage.removeItem(storedAt)
+  else sessionStorage.setItem(storedAt, JSON.stringify({ words: Object.fromEntries(words), lost }))
+})
+
+/** A recording, from its start until its words are written down. Its box changes when New thread's
+ * message starts a thread meanwhile. */
+interface Job { readonly id: number; box: string }
 
 /** Whether this browser can record here. It gives the microphone only to a page on localhost or HTTPS. */
 type Able = "unknown" | "yes" | "insecure" | "no"
@@ -104,19 +119,57 @@ const makeDictation = Effect.gen(function* () {
   const boxes = yield* SubscriptionRef.make<Readonly<Record<string, Phase>>>({})
   /** How many seconds the recording has taken. There is one at a time, since there is one voice. */
   const elapsed = yield* SubscriptionRef.make(0)
-  const work = yield* FiberMap.make<string>()
+  const work = yield* FiberMap.make<number>()
+  let last = 0
+  const jobs = new Map<string, Job>()
   /** The message boxes on screen. */
   const shown = new Map<string, HTMLElement>()
   /** Words that came while their box wasn't on screen. */
   const kept = new Map<string, string>()
   /** The recordings that can be tried again. */
   const recordings = new Map<string, Blob>()
+  /** The message that New thread sent, until the thread that it started opens. */
+  let sent = ""
   let plan: Account["state"] | undefined
-  let current: { readonly box: string; readonly finish: Deferred.Deferred<void> } | undefined
+  let current: { readonly job: Job; readonly finish: Deferred.Deferred<void> } | undefined
 
   const show = (box: string, phase: Phase) => SubscriptionRef.update(boxes, (all) => ({ ...all, [box]: phase }))
   const phaseOf = (box: string) => Effect.map(SubscriptionRef.get(boxes), (all) => all[box] ?? quiet())
   const fieldOf = (box: string) => shown.get(box)?.querySelector("textarea")
+
+  const save = (ended: ReadonlyArray<string>) => { writeStored(kept, ended) }
+  /** Takes up what the page before a reload left, and leaves the same for the next. */
+  let begun = false
+  const begin = Effect.suspend(() => {
+    if (begun) return Effect.void
+    begun = true
+    window.addEventListener("pagehide", () => {
+      const all = Effect.runSync(SubscriptionRef.get(boxes))
+      save(Object.keys(all).filter((box) => {
+        const phase = all[box]!
+        return phase === lost || phase._tag !== "Quiet" && (phase._tag !== "Failed" || phase.again)
+      }))
+    })
+    // The browser can also bring this page back as it was.
+    window.addEventListener("pageshow", ({ persisted }) => { if (persisted) save([]) })
+    const left = Option.getOrUndefined(Option.flatMap(readStored(), Schema.decodeUnknownOption(Stored)))
+    if (!left) return Effect.void
+    for (const [box, words] of Object.entries(left.words)) kept.set(box, words)
+    save([])
+    return Effect.forEach(left.lost, (box) => show(box, lost), { discard: true })
+  })
+
+  /** Whether someone looking at the app sees the line that says that it records. Its box can be on the page
+   * and hidden, as behind a phone's list of threads, or be covered by a sheet. */
+  const seen = (box: string) => {
+    const bar = shown.get(box)?.querySelector(".voice")
+    if (!bar?.checkVisibility()) return false
+    // A phone's list leaves the page of New thread one pixel, for its title.
+    for (let around = bar.parentElement; around; around = around.parentElement) if (around.getBoundingClientRect().width === 1) return false
+    const { left, top, height } = bar.getBoundingClientRect()
+    const over = document.elementFromPoint(left + 12, top + height / 2)?.closest("[role='dialog'], [role='alertdialog']")
+    return !over || over.contains(bar)
+  }
 
   /** Goes on to the text, unless the focus is elsewhere by now. The buttons of a recording go with it. On
    * a touch screen the text would open the keyboard, so there the focus goes to the microphone. */
@@ -128,32 +181,44 @@ const makeDictation = Effect.gen(function* () {
   }
   const put = (box: string, words: string) => {
     const field = fieldOf(box)
-    if (!field) return kept.set(box, [kept.get(box), words].filter(Boolean).join(" "))
+    if (!field) {
+      kept.set(box, [kept.get(box), words].filter(Boolean).join(" "))
+      return save([])
+    }
     insert(field, words)
     goOn(box)
   }
 
-  const send = (box: string, recording: Blob, full: boolean) => Effect.gen(function* () {
-    yield* show(box, { _tag: "Writing", full })
+  /** Puts the words that wait for `box` in it, if it is on the page. */
+  const deliver = (box: string) => Effect.sync(() => {
+    const words = kept.get(box)
+    if (!words || !fieldOf(box)) return
+    kept.delete(box)
+    put(box, words)
+    save([])
+  })
+
+  const send = (job: Job, recording: Blob, full: boolean) => Effect.gen(function* () {
+    yield* show(job.box, { _tag: "Writing", full })
     const words = yield* transcribed(recording)
-    recordings.delete(box)
-    yield* Effect.sync(() => put(box, words))
-    yield* show(box, quiet("Your words are in the message box."))
+    recordings.delete(job.box)
+    yield* Effect.sync(() => put(job.box, words))
+    yield* show(job.box, quiet("Your words are in the message box."))
   }).pipe(Effect.catch(({ reason, again }) => {
-    if (again) recordings.set(box, recording)
-    else recordings.delete(box)
-    return show(box, failed(reason, again))
+    if (again) recordings.set(job.box, recording)
+    else recordings.delete(job.box)
+    return show(job.box, failed(reason, again))
   }))
 
-  const record = (box: string) => Effect.gen(function* () {
-    recordings.delete(box)
-    yield* show(box, { _tag: "Asking" })
+  const record = (job: Job) => Effect.gen(function* () {
+    recordings.delete(job.box)
+    yield* show(job.box, { _tag: "Asking" })
     const { blob, full, taken } = yield* Effect.scoped(Effect.gen(function* () {
       const recorder = yield* Effect.flatMap(microphone, startRecording)
       const finish = yield* Deferred.make<void>()
-      yield* Effect.acquireRelease(Effect.sync(() => (current = { box, finish })), (mine) => Effect.sync(() => { if (current === mine) current = undefined }))
+      yield* Effect.acquireRelease(Effect.sync(() => (current = { job, finish })), (mine) => Effect.sync(() => { if (current === mine) current = undefined }))
       yield* SubscriptionRef.set(elapsed, 0)
-      yield* show(box, { _tag: "Recording" })
+      yield* show(job.box, { _tag: "Recording" })
       const since = yield* Clock.currentTimeMillis
       const passed = Effect.map(Clock.currentTimeMillis, (now) => (now - since) / 1000)
       const count = Effect.gen(function* () {
@@ -169,18 +234,56 @@ const makeDictation = Effect.gen(function* () {
       return { blob: recorder.blob(), full, taken: yield* passed }
     }))
     // The microphone is off by now.
-    if (taken < 0.5 || blob.size === 0) return yield* show(box, failed("That was too short. Press the button, speak, then press it again."))
-    yield* send(box, blob, full)
-  }).pipe(Effect.catch((reason) => show(box, failed(reason))))
+    if (taken < 0.5 || blob.size === 0) return yield* show(job.box, failed("That was too short. Press the button, speak, then press it again."))
+    yield* send(job, blob, full)
+  }).pipe(Effect.catch((reason) => show(job.box, failed(reason))))
 
   /** Runs in this service, since the box may leave the screen meanwhile. */
-  const run = (box: string, effect: Effect.Effect<void>) => Effect.asVoid(FiberMap.run(work, box, effect))
-  const cancel = (box: string, said = "") => FiberMap.remove(work, box).pipe(
-    Effect.andThen(Effect.sync(() => recordings.delete(box))),
-    Effect.andThen(show(box, quiet(said))),
-  )
+  const run = (box: string, effect: (job: Job) => Effect.Effect<void>) => Effect.suspend(() => {
+    const job: Job = { id: ++last, box }
+    jobs.set(box, job)
+    return Effect.asVoid(FiberMap.run(work, job.id, Effect.ensuring(effect(job), Effect.sync(() => { if (jobs.get(job.box) === job) jobs.delete(job.box) }))))
+  })
+  const cancel = (box: string, said = "") => Effect.suspend(() => {
+    const job = jobs.get(box)
+    recordings.delete(box)
+    return Effect.andThen(job ? FiberMap.remove(work, job.id) : Effect.void, show(box, quiet(said)))
+  })
   /** Ends the recording in `box`, which goes on to be written down. */
-  const finish = (box: string) => Effect.suspend(() => current?.box === box ? Effect.asVoid(Deferred.succeed(current.finish, undefined)) : Effect.void)
+  const finish = (box: string) => Effect.suspend(() => current?.job.box === box ? Effect.asVoid(Deferred.succeed(current.finish, undefined)) : Effect.void)
+  /** Its box went out of sight. The microphone goes off, and what was said until then waits there. */
+  const leave = (box: string) => Effect.flatMap(phaseOf(box), ({ _tag }) => _tag === "Asking" ? cancel(box) : finish(box))
+  const records = ({ _tag }: Phase) => _tag === "Asking" || _tag === "Recording"
+  const watch = (job: Job | undefined) => Effect.gen(function* () {
+    // Another tab or program in front hides nothing here: someone may look something up while speaking.
+    while (job && jobs.get(job.box) === job) {
+      if (records(yield* phaseOf(job.box)) && !seen(job.box)) return yield* leave(job.box)
+      yield* Effect.sleep("250 millis")
+    }
+  })
+
+  /** Gives `to`, a thread that began with what is in the box `from`, the words spoken there. */
+  const move = (from: string, to: string) => Effect.gen(function* () {
+    const { [from]: phase = quiet(), ...others } = yield* SubscriptionRef.get(boxes)
+    const words = kept.get(from)
+    kept.delete(from)
+    if (words) kept.set(to, words)
+    // Once the message box there has its draft, if it is there already.
+    yield* FiberMap.run(work, ++last, Effect.delay(deliver(to), 0))
+    const recording = recordings.get(from)
+    if (recording) recordings.set(to, recording)
+    recordings.delete(from)
+    const job = jobs.get(from)
+    if (phase._tag === "Asking") return yield* cancel(from)
+    if (!job && !recording) return
+    if (job) {
+      jobs.delete(from)
+      jobs.set(to, job)
+      job.box = to
+    }
+    yield* SubscriptionRef.set(boxes, { ...others, [to]: phase })
+    yield* finish(to)
+  })
 
   return {
     able, boxes, elapsed,
@@ -191,29 +294,48 @@ const makeDictation = Effect.gen(function* () {
       Recording: () => finish(box),
       Writing: () => Effect.void,
       Quiet: () => start(box),
-      Failed: () => start(box),
+      // The button is off while a recording waits to be tried again.
+      Failed: ({ again }) => again ? Effect.void : start(box),
     })),
     cancel: (box: string) => Effect.andThen(Effect.sync(() => goOn(box)), cancel(box, "Cancelled.")),
     retry: (box: string) => Effect.suspend(() => {
       const recording = recordings.get(box)
-      return recording ? run(box, send(box, recording, false)) : Effect.void
+      return recording ? run(box, (job) => send(job, recording, false)) : Effect.void
+    }),
+    move,
+    /** New thread's box is empty again, since the server took its message. */
+    starts: (message: string) => Effect.sync(() => { sent = message.trim() }),
+    /** Gives `to` the words spoken in `from` if it is the thread that began there with `message`. */
+    began: (from: string, to: string, message: string) => Effect.suspend(() => {
+      if (!sent || sent !== message.trim()) return Effect.void
+      sent = ""
+      return move(from, to)
     }),
     /** Holds the message box of `box` while it is on screen. Leaving ends its recording, and what was
      * said until then waits for the way back. */
     hold: (box: string, element: HTMLElement) => Effect.gen(function* () {
       shown.set(box, element)
+      yield* begin
       if ((yield* SubscriptionRef.get(able)) === "unknown") yield* SubscriptionRef.set(able,
         !window.isSecureContext ? "insecure" : navigator.mediaDevices && "MediaRecorder" in window ? "yes" : "no")
       // After the draft is back, which else would think that it isn't needed.
       yield* Effect.sleep(0)
-      const words = kept.get(box)
-      kept.delete(box)
-      if (words) put(box, words)
-      return yield* Effect.never
+      yield* deliver(box)
+      return yield* Effect.callback<never>(() => {
+        const keys = (event: KeyboardEvent) => {
+          if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !element.querySelector(".voice-cancel") || !nothingOpen(document)) return
+          // The page may use Escape too, to stop what runs. It hears so only while the key is handled.
+          event.preventDefault()
+          goOn(box)
+          Effect.runFork(cancel(box, "Cancelled."))
+        }
+        document.addEventListener("keydown", keys)
+        return Effect.sync(() => document.removeEventListener("keydown", keys))
+      })
     }).pipe(Effect.ensuring(Effect.suspend(() => {
       if (shown.get(box) !== element) return Effect.void
       shown.delete(box)
-      return Effect.flatMap(phaseOf(box), ({ _tag }) => _tag === "Asking" ? cancel(box) : finish(box))
+      return leave(box)
     }))),
   }
 
@@ -222,9 +344,11 @@ const makeDictation = Effect.gen(function* () {
     if (plan !== undefined && plan !== "connected") return show(box, failed("Voice needs your ChatGPT plan. Connect your plans, then try again."))
     return Effect.gen(function* () {
       // One voice, one recording: the other box writes down what it has.
-      const other = current?.box ?? Object.entries(yield* SubscriptionRef.get(boxes)).find(([, { _tag }]) => _tag === "Asking")?.[0]
-      if (other !== undefined && other !== box) yield* current ? finish(other) : cancel(other)
-      yield* run(box, record(box))
+      const other = Object.entries(yield* SubscriptionRef.get(boxes)).find(([, phase]) => records(phase))?.[0]
+      if (other !== undefined && other !== box) yield* leave(other)
+      yield* run(box, record)
+      // Apart from the recording, since it can end that.
+      yield* FiberMap.run(work, ++last, Effect.delay(watch(jobs.get(box)), "250 millis"))
     })
   }
 })
@@ -244,14 +368,16 @@ export const VoiceButton = Page.component(
   { uses: { voice: Dictation }, follows: ({ voice }) => ({ able: voice.able, boxes: voice.boxes }) },
   ({ id, box }: { readonly id: string; readonly box: string }, { voice }, ui, { able, boxes }) => {
     if (able !== "yes") return ui.el("span", { hidden: true })
-    const { _tag } = boxes[box] ?? quiet()
+    const phase = boxes[box] ?? quiet()
+    const { _tag } = phase
+    const waits = _tag === "Failed" && phase.again
     const [icon, label] = Match.value(_tag).pipe(
       Match.when("Recording", () => ["check", "Finish recording"] as const),
       Match.when("Asking", () => ["mic", "Cancel recording"] as const),
       Match.when("Writing", () => ["mic", "Writing down what you said"] as const),
-      Match.orElse(() => ["mic", "Record a message"] as const),
+      Match.orElse(() => ["mic", waits ? "Try the last recording again or delete it first" : "Record a message"] as const),
     )
-    return IconButton(ui, { id, icon, label, class: "voice-button", busy: _tag === "Writing", attrs: {
+    return IconButton(ui, { id, icon, label, class: "voice-button", busy: _tag === "Writing" || waits, attrs: {
       title: label, ...(_tag === "Recording" && { "data-on": "" }),
       // The text keeps the caret, and a phone its keyboard, so one can type on.
       on: { click: () => voice.press(box), mousedown: (event: MouseEvent) => Effect.sync(() => event.preventDefault()) },
@@ -277,7 +403,7 @@ export const VoiceBar = Page.component(
       // The notice below says it.
       Failed: () => "",
     })
-    const cancel = Button(ui, { key: "cancel", id: id + "-cancel", look: "text", text: "Cancel", attrs: { "aria-label": "Cancel recording", on: { click: () => voice.cancel(box) } } })
+    const cancel = Button(ui, { key: "cancel", id: id + "-cancel", look: "text", text: "Cancel", ...((phase._tag === "Asking" || phase._tag === "Recording") && { class: "voice-cancel" }), attrs: { "aria-label": "Cancel recording", on: { click: () => voice.cancel(box) } } })
     return ui.el("div", { class: "voice", ref: holdBox({ box }) },
       unseen(ui, says, true),
       ...Match.valueTags(phase, {
@@ -293,8 +419,10 @@ export const VoiceBar = Page.component(
       }),
       notice(ui, phase._tag === "Failed" ? linked(ui, phase.reason) : ""),
       ...(phase._tag !== "Failed" ? [] : [ui.el("div", { key: "acts", class: "voice-acts" },
-        ...(phase.again ? [Button(ui, { key: "again", id: id + "-again", look: "text", text: "Try again", attrs: { on: { click: () => voice.retry(box) } } })] : []),
-        IconButton(ui, { key: "close", id: id + "-close", icon: "x", label: phase.again ? "Delete the recording" : "Dismiss", attrs: { on: { click: () => voice.cancel(box) } } }))]),
+        ...(phase.again ? [
+          Button(ui, { key: "again", id: id + "-again", look: "text", text: "Try again", attrs: { on: { click: () => voice.retry(box) } } }),
+          Button(ui, { key: "delete", id: id + "-delete", look: "text", text: "Delete", attrs: { "aria-label": "Delete the recording", on: { click: () => voice.cancel(box) } } }),
+        ] : [IconButton(ui, { key: "close", id: id + "-close", icon: "x", label: "Dismiss", attrs: { on: { click: () => voice.cancel(box) } } })]))]),
     )
   },
 )

@@ -7,7 +7,7 @@ import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { HttpRouter } from "effect/http"
 import { Dictation, largest, longest, spaced } from "./voice"
-import { makeVoice, Voice, voiceRoute, type NoText, type VoiceOptions } from "./voice.server"
+import { makeVoice, spoken, Voice, voiceRoute, type NoText, type VoiceOptions } from "./voice.server"
 
 // A stand-in for `codex app-server`, speaking as 0.178 does. It notes each start, each environment and
 // what it was given to hear.
@@ -33,7 +33,7 @@ const codex = (dir: string, scenario: string) => [process.execPath, "-e", `
     if (scenario === 'slow') return
     const say = (method, data) => send({method, params:{threadId:params.threadId, ...data}})
     if (scenario === 'limit') return say('turn/completed', {turn:{status:'failed', error:{message:'Usage limit reached'}}})
-    say('item/completed', {item:{type:'agentMessage', text: scenario === 'empty' ? '' : ' Hello there. '}})
+    say('item/completed', {item:{type:'agentMessage', text: scenario === 'empty' ? '' : scenario === 'silence' ? '[Silencio]' : ' Hello there. '}})
     say('turn/completed', {turn:{status:'completed'}})
   })`, scenario]
 
@@ -76,7 +76,7 @@ it.live("says why there are no words, and deletes the recording after each failu
   Effect.gen(function* () {
     for (const [scenario, status, reason, turns] of [
       ["missing", 403, "Connect your plans", 0], ["apiKey", 403, "Connect your plans", 0], ["unsafe", 502, "an update of Codex", 0],
-      ["empty", 422, "No words were heard", 1], ["changed", 502, "an update of Codex", 1], ["crash", 502, "an update of Codex", 1],
+      ["empty", 422, "No words were heard", 1], ["silence", 422, "No words were heard", 1], ["changed", 502, "an update of Codex", 1], ["crash", 502, "an update of Codex", 1],
       ["limit", 502, "Usage limit reached", 1], ["slow", 504, "took too long", 1],
     ] as const) {
       // Longer than the stand-in takes to start on a busy machine.
@@ -123,6 +123,11 @@ it.live("takes recordings only from this app, of a known type and size", () =>
     expect(heard).toEqual(["4 webm", "4 m4a"])
   }))
 
+it("takes an answer that is only in brackets for silence, in any language, and keeps brackets in a sentence", () => {
+  for (const answer of ["", " ", "[no speech]", "[Silencio].", "[Ruido de fondo]", "(música) [ruido]", "[Silence]\n[Silence]", "【無音】", "*sighs*", "♪ ♪"]) expect([answer, spoken(answer)]).toEqual([answer, ""])
+  for (const answer of ["Name it [draft].", "[draft] is its name", "(a) or (b)", "Hi.", "Use a * b * c"]) expect(spoken(answer)).toBe(answer)
+})
+
 it("puts spoken words at the caret with the spaces they need", () => {
   expect(spaced("", "Hi.", "")).toBe("Hi.")
   expect(spaced("Before.", "Hi.", " After")).toBe(" Hi.")
@@ -133,7 +138,10 @@ it("puts spoken words at the caret with the spaces they need", () => {
 
 // A browser with a microphone, and message boxes that are only a text field.
 const browser = Effect.gen(function* () {
-  const state = { live: 0, refuse: "", posts: 0, answer: (_status: number, _text: string) => {} }
+  const stored = new Map<string, string>()
+  const storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value) }, removeItem: (key: string) => { stored.delete(key) } }
+  const document = Object.assign(new EventTarget(), { activeElement: null, body: {}, querySelectorAll: () => [], elementFromPoint: () => ({ closest: () => state.over }) })
+  const state = { over: null as null | { contains: () => boolean }, live: 0, refuse: "", posts: 0, answer: (_status: number, _text: string) => {} }
   class Recorder extends EventTarget {
     static isTypeSupported = () => true
     state = "inactive"
@@ -145,9 +153,9 @@ const browser = Effect.gen(function* () {
       this.dispatchEvent(new Event("stop"))
     }
   }
+  const page = Object.assign(new EventTarget(), { isSecureContext: true, MediaRecorder: Recorder })
   yield* Effect.acquireRelease(Effect.sync(() => {
-    const document = { activeElement: null, body: {} }
-    vi.stubGlobal("window", { isSecureContext: true, MediaRecorder: Recorder }).stubGlobal("MediaRecorder", Recorder).stubGlobal("document", document).stubGlobal("matchMedia", () => ({ matches: false }))
+    vi.stubGlobal("window", page).stubGlobal("sessionStorage", storage).stubGlobal("MediaRecorder", Recorder).stubGlobal("document", document).stubGlobal("matchMedia", () => ({ matches: false }))
       .stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => {
         if (state.refuse) throw new DOMException("no", state.refuse)
         state.live++
@@ -164,13 +172,15 @@ const browser = Effect.gen(function* () {
       value, selectionEnd: value.length, dispatchEvent: () => true, focus: () => {},
       setRangeText(words: string, from: number, to: number) { this.value = this.value.slice(0, from) + words + this.value.slice(to); this.selectionEnd = from + words.length },
     }
-    return { text, element: { querySelector: () => text, contains: () => false } as unknown as HTMLElement }
+    const place = { visible: true, clipped: false }
+    const bar = { parentElement: { parentElement: null, getBoundingClientRect: () => ({ width: place.clipped ? 1 : 390 }) }, checkVisibility: () => place.visible, getBoundingClientRect: () => ({ left: 0, top: 0, height: 34 }) }
+    return { text, place, element: { querySelector: (name: string) => name === "textarea" ? text : bar, contains: () => false } as unknown as HTMLElement }
   }
   const voice = yield* Dictation
   // Real promises settle between the steps of the test's clock.
   const settle = Effect.promise(() => new Promise<void>((done) => setImmediate(done))).pipe(Effect.andThen(TestClock.adjust(0)), Effect.repeat({ times: 5 }))
   const phase = (box: string) => Effect.map(SubscriptionRef.get(voice.boxes), (boxes) => boxes[box])
-  return { state, field, voice, settle, phase }
+  return { state, page, document, field, voice, settle, phase }
 })
 const dictating = <A, E>(name: string, test: () => Effect.Effect<A, E, Dictation | import("effect").Scope.Scope>) => it.effect(name, () => Effect.provide(test(), Dictation.layer))
 
@@ -242,4 +252,128 @@ dictating("cancels at every step, keeps a recording to try again, and stops at t
     state.refuse = ""
     yield* record
     expect([state.live, yield* phase("a1")]).toMatchObject([0, { _tag: "Failed", reason: expect.stringContaining("Connect your plans") }])
+  }))
+
+dictating("ends a recording when its box goes out of sight, also while it stays on the page", () =>
+  Effect.gen(function* () {
+    const { state, field, voice, settle, phase } = yield* browser
+    const { place, text, element } = field()
+    yield* Effect.forkChild(voice.hold("new", element))
+    yield* settle
+    for (const [hide, back] of [[() => { place.visible = false }, () => { place.visible = true }], [() => { place.clipped = true }, () => { place.clipped = false }], [() => { state.over = { contains: () => false } }, () => { state.over = null }]] as const) {
+      yield* voice.press("new")
+      yield* settle
+      // A dialog that the box is in hides nothing.
+      yield* TestClock.adjust("3 seconds")
+      yield* settle
+      expect([state.live, (yield* phase("new"))?._tag]).toEqual([1, "Recording"])
+      hide()
+      yield* TestClock.adjust("300 millis")
+      yield* settle
+      expect([state.live, (yield* phase("new"))?._tag]).toEqual([0, "Writing"])
+      state.answer(200, "Words")
+      yield* settle
+      back()
+    }
+    expect(text.value).toBe("Words Words Words")
+  }))
+
+dictating("cancels a recording with the first Escape, and leaves the next to the page", () =>
+  Effect.gen(function* () {
+    const { state, document, field, voice, settle, phase } = yield* browser
+    const { element } = field()
+    // The line has Cancel only while it records.
+    const drawn = { recording: false }
+    const plain = element.querySelector.bind(element)
+    Object.assign(element, { querySelector: (name: string) => name === ".voice-cancel" ? (drawn.recording ? {} : null) : plain(name) })
+    yield* Effect.forkChild(voice.hold("a1", element))
+    yield* settle
+    yield* voice.press("a1")
+    yield* settle
+    const escape = () => {
+      const event = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" })
+      document.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    drawn.recording = true
+    expect(escape()).toBe(true)
+    drawn.recording = false
+    yield* settle
+    expect([state.live, state.posts, yield* phase("a1")]).toEqual([0, 0, { _tag: "Quiet", said: "Cancelled." }])
+    expect(escape()).toBe(false)
+  }))
+
+dictating("keeps words that wait over a reload, and tells of a recording that a reload ended", () =>
+  Effect.gen(function* () {
+    const { state, page, field, voice, settle, phase } = yield* browser
+    const reloaded = <A, E>(test: Effect.Effect<A, E, Dictation | import("effect").Scope.Scope>) => Effect.andThen(Effect.sync(() => page.dispatchEvent(new Event("pagehide"))), Effect.provide(test, Layer.fresh(Dictation.layer)))
+    const [one, two] = [field("Draft"), field()]
+    const open = yield* Effect.forkChild(voice.hold("a1", one.element))
+    yield* settle
+    yield* voice.press("a1")
+    yield* TestClock.adjust("2 seconds")
+    yield* settle
+    yield* Fiber.interrupt(open)
+    yield* settle
+    state.answer(200, "Late words")
+    yield* settle
+    yield* Effect.forkChild(voice.hold("b2", two.element))
+    yield* settle
+    yield* voice.press("b2")
+    yield* settle
+    expect((yield* phase("b2"))?._tag).toBe("Recording")
+    yield* reloaded(Effect.gen(function* () {
+      const after = yield* Dictation
+      const [first, second] = [field("Draft"), field()]
+      yield* Effect.forkChild(after.hold("a1", first.element))
+      yield* Effect.forkChild(after.hold("b2", second.element))
+      yield* settle
+      expect(first.text.value).toBe("Draft Late words")
+      const { b2 } = yield* SubscriptionRef.get(after.boxes)
+      expect(b2).toEqual({ _tag: "Failed", reason: expect.stringContaining("reloaded"), again: false })
+    }))
+  }))
+
+dictating("keeps a recording that failed until it is tried again or deleted", () =>
+  Effect.gen(function* () {
+    const { state, field, voice, settle, phase } = yield* browser
+    yield* Effect.forkChild(voice.hold("a1", field().element))
+    yield* settle
+    yield* voice.press("a1")
+    yield* TestClock.adjust("2 seconds")
+    yield* settle
+    yield* voice.press("a1")
+    yield* settle
+    state.answer(504, "Too long")
+    yield* settle
+    yield* voice.press("a1")
+    yield* settle
+    expect([state.live, yield* phase("a1")]).toEqual([0, { _tag: "Failed", reason: "Too long", again: true }])
+    yield* voice.cancel("a1")
+    yield* voice.press("a1")
+    yield* settle
+    expect(state.live).toBe(1)
+  }))
+
+dictating("gives a thread the words that were spoken for the message that started it", () =>
+  Effect.gen(function* () {
+    const { state, field, voice, settle, phase } = yield* browser
+    const [start, thread, next] = [field(), field(), field()]
+    const open = yield* Effect.forkChild(voice.hold("new", start.element))
+    yield* settle
+    yield* voice.press("new")
+    yield* TestClock.adjust("2 seconds")
+    yield* settle
+    // Sent while it still records.
+    yield* voice.starts("Look at this\n")
+    yield* voice.began("new", "b2", "Another first message")
+    yield* voice.began("new", "a1", "Look at this")
+    yield* Effect.forkChild(voice.hold("a1", thread.element))
+    yield* Fiber.interrupt(open)
+    yield* settle
+    expect([state.live, (yield* phase("a1"))?._tag, yield* phase("new")]).toEqual([0, "Writing", undefined])
+    yield* Effect.forkChild(voice.hold("new", next.element))
+    state.answer(200, "For that thread")
+    yield* settle
+    expect([thread.text.value, next.text.value]).toEqual(["For that thread", ""])
   }))
