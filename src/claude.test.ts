@@ -331,8 +331,11 @@ const read = (response: Response) =>
       .filter((block) => block.includes("data:"))
       .map((block) => {
         const field = (name: string) => block.split("\n").find((line) => line.startsWith(name + ":"))?.slice(name.length + 1).trim()
-        return { id: field("id"), event: field("event"), data: JSON.parse(field("data")!).event }
-      }),
+        return { id: field("id"), event: field("event"), data: field("data")! }
+      })
+      // That the stream still works is no part of the log.
+      .filter(({ event }) => event !== "alive")
+      .map((entry) => ({ ...entry, data: JSON.parse(entry.data).event })),
   )
 
 /** Reads turn `id` until its CLI has started, then leaves. */
@@ -728,7 +731,7 @@ live("stops a turn nobody is reading, but not while someone reads it", () =>
     const last = (id: string) =>
       Effect.promise(async () => {
         const text = await (await entry.handleRequest(new Request(local + "/api/turns/" + id + "/events", { headers: ours })))!.text()
-        const data = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)))
+        const data = text.split("\n").filter((line) => /^data: ?\{/.test(line)).map((line) => JSON.parse(line.slice(5)))
         return { pids: data.filter(({ event }) => event._tag === "start").map(({ event }) => Number(event.model)), last: data[data.length - 1] }
       })
     // Waits until the turn has ended, from its file: reading the turn itself would keep it going.
@@ -818,6 +821,8 @@ live("tells the shell when a turn starts or ends, and when the working tree chan
       }).pipe(Effect.timeout("30 seconds"))
     // A reader that connects first learns each current count.
     expect(yield* versions(4)).toEqual({ threads: [0], tree: [0], accounts: [0], places: [0] })
+    // And that the server gives signs, so it can tell a connection that died. With an ID, a browser would resume from it.
+    expect(text.split("\n\n").filter((block) => block.includes("alive"))).toEqual([expect.stringMatching(/^event: ?alive\ndata: ?yes$/)])
     yield* startTurn(entry)
     expect(yield* versions(5)).toEqual({ threads: [0, 1], tree: [0], accounts: [0], places: [0] })
     // The turn ended on the server, with no one reading it.

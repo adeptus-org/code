@@ -18,7 +18,7 @@ import { sameStep } from "./plan"
 import { agentHeader, exchangesOf, namedIn, readPrompt, type Message, type Notice, type Result } from "./prompt"
 import { WorkingTree } from "./tree.server"
 import { doingNow } from "./step"
-import { backgroundCommands, feeds, pulsesWire, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
+import { alive, aliveEvery, backgroundCommands, feeds, pulsesWire, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
 import { defaultEffort, lesserMode, providerOf, type Ask, type Conversation, type ConversationMerge, type CrewView, type HelperName, type OpenThread, type Passed, type PlanStep, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
 import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Into, type Survey, type Worktrees } from "./worktree.server"
 
@@ -2374,13 +2374,17 @@ export class Turns extends Context.Service<Turns, Effect.Success<ReturnType<type
 
 const cursor = Schema.decodeUnknownOption(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))
 
+// A page can't see the comments that `keepAlive` writes, so this event tells it that the stream still works, and keeps
+// the stream open too. The browser drops an event without data.
+const Alive = Schema.Struct({ event: Schema.Literal(alive), data: Schema.Literal("yes") })
+const signs = Stream.map(Stream.tick(aliveEvery), () => ({ event: alive, data: "yes" }) as const)
+
 const events = HttpApiEndpoint.get("events", "/api/turns/:id/events", {
   params: { id: Schema.String },
   // A page that already drew the first entries asks for the rest: `?after=12`.
   query: { after: Schema.optional(Schema.String) },
   success: HttpApiSchema.StreamSse({
-    events: Schema.Struct({ id: Schema.String, event: Schema.Literals(tags), data: wire }),
-    keepAlive: "15 seconds",
+    events: Schema.Union([Schema.Struct({ id: Schema.String, event: Schema.Literals(tags), data: wire }), Alive]),
   }),
   error: HttpApiError.NotFound,
 })
@@ -2392,11 +2396,11 @@ const changes = HttpApiEndpoint.get("changes", "/api/events", {
     events: Schema.Union([
       Schema.Struct({ id: Schema.String, event: Schema.Literals(feeds), data: Schema.NumberFromString }),
       Schema.Struct({ id: Schema.String, event: Schema.Literal("pulses"), data: pulsesWire }),
+      Alive,
     ]),
-    keepAlive: "15 seconds",
   }),
 })
-type Announced = { readonly id: string; readonly event: (typeof feeds)[number]; readonly data: number } | { readonly id: string; readonly event: "pulses"; readonly data: Pulses }
+type Announced = { readonly id: string; readonly event: (typeof feeds)[number]; readonly data: number } | { readonly id: string; readonly event: "pulses"; readonly data: Pulses } | typeof Alive.Type
 const api = HttpApi.make("harness").add(HttpApiGroup.make("turns").add(events).add(changes))
 
 // Turns comes from appLayer, read on each request, so every reader sees the same turns.
@@ -2412,7 +2416,7 @@ const handlers = HttpApiBuilder.group(api, "turns", (group) =>
       )
       const log = turns.read(params.id, after)
       if (Option.isNone(log)) return yield* new HttpApiError.NotFound()
-      return Stream.map(log.value, ({ id, entry }) => ({ id, event: entry.event._tag, data: entry }))
+      return Stream.map(log.value, ({ id, entry }) => ({ id, event: entry.event._tag, data: entry })).pipe(Stream.merge(signs, { haltStrategy: "left" }))
     }),
   ).handle("changes", () =>
     Effect.gen(function* () {
@@ -2421,6 +2425,7 @@ const handlers = HttpApiBuilder.group(api, "turns", (group) =>
       const counted = (event: (typeof feeds)[number]) => (version: number) => ({ id: event + "-" + version, event, data: version })
       const accounts = yield* Accounts
       return Stream.mergeAll<Announced, never, never>([
+        signs,
         Stream.map(turns.pulses, (data) => ({ id: "pulses", event: "pulses", data })),
         Stream.map(turns.changes, counted("threads")), Stream.map(tree.changes, counted("tree")), Stream.map(accounts.changes, counted("accounts")), Stream.map(tree.moves, counted("places")),
       ], { concurrency: "unbounded" }).pipe(

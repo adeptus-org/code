@@ -173,23 +173,65 @@ const terminal = (entry: Entry) => entry.event._tag === "done" || entry.event._t
 
 // EventSource resumes a dropped connection itself, but stops permanently on an HTTP error.
 const backoff = Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("15 seconds")])
-const connect = (path: string, closed: () => void) => Effect.acquireRelease(
-  Effect.sync(() => {
-    const source = new EventSource(path)
-    source.onerror = () => {
-      if (source.readyState === EventSource.CLOSED) closed()
+/** The event by which the server says on each stream that it is there, first at once. It has no ID, so a browser that
+ * connects again still asks for what follows the last real event. An older page doesn't listen for it. */
+export const alive = "alive"
+/** How often it says so, in milliseconds. */
+export const aliveEvery = 15_000
+/** For how long nothing may be heard: two signs can be missed, and the page be busy for a while. */
+const silence = 2 * aliveEvery + 5000
+
+/** Opens a stream of the server for as long as the scope lasts. `closed` hears once that it is over: the browser gave
+ * it up, or it died without being closed. */
+const connect = (path: string, closed: (why: "closed" | "silent") => void) => Effect.gen(function* () {
+  const clock = yield* Clock.Clock
+  const now = () => clock.currentTimeMillisUnsafe()
+  const source = yield* Effect.acquireRelease(Effect.sync(() => new EventSource(path)), (source) => Effect.sync(() => source.close()))
+  const news = yield* Queue.sliding<"sign" | "look">(1)
+  let tried = now()
+  /** When this connection gave its last sign. An older server gives none, so nothing tells whether it is there. */
+  let heard: number | undefined
+  const since = () => source.readyState === 0 ? tried : heard
+  const silentFor = (millis: number) => now() - (since() ?? now()) >= millis
+  source.onerror = () => {
+    if (source.readyState === EventSource.CLOSED) return closed("closed")
+    // The browser connects again by itself.
+    tried = now()
+    heard = undefined
+    Queue.offerUnsafe(news, "sign")
+  }
+  source.addEventListener(alive, () => {
+    heard = now()
+    Queue.offerUnsafe(news, "sign")
+  })
+  // Timers stand still while a phone sleeps, so the page looks when it is back. One sign too few is enough then.
+  const look = () => { if (globalThis.document?.visibilityState !== "hidden") Queue.offerUnsafe(news, "look") }
+  yield* Effect.acquireRelease(Effect.sync(() => {
+    const left = new AbortController()
+    globalThis.document?.addEventListener("visibilitychange", look, { signal: left.signal })
+    globalThis.window?.addEventListener("online", look, { signal: left.signal })
+    return left
+  }), (left) => Effect.sync(() => left.abort()))
+  yield* Effect.gen(function* () {
+    while (true) {
+      const from = since()
+      const next = yield* from === undefined ? Effect.asSome(Queue.take(news)) : Effect.timeoutOption(Queue.take(news), Math.max(0, from + silence - now()))
+      const most = Option.contains(next, "look") ? aliveEvery + 5000 : silence
+      if (!silentFor(most)) continue
+      // A page that was busy or asleep first hears what came meanwhile.
+      yield* Effect.sleep("1 second")
+      if (silentFor(most)) return closed("silent")
     }
-    return source
-  }),
-  (source) => Effect.sync(() => source.close()),
-)
+  }).pipe(Effect.forkScoped)
+  return source
+})
 
 /** Thread `id`'s log after its first `after` entries, until `turns` more turns have ended. */
 const entries = (id: string, turns: number, after: number) =>
   Stream.callback<Entry, string>(
     Effect.fnUntraced(function* (queue) {
       const fail = (reason: string) => Queue.failCauseUnsafe(queue, Cause.fail(reason))
-      const source = yield* connect(eventsPath(id, after), () => fail("closed"))
+      const source = yield* connect(eventsPath(id, after), fail)
       let ended = 0
       const receive = (message: Event) => {
         const entry = message instanceof MessageEvent ? decode(message.data) : Option.none()
@@ -395,6 +437,8 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
   const resume = (id: string, turns: number) => FiberHandle.run(reading,
     Ref.get(position).pipe(
       Effect.flatMap(({ seen, ended }) => Stream.runForEach(entries(id, turns - ended, seen), read)),
+      // However often: the network can be away for long, and each try has its time.
+      Effect.retry({ while: (reason) => reason === "silent" }),
       Effect.retry({ schedule: backoff, times: 5, while: (reason) => reason === "closed" }),
       Effect.catch((reason) => SubscriptionRef.set(status, {
         _tag: "Failed", reason: reason === "closed" ? "Could not reconnect to this turn. Reload to try again." : reason,
