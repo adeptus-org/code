@@ -1439,6 +1439,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         if (closedOf(entries, (yield* childrenOf(entries)).map(({ log }) => log)) === closed) continue
         const state = to === "over" ? (yield* standing(id, run))?.state : "merged"
         if (state !== "merged" && state !== "unchanged") continue
+        // What a helper hasn't committed is on no branch, so what git said of those doesn't tell.
+        const helpers = entries.flatMap(({ event }) => event._tag === "child" ? [event.thread] : [])
+        if (to === "over" && worktrees?.conversations && (yield* worktrees.conversations.unsaved(helpers))) continue
         yield* quietly(id, run, { at: 0, event: { _tag: "closed", closed, at: yield* Clock.currentTimeMillis } })
       }
     })

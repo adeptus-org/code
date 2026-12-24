@@ -1001,6 +1001,13 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       return { target, head, main, ahead, behind, clean, added: changed.added + counts.reduce((sum, lines) => sum + lines, 0), removed: changed.removed, landed, left: left.map(({ builder }) => builder), leftOn: left.flatMap(({ on }) => on) }
     })
 
+    /** Whether a worktree of one of `builders` has something that isn't committed, or git can't say. */
+    const unsaved = Effect.fn("Conversations.unsaved")(function* (builders: ReadonlyArray<string>) {
+      const found = yield* Effect.forEach(builders, (id) => Effect.flatMap(exists(join(path(id), ".git")), (there) =>
+        there ? Effect.map(Effect.all([clean(path(id)), midMerge(path(id))]), ([clean, merging]) => !clean || merging) : Effect.succeed(false)), { concurrency: 8 })
+      return found.includes(true)
+    })
+
     /** Why the conversation of thread `id` can't be checked as it is, if so. */
     const unready = Effect.fn("Conversations.unready")(function* (id: string, branch: string) {
       const cwd = path(id)
@@ -1116,7 +1123,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       if ((yield* git(root, "worktree", "remove", cwd)).ok) yield* git(root, "config", "--unset", `branch.${branch}.port`)
     }, Effect.uninterruptible)
 
-    const conversations = { adopt, begin, reopen, home, discard, survey, facts, unready, check, prepare, deliver, already, away, arrive, arrived, retire }
+    const conversations = { adopt, begin, reopen, home, discard, survey, facts, unsaved, unready, check, prepare, deliver, already, away, arrive, arrived, retire }
     /** Runs `use`, which changes the main folder, while no merge does. */
     const still = <A, E, R>(use: Effect.Effect<A, E, R>) => alone(root, use)
     return { path, modules, still, open, unfinishedMerge, land, remove, target, checks: checks.map((check) => check.join(" ")), conversations }

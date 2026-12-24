@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { appendFile, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { Effect, Exit, Layer, Option, Schedule, Scope } from "effect"
+import { Effect, Exit, Fiber, Layer, Option, Schedule, Scope } from "effect"
 import { expect, it, vi } from "@effect/vitest"
 import { Testing } from "@adeptus/core/testing"
 import * as NodeServices from "@effect/platform-node/NodeServices"
@@ -1286,7 +1286,7 @@ live("merges many conversations one after the other, each checked once against t
 
 live("closes the tabs of what is over, and never one that has something to merge", () =>
   Effect.gen(function* () {
-    const { git, start } = yield* conversing
+    const { git, start, call, release } = yield* conversing
     const { turns, worktrees } = yield* start()
     const id = yield* turns.start(`Ship it now\n${commits("a.txt", "mine")}`, build)
     const talk = yield* turns.start("Only a question", build)
@@ -1308,6 +1308,17 @@ live("closes the tabs of what is over, and never one that has something to merge
     expect(yield* closed).toEqual([true, true])
     // It says no more than that: the merge is still there, and so is the conversation.
     expect((yield* Option.getOrThrow(turns.get(id))).conversation).toMatchObject({ state: "merged", merges: [{ on: true }] })
+    // A helper's files that aren't committed are nowhere else.
+    const lead = yield* turns.start("Lead it all\nHOLD", build)
+    const leading = yield* call("Lead it all")
+    const helper = yield* turns.create(leading.token, { title: "Builder", brief: "SH echo x > left.txt" })
+    yield* reach(turns, helper.id, rests)
+    yield* release(leading)
+    yield* reach(turns, lead, stands("unchanged"))
+    const over = Effect.andThen(turns.closeTabs([lead], "over"), Effect.map(Option.getOrThrow(turns.get(lead)), ({ closed }) => closed === true))
+    expect(yield* over).toBe(false)
+    yield* Effect.promise(() => rm(join(worktrees.path(helper.id), "left.txt")))
+    expect(yield* over).toBe(true)
     yield* turns.reply(id, commits("b.txt"), build)
     const { conversation: again } = yield* reach(turns, id, stands("ready"))
     expect(again?.head).not.toBe(ready?.head)
@@ -1885,7 +1896,7 @@ live("shows what a conversation changed and whether git has it on the main branc
     const server = yield* Testing.server(app, {
       ...options,
       services: threadServices.pipe(
-        Layer.provide(Layer.mergeAll(Layer.succeed(TurnsService, turns), Layer.effect(WorkingTree, makeWorkingTree({ cwd: dir, settle: 50 })),
+        Layer.provide(Layer.mergeAll(Layer.succeed(TurnsService, turns), Layer.effect(WorkingTree, makeWorkingTree({ cwd: dir })),
           Layer.effect(Accounts, makeAccounts({ commands: { claude: ["false"], codex: ["false"] } })))),
         Layer.provide(NodeServices.layer)),
     })
@@ -1909,6 +1920,13 @@ live("shows what a conversation changed and whether git has it on the main branc
     const merged = yield* says("/main", "1 merge not pushed")
     expect(merged).toContain("Everything is on main.")
     expect(merged).toMatch(/On main today.*1 piece of work/s)
+    // Someone commits by hand there all the time, which hides nothing.
+    const own = join(dir, ".adeptus-code/worktrees", lead)
+    const committing = yield* Effect.sync(() => git(own, "commit", "-q", "--allow-empty", "-m", "by hand")).pipe(Effect.delay("100 millis"), Effect.forever, Effect.forkScoped)
+    yield* page("/main", (html) => !html.includes("Everything is on main.")).pipe(Effect.timeout("8 seconds"))
+    yield* Fiber.interrupt(committing)
+    git(own, "reset", "-q", "--hard", "main")
+    yield* says("/main", "Everything is on main.")
     // The app isn't told of any of these. It sees git's files change.
     git(dir, "push", "-q", "origin", "main")
     yield* page("/main", (html) => !html.includes("not pushed"))
