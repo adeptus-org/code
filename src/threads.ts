@@ -96,6 +96,18 @@ export const Conversation = Schema.Struct({
   away: Schema.optional(Schema.Boolean),
 })
 export type Conversation = typeof Conversation.Type
+/** The checkout where a thread works. */
+export const Place = Schema.Struct({
+  path: Schema.String,
+  /** The branch it is on now. Without one, its HEAD is detached at `commit`. */
+  branch: Schema.optional(Schema.String),
+  commit: Schema.optional(Schema.String),
+  /** Whether it is the thread's own worktree. The main checkout is shared. */
+  own: Schema.Boolean,
+})
+export type Place = typeof Place.Type
+/** The branch, or where a checkout without one is. */
+export const branchIn = ({ branch, commit }: Place) => branch ?? (commit === undefined ? "No branch" : "Detached at " + commit)
 
 /** A decision an agent needs from the user, with the answers it offers. Only the server sets
  * `command`, one it held back: the recommended answer lets the agent run exactly that, once. */
@@ -229,10 +241,16 @@ export const ThreadSummary = Schema.Struct({
   /** What its agent asked the user, until they write to the thread again. */
   ask: Schema.optional(Ask),
   askedAt: Schema.optional(Schema.Number),
-  /** Where it works, when that isn't the main checkout. */
+  /** Its work on a branch of its own, which the server merges. */
   worktree: Schema.optional(Worktree),
   /** Only for a thread that leads a conversation with a branch of its own. */
   conversation: Schema.optional(Conversation),
+  /** Whether it works in a worktree of its own. A helper that only tests does too, but has no `worktree`,
+   * since nothing of it is merged. */
+  apart: Schema.optional(Schema.Boolean),
+  /** The thread in whose worktree it works, if that is another one's: a helper that only reads or tests in a
+   * conversation with a branch of its own works where its commander does. */
+  shares: Schema.optional(Schema.String),
   /** How the newest turn ran, which a follow-up starts from. */
   mode: Mode,
   model: Model,
@@ -292,6 +310,7 @@ export type Passed = typeof Passed.Type
  * which it asks. `crewed` are all of its helpers. */
 export const OpenThread = Schema.Struct({
   ...ThreadSummary.fields,
+  place: Place,
   asked: Asked,
   others: Schema.Array(ThreadSummary),
   exchanges: Schema.Array(Exchange),
@@ -379,8 +398,27 @@ export const FileChange = Schema.Struct({
 })
 export type FileChange = typeof FileChange.Type
 
-export const Versions = Schema.Struct({ threads: Schema.Number, tree: Schema.Number, accounts: Schema.Number })
+export const Versions = Schema.Struct({ threads: Schema.Number, tree: Schema.Number, accounts: Schema.Number, places: Schema.Number })
 export type Versions = typeof Versions.Type
+
+export const HelperChanges = Schema.Struct({
+  thread: Schema.String,
+  files: Schema.Array(FileChange),
+  /** Set when `files` are merged: the newest commit they were merged as. Their lines aren't here, since
+   * there can be many. `Merged` reads them. */
+  merged: Schema.optional(Schema.String),
+  /** Whether git can't tell any more what one of its merges changed. */
+  lost: Schema.optional(Schema.Boolean),
+})
+export type HelperChanges = typeof HelperChanges.Type
+
+/** What a helper merged, with its lines. What was merged up to `commit` never changes. */
+export class Merged extends Query.Service<Merged>()("harness/Merged", {
+  args: { thread: Schema.String, commit: Schema.String },
+  staleTime: "10 minutes",
+  success: Schema.Array(FileChange),
+  error: Query.TransportError,
+}) {}
 
 /** The repository the server runs in: its branch, its threads, newest first, and the working
  * tree's changes against HEAD, untracked files included. The shell reads it all at once, so the
@@ -390,16 +428,20 @@ export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
   success: Schema.Struct({
     ...repository,
     versions: Versions,
-    branch: Schema.String,
+    /** The main checkout. */
+    checkout: Place,
+    /** How each plan was when its agent was last asked. One that hasn't answered yet is missing. */
+    plans: Schema.Struct({ claude: Schema.optional(Account.fields.state), codex: Schema.optional(Account.fields.state) }),
     threads: Schema.Array(ThreadSummary),
     /** The threads that `threads` leaves out, only in the layout without a sidebar, where each has a tab.
      * They have no more than that needs: their prompts are empty, and nothing tells how they are doing. */
     older: Schema.optional(Schema.Array(ThreadSummary)),
     paths: Schema.Array(Schema.String),
     files: Schema.Array(FileChange),
-    /** What each builder has changed in its own worktree and not merged yet. One whose files the
-     * server hasn't read yet is missing. */
-    builders: Schema.Array(Schema.Struct({ thread: Schema.String, files: Schema.Array(FileChange) })),
+    /** What each helper with its own worktree changed: what it hasn't merged yet, or else all it merged. */
+    builders: Schema.Array(HelperChanges),
+    /** Whether the server has read all of those, which takes a moment after it starts. */
+    read: Schema.Boolean,
   }),
   error: Query.TransportError,
 }) {}
@@ -431,4 +473,5 @@ export class CommitRefused extends Schema.TaggedError<CommitRefused>()(
 export const workspaceEndpoint = Query.endpoint(Workspace, { path: "/_data/workspace" })
 export const plansEndpoint = Query.endpoint(Plans, { path: "/_data/plans" })
 export const threadEndpoint = Query.endpoint(Thread, { path: "/_data/thread" })
+export const mergedEndpoint = Query.endpoint(Merged, { path: "/_data/merged" })
 export const actionsEndpoint = Query.endpoint(Actions, { path: "/_data/actions" })

@@ -70,7 +70,7 @@ it.effect("knows since when the server can't be heard, until it can again", () =
     const router = yield* Testing.router(app, { services })
     const feed = yield* Layer.build(LiveFeed.layer.pipe(Layer.provide(services))).pipe(
       Effect.map((context) => Context.get(context, LiveFeed)), Store.provide(router.store))
-    yield* feed.watch({ threads: 0, tree: 0, accounts: 0 }, yield* SubscriptionRef.make<RefreshStatus>({ _tag: "Idle" }))
+    yield* feed.watch({ threads: 0, tree: 0, accounts: 0, places: 0 }, yield* SubscriptionRef.make<RefreshStatus>({ _tag: "Idle" }))
     const lostAfter = (millis: number) => Effect.andThen(TestClock.adjust(millis), SubscriptionRef.get(feed.lost))
     expect(yield* lostAfter(1000)).toBeUndefined()
     // The browser connects again by itself. Later failures don't move the time.
@@ -121,7 +121,7 @@ it.effect("shows a deletion the feed announced once, whichever of its reads fail
     )
     /** Lets time pass a little at a time, so that what each step starts can end. */
     const pass = (seconds: number) => Effect.repeat(TestClock.adjust("250 millis"), { times: seconds * 4 - 1 })
-    yield* feed.watch({ threads: 0, tree: 0, accounts: 0 }, refresh)
+    yield* feed.watch({ threads: 0, tree: 0, accounts: 0, places: 0 }, refresh)
     yield* TestClock.adjust(0)
     let version = 0
     const remove = (id: string) => Effect.gen(function* () {

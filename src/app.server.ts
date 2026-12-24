@@ -7,6 +7,7 @@ import { Effect, Layer, Option, Schema } from "effect"
 import { guardRoute, messagingRoutes } from "./messages.server"
 import { WorkingTree } from "./tree.server"
 import { routes as turnRoutes, ServerOrigin, Turns } from "./turns.server"
+import { Voice, voiceRoute } from "./voice.server"
 
 // Server-only services. This module never reaches the browser.
 /** `ADEPTUS_CODE_BRANCHES=1` gives each new conversation a worktree and a branch, which the person merges as a
@@ -14,7 +15,7 @@ import { routes as turnRoutes, ServerOrigin, Turns } from "./turns.server"
 const branches = process.env.ADEPTUS_CODE_BRANCHES === "1"
 // Built once for the server and released on shutdown, which stops any running turn and the
 // working tree's watcher.
-export const appLayer = threadServices.pipe(Layer.provideMerge(Layer.mergeAll(Turns.layer(branches), WorkingTree.layer, Accounts.layer)), Layer.provide(NodeServices.layer))
+export const appLayer = threadServices.pipe(Layer.provideMerge(Layer.mergeAll(Turns.layer(branches), WorkingTree.layer, Accounts.layer, Voice.layer)), Layer.provide(NodeServices.layer))
 // A turn gives its CLI the request's origin to reach the messaging tools. The first request also
 // resumes work a restart left waiting. Any page can send that one, so only its port is trusted.
 export const services = (request: Request) => {
@@ -25,8 +26,8 @@ export const services = (request: Request) => {
   )))
 }
 // Extra HTTP endpoints, served by the generated entry under /api: the turns' events, and what each
-// turn's CLI calls: the messaging tools, and the check before a shell command.
-export const routes = Layer.mergeAll(turnRoutes, messagingRoutes, guardRoute)
+// turn's CLI calls: the messaging tools, and the check before a shell command. A recording is posted there too.
+export const routes = Layer.mergeAll(turnRoutes, messagingRoutes, guardRoute, voiceRoute)
 
 // Missing threads render as data so a refresh can clear just one pane. Keep document 404s.
 const missing = Schema.is(MissingThread)

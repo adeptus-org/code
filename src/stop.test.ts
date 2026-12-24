@@ -26,7 +26,7 @@ for (const [while_, extra] of stoppable) {
           fakeThreads(new Set(), { ...thread, turns: 2, ...extra }),
           Layer.mock(Turns, { stop: (id) => Effect.fail(id + " refused."), read: Option.none, get: Option.none, open: Option.none }),
           Layer.mock(Accounts, {}),
-          Layer.mock(WorkingTree, { edited: () => 0 }),
+          Layer.mock(WorkingTree, { edited: () => 0, place: () => undefined }),
         ),
         // The server's own list: the page hears back only the fields that it names for each form.
         actions,

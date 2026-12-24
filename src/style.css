@@ -291,6 +291,10 @@ summary.group:hover { color: var(--text2); }
 .crew-button { flex: none; }
 .toolbar > :is(h1, h2) { flex: 1; }
 :is(.toolbar, .thread-title) > :is(h1, h2) { min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+/* Below the title: the branch, which is cut first, and whose checkout it is. */
+.place { display: flex; flex: 1 0 100%; align-items: center; gap: 6px; min-width: 0; margin-top: -4px; color: var(--text3); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.place > .octicon { flex: none; }
+.place > .branch { min-width: 0; overflow: hidden; color: var(--text2); font-family: var(--mono); text-overflow: ellipsis; }
 /* The last thing in the row leaves room for the button that opens Changes. */
 .panes:not([data-split]) .toolbar, .panes[data-split] > [data-pane="side"] > .toolbar { padding-right: var(--toggle); }
 
@@ -637,13 +641,27 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .about .helper-chip a:hover { color: var(--text); }
 .composer:has(.mentions) { position: relative; }
 .mentions { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 220px; max-width: min(320px, 100%); max-height: min(300px, 50vh); overflow-y: auto; }
-.composer:has(textarea:placeholder-shown) .controls > .send { display: none; }
+.composer:has(textarea:placeholder-shown) .ends > .send { display: none; }
 .composer [data-slot="field-error"] { padding: 0 16px 8px; }
 .dock .notice { padding: 0 16px 8px; }
 .composer-area > .notice { padding: 0 2px 8px; }
 /* In a narrow thread the send button goes below the model, so both keep all of their words. */
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 8px 8px; }
-.controls > :is(.split, .button) { flex: none; margin-left: auto; }
+.ends { display: flex; flex: none; align-items: center; gap: 2px; margin-left: auto; }
+
+/* The recording of a message box. It takes no room without one, but its status is always there. */
+.voice { display: flex; flex-wrap: wrap; align-items: center; column-gap: 9px; margin: 0 8px; padding-left: 8px; color: var(--text2); }
+.voice:has(> :not(.visually-hidden, .notice:empty)) { min-height: 34px; }
+.voice > p { padding-block: 7px; }
+.voice .notice { flex: 1; min-width: min(260px, 100%); padding: 7px 0; }
+.voice-acts { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.voice-time { color: var(--text); font-variant-numeric: tabular-nums; }
+.voice-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+@media (prefers-reduced-motion: no-preference) { .voice-dot { animation: voice-dot 1.6s ease-in-out infinite; } }
+@keyframes voice-dot { 50% { opacity: 0.3; } }
+.controls .voice-button { margin-right: 4px; }
+.voice-button[data-on], .voice-button[data-on]:hover { color: var(--accent-text); background: var(--accent-soft); }
+.voice-button[aria-disabled="true"] { opacity: 0.55; cursor: default; }
 
 /* What the thread does, above the message box. */
 .strip { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 16px; border-bottom: 1px solid var(--line); }
@@ -751,6 +769,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 @media (max-width: 760px), (pointer: coarse) {
   .composer textarea { min-height: 48px; padding: 14px 18px 10px; line-height: 24px; }
   .controls { padding-top: 0; }
+  .controls .voice-button { margin-right: 0; }
   .about { padding-top: 14px; }
   .about .helper-chip { height: 24px; }
   .about .helper-chip a { position: relative; }
@@ -1054,6 +1073,20 @@ button.file:hover { background: var(--raised); }
 button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 .file-mark[data-new] { color: var(--accent-text); }
 
+.changed-by { margin: 0; padding: 0; list-style: none; }
+.helper-changes { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 1px 8px; padding: 9px 10px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
+.helper-changes:hover { background: var(--raised); }
+.helper-changes > .title { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.helper-changes > small { grid-column: 2 / -1; color: var(--text3); font-size: 11px; line-height: 16px; }
+.helper-changes [data-tone="fault"] { color: var(--fault); }
+.helper-changes [data-tone="merged"] { color: var(--accent-text); }
+.helper-changes > .counts { display: flex; gap: 5px; font: 11px/16px var(--mono); }
+/* What belongs to no helper stands apart from what does. */
+.shared { margin-top: 8px; }
+.shared > .disclosure > summary { padding: 8px 10px; }
+.shared .commit { margin: 4px -10px 0; }
+.shared > .notice { padding: 12px 10px; }
+
 /* The numbers and signs keep their columns, so a long line wraps under its own text. */
 .diff { margin: 2px 10px 8px; padding: 6px 0; overflow: hidden; border-radius: var(--inner); background: var(--sunken); font: 12px/1.65 var(--mono); }
 .diff > p { padding: 4px 12px; color: var(--text3); }
@@ -1166,6 +1199,8 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .panes:not([data-split]) .thread-title > h1, .toolbar > h1 { flex: none; max-width: 100%; font-size: 14px; line-height: 19px; }
   .panes:not([data-split]) .thread-title > :not(h1), .panes:not([data-split]) .toolbar > .icon-button { display: none; }
   .panes:not([data-split]) .head-line { display: block; max-width: 100%; overflow: hidden; color: var(--text3); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+  .panes:not([data-split]) .toolbar > .place { flex: none; max-width: 100%; margin-top: 0; }
+  .panes:not([data-split]) .toolbar { padding-block: 5px 4px !important; }
   .panes:not([data-split]) .toolbar > :is(.crew-button, .details-button) { position: absolute; inset: 8px 76px 4px; display: block; height: auto; border-radius: var(--inner); background: none; }
   .crew-button > * { visibility: hidden; }
   .panes[data-split] .crew-button > * { visibility: visible; }
@@ -1197,7 +1232,8 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .models .choice { min-height: 48px; padding: 0 16px; gap: 12px; border-radius: 0; color: var(--text); text-decoration: none; }
   .models .choice:has(input:checked) .choice-words { font-weight: 600; }
   .setup > .notice { padding: 8px 16px 0; }
-  .setup-end { display: flex; flex: none; gap: 10px; padding: 8px 16px max(16px, env(safe-area-inset-bottom)); }
+  .setup-end { display: flex; flex: none; flex-wrap: wrap; gap: 10px 4px; padding: 8px 16px max(16px, env(safe-area-inset-bottom)); }
+  .setup-end > :not(.main) { flex: none; }
   .setup-end .button.main { flex: 1; }
   .setup-end summary.button { font-weight: 500; }
   .setup-end summary small { margin-left: 6px; color: var(--text3); font-size: inherit; font-weight: 400; }
@@ -1224,8 +1260,8 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
   .sheet-actions > .danger { color: var(--fault); }
 }
 @media (min-width: 761px) and (pointer: coarse) { .brand { height: 44px; } }
-/* The button's words need all of its width. */
-@media (max-width: 359px) { .setup-end .button.main > .ico { display: none; } }
+/* The button's words need all of its width, beside the microphone. */
+@media (max-width: 389px) { .setup-end .button.main > .ico { display: none; } }
 /* Details need JavaScript, so without it the menu beside the title stays. */
 @media (max-width: 760px) and (scripting: none) {
   .panes:not([data-split]) .thread-title > .actions { display: block; }

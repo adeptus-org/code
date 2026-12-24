@@ -2,7 +2,7 @@ import { watch } from "node:fs"
 import { join } from "node:path"
 import { Context, Duration, Effect, FiberHandle, Layer, Queue, Stream, SubscriptionRef } from "effect"
 import { makeGit, type Git } from "./git.server"
-import { CommitRefused, NothingToCommit } from "./threads"
+import { CommitRefused, NothingToCommit, type Place } from "./threads"
 import { worktreesDir } from "./worktree.server"
 
 /** The files under `.git` whose change also changes the Changes panel: staging, commits and
@@ -12,6 +12,27 @@ const gitState = /^\.git\/(index|HEAD|refs\/heads\/.*)$/
 const worktreeState = /^\.git\/worktrees\/([^/]+)\/(index|HEAD)$/
 /** A path in a builder's worktree: the builder, and the path inside it. */
 const inWorktree = new RegExp(`^${worktreesDir}/([^/]+)/(.+)$`)
+
+/** What changes when a checkout is made, removed, or goes to another branch or commit. */
+const headState = /^\.git\/(HEAD|refs\/heads\/.*|worktrees\/[^/]+(\/HEAD)?)$/
+
+/** Where each checkout of the repository at `cwd` is: "" for that one, and each builder's by its ID.
+ * One call of git tells of all. */
+const readPlaces = Effect.fnUntraced(function* (git: Git, cwd: string) {
+  const [listed, top] = yield* Effect.all([git(cwd, ["worktree", "list", "--porcelain", "-z"]), git(cwd, ["rev-parse", "--show-toplevel"])], { concurrency: 2 })
+  const root = top.ok ? top.out.trim() : cwd
+  const places = new Map<string, Place>([["", { path: root, own: false }]])
+  for (const block of listed.out.split("\0\0")) {
+    const field = (name: string) => block.split("\0").find((line) => line.startsWith(name + " "))?.slice(name.length + 1)
+    const path = field("worktree")?.split("\\").join("/")
+    const id = path === root ? "" : path?.startsWith(`${root}/${worktreesDir}/`) ? path.slice(root.length + worktreesDir.length + 2) : undefined
+    if (path === undefined || id === undefined || id.includes("/")) continue
+    const branch = field("branch")?.replace("refs/heads/", "")
+    // The commit counts only without a branch, so that each new one isn't a change.
+    places.set(id, { path, own: id !== "", ...(branch === undefined ? { commit: field("HEAD")?.slice(0, 7) } : { branch }) })
+  }
+  return places
+})
 
 /** The paths of `paths` that git ignores in `cwd`. */
 const ignored = (git: Git, cwd: string, paths: ReadonlyArray<string>) =>
@@ -58,10 +79,18 @@ export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: 
     const touch = SubscriptionRef.update(version, (n) => n + 1)
     // Gathers the paths of a burst of changes, such as a save that writes several files, and
     // checks them once it settles. It runs whole once begun, so a path it took is never lost.
+    let places = yield* readPlaces(run, cwd)
+    const placed = yield* SubscriptionRef.make(0)
     const flush = Effect.uninterruptible(
       Effect.gen(function* () {
         const paths = [...pending]
         pending.clear()
+        if (paths.some((path) => headState.test(path))) {
+          const now = yield* readPlaces(run, cwd)
+          const same = JSON.stringify([...now]) === JSON.stringify([...places])
+          places = now
+          if (!same) yield* SubscriptionRef.update(placed, (n) => n + 1)
+        }
         const found = yield* checkoutsOf(run, cwd, paths)
         for (const checkout of found) edits.set(checkout, edited(checkout) + 1)
         if (found.has("")) yield* touch
@@ -119,6 +148,12 @@ export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: 
       version: SubscriptionRef.get(version),
       /** The count now, then each time the working tree changes. */
       changes: SubscriptionRef.changes(version) satisfies Stream.Stream<number>,
+      /** Where a checkout is: "" for the main one, or a builder's by its ID, if it has one. */
+      place: (checkout: string) => places.get(checkout),
+      /** How often a checkout came, went, or changed its branch. */
+      placed: SubscriptionRef.get(placed),
+      /** The count now, then each time that happens. */
+      moves: SubscriptionRef.changes(placed) satisfies Stream.Stream<number>,
       /** How often a checkout changed: "" for the main one, or a builder's by its ID. */
       edited,
       /** Now, then each time a builder's checkout may have changed. */
