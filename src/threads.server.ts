@@ -350,7 +350,7 @@ const reads = Layer.unwrap(Effect.gen(function* () {
         }) })
       const thread = yield* read(id)
       const beside = other === undefined || other === id ? null : yield* read(other)
-      return { ...repository, layout: yield* layout, ...(thread ?? { id: null }), beside, crew: Option.getOrNull(yield* turns.crew(id)) }
+      return { ...repository, plans: yield* accounts.known, layout: yield* layout, ...(thread ?? { id: null }), beside, crew: Option.getOrNull(yield* turns.crew(id)) }
     }),
   ))
 }))

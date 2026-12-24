@@ -5,9 +5,10 @@ import { Testing } from "@adeptus/core/testing"
 import { Accounts } from "./accounts.server"
 import { options } from "./app.server"
 import { App, Page } from "@adeptus/core/web"
+import { builtInJobs } from "./crew"
 import { app, missingContent, Posted, stop, stopBeside, threadPage } from "./app"
 import { checkout, fakeThreads, thread } from "./threads.fake"
-import { Thread, Workspace, type CrewEvent, type Pulse, type ThreadSummary } from "./threads"
+import { keepCrew, setJob, Thread, Workspace, type CrewEvent, type Jobs, type Pulse, type ThreadSummary } from "./threads"
 import { WorkingTree } from "./tree.server"
 import actions from "./turn.actions.server"
 import { Turns } from "./turns.server"
@@ -268,6 +269,41 @@ it.effect("loads the font of the tabs before the first paint, only where there a
     })
     expect(yield* fontsIn("sides")).toEqual(["/fonts/allo/Allo-Regular.woff2", "/fonts/allo/Allo-Medium.woff2"])
     expect(yield* fontsIn("sidebar")).toEqual([])
+  }),
+)
+
+it.effect("has a Crew tab without a sidebar, where a form sets each job and none that isn't the person's to set", () =>
+  Effect.gen(function* () {
+    const helper = (id: string, job: string, more: Partial<ThreadSummary> = {}): ThreadSummary => ({ ...thread, id, title: id, parent: "a1", job: { id: job, name: job }, ...more })
+    const crewed = [helper("form", "builder", { state: "running", model: "haiku" }), helper("next", "builder", { inLine: { place: 1, thread: "form", name: "form", why: "works" } }), helper("tests", "tester")]
+    const changed: Array<unknown> = []
+    const actions = [
+      ServerActions.bind(threadPage, "setJob", setJob, ({ input }) => Effect.sync(() => void changed.push(input)), { fields: ["thread", "job"] }),
+      ServerActions.bind(threadPage, "keepCrew", keepCrew, ({ input }) => Effect.sync(() => void changed.push(input)), { fields: ["thread"] }),
+    ]
+    const opened = Effect.fnUntraced(function* (helpers: ReadonlyArray<ThreadSummary>, jobs: { readonly list: Jobs; readonly usual: boolean }, layout: "sides" | "sidebar" = "sides") {
+      const read = Thread.toLayer(() => Effect.succeed({ layout, project: "demo", providers: { claude: true, codex: false }, beside: null, jobs, crew: helpers.length ? { now: 0, lead: thread, helpers, doing: {}, events: [], plan: [] } : null, ...thread, place: checkout, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
+      const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(new Set(), thread, () => false, { layout, threads: [thread] }), read), actions })
+      return { server, html: yield* Effect.flatMap(server.fetch("/t/a1?panel=crew"), (response) => Effect.promise(() => response.text())) }
+    })
+    const jobs = builtInJobs.map((job) => job.id === "builder" ? { ...job, runs: { model: "sonnet" as const, effort: "high" as const } } : job)
+    const { server, html } = yield* opened(crewed, { list: jobs, usual: false })
+    const rows = new Map([...html.matchAll(/<li class="job"[^>]*data-job="(\w+)".*?(?=<li class="job"|<\/section>)/gs)].map(([row, id]) => [id!, row]))
+    expect([...rows.keys()]).toEqual(["commander", "builder", "tester", "reviewer"])
+    expect([...rows].map(([id, row]) => [id, /role="switch"[^>]*aria-checked="(\w+)"/.exec(row)?.[1], row.includes("Commander decides")]))
+      .toEqual([["commander", undefined, false], ["builder", "true", true], ["tester", "true", false], ["reviewer", "false", true]])
+    const words = (id: string) => rows.get(id)!.replace(/<[^>]*>/g, "")
+    expect(words("builder")).toMatch(/form, still on Haiku.*next, waiting/)
+    expect(words("tester")).toContain("tests")
+    expect(html).toContain("Keep for new conversations")
+    expect((yield* server.submit("/t/a1?panel=crew", "setJob", { thread: "a1", job: "tester", on: "off" })).status).toBe(303)
+    expect((yield* server.submit("/t/a1?panel=crew", "keepCrew", { thread: "a1" })).status).toBe(303)
+    expect(changed).toEqual([{ thread: "a1", job: "tester", on: "off" }, { thread: "a1" }])
+
+    const alone = yield* opened([], { list: builtInJobs, usual: true })
+    expect(alone.html).toContain("The commander works alone until it starts somebody.")
+    expect(alone.html).not.toContain("Keep for new conversations")
+    expect((yield* opened(crewed, { list: jobs, usual: false }, "sidebar")).html).not.toContain("Who works on this")
   }),
 )
 

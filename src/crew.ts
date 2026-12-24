@@ -1,5 +1,5 @@
 import type { Message } from "./prompt"
-import { defaultEffort, pinnedModel, type Effort, type Job, type Jobs, type Model } from "./threads"
+import { defaultEffort, pinnedModel, providerOf, type Effort, type Job, type Jobs, type Model, type PlanStates, type Providers } from "./threads"
 
 // The jobs of a crew: who may help a commander, on which model, and what each may do. The server enforces
 // them when a helper starts, and tells the commander about them with each of its turns.
@@ -14,6 +14,27 @@ export const builtInJobs: Jobs = [
   { id: "tester", name: "Tester", does: "Tests what was changed the way a user would, and reports what is wrong with the steps to see it.", on: true, runs: { model: "sonnet", effort: "medium" }, may: "read", starts: "builders" },
   { id: "reviewer", name: "Reviewer", does: "Reads all that was changed, and reports mistakes, risks and what could be simpler.", on: false, may: "read", starts: "merge" },
 ]
+/** What the person reads of a job, where `does` is what its helper is told. Of a job of their own it is the same. */
+const about: Readonly<Record<string, string>> = {
+  builder: "Writes the code.",
+  tester: "Tests once all the builders are done. Changes no code.",
+  reviewer: "Reads the whole branch once, before you merge. Changes no code.",
+}
+export const aboutJob = ({ id, does }: Pick<Job, "id" | "does">) => about[id] ?? does
+
+/** Whose model `model` is besides job `id`'s, such as "your builder" or "commander, tester". `leads` is the commander's, whose ID is "commander". */
+export const alsoOf = (model: Model, id: string, jobs: Jobs, leads: Model): string => {
+  const names = [...(id !== "commander" && pinnedModel(leads) === model ? ["commander"] : []),
+    ...jobs.filter((job) => job.id !== id && job.on && job.runs && pinnedModel(job.runs.model) === model).map(({ name }) => name.toLowerCase())]
+  return names.length === 1 ? "your " + names[0] : names.join(", ")
+}
+
+/** Whether the plan of `model` can't be used now. One that hasn't said yet can. */
+export const isAway = (model: Model, { providers, plans = {} }: { readonly providers: Providers; readonly plans?: PlanStates | undefined }) => {
+  const provider = providerOf(model)
+  return !providers[provider] || ["missing", "disconnected", "connecting"].includes(plans[provider] ?? "")
+}
+
 /** Whether the commander may pick the model of a job when the person hasn't. A tester always has one that is set. */
 export const mayDecide = (id: string) => builtInJobs.find((job) => job.id === id)?.runs === undefined
 

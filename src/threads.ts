@@ -376,6 +376,9 @@ export type Account = typeof Account.Type
 
 const Providers = Schema.Struct({ claude: Schema.Boolean, codex: Schema.Boolean })
 export type Providers = typeof Providers.Type
+/** How each plan was when its agent was last asked. One that hasn't answered yet is missing. */
+const PlanStates = Schema.Struct({ claude: Schema.optional(Account.fields.state), codex: Schema.optional(Account.fields.state) })
+export type PlanStates = typeof PlanStates.Type
 /** How a wide window is laid out: the threads in a sidebar, or the open one on the left and its crew or
  * its changes on the right. Each browser picks its own and keeps it in a cookie, so the server's first
  * page already has it. */
@@ -462,7 +465,7 @@ export const CrewView = Schema.Struct({
 })
 export type CrewView = typeof CrewView.Type
 // The crew is that of the page's own thread, if it is in one.
-const panes = { ...repository, beside: Schema.NullOr(OpenThread), crew: Schema.NullOr(CrewView) }
+const panes = { ...repository, plans: Schema.optional(PlanStates), beside: Schema.NullOr(OpenThread), crew: Schema.NullOr(CrewView) }
 export const MissingThread = Schema.Struct({ ...panes, id: Schema.Null })
 export const ThreadView = Schema.Union([
   Schema.Struct({ ...panes, ...OpenThread.fields }),
@@ -552,8 +555,7 @@ export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
     versions: Versions,
     /** The main checkout. */
     checkout: Place,
-    /** How each plan was when its agent was last asked. One that hasn't answered yet is missing. */
-    plans: Schema.Struct({ claude: Schema.optional(Account.fields.state), codex: Schema.optional(Account.fields.state) }),
+    plans: PlanStates,
     /** The usual crew, which a new conversation starts with. */
     usualJobs: Schema.optional(Jobs),
     threads: Schema.Array(ThreadSummary),

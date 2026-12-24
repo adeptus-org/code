@@ -3,7 +3,7 @@ import { ServerActions } from "@adeptus/core/server"
 import { app, connectPage, inboxPage, newThread, answer, remove, rename, reply, replyBeside, retry, sendBack, sendBeside, shell, stop, stopBeside, threadPage } from "./app"
 import { Accounts } from "./accounts.server"
 import { WorkingTree } from "./tree.server"
-import { CommitRefused, type Jobs } from "./threads"
+import { CommitRefused, keepCrew, setJob, type Jobs } from "./threads"
 import type { Choice } from "./turn"
 import { Turns } from "./turns.server"
 
@@ -41,6 +41,9 @@ export default [
   ServerActions.bind(threadPage, "rename", rename, ({ input, params }) => Effect.flatMap(Turns, (turns) => turns.rename(params.id, input.title)), {
     fields: ["title"],
   }),
+  ServerActions.bind(threadPage, "setJob", setJob, ({ input: { thread, job, on, ...runs } }) =>
+    Effect.flatMap(Turns, (turns) => turns.setJob(thread, job, { ...runs, on: on === undefined ? undefined : on === "on" })), { fields: ["thread", "job"] }),
+  ServerActions.bind(threadPage, "keepCrew", keepCrew, ({ input }) => Effect.flatMap(Turns, (turns) => turns.keepCrew(input.thread)), { fields: ["thread"] }),
   // A deleted thread has no page, so the browser goes on to a new one.
   ServerActions.bind(threadPage, "remove", remove, ({ params }) => Effect.flatMap(Turns, (turns) => turns.remove(params.id)), {
     redirect: () => app.href(newThread),
@@ -59,15 +62,11 @@ export default [
     merge: ({ input }) => Effect.flatMap(Turns, (turns) => turns.merge(input.thread, input.head)),
     putAway: ({ input }) => Effect.flatMap(Turns, (turns) => turns.putAway(input.thread, input.to === "away")),
     closeTabs: ({ input }) => Effect.flatMap(Turns, (turns) => turns.closeTabs(input.threads.split(" "), input.to)),
-    setJob: ({ input: { thread, job, on, ...runs } }) => Effect.flatMap(Turns, (turns) => turns.setJob(thread, job, { ...runs, on: on === undefined ? undefined : on === "on" })),
-    keepCrew: ({ input }) => Effect.flatMap(Turns, (turns) => turns.keepCrew(input.thread)),
   }, {
     // Without JavaScript a refusal draws the page again; this keeps the message typed.
     commit: { fields: ["message"] },
     // These say which conversation a refusal is about.
     merge: { fields: ["thread", "head"] },
     putAway: { fields: ["thread", "to"] },
-    setJob: { fields: ["thread", "job"] },
-    keepCrew: { fields: ["thread"] },
   }),
 ] as const

@@ -92,8 +92,13 @@ const job = (text, from = lead) =>
   `${header}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message. You work in your own git worktree, on your own branch.\n\n${text}`
 const message = (from, text) => `${header}${from}\nIf asked to reply, use send_message with thread set to the sender ID.\n\n${text}`
 const helper = { forwarded: true, parent: lead, worktree: true }
+const builder = { id: "builder", name: "Builder", may: "change" }
+const tester = { id: "tester", name: "Tester", may: "read" }
 /** The job of a helper that was given goals: its commander's step, what it has to reach and the files it may change. */
-const given = (text, ago, step, goals, files = [], from = lead) => ({ ...helper, parent: from, from: [{ thread: from, turn: 1, at: minutes(ago), text, step, goals, files }] })
+const given = (text, ago, step, goals, files = [], from = lead, job = builder) => ({ ...helper, parent: from, from: [{ thread: from, turn: 1, at: minutes(ago), text, step, goals, files, job }] })
+/** The crew that a person set for a conversation. The server knows the rest of each job. */
+const crewOf = (runs) => [{ at: 0, event: { _tag: "crew", jobs: [builder, tester, { id: "reviewer", name: "Reviewer", may: "read" }].map((job) =>
+  ({ ...job, does: "", on: job.id !== "reviewer", starts: "commander", ...(runs[job.id] && { runs: runs[job.id] }) })) } }]
 /** It marks the goals from `first` to `last` as reached, one a second. */
 const reach = (at, last, first = 1) => Array.from({ length: last - first + 1 }, (_, i) => [at + i, { _tag: "goal", goal: first + i, done: true }])
 
@@ -166,9 +171,10 @@ write(tests, "Settings tests",
   turn(9, job("Test the settings page."), opus, [
     ...read(4, "src/app.test.ts"), ...reach(40, 1), ...say(50, "The tests for the form are in. A reload can't be tested before the saved preferences are merged."), ...done(52, 8_000),
     [80, { _tag: "landed", ok: true }]],
-  given("Test the settings page.", 9, "Test that settings survive a reload", ["The form is tested", "A reload is tested", "Both run in under a second"], ["src/app.test.ts"])))
+  given("Test the settings page.", 9, "Test that settings survive a reload", ["The form is tested", "A reload is tested", "Both run in under a second"], ["src/app.test.ts"], lead, tester)))
 // The results of its helpers aren't listed as delivered, so the server starts the turn that gets them.
 write(lead, "Ship the settings page",
+  crewOf({ builder: { model: "sonnet", effort: "high" }, tester: { model: "claude-opus-5-6", effort: "high" } }),
   turn(24, "Build the settings page. Run in parallel what you can.", opus, [
     [90, { _tag: "plan", steps: [{ title: "Build the form", based_on: [] }, { title: "Save preferences between visits", based_on: [] }, { title: "Switch between light, dark and system", based_on: [1] }, { title: "Test that settings survive a reload", based_on: [1, 2] }, { title: "Check everything together", based_on: [1, 2, 3, 4] }] }],
     ...tool(100, "mcp__adeptus-code__create_thread", "Settings form", { title: "Settings form" }, "Started."), [101, { _tag: "child", thread: form }],

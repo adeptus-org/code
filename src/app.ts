@@ -4,7 +4,8 @@ import { App, Form, NavigationStatus, Navigator, Page, RouterStatus } from "@ade
 import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, isShown, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
 import { type Above, againText, canCheckAgain, changedBy, checksAgain, clock, distance, firstOf, holdOf, type Arrival, mainView, maxTries, mergeWords, type Places, placed, queues, type Stands, standsOf, unpushedWords } from "./main"
-import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, nothingOpen, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
+import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, nothingOpen, notice, notMerged, panelHead, Press, radio, spacer, split, Switch, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
+import { aboutJob, alsoOf, changeJob, isAway, mayDecide } from "./crew"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
 import { Palette, PickBeside } from "./palette"
@@ -47,11 +48,13 @@ import {
   type Goal,
   type HelperChanges,
   type HelperName,
+  type Job,
   type Layout,
   type Mode,
   type OpenThread,
   type Passed,
   type Place,
+  type PlanStates,
   type Providers,
   type Pulse,
   type Pulses,
@@ -289,18 +292,64 @@ const keepInView = Page.ref<HTMLElement, { readonly active: boolean }>()((option
 const helperChip = (ui: Page.TemplateUI, helper: HelperName, ...end: ReadonlyArray<Page.TemplateNode>) =>
   [glyph(ui, helper, true), ui.el("span", {}, titleOf(helper.title)), ...end]
 
+/** The model and effort picked for a thread's next message, until one runs on them. The message box shows them, and so
+ * does the commander's row in its crew. `was` is what the thread ran on when they were picked. */
+const PickedModel = Schema.Struct({ model: Schema.optional(Model), effort: Schema.optional(Effort), was: Schema.String })
+type PickedModel = Omit<typeof PickedModel.Type, "was">
+type RunsOn = Pick<Asked, "model" | "effort">
+const picksKey = "adeptus-code:picks"
+const decodePicks = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, PickedModel)))
+const readPicks = () => Option.getOrElse(Option.flatMap(readStored(picksKey), decodePicks), () => ({}) as Readonly<Record<string, typeof PickedModel.Type>>)
+const wasOn = ({ model, effort }: RunsOn) => [pinnedModel(model), effort].join(" ")
+class Picks extends Context.Service<Picks, {
+  readonly all: SubscriptionRef.SubscriptionRef<Readonly<Record<string, PickedModel>>>
+  /** Picks for `box`: a thread's ID, or New thread's. `runs` is what that runs on until then. */
+  readonly pick: (box: string, picked: PickedModel, runs: RunsOn) => Effect.Effect<void>
+  /** Takes back what this tab picked before the page was loaded again, unless the thread ran on something else since. */
+  readonly recall: (box: string, runs: RunsOn) => Effect.Effect<void>
+}>()("harness/Picks") {
+  static readonly layer = Layer.effect(Picks, Effect.gen(function* () {
+    const all = yield* SubscriptionRef.make<Readonly<Record<string, PickedModel>>>({})
+    const set = (box: string, picked: PickedModel) => SubscriptionRef.update(all, (each) => ({ ...each, [box]: { ...each[box], ...picked } }))
+    return {
+      all,
+      pick: (box, picked, runs) => Effect.andThen(set(box, picked), Effect.sync(() => {
+        // New thread starts anew each time, and its draft keeps what goes with it.
+        if (box === newDraft) return
+        const picks = readPicks()
+        saveStored(picksKey, JSON.stringify({ ...picks, [box]: { ...picks[box], ...picked, was: wasOn(runs) } }))
+        // The message box may not be on the page. Once it is, its draft would bring back what was picked with it.
+        const key = "adeptus-code:draft:" + box
+        Option.map(Option.flatMap(readStored(key), decodeDraft), (draft) => saveStored(key, JSON.stringify({ ...draft, ...picked })))
+      })),
+      recall: (box, runs) => Effect.suspend(() => {
+        const { [box]: saved, ...others } = readPicks()
+        if (saved === undefined) return Effect.void
+        const { was, ...picked } = saved
+        if (was === wasOn(runs)) return set(box, picked)
+        saveStored(picksKey, JSON.stringify(others))
+        return Effect.void
+      }),
+    }
+  }))
+}
+const recallPicks = Page.ref<HTMLElement, { readonly id: string; readonly runs: RunsOn }>()((_, { id, runs }) => Effect.flatMap(Picks, ({ recall }) => recall(id, runs)))
+/** What the next message of a thread runs on. One that last ran on "default" or the retired "opus" goes on with Opus 5.6. */
+const runsNext = (picked: PickedModel | undefined, runs: RunsOn) => {
+  const model = pinnedModel(picked?.model ?? runs.model)
+  return { model, effort: effortOn(model, picked?.effort ?? runs.effort ?? defaultEffort) }
+}
+
 // The field's error and the button's pending state come from the form's status.
 // The mode and model start from `choice`, the thread's last, until the user picks another;
 // each thread draws its own composer, so a pick never carries over to another thread.
 // `at` prefixes the ids, so two composers can share a page (two threads side by side).
 const Composer = Page.component(
   {
-    uses: { status: RouterStatus, room: Room, nav: Navigator },
-    follows: ({ status, room }) => ({ start: status.form(start), reply: status.form(reply), replyBeside: status.form(replyBeside), room }),
+    uses: { status: RouterStatus, room: Room, nav: Navigator, picks: Picks },
+    follows: ({ status, room, picks }) => ({ start: status.form(start), reply: status.form(reply), replyBeside: status.form(replyBeside), room, picked: picks.all }),
     state: ({ at }: { readonly at: string }) => ({
       mode: null as Mode | null,
-      model: null as Model | null,
-      effort: null as Effort | null,
       // The helpers offered after an @, by what is typed of a name, and the one Enter picks.
       mention: null as { readonly typed: string; readonly active: number } | null,
       // The message that named a helper is sent, and the address still holds the name.
@@ -323,9 +372,9 @@ const Composer = Page.component(
       /** The Stop button's form and what it posts, while a turn runs. */
       readonly stop?: Intent<"stop" | "stopBeside"> & { readonly form: string }
     },
-    { nav },
+    { nav, picks },
     ui,
-    { room, ...forms },
+    { room, picked, ...forms },
   ) => {
     // The same composer starts a thread or answers in one; its form is the one it posts.
     const latest = forms[props.intent.value]
@@ -333,18 +382,18 @@ const Composer = Page.component(
     // still here.
     const run = "input" in latest && "thread" in latest.input && latest.input.thread !== props.thread?.id ? { _tag: "Idle" as const } : latest
     const mode = ui.state.value.mode ?? props.choice.mode
-    // A thread that last ran on "default" or the retired "opus" continues on Opus 5.6.
-    const model = pinnedModel(ui.state.value.model ?? props.choice.model)
+    // A thread's message box has its ID, and so do the words spoken there and the model picked for it.
+    const box = props.thread?.id ?? newDraft
+    const { model, effort } = runsNext(picked[box], props.choice)
     const provider = providerOf(model)
-    const effort = effortOn(model, ui.state.value.effort ?? props.choice.effort ?? defaultEffort)
     const pending = run._tag === "Pending"
     const issues = Form.field(run, { name: "prompt", id: props.at + "prompt" })
     const refused = run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message : ""
     const { label, icon: mark, start: starts } = modeOptions.find(({ value }) => value === mode)!
     const choose = {
       mode: (mode: Mode) => ui.state.update((s) => ({ ...s, mode })),
-      model: (model: Model) => ui.state.update((s) => ({ ...s, model })),
-      effort: (effort: Effort) => ui.state.update((s) => ({ ...s, effort })),
+      model: (model: Model) => picks.pick(box, { model }, props.choice),
+      effort: (effort: Effort) => picks.pick(box, { effort }, props.choice),
     }
     const textarea = () => document.getElementById(props.at + "write")?.querySelector("textarea")
     const { named } = ui.state.value
@@ -399,8 +448,6 @@ const Composer = Page.component(
       return act.value
     }
     const said = notice(ui, linked(ui, refused || (props.providers[provider] ? "" : setup(provider))))
-    // A thread's message box has its ID, and so do the words spoken there.
-    const box = props.thread?.id ?? newDraft
     const microphone = VoiceButton(ui, { key: "voice", id: props.at + "voice", box })
     const send = { id: props.at + "send", submit: true, busy: pending || !props.providers[provider], class: "send" }
     return ui.el(
@@ -414,7 +461,7 @@ const Composer = Page.component(
           // The one that is open keeps its name, for the next message about it.
           sent: Effect.andThen(name(props.about?.open), chosen && !props.about?.stays ? address() : Effect.void),
           about: named?.id,
-          restore: ({ about, ...choice }) => ui.state.update((s) => ({ ...s, ...choice, named: props.about?.helpers.find(({ id }) => id === about) })),
+          restore: ({ about, mode, model, effort }) => Effect.andThen(picks.pick(box, { model, effort }, props.choice), ui.state.update((s) => ({ ...s, mode, named: props.about?.helpers.find(({ id }) => id === about) }))),
         }),
       },
       ui.el("div", { class: "write", id: props.at + "write", ...(props.about && { ref: nameOpen({ draft: props.thread?.id, opened }) }) },
@@ -902,14 +949,17 @@ const jobOf = (thread: ThreadSummary) => {
   return asked._tag === "Notes" ? asked.notes[0]?.text ?? "" : thread.prompt
 }
 
-/** What the thread runs on, changed and took, and what became of it. */
-const threadCard = (ui: Page.TemplateUI, { thread, files }: Pick<ThreadsProps["threads"][number], "thread" | "files">, commander: string | undefined, pulse: Pulse | undefined) => {
+/** After a helper's own name, the job that it was started for. */
+const jobName = (ui: Page.TemplateUI, { job }: Pick<ThreadSummary, "job">) => job === undefined ? [] : [ui.el("span", { class: "job-name" }, ", " + job.name)]
+
+/** What the thread runs on, changed and took, and what became of it. `job` also says what a helper was started for. */
+const threadCard = (ui: Page.TemplateUI, { thread, files }: Pick<ThreadsProps["threads"][number], "thread" | "files">, commander: string | undefined, pulse: Pulse | undefined, job = false) => {
   const about = pulse ? jobOf(thread) : thread.preview
   const spent = spentLine(ui, [[thread, pulse]], { look: "card" })
   const fact = (mark: Page.TemplateNode, ...content: ReadonlyArray<Page.TemplateNode | string>) => ui.el("div", { class: "fact" }, mark, ui.el("span", {}, ...content))
   return [
     ui.el("div", { class: "card-body" },
-      ui.el("strong", {}, titleOf(thread.title)),
+      ui.el("strong", {}, titleOf(thread.title), ...(job ? jobName(ui, thread) : [])),
       ...(about ? [ui.el("p", {}, about)] : []),
       ...(pulse && stripOf(pulse, "card").slots ? [PulseBars(ui, { key: "pulse", id: thread.id, title: titleOf(thread.title), pulse, size: "card" })] : []),
       ...goalsLine(ui, thread),
@@ -997,7 +1047,7 @@ const ThreadLink = Page.component(
           ...(need ? [ui.el("span", { class: "why" }, whyOf(asks!.from, need))] : [])),
         ...(leads === "open" && !need ? [] : [rowState(ui, thread, need, pulse)])],
       content: [
-        ...threadCard(ui, row, commander, pulse),
+        ...threadCard(ui, row, commander, pulse, true),
         ui.el("div", { class: "card-actions" },
           ...(beside === undefined ? [] : [buttonLink(ui, { look: "flat", href: beside, icon: "columns", text: "Open beside", attrs: { on: { click: () => ui.state.set(false) } } })]),
           CopyLink(ui, { id: "copy-" + thread.id, href, place: "card" }))],
@@ -2622,11 +2672,10 @@ const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: Threa
 
 /** A turn that failed: try again, on another model if this one ran out, or say something else. */
 const FailedDock = Page.component(
-  { state: () => ({ model: null as Model | null, effort: null as Effort | null }) },
-  ({ reason, busy, said, early, ...props }: DockProps & { readonly reason: string; readonly busy: boolean; readonly said: string; readonly early: string }, _services, ui) => {
+  { uses: { picks: Picks }, follows: ({ picks }) => ({ picked: picks.all }) },
+  ({ reason, busy, said, early, ...props }: DockProps & { readonly reason: string; readonly busy: boolean; readonly said: string; readonly early: string }, { picks }, ui, { picked }) => {
     const { pane, thread } = props
-    const model = pinnedModel(ui.state.value.model ?? thread.model)
-    const effort = effortOn(model, ui.state.value.effort ?? thread.effort ?? defaultEffort)
+    const { model, effort } = runsNext(picked[thread.id], thread)
     const [title, about] = parted(reason)
     return ui.el("section", { class: "dock", "aria-label": "Turn failed" },
       dockHead(ui, "failed", title.replace(/\.$/, "") || "Turn failed", about),
@@ -2639,8 +2688,8 @@ const FailedDock = Page.component(
           Button(ui, { id: pane + "-retry", submit: true, icon: "sync", text: "Try again", busy, attrs: { ...props.retry, ...answering(), form: pane + "-retry-form" } }),
           modelPicker(ui, {
             at: pane + "-failed-", form: pane + "-retry-form", model, effort, providers: props.providers,
-            onModel: (model) => ui.state.update((s) => ({ ...s, model })),
-            onEffort: (effort) => ui.state.update((s) => ({ ...s, effort })),
+            onModel: (model) => picks.pick(thread.id, { model }, thread),
+            onEffort: (effort) => picks.pick(thread.id, { effort }, thread),
           })),
         notice(ui, said),
         ownWords(ui, { id: pane + "-own-reply", placeholder: "Or write your own", busy, intent: props.reply })))
@@ -3444,6 +3493,7 @@ export const newThread = Page.define({
   // room for both, so there the form shows either way.
   search: { new: Schema.optional(Schema.Literal("1")) },
   query: () => Route.query(Workspace, {}),
+  provides: Picks.layer,
   actions: { start },
   head: (page) => Match.valueTags(page, {
     Ready: ({ search }) => ({ title: search.new ? "New thread · Adeptus Code" : "Adeptus Code" }),
@@ -4179,11 +4229,14 @@ const takeTabFocus = Page.ref<HTMLElement>()((tab) => Effect.sync(() => {
   if (tabbed) tab.focus()
   tabbed = false
 }))
-/** The crew view's two tabs. Each view on the page brings its own. */
-type CrewTabs = Readonly<Record<"now" | "history", string>> & { readonly changes?: string }
-const crewTabs = (ui: Page.TemplateUI, shown: keyof CrewTabs, hrefs: CrewTabs) =>
-  tabs(ui, { label: "Crew view", items: (["now", "history", "changes"] as const).filter((name) => hrefs[name] !== undefined).map((name) => ({
-    href: hrefs[name]!, text: name === "now" ? "Now" : name === "history" ? "History" : "Changes", current: name === shown,
+/** The tabs of what is beside a commander, and the first two in the crew view of the other layout. One without helpers has
+ * neither of those. Each view on the page brings its own. */
+type CrewTabs = Readonly<Record<"now" | "history", string>>
+type PartTabs = Partial<CrewTabs> & { readonly changes?: string; readonly crew?: string }
+const tabNames = { now: "Now", history: "History", changes: "Changes", crew: "Crew" } as const
+const crewTabs = (ui: Page.TemplateUI, shown: keyof PartTabs, hrefs: PartTabs) =>
+  tabs(ui, { label: "Crew view", items: (["now", "history", "changes", "crew"] as const).filter((name) => hrefs[name] !== undefined).map((name) => ({
+    href: hrefs[name]!, text: tabNames[name], current: name === shown,
     attrs: { key: name, "data-router-history": "replace", ...(name === shown && { ref: takeTabFocus() }), on: tabClicked },
   })) })
 
@@ -4267,7 +4320,8 @@ const CrewNow = Page.component(
       const name = thread ? titleOf(thread.title) : "Commander"
       const who = [
         ui.el("b", {}, title ?? (firstSentence(jobOf(thread!)) || name)),
-        ui.el("span", {}, glyph(ui, thread ?? { ...crew.lead, state: "done" }), ui.el("span", { class: "title" }, name + (!tabs && basis ? ", " + (based.length ? "based on " + stepNames(based) : "from your request") : long && based.length ? ", based on " + stepNames(based) : ""))),
+        ui.el("span", {}, glyph(ui, thread ?? { ...crew.lead, state: "done" }), ...(!tabs && thread?.job ? [ui.el("span", { class: "named" }, ui.el("span", { class: "title" }, name), ...jobName(ui, thread),
+          ui.el("span", { class: "basis" }, basis && ", " + (based.length ? "based on " + stepNames(based) : "from your request")))] : [ui.el("span", { class: "title" }, name + (!tabs && basis ? ", " + (based.length ? "based on " + stepNames(based) : "from your request") : long && based.length ? ", based on " + stepNames(based) : ""))])),
         ...(tabs && !long && basis ? [ui.el("small", {}, basis)] : []),
       ]
       const waitsFor = based.filter((step) => !overs.has(step))
@@ -4451,6 +4505,121 @@ const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs, 
       ...past.reverse()))
 })
 
+/** A model and an effort to pick for a job or for the commander, below the button that names them. */
+const runsMenu = (ui: Page.TemplateUI, { id, whose, name, runs, decides, away, also, onModel, onEffort, onToggle }: {
+  readonly id: string
+  /** Whose they are, such as "the builder". */
+  readonly whose: string
+  /** What the radio buttons post their value as, after which comes "model" or "effort". */
+  readonly name: string
+  /** Without them the commander decides, which only some may have. */
+  readonly runs: { readonly model: Model; readonly effort: Effort } | undefined
+  readonly decides: boolean
+  readonly away: (model: Model) => boolean
+  readonly also: (model: Model) => string
+  readonly onModel: (model: Model | "commander") => Effect.Effect<void>
+  readonly onEffort: (effort: Effort) => Effect.Effect<void>
+  readonly onToggle: (menu: HTMLDetailsElement) => Effect.Effect<void>
+}) => {
+  const gone = runs !== undefined && away(runs.model)
+  // One that can't be used is listed only while it is the chosen one.
+  const models = modelOptions.filter(({ value }) => value === runs?.model || !away(value))
+  return choices(ui, {
+    look: "flat", onToggle,
+    text: [unseen(ui, `Model of ${whose}: `), ui.el("span", { class: "name", ...(runs === undefined && { "data-open": "" }) }, runs ? modelLabel(runs.model) : "Commander decides"),
+      ...(runs ? [ui.el("small", { ...(gone && { "data-tone": "fault" }) }, ...(gone ? ["Not available"] : [unseen(ui, "Effort: "), effortLabel(runs.effort)]))] : [])],
+  },
+  ...(decides ? [ui.el("div", {}, choice(ui, { id: id + "-model", name: name + "model", value: "commander", label: "Commander decides", note: "for each task", icon: "sparkle", chosen: runs === undefined, onChoose: onModel }))] : []),
+  ui.el("div", { role: "group", "aria-label": "Model" }, ...models.map(({ value, label }) => choice(ui, {
+    id: id + "-model", name: name + "model", value, label, icon: glyph(ui, { model: value, state: "done" }), chosen: value === runs?.model, onChoose: onModel,
+    ...(away(value) ? { note: "Not available", fault: true } : value !== runs?.model && { note: also(value) }),
+  }))),
+  ...(runs ? [ui.el("div", { class: "efforts", key: "efforts", role: "group", "aria-label": "Effort" }, ui.el("span", { "aria-hidden": "true" }, "Effort"),
+    ui.el("div", {}, ...effortOptions.filter(({ value }) => providerOf(runs.model) === "claude" || value !== "max").map(({ value, label }) =>
+      radio(ui, { id: id + "-effort", name: name + "effort", value, chosen: value === runs.effort, onChoose: onEffort }, label))))] : []))
+}
+/** The menu opens over what is below it, which can end sooner than it does. */
+const showMenu = (menu: HTMLDetailsElement) => Effect.sync(() => { if (menu.open) menu.querySelector(".menu")?.scrollIntoView({ block: "nearest" }) })
+
+/** One job: who does it, what it runs on and whether it is on, then the helpers that were started for it. */
+const JobRow = Page.component(
+  { state: () => undefined as { readonly model: Model | "commander"; readonly effort: Effort } | undefined },
+  ({ job, lead, jobs, away, leads, helpers, set }: {
+    readonly job: Job; readonly lead: string; readonly jobs: Jobs; readonly away: (model: Model) => boolean; /** What the commander runs on. */ readonly leads: Model
+    readonly helpers: ReadonlyArray<ThreadSummary>; readonly set: Intent<"setJob">
+  }, _services, ui) => {
+    const { id, name, on } = job
+    const now = job.runs && { model: pinnedModel(job.runs.model), effort: effortOn(job.runs.model, job.runs.effort) }
+    // The arrow keys go through the choices, so what they are on is sent once the menu closes.
+    const picked = ui.state.value ?? { model: now?.model ?? "commander" as const, effort: now?.effort ?? defaultEffort }
+    const runs = picked.model === "commander" ? undefined : { model: picked.model, effort: effortOn(picked.model, picked.effort) }
+    const fields = () => [threadField(ui, lead), ui.el("input", { type: "hidden", name: "job", value: id })]
+    const send = (menu: HTMLDetailsElement) => Effect.suspend(() => {
+      if (menu.open) return showMenu(menu)
+      const form = menu.closest("form")!
+      // From the form, as a choice made with the pointer closes the menu before it is drawn.
+      const posted = new FormData(form)
+      const [model, effort] = [posted.get("model"), posted.get("effort")]
+      if (model !== (now?.model ?? "commander") || (now && effort !== null && effort !== now.effort)) form.requestSubmit(form.querySelector<HTMLButtonElement>("button[name]"))
+      return ui.state.set(undefined)
+    })
+    return ui.el("li", { class: "job", "data-job": id, ...(!on && { "data-off": "" }) },
+      ui.el("span", { class: "job-mark", ...((!on || runs === undefined) && { "data-resting": "" }) }, glyph(ui, { model: runs?.model ?? leads, state: "done", parent: lead })),
+      ui.el("div", { class: "job-words" }, ui.el("h3", {}, name), ui.el("p", {}, aboutJob(job))),
+      ui.el("form", { method: "post", class: "job-runs", key: "runs" }, ...fields(),
+        runsMenu(ui, {
+          id: "job-" + id, whose: "the " + name.toLowerCase(), name: "", runs, decides: mayDecide(id), away, also: (model) => alsoOf(model, id, jobs, leads),
+          onModel: (model) => ui.state.set({ ...picked, model }), onEffort: (effort) => ui.state.set({ ...picked, effort }), onToggle: send,
+        }),
+        Button(ui, { id: `job-${id}-set`, submit: true, text: "Set", class: "no-js-only", attrs: { ...set, "aria-label": `Set the model of the ${name.toLowerCase()}` } })),
+      ui.el("form", { method: "post", class: "job-on", key: "on" }, ...fields(), ui.el("input", { type: "hidden", name: "on", value: on ? "off" : "on" }),
+        Switch(ui, { id: `job-${id}-on`, on, label: name + " in this crew", attrs: set })),
+      ...(helpers.length === 0 ? [] : [ui.el("ul", { class: "job-helpers", key: "helpers", "aria-label": `Helpers with the job ${name}` }, ...helpers.map((helper) => {
+        const { inLine, stuck, aside, state, model, title } = helper
+        const said = [inLine ? "waiting" : stuck ? "not finished" : aside ? "set aside" : "",
+          state === "running" && job.runs && pinnedModel(model) !== pinnedModel(job.runs.model) ? "still on " + modelLabel(model) : ""].filter(Boolean)
+        return ui.el("li", { key: helper.id }, ui.el("a", { href: threadHref(helper.id, { panel: "crew" }), ...(isResting(helper) && { "data-resting": "" }) },
+          glyph(ui, helper), ui.el("span", { class: "title" }, titleOf(title)), ...(said.length ? [ui.el("small", {}, ", " + said.join(", "))] : [])))
+      }))]))
+  },
+)
+
+/** "Keep for new conversations" goes away once pressed, and the heading beside it takes its focus. */
+const keepHeading = followFocus((head) => head.querySelector<HTMLElement>("h2"))
+
+/** Who may work on a conversation, and on which model: its jobs, as the person set them. */
+const CrewJobs = Page.component(
+  { uses: { status: RouterStatus, picks: Picks }, follows: ({ status, picks }) => ({ changed: status.form(setJob), kept: status.form(keepCrew), picked: picks.all }) },
+  ({ lead, helpers, jobs: { list, usual }, providers, plans, set, keep }: {
+    readonly lead: ThreadSummary; readonly helpers: ReadonlyArray<ThreadSummary>; readonly jobs: NonNullable<OpenThread["jobs"]>
+    readonly providers: Providers; readonly plans: PlanStates | undefined; readonly set: Intent<"setJob">; readonly keep: Intent<"keepCrew">
+  }, { picks }, ui, { changed, kept, picked }) => {
+    const runs = runsNext(picked[lead.id], lead)
+    const away = (model: Model) => isAway(model, { providers, plans })
+    const own = <R extends { readonly _tag: string }>(run: R) => "input" in run && (run.input as { readonly thread?: string }).thread === lead.id ? run : { _tag: "Idle" }
+    return ui.el("section", { class: "crew-jobs", "aria-label": "Who works on this", ref: keepPlace({ at: "jobs " + lead.id, busy: false }) },
+      ui.el("header", { ref: keepHeading() },
+        ui.el("div", {}, ui.el("h2", { tabindex: "-1" }, "Who works on this"),
+          ui.el("p", {}, helpers.length ? "A change counts for the helpers it starts from now on. Those at work keep their model."
+            : "The commander works alone until it starts somebody. A change counts from then on.")),
+        ...(usual ? [] : [ui.el("form", { method: "post", key: "keep" }, threadField(ui, lead.id),
+          Button(ui, { id: "keep-crew", submit: true, text: "Keep for new conversations", busy: kept._tag === "Pending", attrs: keep }))])),
+      unseen(ui, usual && own(kept)._tag === "Succeeded" ? "New conversations start with this crew." : "", true),
+      notice(ui, [refusalOf(own(changed)), refusalOf(own(kept))].filter(Boolean).join(" ")),
+      ui.el("ol", {},
+        ui.el("li", { class: "job", key: "commander", "data-job": "commander" },
+          ui.el("span", { class: "job-mark" }, glyph(ui, { model: runs.model, state: "done" })),
+          ui.el("div", { class: "job-words" }, ui.el("h3", {}, "Commander"), ui.el("p", {}, "Plans the work, starts the others and talks to you.")),
+          // It goes with the next message, which needs JavaScript to know of this one.
+          ui.el("div", { class: "job-runs js-only" }, runsMenu(ui, {
+            id: "job-commander", whose: "the commander", name: "commander-", runs, decides: false, away, also: (model) => alsoOf(model, "commander", list, runs.model),
+            onModel: (model) => model === "commander" ? Effect.void : picks.pick(lead.id, { model }, lead), onEffort: (effort) => picks.pick(lead.id, { effort }, lead), onToggle: showMenu,
+          })),
+          ui.el("p", { class: "job-runs no-js-only" }, `${modelLabel(runs.model)}, ${effortLabel(runs.effort)}`)),
+        ...list.map((job) => JobRow(ui, { key: job.id, job, lead: lead.id, jobs: list, away, leads: runs.model, helpers: helpers.filter((helper) => helper.job?.id === job.id), set }))))
+  },
+)
+
 /** The crew where its panel has no room beside the page. */
 const CrewDrawer = Page.component(
   {
@@ -4572,6 +4741,7 @@ const SideTop = Page.component(
           buttonLink(ui, { look: "flat", class: "side-back", href: back.href, icon: "chevronLeft", text: back.words }),
           glyph(ui, thread, true),
           ui.el("h2", { ...focusHere, ...(helps && { ref: takeStop() }) }, title),
+          ...jobName(ui, thread),
           ...(crew && crew.helpers.length > 1 ? [HelperSwitch(ui, crew, thread.id)] : []),
           paneActions(ui, "side",
             ...(swap === undefined ? [] : [ui.el("a", { href: swap }, "Swap sides")]),
@@ -4655,7 +4825,8 @@ const missingPane = (ui: Page.TemplateUI, id: string, close?: string) =>
     MissingNotice(ui, { key: id, pane: close === undefined ? "main" : "side", id }),
   )
 
-/** The panel open beside the page. The shell draws the changes, and a thread's page its crew. The crew
+/** The panel open beside the page. The shell draws the changes, and a thread's page its crew: without a sidebar, `crew` are
+ * its jobs, and with one its helpers. The crew
  * view, `now` or `history`, takes the conversation's place, or is a sheet on a phone. `map` was its address before. `thread` is
  * the left part of the layout without a sidebar, where a narrow window has room for one. */
 const Panel = Schema.optional(Schema.Literals(["crew", "changes", "now", "history", "map", "thread"]))
@@ -4678,7 +4849,8 @@ const besideLead = ({ params, search, url }: { readonly params: { readonly id: s
   if (lead === undefined || !threads.some(({ id }) => id === lead)) return
   const next = new URLSearchParams(url.search)
   next.set("with", params.id)
-  if (search.panel !== "changes") next.delete("panel")
+  // The way back from one that was opened in the crew's list of jobs leads there.
+  if (search.panel !== "changes" && search.panel !== "crew") next.delete("panel")
   return yield* Route.redirect(`/t/${encodeURIComponent(lead)}?${next}${url.hash}`)
 })
 
@@ -4702,7 +4874,7 @@ export const threadPage = Page.define({
   query: ({ params, search }: QueryContext<{ readonly id: string }, { readonly with?: string }>) =>
     Route.query(Thread, { id: params.id, with: search.with }),
   onLoadError: "destination",
-  provides: Layer.mergeAll(Turn.layer, SideTurn.layer),
+  provides: Layer.mergeAll(Turn.layer, SideTurn.layer, Picks.layer),
   // A new name shows at once, and goes back if the server refuses it.
   actions: ({ action }) => ({
     reply: action({ ...reply }),
@@ -4715,6 +4887,13 @@ export const threadPage = Page.define({
     sendBack: action({ ...sendBack }),
     rename: action({ ...rename, optimistic: ({ data, input }) => data.id === null ? data : ({ ...data, title: input.title }) }),
     remove: action({ ...remove }),
+    // A switch turns at once, and back if the server refuses it.
+    setJob: action({ ...setJob, optimistic: ({ data, input: { thread, job, on, ...runs } }) => {
+      if (data.id === null || data.jobs === undefined || (data.crew?.lead.id ?? data.id) !== thread) return data
+      const after = changeJob(data.jobs.list, job, { ...runs, on: on === undefined ? undefined : on === "on" })
+      return "refused" in after ? data : { ...data, jobs: { ...data.jobs, list: after.jobs } }
+    } }),
+    keepCrew: action({ ...keepCrew }),
   }),
   head: (page) => Match.valueTags(page, {
     Ready: ({ data }) => ({ title: data.id === null ? "Thread not found · Adeptus Code" : (data.state === "running" ? "● " : "") + titleOf(data.title) + " · Adeptus Code" }),
@@ -4729,6 +4908,8 @@ export const threadPage = Page.define({
     const { crew } = page.data
     const leads = crew?.lead.id === page.data.id
     const lead = page.data.id === null ? undefined : leadOf(page.data)
+    // A helper whose commander was deleted has no crew.
+    const jobs = page.data.id === null || (crew === null && page.data.parent !== undefined) ? undefined : page.data.jobs
     const crewShown = crew !== null && page.search.panel === "crew"
     const view = crew === null ? undefined : Match.value(page.search.panel).pipe(
       Match.whenOr("now", "map", () => "now" as const), Match.when("history", (name) => name), Match.orElse(() => undefined))
@@ -4748,12 +4929,12 @@ export const threadPage = Page.define({
     const closed = page.hrefSelf({ search: keep })
     const unpanelled = page.hrefSelf({ search: { with: side, about } })
     const crewHref = page.hrefSelf({ search: { with: side, panel: "crew", about } })
-    const tabs = { now: page.hrefSelf({ search: { with: side, panel: "now", about } }), history: page.hrefSelf({ search: { with: side, panel: "history", about } }), ...(sides && { changes: page.hrefSelf({ search: { with: side, panel: "changes", about } }) }) }
+    const tabs = { now: page.hrefSelf({ search: { with: side, panel: "now", about } }), history: page.hrefSelf({ search: { with: side, panel: "history", about } }), ...(sides && { changes: page.hrefSelf({ search: { with: side, panel: "changes", about } }), ...(jobs && { crew: crewHref }) }) }
     // Closing the thread beside also closes its step, if one is open.
-    const alone = page.hrefSelf({ search: { panel: !sides ? panel : crew ? "now" : "changes", about } })
+    const alone = page.hrefSelf({ search: { panel: !sides || panel === "crew" ? panel : crew ? "now" : "changes", about } })
     const links = (pane: Pane): StepLinks => ({ pane, href: (step) => page.hrefSelf({ search: { ...keep, step } }), open: page.search.step })
     const dock = { answer: page.intent("answer"), retry: page.intent("retry"), about, address }
-    const part = !sides || crew === null || side !== undefined || panel === "changes" ? undefined : view ?? "now"
+    const part = !sides || side !== undefined || panel === "changes" ? undefined : panel === "crew" && jobs ? "crew" as const : crew === null ? undefined : view ?? "now"
     const main = page.data.id === null ? missingPane(ui, page.params.id) : ui.el(
       "section",
       { class: "thread", key: "main", "data-pane": "main", "aria-label": sides && leads ? "Commander" : "Thread", ref: watch({ pane: "main", id: page.params.id, turns: page.data.turns }) },
@@ -4821,9 +5002,10 @@ export const threadPage = Page.define({
       { class: "panes", ...(side === undefined ? {} : { "data-split": "" }), ...(helper && { "data-helper": "" }),
         ref: rememberPair({ id: page.params.id, with: page.search.with, pair: page.data.id !== null && page.data.beside !== null }) },
       ...(side === undefined
-        ? [main, ...(crew && part ? [ui.el("section", { class: "thread crew-part", key: "crew", "aria-label": "Crew" },
-            toolbar(ui, { ref: takeFocus() }, crewTabs(ui, part, tabs)),
-            part === "now" ? CrewNow(ui, { key: "now", crew, shown: page.data.id ?? "", stop: page.intent("stopBeside") })
+        ? [main, ...(part && page.data.id !== null ? [ui.el("section", { class: "thread crew-part", key: "crew", "aria-label": "Crew" },
+            toolbar(ui, { ref: takeFocus() }, crewTabs(ui, part, crew ? tabs : { changes: tabs.changes, crew: tabs.crew })),
+            part === "crew" ? CrewJobs(ui, { key: "jobs", lead: crew?.lead ?? page.data, helpers: crew?.helpers ?? [], jobs: jobs!, providers: page.data.providers, plans: page.data.plans, set: page.intent("setJob"), keep: page.intent("keepCrew") })
+              : crew === null ? ui.el("div", {}) : part === "now" ? CrewNow(ui, { key: "now", crew, shown: page.data.id ?? "", stop: page.intent("stopBeside") })
               : CrewHistory(ui, { key: "history", crew, part: true, ...(leads && { leadHref: tabs.history }) }))] : [])]
         : [
             // A window that gets as narrow as a phone goes on with the part that showed.
@@ -4855,6 +5037,7 @@ export const threadPage = Page.define({
       ] : []),
       ...(crew ? [CrewDrawer(ui, { crew, thread: page.params.id, split: side !== undefined, shown: crewShown, open: crewHref, closed: unpanelled, view, sides, tabs: { now: tabs.now, history: tabs.history } })] : []),
       StepInspector(ui, { open: page.search.step, closed, main: page.params.id, side }),
+      ...[page.data, page.data.beside].flatMap((thread) => thread === null || thread.id === null ? [] : [ui.el("span", { key: "picks " + thread.id, hidden: true, ref: recallPicks({ id: thread.id, runs: { model: thread.model, effort: thread.effort } }) })]),
     )
   },
 })
@@ -4919,7 +5102,7 @@ export const shell = App.layout({
     ? { links: ["Regular", "Medium"].map((weight) => ({ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: `/fonts/allo/Allo-${weight}.woff2` })) } : {},
   provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Tabs.layer, Dictation.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
-  actions: { commit, merge, putAway, closeTabs, setJob, keepCrew },
+  actions: { commit, merge, putAway, closeTabs },
   pages: [newThread, connectPage, inboxPage, mainPage, threadPage],
   view: (page, ui) => {
     const every = everyThread(page.data)
@@ -4965,8 +5148,12 @@ export const shell = App.layout({
     const crewed = every.some(({ id, parent }) => (parent !== undefined && parent === open) || (id === commander))
     // The right part of a thread without a crew has nothing else, and neither has a new thread's.
     const works = open !== undefined || page.url.pathname === "/"
-    const shown = asked || (sides && works && !crewed && side === undefined)
-    const partTabs = (["now", "history", "changes"] as const).map((panel) => [panel, page.hrefSelf({ search: { panel } })] as const)
+    // Each thread that a person started can have one, and so has the tab for it.
+    const leads = every.some(({ id, parent }) => id === open && parent === undefined)
+    const jobs = sides && page.search.panel === "crew" && (crewed || leads)
+    const shown = asked || (sides && works && !crewed && side === undefined && !jobs)
+    const tabAt = (panel: keyof PartTabs) => page.hrefSelf({ search: { panel } })
+    const partTabs: PartTabs = { ...(crewed && { now: tabAt("now"), history: tabAt("history") }), changes: tabAt("changes"), crew: tabAt("crew") }
     const sideTitle = every.find(({ id }) => id === side)?.title
     const right = page.search.panel !== "thread" && (page.search.panel !== undefined || side !== undefined)
     // One that was just deleted isn't, while the page goes on to a new thread.
@@ -4981,7 +5168,7 @@ export const shell = App.layout({
       Palette(ui, { ...threads, paths: page.data.paths, main }),
       ui.el("span", { hidden: true, ref: tellPlan({ state: page.data.plans.codex }) }),
       ...(sides ? [
-        TopBar(ui, { main: main && above && { ...main, count: above.waiting.length + above.going.length, read: page.data.main?.read === true, current: page.url.pathname === main.href }, threads: threads.threads, newHref: threads.newHref, plans: { href: page.href(connectPage), current: page.url.pathname === "/connect" }, open, fresh: page.url.pathname === "/", shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : crewed ? partTabs[0]![1] : partTabs[2]![1], crew: crewed } : undefined }),
+        TopBar(ui, { main: main && above && { ...main, count: above.waiting.length + above.going.length, read: page.data.main?.read === true, current: page.url.pathname === main.href }, threads: threads.threads, newHref: threads.newHref, plans: { href: page.href(connectPage), current: page.url.pathname === "/connect" }, open, fresh: page.url.pathname === "/", shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : tabAt(crewed ? "now" : jobs ? "crew" : "changes"), crew: crewed || jobs } : undefined }),
       ] : []),
       ui.el("nav", { class: "sidebar", "aria-label": "Threads", ref: rememberCrews() }, Brand(ui, threads),
         ThreadList(ui, { ...threads, threads: threads.threads.slice(0, page.data.threads.length) }, ui.el("div", { class: "home-links" },
@@ -5007,10 +5194,10 @@ export const shell = App.layout({
       DetailsSheet(ui, { row: detailed, commander: page.data.threads.find(({ id }) => id === detailed?.thread.parent)?.title, current: detailed !== undefined && detailed.thread.id === open, closed }),
       ...(shown ? [ui.el(
         "aside",
-        { class: "changes", "aria-label": "Changes", ...(!asked && listed && { ref: stayOnChanges({ href: partTabs[2]![1] }) }) },
+        { class: "changes", "aria-label": "Changes", ...(!asked && listed && { ref: stayOnChanges({ href: tabAt("changes") }) }) },
         sides ? toolbar(ui, {},
           ...(side !== undefined ? [buttonLink(ui, { look: "flat", class: "side-back", href: closed, icon: "chevronLeft", text: titleOf(sideTitle ?? "Thread") }), ui.el("h2", {}, "Changes")]
-            : crewed ? [crewTabs(ui, "changes", Object.fromEntries(partTabs) as Record<(typeof partTabs)[number][0], string>)] : [ui.el("h2", {}, "Changes")]))
+            : crewed || leads ? [crewTabs(ui, "changes", partTabs)] : [ui.el("h2", {}, "Changes")]))
         : sidePanelHead(ui, { shown: "changes", count: fileCount(files), changes: panelHref(closed, "changes"), ...(crewed && { crew: panelHref(closed, "crew") }) },
           // The panel goes with its button, so focus moves to the one that opens it.
           iconLink(ui, { href: closed, icon: "x", label: "Close changes", attrs: { on: { click: () => Effect.sync(() => document.querySelector<HTMLElement>(".changes-button")?.focus()) } } })),

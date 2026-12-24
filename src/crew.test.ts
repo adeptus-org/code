@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { toolsFor } from "./agent.server"
-import { builtInJobs, changeJob, completeJobs, sameJobs } from "./crew"
+import { aboutJob, alsoOf, builtInJobs, changeJob, completeJobs, isAway, sameJobs } from "./crew"
 import { standingInstructions } from "./instructions.server"
 import type { Jobs } from "./threads"
 
@@ -16,6 +16,27 @@ it("keeps what a person set of the built-in jobs, and always has a model for the
   expect(jobs[0]).toMatchObject({ name: "Builder", runs: { model: "claude-opus-5-6", effort: "low" } })
   expect(jobs[1]).toEqual({ ...tester, on: false })
   expect(completeJobs([])).toEqual(builtInJobs)
+})
+
+it("says whose model another one is, by the jobs that are on", () => {
+  const set = (id: string, model: Jobs[number]["runs"]) => (job: Jobs[number]) => job.id === id ? { ...job, runs: model } : job
+  const jobs = builtInJobs.map(set("builder", { model: "opus", effort: "high" }))
+  expect(alsoOf("claude-opus-5-6", "tester", jobs, "sonnet")).toBe("your builder")
+  expect(alsoOf("claude-opus-5-6", "tester", jobs, "default")).toBe("commander, builder")
+  expect(alsoOf("claude-opus-5-6", "commander", jobs, "default")).toBe("your builder")
+  expect(alsoOf("claude-opus-5-6", "tester", jobs.map((job) => ({ ...job, on: false })), "sonnet")).toBe("")
+  expect(alsoOf("haiku", "builder", jobs, "sonnet")).toBe("")
+})
+
+it("knows a model that can't be used by its plan, and says what a job of the person's own does", () => {
+  const providers = { claude: true, codex: true }
+  expect(isAway("gpt-6.3-astra", { providers: { claude: true, codex: false } })).toBe(true)
+  expect(isAway("gpt-6.3-astra", { providers, plans: { codex: "disconnected" } })).toBe(true)
+  expect(isAway("sonnet", { providers, plans: { codex: "disconnected" } })).toBe(false)
+  // A plan that doesn't answer, or hasn't yet, may still work.
+  expect([isAway("sonnet", { providers }), isAway("sonnet", { providers, plans: { claude: "unanswered" } })]).toEqual([false, false])
+  expect(builtInJobs.map(aboutJob)).not.toEqual(builtInJobs.map(({ does }) => does))
+  expect(aboutJob({ id: "mine", does: "Translates." })).toBe("Translates.")
 })
 
 it("changes only what is given of a job", () => {

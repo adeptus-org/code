@@ -659,8 +659,8 @@ export class LiveFeed extends Context.Service<LiveFeed, {
               // The first count after an outage comes before "back".
               Match.when("threads", () => Effect.flatMap(SubscriptionRef.get(lost), (since) => since === undefined ? refreshThreads : Effect.andThen(renewWorkspace, renewThreads))),
               Match.when("tree", () => readWorkspace),
-              // New thread shows which plan is missing.
-              Match.when("accounts", () => Effect.andThen(Effect.ignore(Plans.invalidate({})), readWorkspace)),
+              // New thread shows which plan is missing, and a crew which of its models that takes away.
+              Match.when("accounts", () => Effect.andThen(Effect.ignore(Plans.invalidate({})), refreshThreads)),
               // A checkout went to another branch, which each thread there shows.
               Match.when("places", () => refreshThreads),
               // Each failed attempt to connect says so again. The first one counts.
