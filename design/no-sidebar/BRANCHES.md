@@ -46,6 +46,7 @@ Felipe approved this on December 23, 2026, as the answer to "Before you build it
 - The server notes each merge that it makes in a worktree until that is done. After a kill it undoes its own, and makes it again. One that an agent began stays the agent's.
 - Pressing Merge on a conversation that was held back runs the checks again, without a turn, as long as nothing there is uncommitted.
 - "Merged" and "unchanged" mean that it is over, so they are shown only when git has said so since the last turn, both branches are there, and no helper, also a deleted one, has work left on its branch.
+- A conversation is shown as held back only when it is certain that nothing follows by itself. Until its checks start, or its commander hears why they failed, it is still worked on.
 - With nothing of its own to merge but such work left, a conversation is held back, also after its merge, and says whose work it is and on which branch. That ends when the work gets in or the branch is deleted. The person can also put the conversation away.
 
 ## What the guard can't see

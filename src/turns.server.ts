@@ -67,6 +67,10 @@ interface Run {
   looks?: number
   /** Set when something in its crew ended, until git was asked again: what git last said can be wrong by now. */
   stale?: object | undefined
+  /** How many times it is being seen now whether something follows by itself, such as its checks: after something in
+   * its crew ended, and after files changed. */
+  deciding?: number
+  glancing?: number
   /** The checks of that conversation, and the merge after them. Whatever starts in its crew ends them. */
   checking?: { fiber?: Fiber.Fiber<void> } | undefined
   /** True once the thread is being deleted, so nothing starts in it any more. */
@@ -898,11 +902,21 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const run = lead === undefined ? undefined : runs.get(lead)
       if (run) run.stale = {}
     }
+    /** Until what it answers with has run, the conversation that thread `lead` leads isn't said to wait for the person
+     * only because nothing has followed yet. */
+    const undecided = (lead: string | undefined, why: "deciding" | "glancing" = "deciding") => {
+      const run = lead === undefined ? undefined : runs.get(lead)
+      if (run === undefined) return Effect.void
+      run[why] = (run[why] ?? 0) + 1
+      return Effect.suspend(() => (run[why] = run[why]! - 1) === 0 ? changed : Effect.void)
+    }
     /** Frees thread `id` once its turns have ended, then passes on what waited for that. */
     const settle = Effect.fnUntraced(function* (id: string, run: Run) {
       const unread = run.inbox
       run.inbox = undefined
-      outdate(leadOf((yield* current(run)).entries, id))
+      const lead = leadOf((yield* current(run)).entries, id)
+      outdate(lead)
+      const decided = undecided(lead)
       yield* SubscriptionRef.updateEffect(yield* run.log, (was) => Effect.as(unclaim(run), { ...was, over: true }))
       yield* changed
       // The asking thread may be waiting for this result, and this one for a result that
@@ -913,6 +927,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       yield* Effect.forEach(askersOf(entries, unread), wake, { discard: true })
       yield* wake(id)
       yield* considerSoon(entries, id)
+      yield* decided
     }, loaded)
 
     /** Finishes a merge that a restart cut short. */
@@ -1264,15 +1279,19 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const work = Effect.fnUntraced(function* (id: string, run: Run, branch: string, merge?: Parameters<typeof carry>[3]) {
       if (retired || run.removed || run.claimed || run.halting || run.checking) return Option.none<Fiber.Fiber<void>>()
       const job: NonNullable<Run["checking"]> = run.checking = {}
+      let decided = Effect.void
       if (merge) arrivals++
       job.fiber = yield* carry(id, run, branch, merge).pipe(
         loaded,
         Effect.ensuring(Effect.sync(() => {
           if (run.checking === job) run.checking = undefined
+          // Its commander may be about to hear why they failed.
+          decided = undecided(id)
           if (merge && --arrivals === 0) arrives = undefined
         })),
         Effect.andThen(changed),
         Effect.andThen(wake(id)),
+        Effect.ensuring(Effect.suspend(() => decided)),
         Effect.forkIn(scope, { startImmediately: true }),
       )
       yield* changed
@@ -1307,7 +1326,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     }, (work): Effect.Effect<void> => Effect.ignore(Effect.uninterruptible(work)))
     const considerSoon = (entries: ReadonlyArray<Entry>, id: string): Effect.Effect<void> => {
       const lead = leadOf(entries, id)
-      return lead === undefined ? Effect.void : Effect.asVoid(Effect.suspend(() => consider(lead)).pipe(Effect.forkIn(scope)))
+      return lead === undefined ? Effect.void : Effect.suspend(() => {
+        const decided = undecided(lead)
+        return Effect.asVoid(Effect.forkIn(Effect.ensuring(consider(lead), decided), scope, { startImmediately: true }))
+      })
     }
 
     /** Every conversation with a branch of its own. */
@@ -1332,12 +1354,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const crew = theirs.length === 0 ? [] : [...heads].flatMap(([name, commit]) => theirs.some((own) => name === own || name.startsWith(own + "-")) ? [name, commit] : [])
         const now = () => [heads.get(branch), run.facts && heads.get(run.facts.target), edited(id), mergingOf(entries).merges.length, ...crew].join(" ")
         if (run.facts && !run.stale && run.read === now()) return []
+        const decided = undecided(id, run.facts ? "glancing" : "deciding")
         const facts = yield* Effect.option(look(id, run, survey))
         run.read = now()
-        return [{ id, facts: Option.getOrUndefined(facts) }]
+        return [{ id, decided, facts: Option.getOrUndefined(facts) }]
       }), { concurrency: 8 })
       // What follows from it can start checks and move the main branch, so one after the other.
-      for (const { id, facts } of seen.flat()) yield* consider(id, true, facts)
+      for (const { id, decided, facts } of seen.flat()) yield* Effect.ensuring(consider(id, true, facts), decided)
     })
 
     /** Why a conversation with nothing of its own to merge isn't over: its helpers have work that it doesn't have. */
@@ -1459,7 +1482,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         Match.when(() => run.checking !== undefined, () => ["checking"]),
         Match.when({ crew: "works" }, () => ["working"]),
         // Only git knows what it changed.
-        Match.when(() => facts === undefined || (run.stale !== undefined && (nothing || ready)), () => ["working"]),
+        Match.when(() => facts === undefined || run.stale !== undefined, () => ["working"]),
         Match.when(() => gone !== undefined, () => ["held", gone]),
         Match.when(() => nothing && left.length === 0, () => [merges.length > 0 ? "merged" : "unchanged"]),
         Match.when({ crew: "asks" }, () => ["held", "It asks you something."]),
@@ -1469,8 +1492,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         Match.when(() => ready, () => ["ready"]),
         Match.when({ state: "stopped" }, () => ["held", "It was stopped."]),
         Match.when({ state: "failed" }, () => ["held", "Its last turn failed."]),
+        // Its checks, or the turn that hears why they failed, can be about to start.
+        Match.when(() => (run.deciding ?? 0) > 0 && tries < maxTries, () => ["working"]),
         Match.when(() => checked?.ok === false, () => ["held", checked?.reason]),
         Match.when(() => facts?.clean === false, () => ["held", "It has changes that aren't committed."]),
+        // What a person commits there by hand is checked at once too.
+        Match.when(() => (run.glancing ?? 0) > 0, () => ["working"]),
         Match.orElse(() => ["held", unchecked]),
       )
       return {
@@ -2260,7 +2287,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const adopt = Effect.flatMap(conversing, (all) => worktrees?.conversations && all.length > 0 ? worktrees.conversations.adopt(all) : Effect.void)
       return Effect.andThen(adopt, Effect.forEach([...runs.keys()].slice(-recent), (id) => Effect.andThen(reland(id), wake(id)), { discard: true })).pipe(
         Effect.andThen(Effect.flatMap(conversing, (all) => all.length === 0 || worktrees?.conversations === undefined ? Effect.void
-          : Effect.flatMap(surveyOf(all), (survey) => Effect.forEach(all, ({ id }) => consider(id, false, undefined, survey), { discard: true })))),
+          : Effect.suspend(() => {
+            const waiting = all.map(({ id }) => ({ id, decided: undecided(id) }))
+            return Effect.flatMap(surveyOf(all), (survey) => Effect.forEach(waiting, ({ id, decided }) => Effect.ensuring(consider(id, false, undefined, survey), decided), { discard: true }))
+          }))),
         Effect.andThen(tidy.pipe(Effect.repeat(Schedule.spaced("6 hours")), Effect.forkIn(scope))),
         Effect.andThen(watchHelpers), Effect.forkIn(scope), Effect.asVoid)
     })

@@ -1539,6 +1539,54 @@ live("never says that a conversation is over while that isn't sure", () =>
     expect(yield* Effect.flip(press(turns, id))).toContain("main, isn't there any more")
   }))
 
+live("goes straight from working to checking, and back to working while its commander is told", () =>
+  Effect.gen(function* () {
+    const { start, git, write, dir, call } = yield* conversing
+    const { turns, worktrees } = yield* start()
+    /** All that the page could show until then, each time that anything changed. */
+    const follow = (id: string) => Effect.gen(function* () {
+      const seen: Array<string> = []
+      yield* Effect.gen(function* () {
+        const { conversation } = yield* Option.getOrThrow(turns.get(id))
+        const now = `${conversation!.state} ${conversation!.state === "held" ? conversation!.why : ""}`.trim()
+        if (seen.at(-1) !== now) seen.push(now)
+        yield* Effect.yieldNow
+      }).pipe(Effect.forever, Effect.forkScoped)
+      return seen
+    })
+    const id = yield* turns.start(`Ship it now\n${commits("a.txt", "mine")}`, build)
+    const seen = yield* follow(id)
+    yield* reach(turns, id, stands("ready"))
+    expect(seen).toEqual(["working", "checking", "ready"])
+    // Also after its first, when git last said something else.
+    seen.length = 0
+    yield* turns.reply(id, commits("b.txt"), build)
+    yield* reach(turns, id, ({ conversation }) => conversation?.state === "ready" && conversation.ahead === 2)
+    expect(seen.filter((state) => state !== "ready")).toEqual(["working", "checking"])
+    // And after a commit by hand.
+    seen.length = 0
+    git(worktrees.path(id), "commit", "-q", "--allow-empty", "-m", "by hand")
+    yield* turns.refresh(() => 1)
+    yield* reach(turns, id, ({ conversation }) => conversation?.state === "ready" && conversation.ahead === 3)
+    expect(seen.filter((state) => state.startsWith("held"))).toEqual([])
+
+    // A conflict that the commander doesn't mend is held back only after the third try.
+    const other = yield* turns.start(`Change it all\n${commits("c.txt", "mine")}\nHOLD`, build)
+    const leading = yield* call("Change it all")
+    yield* Effect.promise(() => write(dir, "c.txt", "theirs\n"))
+    const tries = yield* follow(other)
+    yield* Effect.promise(() => writeFile(join(dir, ".adeptus-code", "calls" + leading.token), ""))
+    yield* reach(turns, other, ({ conversation }) => conversation?.state === "held" && conversation.tries === 3)
+    yield* Effect.sleep("300 millis")
+    expect(tries.map((state) => state.split(" ")[0])).toEqual(["working", "checking", "working", "checking", "working", "checking", "held"])
+    // One that leaves edits says so once, when that is certain.
+    const left = yield* turns.start("Leave it\nSH echo x > d.txt", build)
+    const edits = yield* follow(left)
+    yield* reach(turns, left, ({ conversation }) => conversation?.state === "held" && conversation.tries === 3)
+    expect(edits.filter((state) => state.startsWith("held")).every((state) => state.includes("aren't committed"))).toBe(true)
+    expect(edits.findIndex((state) => state.startsWith("held"))).toBe(edits.length - 1)
+  }))
+
 live("says whose work a conversation leaves out, also after its merge, until that is settled", () =>
   Effect.gen(function* () {
     const { dir, git, start, call, release } = yield* conversing

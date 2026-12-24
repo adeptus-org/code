@@ -71,8 +71,8 @@ export const Conversation = Schema.Struct({
   branch: Schema.String,
   /** The main branch, by its name. */
   target: Schema.optional(Schema.String),
-  /** - `working`: somebody works on it, or waits for another helper. Also for a moment after the server started
-   *   and after each turn, until it has asked git
+  /** - `working`: somebody works on it, or waits for another helper. Also for a moment after the server started,
+   *   after each turn and after checks that failed, until it is certain what follows
    * - `checking`: the crew is done, and the checks run
    * - `ready`: they passed, so the person can merge it
    * - `merging`: the person asked for that, and it isn't done yet. With a `why` while others are merged before it:
