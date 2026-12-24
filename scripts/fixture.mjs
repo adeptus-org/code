@@ -1,7 +1,7 @@
 // The app with the threads of the redesign's boards: `node scripts/fixture.mjs [port] [boards|cases|many|empty]`.
 // `cases` adds long titles, a crew of one and of ten, a long command and work that was held back. `many` adds 72 older ones, for 80 conversations. `empty` has no threads. It copies this
 // checkout to a temporary folder and runs a dev server there, so your threads, files and Git history
-// are never touched. Edits in `src` here are copied over as you make them. Stand-ins take the place
+// are never touched. Write "Ask me" to a Claude thread and it asks you a question. Edits in `src` here are copied over as you make them. Stand-ins take the place
 // of Claude Code and Codex, so threads really run, merge and answer, without using a plan.
 import { execFileSync, spawn } from "node:child_process"
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs"
@@ -311,15 +311,16 @@ async function standIn(provider, args, ids) {
     if (output !== undefined) out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: output }] } })
   }
   const finish = () => out({ type: "result", is_error: false, duration_ms: 2000, num_turns: 1, usage: { input_tokens: 900, output_tokens: 100 }, total_cost_usd: 0.01 })
-  const send = async (thread, text) => {
+  const callTool = async (name, input) => {
     const config = args[args.indexOf("--mcp-config") + 1]
     const { url, headers } = JSON.parse(config).mcpServers["adeptus-code"]
     const ask = (body, session) => fetch(url, { method: "POST", headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream", ...(session && { "mcp-session-id": session }) }, body: JSON.stringify({ jsonrpc: "2.0", ...body }) })
     const hello = await ask({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fixture", version: "1" } } })
     await hello.text()
-    const answer = await ask({ id: 2, method: "tools/call", params: { name: "send_message", arguments: { thread, text, needs_reply: false } } }, hello.headers.get("mcp-session-id"))
-    use("mcp__adeptus-code__send_message", { thread, text }, await answer.text())
+    const answer = await ask({ id: 2, method: "tools/call", params: { name, arguments: input } }, hello.headers.get("mcp-session-id"))
+    use("mcp__adeptus-code__" + name, input, await answer.text())
   }
+  const send = (thread, text) => callTool("send_message", { thread, text, needs_reply: false })
   out({ type: "system", subtype: "init", model: args[args.indexOf("--model") + 1], session_id: crypto.randomUUID() })
   await pause(300)
   const about = /wrote this about your helper .* \(thread ([\w-]+)\)/.exec(prompt)
@@ -355,6 +356,12 @@ async function standIn(provider, args, ids) {
   if (seconds) {
     use("Read", { file_path: "src/app.ts" }, "1\tcontents")
     await pause(seconds * 1000)
+  }
+  // "Ask me" gets a question, and any other message answers it.
+  if (/\bask me\b/i.test(prompt.slice(prompt.lastIndexOf("\n\n") + 1))) {
+    await callTool("ask_user", { question: "Which one do you want?", recommended: "The first one", others: ["The second one"] })
+    say("I need your answer first.")
+    return finish()
   }
   if (/\bslow\b|command palette/.test(prompt)) {
     use("Bash", { command: "npm test", description: "Running the tests" })
