@@ -115,8 +115,10 @@ const intoOf = (entries: ReadonlyArray<Entry>): Into | undefined => {
   const [lead, branch] = [parentOf(entries), conversationIn(entries)]
   return lead === undefined || branch === undefined ? undefined : { lead, branch }
 }
+/** The name that a thread was given, if it was. */
+const givenOf = (entries: ReadonlyArray<Entry>) => entries.flatMap(({ event }) => (event._tag === "title" ? [event.text] : [])).at(-1)
 const titleOf = (entries: ReadonlyArray<Entry>) =>
-  entries.flatMap(({ event }) => (event._tag === "title" ? [event.text] : [])).at(-1) ?? promptsOf(entries)[0]?.text ?? ""
+  givenOf(entries) ?? promptsOf(entries)[0]?.text ?? ""
 const nameOf = (entries: ReadonlyArray<Entry>) => titleOf(entries).split("\n")[0]!.trim()
 
 /** What the person wrote while the thread worked and it hasn't read yet, oldest first. */
@@ -1292,7 +1294,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         }
         if (!merge) break
         const { head, main } = checked
-        const arrived = yield* conversations.deliver(now.target, branch, nameOf(entries), checked, (made) => append(id, run, { _tag: "merge", state: "started", head, main, ...made }))
+        const arrived = yield* conversations.deliver(now.target, givenOf(entries), checked, (made) => append(id, run, { _tag: "merge", state: "started", head, main, ...made }))
         if (arrived.ok) yield* append(id, run, { _tag: "merge", state: "done", head, main, ...arrived.made! })
         else if (!arrived.moved || tries === 2) yield* refuse(arrived.reason ?? `${now.target} kept changing while the checks ran. Try again.`, checked)
         if (arrived.ok || !arrived.moved) break

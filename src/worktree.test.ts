@@ -1099,7 +1099,8 @@ live("merges a conversation as one commit that is exactly what was checked, and 
     expect(git(dir, "rev-parse", "main")).toBe(commit)
     expect(git(dir, "rev-parse", "main^1", "main^2").split("\n")).toEqual([first, ready!.head])
     expect(git(dir, "rev-parse", "main^{tree}")).toBe(git(dir, "rev-parse", ready!.head + "^{tree}"))
-    expect(git(dir, "log", "--first-parent", "--format=%s", first + "..main")).toBe("Ship it now")
+    // Main's history can be public, so it has the work's own title and nothing of the person's message.
+    expect(git(dir, "log", "--first-parent", "--format=%B", first + "..main")).toBe("ship.txt")
     expect(git(dir, "status", "--porcelain")).toBe("")
     expect(yield* text(dir, "ship.txt")).toBe("ship.txt\n")
     // Nothing had moved, so nothing ran again.
@@ -1418,7 +1419,7 @@ live("ends a merge in one state, wherever a restart cut it", () =>
     })
     const prepared = Effect.fnUntraced(function* (head: string) {
       const main = git(dir, "rev-parse", "main")
-      const { commit } = yield* three.worktrees.conversations.prepare("ship-it-now", "Ship it", { head, main })
+      const { commit } = yield* three.worktrees.conversations.prepare("Ship it", { head, main })
       yield* log(id, { _tag: "merge", state: "started", head, main, commit })
       return commit
     })
@@ -1464,6 +1465,8 @@ live("merges a conversation once when new services start while the old ones are 
     const one = yield* start()
     const id = yield* one.turns.start(`Ship it now\n${commits("a.txt", "mine")}`, build)
     yield* reach(one.turns, id, stands("ready"))
+    // The name that the person gives it is the title on main.
+    yield* one.turns.rename(id, "Ship the first file")
     yield* Effect.promise(() => write(dir, "c.txt", "c\n"))
     const main = git(dir, "rev-parse", "main")
     yield* Effect.promise(() => writeFile(gate, ""))
@@ -1485,7 +1488,7 @@ live("merges a conversation once when new services start while the old ones are 
     expect(before).toContain('"state":"done"')
     yield* reach(two.turns, id, landed)
     yield* Effect.sleep("1 second")
-    expect(git(dir, "log", "--first-parent", "--format=%s", main + "..main")).toBe("Ship it now")
+    expect(git(dir, "log", "--first-parent", "--format=%s", main + "..main")).toBe("Ship the first file")
     yield* two.shutdown
     const last = yield* start()
     expect((yield* reach(last.turns, id, landed)).conversation?.merges).toHaveLength(1)
@@ -1909,7 +1912,7 @@ live("leaves main to whoever merged first when two copies of the app merge at on
     yield* Effect.promise(() => write(one.path(mine), "one.txt", "1\n"))
     yield* Effect.promise(() => write(two.path(theirs), "two.txt", "2\n"))
     const checked = [yield* Effect.uninterruptibleMask((restore) => one.conversations.check(mine, first, restore)), yield* Effect.uninterruptibleMask((restore) => two.conversations.check(theirs, second, restore))]
-    const [a, b] = [yield* one.conversations.prepare(first, "One", checked[0]!), yield* two.conversations.prepare(second, "Two", checked[1]!)]
+    const [a, b] = [yield* one.conversations.prepare("One", checked[0]!), yield* two.conversations.prepare("Two", checked[1]!)]
     // A copy that was killed while it merged leaves its lock behind.
     const gone = spawnSync(process.execPath, ["-e", ""]).pid
     yield* Effect.promise(() => writeFile(join(dir, ".git/adeptus-code-merge.lock"), String(gone)))
@@ -1929,15 +1932,15 @@ live("leaves main to whoever merged first when two copies of the app merge at on
     git(dir, "reset", "-q", "--hard", base)
     let begun = 0
     const both = yield* Effect.all([one, two].map(({ conversations }) =>
-      conversations.deliver("main", first, "One", checked[0]!, () => Effect.sync(() => { begun++ }))), { concurrency: 2 })
+      conversations.deliver("main", "One", checked[0]!, () => Effect.sync(() => { begun++ }))), { concurrency: 2 })
     expect(both.map(({ ok, made }) => [ok, made?.commit])).toEqual([[true, git(dir, "rev-parse", "main")], [true, git(dir, "rev-parse", "main")]])
     expect(begun).toBe(1)
     expect(git(dir, "log", "--first-parent", "--format=%s", base + "..main")).toBe("One")
     // One that was checked with an older main isn't merged, and leaves nothing behind.
-    expect(yield* two.conversations.deliver("main", second, "Two", checked[1]!, () => Effect.die("begun"))).toEqual({ ok: false, moved: true })
+    expect(yield* two.conversations.deliver("main", "Two", checked[1]!, () => Effect.die("begun"))).toEqual({ ok: false, moved: true })
     // What is on main by another way has no merge to show.
     git(dir, "reset", "-q", "--hard", checked[0]!.head)
-    expect(yield* one.conversations.deliver("main", first, "One", checked[0]!, () => Effect.die("begun"))).toMatchObject({ ok: false, reason: expect.stringContaining("already on main") })
+    expect(yield* one.conversations.deliver("main", "One", checked[0]!, () => Effect.die("begun"))).toMatchObject({ ok: false, reason: expect.stringContaining("already on main") })
   }))
 
 live("keeps the folder of a merged conversation while anything in it is nowhere else", () =>
