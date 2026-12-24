@@ -10,6 +10,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Accounts, makeAccounts } from "./accounts.server"
 import { app } from "./app"
 import { options } from "./app.server"
+import { builtInJobs } from "./crew"
 import { live } from "./live.fake"
 import { threadServices } from "./threads.server"
 import { makeWorkingTree, WorkingTree } from "./tree.server"
@@ -871,7 +872,7 @@ live("gives a new conversation its own worktree before its first turn, and all o
     git(dir, "add", "-A")
     git(dir, "commit", "-qm", "settings")
     const first = git(dir, "rev-parse", "main")
-    const { turns, worktrees } = yield* start()
+    const { turns, worktrees } = yield* start(true, undefined, builtInJobs)
     // Also in Plan mode, since it can't move later.
     const planned = yield* turns.start("Fix it", { ...build, mode: "plan" })
     const plan = yield* call("Fix it")
@@ -1821,7 +1822,7 @@ live("clears what an ended commit left before the next turn, and lists a merge o
 live("says where each thread of a conversation works, and what its helpers merged into it", () =>
   Effect.gen(function* () {
     const { git, start, call } = yield* conversing
-    const { turns } = yield* start()
+    const { turns } = yield* start(true, undefined, builtInJobs)
     const lead = yield* turns.start("Lead it\nHOLD", build)
     const { token, cwd } = yield* call("Lead it")
     const base = git(cwd, "rev-parse", "HEAD")

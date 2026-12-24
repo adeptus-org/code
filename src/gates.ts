@@ -125,6 +125,9 @@ export const gatesOf = (jobs: Jobs, crew: ReadonlyArray<Crewed>, { since, writte
   }
 }
 
+/** What an agent said, with the period that it may have left out. */
+export const sentence = (text = "") => text.trim() === "" || /[.!?…]$/.test(text.trim()) ? text.trim() : text.trim() + "."
+
 export const unmetIn = (gates: ReadonlyArray<Gate>) => gates.find(({ state }) => state !== "passed")
 
 const look = ({ job }: Gate) => job.starts === "merge" ? { done: "reviewed", noun: "review" } : { done: "tested", noun: "test" }
@@ -133,7 +136,7 @@ export const gateWords = (gate: Gate) => {
   const { job, state, helper, text, fails } = gate
   const { done, noun } = look(gate)
   const says = job.may === "change" ? `${job.name} hasn't done its part yet.`
-    : state === "failed" ? `Its ${noun} failed${fails >= maxFails ? ` ${fails} times in a row` : ""}. ${text ?? ""}`.trim()
+    : state === "failed" ? `Its ${noun} failed${fails >= maxFails ? ` ${fails} times in a row` : ""}. ${sentence(text)}`.trim()
     : `Not ${done} yet.` + (state === "silent" && helper ? ` "${helper.name}" ended without saying whether it passes.` : "")
   return `${says} To go on without it, turn off ${job.name} in Crew.`
 }
@@ -152,8 +155,8 @@ export const dueNote = (gates: ReadonlyArray<Gate>) => {
 /** What a commander is told of a verdict, or of a turn that ended without one. */
 export const verdictNote = (job: NonNullable<Message["job"]>, verdict: { readonly ok?: boolean | undefined; readonly text?: string | undefined }) => {
   if (verdict.ok === undefined) return "\n\nIt gave NO verdict, so this is no pass. Ask the same helper for it with send_message: it only has to call verdict, not do its job again."
-  if (verdict.ok) return `\n\nVerdict: it passes. ${verdict.text ?? ""}`
-  return `\n\nVerdict: it does NOT pass. ${verdict.text ?? ""}\nSend this to the helper that built it, or fix it yourself if you built it. ` + (job.starts === "merge"
+  if (verdict.ok) return `\n\nVerdict: it passes. ${sentence(verdict.text)}`
+  return `\n\nVerdict: it does NOT pass. ${sentence(verdict.text)}\nSend this to the helper that built it, or fix it yourself if you built it. ` + (job.starts === "merge"
     ? "You are told when to have this same helper look at the fix."
     : "In the same turn, ask this same helper with send_message to check only the fix: it waits in the line until the fix is in.")
 }

@@ -3,7 +3,8 @@ import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/pro
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Option, Scope } from "effect"
-import type { ThreadSummary } from "./threads"
+import { builtInJobs } from "./crew"
+import type { Jobs, ThreadSummary } from "./threads"
 import { makeTurns } from "./turns.server"
 import { makeWorktrees } from "./worktree.server"
 
@@ -55,6 +56,26 @@ export const conversing = Effect.gen(function* () {
   })
   const script = `
     const fs = require("node:fs"), { execSync } = require("node:child_process"), calls = ${JSON.stringify(calls)}
+    // Codex's app-server, which only holds until its release.
+    const codex = () => {
+      const out = (line) => console.log(JSON.stringify(line)), threadId = crypto.randomUUID()
+      const sandbox = { "read-only": "readOnly", "workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess" }
+      let token
+      require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+        const { id, method, params } = JSON.parse(line)
+        if (id === undefined) return
+        const open = method === "thread/start" || method === "thread/resume"
+        if (open) token = params.config.mcp_servers["adeptus-code"].http_headers.Authorization.slice(7)
+        out({ id, result: open ? { thread: { id: threadId }, model: params.model, modelProvider: "openai", approvalPolicy: params.approvalPolicy, approvalsReviewer: params.approvalsReviewer, sandbox: { type: sandbox[params.sandbox] } }
+          : method === "account/read" ? { account: { type: "chatgpt" } }
+          : method === "hooks/list" ? { data: [{ hooks: [{ key: "/<session-flags>/config.toml:pre_tool_use:0:0", currentHash: "test", trustStatus: "trusted", enabled: true }] }] } : {} })
+        if (method !== "turn/start") return
+        const prompt = params.input[0].text
+        fs.appendFileSync(calls, JSON.stringify({ token, prompt, cwd: process.cwd(), args: process.argv.slice(1) }) + "\\n")
+        const timer = setInterval(() => { if (prompt.includes("HOLD") && !fs.existsSync(calls + token)) return; clearInterval(timer); out({ method: "turn/completed", params: { threadId, turn: { status: "completed", durationMs: 1 } } }) }, 10)
+      })
+    }
+    const claude = () => {
     const token = JSON.parse(process.argv[process.argv.indexOf("--mcp-config") + 1]).mcpServers["adeptus-code"].headers.Authorization.slice(7)
     const say = (line) => console.log(JSON.stringify(line))
     let prompt = ""
@@ -71,15 +92,19 @@ export const conversing = Effect.gen(function* () {
       const end = () => say({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 })
       if (results || !last.includes("HOLD")) return end()
       const timer = setInterval(() => { if (fs.existsSync(calls + token)) { clearInterval(timer); end() } }, 10)
-    })`
+    })
+    }
+    process.argv.includes("--mcp-config") ? claude() : codex()`
   // A shell starts in a few milliseconds, and node on a Mac can take most of a second.
   const named = (name: string) => ["sh", "-c", `while [ -e '${gate}' ]; do sleep 0.02; done; echo ${name} >> '${ran}'; if [ -e broken ]; then echo "a.test.ts broke"; exit 1; fi`]
-  const start = (branches = true, keepFor?: "0 millis") => Effect.gen(function* () {
+  /** Without `jobs`, the crew has nobody that tests, so that a builder's work is done once it is in. */
+  const start = (branches = true, keepFor?: "0 millis", jobs: Jobs = builtInJobs.map((job) => ({ ...job, on: job.id === "builder" }))) => Effect.gen(function* () {
     const scope = yield* Scope.make()
     // Also when the test ends without its shutdown, or no one would end the agents that hold.
     yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
     const worktrees = yield* makeWorktrees({ root: dir, checks: [named("types"), named("tests")] })
     const turns = yield* Scope.provide(makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir: join(kept, "threads"), messages: true, worktrees, branches, ...(keepFor && { keepFor }) }), scope)
+    yield* turns.keepUsual(jobs)
     yield* turns.resume
     return { turns, worktrees, shutdown: Scope.close(scope, Exit.void) }
   })

@@ -1,7 +1,7 @@
 import { Cause, Clock, Context, Deferred, Effect, Fiber, FiberHandle, Layer, Match, Option, PubSub, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
 import { Loads, Store } from "@adeptus/core/advanced"
 import type { RefreshStatus } from "@adeptus/core/web"
-import { Decision, LineNotice, Message, Notice, readPrompt, Result, Stopped, Unready, type Asked } from "./prompt"
+import { Decision, Due, LineNotice, Message, Notice, readPrompt, Result, Stopped, Unready, type Asked } from "./prompt"
 import { Actions, Ask, Check, defaultEffort, Effort, Jobs, Merged, Mode, Model, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type FileChange, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
@@ -58,6 +58,12 @@ export const TurnEvent = Schema.Union([
     lined: Schema.optional(Schema.Boolean),
     // Set when the server started this turn only to say that the line waits: for the helper `thread`, and why.
     line: Schema.optional(LineNotice),
+    // The jobs that this prompt tells their commander to start. Being listed here is what marks that as told, for
+    // this work. It can come with results.
+    due: Schema.optional(Due),
+    // On the first turn of a thread that leads a conversation: the jobs before the merge count from its start. In one from
+    // before that, they count once a builder starts that is newer.
+    gated: Schema.optional(Schema.Boolean),
     ...Choice,
     // Left out by logs written before turns recorded an effort: what they ran at isn't known.
     effort: Schema.optional(Effort),
@@ -128,7 +134,8 @@ export const TurnEvent = Schema.Union([
   // A thread this one's agent created.
   Schema.TaggedStruct("child", { thread: Schema.String }),
   // A question for the user, which the inbox shows.
-  Schema.TaggedStruct("ask", Ask.fields),
+  // `job` is one that failed too often, if that led to it: turning that job off takes the question back.
+  Schema.TaggedStruct("ask", { ...Ask.fields, job: Schema.optional(Schema.String) }),
   // What a commander sent to a helper from the person's message about it. The helper's log has it only
   // once it is read, which a Stop or a restart can prevent.
   Schema.TaggedStruct("passed", { thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String }),

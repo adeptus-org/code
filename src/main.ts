@@ -18,6 +18,8 @@ const leftOutOf = (why = "") => {
 }
 /** Why a conversation isn't ready, in a few words. `line` is what a failed check said. */
 export const holdOf = (why = "It isn't ready"): { readonly why: string; readonly line?: string | undefined } => {
+  const verdict = /^((?:Its|Not) [^.]+)\. ([^]*?) ?To go on without it, turn off /.exec(why)
+  if (verdict) return { why: verdict[1]!, line: verdict[2] || undefined }
   // A path has dots of its own, so the sentence ends where one is followed by a space.
   const conflict = /^It conflicts with (\S+) in (.*?)\.(?:\s|$)/.exec(why)
   if (conflict) return { why: `Conflict with ${conflict[1]} in ${conflict[2]}` }
@@ -54,13 +56,14 @@ export const distance = ({ ahead, behind }: Pick<Conversation, "ahead" | "behind
   ahead === undefined ? "" : (ahead === 0 && !behind ? `Even with ${main}` : `${plural(ahead, "commit")} ahead of ${main}${behind ? `, ${behind} behind` : ""}`)
 
 /** What the button says that has a conversation checked again. */
-export const againText = "Check again and merge"
+export const againText = ({ needs }: Pick<Conversation, "needs">) => needs === undefined ? "Check again and merge" : "Check again"
 /** Whether the person can have the conversation that `lead` leads checked again, and merged if that passes. The
  * server refuses it while something isn't committed, which a conflict in the files is too, or while somebody
  * asks. It would leave out what a helper still has. Right after a turn the checks start by themselves. */
 export const canCheckAgain = ({ conversation, ask }: Pick<ThreadSummary, "conversation" | "ask">, helpers: ReadonlyArray<Pick<ThreadSummary, "ask">>): boolean =>
   conversation?.state === "held" && conversation.head !== undefined && conversation.clean === true && Boolean(conversation.ahead) && conversation.left.length === 0
-    && (conversation.why !== unchecked || conversation.away === true) && [ask, ...helpers.map(({ ask }) => ask)].every((ask) => ask === undefined)
+    // The checks don't help with what a job of the crew has still to say.
+    && (conversation.needs === undefined || conversation.why !== conversation.needs) && (conversation.why !== unchecked || conversation.away === true) && [ask, ...helpers.map(({ ask }) => ask)].every((ask) => ask === undefined)
 /** Whether the checks run again before the merge that the person asked for, because they had not passed. */
 export const checksAgain = ({ state, tries, checkedAt }: Conversation) => state === "merging" && (tries > 0 || checkedAt === undefined)
 
@@ -70,7 +73,7 @@ export const queues = ({ state, why }: Conversation) => state === "merging" && w
 /** Whether the merge can be pressed is in `state`, and for one that was held back in `again`. This says why it can't,
  * or what it will do. `left` are the names of the helpers whose work isn't in the branch. */
 export const mergeWords = (conversation: Conversation, main: string, { files, crewed, left, again = false }: { readonly files: number; readonly crewed: boolean; readonly left: ReadonlyArray<string>; readonly again?: boolean }): string => {
-  const { state, why, ahead, away, clean } = conversation
+  const { state, why, ahead, away, clean, needs } = conversation
   const hold = holdOf(why)
   const waits = state === "held" ? leftOutOf(why) : undefined
   const held = `${hold.why}.${hold.line ? " " + hold.line : ""}`
@@ -81,7 +84,7 @@ export const mergeWords = (conversation: Conversation, main: string, { files, cr
     Match.when("checking", () => "The checks are running on its branch. You can merge once they pass."),
     Match.when("ready", () => "The checks passed on its branch."),
     Match.when("merging", () => queues(conversation) ? "It waits until another conversation is merged. Then the checks run again, and it is merged if they pass." : checksAgain(conversation) ? "The checks are running on its branch again. It is merged once they pass." : `It is being merged. If ${main} has moved, the checks run again first.`),
-    Match.when("held", () => again ? `The checks run again, and it is merged if they pass. ${heldBefore(why)}` : waits !== undefined ? `You can't merge it yet. ${why}` : `You can't merge it yet. ${held}${edits}`),
+    Match.when("held", () => again ? `The checks run again${needs === undefined ? ", and it is merged if they pass" : ""}. ${heldBefore(why)}` : needs !== undefined && why === needs ? `You can't merge it yet. ${why}` : waits !== undefined ? `You can't merge it yet. ${why}` : `You can't merge it yet. ${held}${edits}`),
     Match.when("merged", () => `Everything it changed is on ${main}.`),
     Match.when("unchanged", () => "There is nothing to merge."),
     Match.exhaustive,

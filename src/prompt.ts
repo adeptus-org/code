@@ -67,6 +67,10 @@ export type Stopped = typeof Stopped.Type
 export const LineNotice = Schema.Struct({ thread: Schema.String, reason: Schema.String })
 export type LineNotice = typeof LineNotice.Type
 
+/** The jobs that have to pass next, such as a test once the builders are done, and the commit that is to pass. */
+export const Due = Schema.Struct({ moment: Starts.pick(["builders", "merge"]), jobs: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })), work: Schema.String })
+export type Due = typeof Due.Type
+
 /** Why a conversation can't be merged yet, or a builder's work isn't finished, and how many times in a row its thread was told so. */
 export const Unready = Schema.Struct({ reason: Schema.String, tries: Schema.Number })
 export type Unready = typeof Unready.Type
@@ -96,6 +100,7 @@ export const Asked = Schema.Union([
   Schema.TaggedStruct("Decision", Decision.fields),
   Schema.TaggedStruct("Unready", Unready.fields),
   Schema.TaggedStruct("Line", LineNotice.fields),
+  Schema.TaggedStruct("Due", Due.fields),
 ])
 export type Asked = typeof Asked.Type
 
@@ -125,7 +130,7 @@ const legacyNotes = (text: string): ReadonlyArray<Note> => {
 }
 
 /** Reads a prompt from a thread's log. */
-export const readPrompt = ({ text, forwarded, from, results, notices, stops, decision, unready, line, about }: {
+export const readPrompt = ({ text, forwarded, from, results, notices, stops, decision, unready, line, due, about }: {
   readonly text: string
   readonly forwarded?: boolean | undefined
   readonly from?: ReadonlyArray<Message> | undefined
@@ -135,6 +140,7 @@ export const readPrompt = ({ text, forwarded, from, results, notices, stops, dec
   readonly decision?: typeof Decision.Type | undefined
   readonly unready?: Unready | undefined
   readonly line?: LineNotice | undefined
+  readonly due?: Due | undefined
   readonly about?: string | undefined
 }): Asked => {
   if (decision) return { _tag: "Decision", ...decision }
@@ -142,6 +148,7 @@ export const readPrompt = ({ text, forwarded, from, results, notices, stops, dec
   if (notices?.length) return { _tag: "Notices", notices }
   if (stops?.length) return { _tag: "Stops", stops }
   if (line) return { _tag: "Line", ...line }
+  if (due) return { _tag: "Due", ...due }
   // A person can paste one of these texts. Only the server's own prompts are messages.
   const failed = unready ?? (forwarded === true ? legacyUnready(text) : undefined)
   if (failed) return { _tag: "Unready", ...failed }

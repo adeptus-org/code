@@ -9,8 +9,8 @@ import { aboutJob, alsoOf, builtInJobs, changeJob, crewLimit, isAway, mayDecide,
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
 import { Palette, PickBeside } from "./palette"
-import { readPrompt, type Asked as Prompted, type Note, type Notice as HealthNotice, type Result, type Stopped } from "./prompt"
-import { describeStep, doing, doingNow, editPreviews, stepsSentence } from "./step"
+import { readPrompt, type Asked as Prompted, type Due, type Note, type Notice as HealthNotice, type Result, type Stopped } from "./prompt"
+import { describeStep, doing, doingNow, editPreviews, isRefused, stepsSentence } from "./step"
 import { backgroundCommands, Choice, LiveFeed, SideTurn, Turn, type Landed, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
   actionsEndpoint,
@@ -901,7 +901,7 @@ const healthEnd = (ui: Page.TemplateUI, thread: ThreadSummary, pulse: Pulse) => 
   const bad = unwell.includes(pulse.health.word)
   const waits = pulse.health.word === "Waiting" && thread.state === "done" && troubleOf(thread) === undefined
   // Someone chose this, so it says more than what became of the work.
-  const stopped = pulse.health.word === "Stopped"
+  const stopped = pulse.health.word === "Stopped" || pulse.health.word === "Built"
   if (!bad && !waits && !stopped && (thread.state !== "running" || thread.worktree?.state === "merging")) return cardEnd(ui, thread)
   return [ui.el("div", { class: "card-end", "data-tone": bad ? "fault" : "plain" }, ui.el("div", {}, ui.el("strong", {}, healthLine(pulse)),
     ...(pulse.told ? [ui.el("span", {}, "The commander wrote: " + pulse.told.text)] : [])))]
@@ -1536,10 +1536,11 @@ const drawNote = (ui: Page.TemplateUI, { thread: id, name, turn, at, text, yours
 }
 
 /** What came of a helper's turn. A log from before that was kept says nothing. */
-const resultEnd = (ui: Page.TemplateUI, { ok, commit, held }: Result, branched: boolean) => {
-  const end = (tone: "accent" | "fault", mark: Page.TemplateNode, ...words: ReadonlyArray<Page.TemplateNode | string>) =>
+const resultEnd = (ui: Page.TemplateUI, { ok, commit, held, verdict }: Result, branched: boolean) => {
+  const end = (tone: "accent" | "fault" | "plain", mark: Page.TemplateNode | string, ...words: ReadonlyArray<Page.TemplateNode | string>) =>
     [ui.el("span", { class: "result-end", "data-tone": tone }, mark, ui.el("span", {}, ...words))]
   if (ok === false) return end("fault", icon(ui, "alert"), "Didn't finish")
+  if (verdict) return verdict.ok === undefined ? end("plain", "", "No verdict") : verdict.ok ? end("accent", icon(ui, "check"), "Passes") : end("fault", icon(ui, "alert"), "Doesn't pass")
   if (held !== undefined) return end("fault", notMerged(ui), branched ? "Not finished" : "Not merged")
   return commit === undefined ? [] : branched ? end("accent", icon(ui, "check"), "Finished") : end("accent", icon(ui, "gitMerge"), "Merged ", ui.el("code", {}, commit))
 }
@@ -1560,7 +1561,7 @@ const drawResults = (ui: Page.TemplateUI, all: ReadonlyArray<Result>, { others, 
       const thread = others.find(({ id }) => id === result.thread)
       return ui.el("li", { key: result.thread },
         thread ? glyph(ui, thread, true) : ui.el("span", { class: "glyph" }),
-        ui.el("div", {}, nameIn(ui, thread), ...(result.said ? [ui.el("p", {}, result.said)] : [])),
+        ui.el("div", {}, nameIn(ui, thread), ...(result.verdict?.text ?? result.said ? [ui.el("p", {}, result.verdict?.text ?? result.said ?? "")] : [])),
         ...resultEnd(ui, result, branched))
     })))
 }
@@ -1607,6 +1608,14 @@ const drawLine = (ui: Page.TemplateUI, { thread: id, reason }: { readonly thread
       ui.el("span", { class: "result-end", "data-tone": "plain" }, "Waiting"))))
 }
 
+/** What has to pass next, as the server told the commander once it was due. */
+const drawDue = (ui: Page.TemplateUI, { moment, jobs }: Due) =>
+  ui.el("section", { class: "results", "aria-label": "What has to pass next" },
+    ui.el("strong", {}, moment === "merge" ? "The checks passed. One thing is left before you can merge" : "The builders are done"),
+    ui.el("ul", {}, ...jobs.map(({ id, name }) => ui.el("li", { key: id }, ui.el("span", { class: "glyph" }, icon(ui, "hourglass", { size: 14 })),
+      ui.el("div", {}, ui.el("strong", {}, name), ui.el("p", {}, moment === "merge" ? "Looks at all of it before the merge" : "Checks their work before it counts as done")),
+      ui.el("span", { class: "result-end", "data-tone": "plain" }, "Next")))))
+
 /** The merge of a conversation into the main branch, below the turn it came after: what each helper brought to it. */
 const drawMerge = (ui: Page.TemplateUI, { commit, at, on, added = 0, removed = 0, packages, crew = [] }: ConversationMerge, { main, names }: MergedInto) => {
   const lines = (added: number | undefined, removed: number | undefined) => added === undefined || removed === undefined ? "" : added || removed ? ui.el("span", { class: "counts" }, ...counted(ui, added, removed)) : ui.el("small", {}, "No changes")
@@ -1638,6 +1647,7 @@ const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { starts, began, ...kn
     Words: (words) => drawWords(ui, words, known.crewed),
     Unready: (unready) => drawCheck(ui, unready, known.parent !== undefined),
     Line: (line) => drawLine(ui, line, known.others),
+    Due: (due) => drawDue(ui, due),
     Decision: ({ command, approved, text }) => ui.el("div", { class: "user-message" }, approved ? "Approved" : text, ui.el("code", {}, command)),
     Results: ({ results }) => drawResults(ui, results, known),
     Notices: ({ notices }) => drawNotices(ui, notices, known.others),
@@ -1744,7 +1754,7 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLin
       ui.el("code", { class: "label" }, info.detail),
       ui.el("span", { class: "dur", title: seconds(end - step.at) }, lines
         ? `${lines}${info.output?.endsWith("… cut short") ? "+" : ""} ${lines === 1 ? "line" : "lines"}`
-        : step.state === "done" ? seconds(end - step.at) : step.state),
+        : step.state === "done" ? seconds(end - step.at) : isRefused(step) ? "refused" : step.state),
     ),
   )
 }
@@ -1830,10 +1840,10 @@ const StepInspector = Page.component(
             ui.el("p", { class: "inspector-meta" }, `${step.name} · ${main ? props.main : props.side}`),
             ui.el("p", { class: "inspector-meta", "data-state": step.state },
               step.state === "running" ? `Running, started at ${seconds(step.at)}`
-                : `${step.state === "failed" ? "Failed" : "Done"} in ${seconds((step.ended ?? step.at) - step.at)}, at ${seconds(step.at)} into the turn`),
+                : isRefused(step) ? `Refused, at ${seconds(step.at)} into the turn` : `${step.state === "failed" ? "Failed" : "Done"} in ${seconds((step.ended ?? step.at) - step.at)}, at ${seconds(step.at)} into the turn`),
             ui.el("h3", {}, "Input"),
             codeBlock(ui, step.input || "Not recorded for this step."),
-            ui.el("h3", {}, step.state === "failed" ? "Error" : "Result"),
+            ui.el("h3", {}, isRefused(step) ? "Why it was refused" : step.state === "failed" ? "Error" : "Result"),
             // Logs from before results were kept read as empty, and the CLI words a tool's
             // empty answer itself, so an empty result was never recorded.
             codeBlock(ui, step.state === "running" && !step.output ? "The tool hasn't answered yet." : info?.output || "Not recorded for this step.", step.state === "failed")),
@@ -2797,7 +2807,8 @@ const HelperEnd = Page.component(
     const worked = early ? thread.worked && thread.worked / 1000 : elapsed
     // What it asks the person shows in the commander's thread.
     const health = thread.pulse?.health
-    const waitsFor = thread.state === "done" && thread.ask === undefined && health?.word === "Waiting" ? health.reason : ""
+    const waitsFor = thread.state === "done" && thread.ask === undefined && health?.word === "Waiting" ? "Waiting " + health.reason[0]!.toLowerCase() + health.reason.slice(1)
+      : health?.word === "Built" ? health.reason : ""
     return ui.el("div", { class: "helper-end" },
       ...(running ? [ui.el("p", { class: "now", key: "now" }, glyph(ui, { ...thread, state: "running", waiting: waiting !== "" || thread.inLine !== undefined }), waiting || lineWords(thread) || (step?.state === "running" ? doingNow(step) : "Working"))]
         : merging ? [ui.el("section", { class: "merge-card", key: "checking", "aria-label": worktree.shared ? "Checks" : "Merge" }, dockHead(ui, "checking", worktree.shared ? "Checking its work" : "Checking and merging", ""), mergeSteps(ui, { ...worktree, worked }, true))]
@@ -2809,7 +2820,7 @@ const HelperEnd = Page.component(
           ...(thread.aside ? [ui.el("p", { class: "halted", key: "aside" }, icon(ui, "squareFill"), "The commander set its work aside at " + sentAt(thread.aside.at))]
             : (early ? thread.state : stateOf(status)) === "stopped" || thread.stopped ? [ui.el("p", { class: "halted", key: "stopped" }, icon(ui, "squareFill"), haltedWords(thread.stopped))]
             : thread.stuck ? [ui.el("p", { class: "now", key: "stuck" }, icon(ui, "hourglass"), "The helpers behind it wait until this is fixed or set aside")]
-            : waitsFor ? [ui.el("p", { class: "now", key: "waits" }, icon(ui, "hourglass"), "Waiting " + waitsFor[0]!.toLowerCase() + waitsFor.slice(1))] : [])]))
+            : waitsFor ? [ui.el("p", { class: "now", key: "waits" }, icon(ui, "hourglass"), waitsFor)] : [])]))
   },
 )
 
@@ -2932,6 +2943,7 @@ const Dock = Page.component(
         ...(shows === "ask" ? [spacer(ui), stopButton("text", "stop")]
           : shows === "message" ? [spacer(ui), StopWhileRecording(ui, { key: "stop", id: pane + "-stop-turn", box: thread.id, attrs: stopping })] : []))]
       : waiting ? [ui.el("div", { class: "strip", key: "strip" }, icon(ui, "hourglass"), ui.el("strong", {}, waiting), spacer(ui), stopButton("text", "stop"))]
+      : thread.pulse?.health.word === "Built" ? [ui.el("div", { class: "strip", key: "strip" }, icon(ui, "hourglass"), ui.el("strong", {}, thread.pulse.health.reason))]
       : thread.worktree?.state === "merged" && thread.worktree.helps ? [ui.el("div", { class: "strip", key: "strip", "data-tone": "merged" }, icon(ui, "check"), ui.el("strong", {}, "Finished"))]
       : thread.worktree?.state === "merged" ? [ui.el("div", { class: "strip", key: "strip", "data-tone": "merged" }, icon(ui, "gitMerge"),
         ui.el("strong", {}, thread.worktree.target ? "Merged into " + thread.worktree.target : "Merged"), spacer(ui), ui.el("code", {}, thread.worktree.detail ?? ""))]
@@ -3075,7 +3087,7 @@ const BranchChanges = Page.component(
     const again = !unread && canCheckAgain(thread, helpers)
     return ui.el("div", { class: "branch-changes" },
       ui.el("div", { class: "branch-head" }, icon(ui, "gitBranch"), ui.el("span", { class: "branch-name", title: conversation.branch }, conversation.branch), ui.el("span", { class: "distance" }, distance(conversation, main))),
-      MergeForm(ui, { id: at + "-merge", thread: thread.id, conversation, intent, again, text: again ? againText : "Merge into " + main, words: unread ? "Reading its changes…" : mergeWords(conversation, main, { files: files.length, crewed: helpers.length > 0, left, again }) }),
+      MergeForm(ui, { id: at + "-merge", thread: thread.id, conversation, intent, again, text: again ? againText(conversation) : "Merge into " + main, words: unread ? "Reading its changes…" : mergeWords(conversation, main, { files: files.length, crewed: helpers.length > 0, left, again }) }),
       ...(file === undefined ? [] : [
         ui.el("ul", { class: "files", "aria-label": "Changed files" }, ...files.map(({ path, added, removed, created, deleted }) => ui.el("li", { key: path }, Press(ui, {
           id: at + "-branch-file-" + path.replace(/[^\w-]/g, "_"),
@@ -3620,7 +3632,7 @@ const AboveRow = Page.component(
         ...(!awayable || busy ? [] : [actions(ui, { label: "More for " + title, icon: "kebab" },
           ...(again && conversation?.head !== undefined ? [ui.el("form", { method: "post", key: "again-" + id, on: { submit: () => ui.state.set(conversation) } },
             ui.el("input", { type: "hidden", name: "thread", value: id }), ui.el("input", { type: "hidden", name: "head", value: conversation.head }),
-            Press(ui, { id: "again-" + id, submit: true, content: [againText], attrs: { ...intent } }))] : []),
+            Press(ui, { id: "again-" + id, submit: true, content: [againText(conversation)], attrs: { ...intent } }))] : []),
           awayForm(ui, "away-" + id, id, "away", putAway, Press(ui, { id: "put-away-" + id, submit: true, content: ["Put away"], attrs: { ...putAway } })))]),
         // With a key, since the menu before it goes meanwhile: made anew, it would forget that it was pressed.
         // At once, so that the press is seen and what had the focus has a place to give it to.
@@ -4235,6 +4247,7 @@ const standing = (thread: ThreadSummary): { readonly words: string; readonly mar
       Match.when(({ helpers = 0 }) => helpers > 0, () => ({ words: "Waiting", mark: "hourglass" as const, tone: "plain" as const })),
       Match.when(({ aside }) => aside !== undefined, () => ({ words: "Set aside", tone: "plain" as const })),
       Match.when({ state: "stopped" }, () => ({ words: "Stopped", tone: "plain" as const })),
+      Match.when(({ pulse }) => pulse?.health.word === "Built", ({ pulse }) => ({ words: pulse!.health.reason, mark: "hourglass" as const, tone: "plain" as const })),
       Match.when({ worktree: { state: "merged", helps: true } }, () => ({ words: "Finished", tone: "merged" as const })),
       Match.when({ worktree: { state: "merged" } }, () => ({ words: "Merged", mark: "gitMerge" as const, tone: "merged" as const })),
       Match.orElse(() => ({ words: "Finished", tone: "plain" as const })),

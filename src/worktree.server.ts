@@ -1125,6 +1125,13 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       const newest = heads.at(-1)
       return newest !== undefined && (yield* contains(root, newest, ref)) ? { ok: false, reason: `All of this conversation is already on ${target}.` } : undefined
     })
+    /** Whether a branch at `head` has all of `from`, and nothing new since but what is on the target. Undefined when git
+     * doesn't say. */
+    const onlyTakesIn = Effect.fn("Conversations.onlyTakesIn")(function* (from: string, head: string, target: string) {
+      if (!(yield* contains(root, from, head))) return (yield* commitOf(root, from)) === undefined || (yield* commitOf(root, head)) === undefined ? undefined : false
+      const { ok, out } = yield* git(root, "rev-list", "--no-merges", "--max-count=1", head, "^" + from, "^refs/heads/" + target)
+      return ok ? out.trim() === "" : undefined
+    })
     /** Merges what was checked into the target, as one commit, unless it is there already or the target has `moved`
      * since. All of it in one go, so that no other copy of the app can do the same meanwhile. `begin` records the
      * commit before the target gets it. */
@@ -1269,7 +1276,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       return { commit: last.out, undone: undone.length }
     }, Effect.uninterruptible)
 
-    const conversations = { spot, verify, leftIn, setAside, adopt, begin, reopen, home, discard, survey, facts, unsaved, unready, check, prepare, deliver, already, away, arrive, arrived, retire }
+    const conversations = { spot, verify, leftIn, setAside, adopt, begin, reopen, home, discard, survey, facts, unsaved, unready, check, prepare, deliver, already, onlyTakesIn, away, arrive, arrived, retire }
     /** Runs `use`, which changes the main folder, while no merge does. */
     const still = <A, E, R>(use: Effect.Effect<A, E, R>) => alone(root, use)
     return { path, modules, still, open, unfinishedMerge, land, remove, target, checks: checks.map((check) => check.join(" ")), conversations }

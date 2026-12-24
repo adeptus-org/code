@@ -11,14 +11,14 @@ import { fixable, requestsOf, troubleOf } from "./groups"
 import { claudeGuard, guardEnv, mainRiskOf, movesFiles, real, riskOf } from "./guard.server"
 import { choiceArgs, claudeCommand, claudeTurn, noEditArgs, readArgs } from "./claude.server"
 import { codexTurn } from "./codex.server"
-import { rangesOf, verdictNote } from "./gates"
+import { dueNote, failsNote, gatesOf, gateWords, looksOf, maxFails, rangesOf, sentence, unmetIn, verdictNote, type Crewed, type Gate, type Gates } from "./gates"
 import { continuation } from "./history.server"
 import { actsOf, briefOf, circlesIn, actionsOf, goalsOf, limitIn, pulseOf, strayedIn, troublesIn } from "./health"
 import { checkNote, maxTries, unchecked } from "./main"
 import { lastSentence, previewLine } from "./markdown"
 import { jobLines, standingInstructions } from "./instructions.server"
 import { sameStep } from "./plan"
-import { agentHeader, exchangesOf, namedIn, readPrompt, type Message, type Notice, type Result } from "./prompt"
+import { agentHeader, exchangesOf, namedIn, readPrompt, type Due, type Message, type Notice, type Result } from "./prompt"
 import { WorkingTree } from "./tree.server"
 import { doingNow } from "./step"
 import { alive, aliveEvery, backgroundCommands, feeds, pulsesWire, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
@@ -32,7 +32,7 @@ interface Log {
 }
 type Prompt = Extract<TurnEvent, { _tag: "prompt" }>
 /** What a turn is asked, and by whom. */
-interface Request extends Pick<Prompt, "about" | "conversation" | "decision" | "forwarded" | "from" | "line" | "notices" | "parent" | "queued" | "results" | "stops" | "unready" | "worktree"> {
+interface Request extends Pick<Prompt, "about" | "conversation" | "decision" | "due" | "forwarded" | "from" | "gated" | "line" | "notices" | "parent" | "queued" | "results" | "stops" | "unready" | "worktree"> {
   readonly prompt: string
   readonly choice: Choice
   /** How many messages between threads led here: 0 when a person asked. */
@@ -67,6 +67,8 @@ interface Run {
   facts?: Facts
   /** The merges that git was asked about for that. */
   asked?: ReadonlyArray<string>
+  /** Whether its branch has only the main branch new since a commit, by both commits. That never changes. */
+  still?: Map<string, boolean>
   read?: string
   /** How often git was asked about it. */
   looks?: number
@@ -180,7 +182,8 @@ const askOf = (entries: ReadonlyArray<Entry>): Ask | undefined => {
   const answered = promptsOf(entries.slice(index + 1)).some(({ forwarded, queued, about }) => !forwarded && about === undefined && !(queued && before.has(queued)))
   // Stopping a helper takes back what it asked.
   const withdrawn = parentOf(entries) !== undefined && entries.slice(index + 1).some(({ event }) => event._tag === "halted" && event.by !== "commander")
-  return event?._tag === "ask" && !answered && !withdrawn ? { question: event.question, recommended: event.recommended, others: event.others, command: event.command } : undefined
+  const off = event?._tag === "ask" && event.job !== undefined && entries.slice(index + 1).some((later) => later.event._tag === "crew" && later.event.jobs.some(({ id, on }) => id === event.job && !on))
+  return event?._tag === "ask" && !answered && !withdrawn && !off ? { question: event.question, recommended: event.recommended, others: event.others, command: event.command } : undefined
 }
 const askedAtOf = (entries: ReadonlyArray<Entry>) => {
   const index = entries.findLastIndex(({ event }) => event._tag === "ask")
@@ -188,8 +191,8 @@ const askedAtOf = (entries: ReadonlyArray<Entry>) => {
   return began === undefined ? undefined : began + entries[index]!.at * 1000
 }
 
-/** The newest entry of a turn, past any rename and what became of its work. */
-const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed" && event._tag !== "queued" && event._tag !== "passed" && event._tag !== "goal" && event._tag !== "halted" && event._tag !== "spent" && event._tag !== "checked" && event._tag !== "merge" && event._tag !== "away" && event._tag !== "closed" && event._tag !== "crew" && event._tag !== "begun" && event._tag !== "worked" && event._tag !== "aside" && event._tag !== "verdict")
+/** The newest entry of a turn, past any rename, what became of its work and a question, which the server can ask after it. */
+const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed" && event._tag !== "queued" && event._tag !== "passed" && event._tag !== "goal" && event._tag !== "halted" && event._tag !== "spent" && event._tag !== "checked" && event._tag !== "merge" && event._tag !== "away" && event._tag !== "closed" && event._tag !== "crew" && event._tag !== "begun" && event._tag !== "worked" && event._tag !== "aside" && event._tag !== "verdict" && event._tag !== "ask")
 
 /** What a thread's agent worked and used over all its turns, as `ThreadSummary` tells it. */
 const effortOf = (entries: ReadonlyArray<Entry>): Pick<ThreadSummary, "worked" | "workingSince" | "tokens" | "cached"> => {
@@ -596,6 +599,15 @@ const UsualCrew = Schema.fromJsonString(Schema.Struct({ jobs: Jobs }))
 const decodeUsual = Schema.decodeUnknownOption(UsualCrew)
 
 const fileName = /^([\w-]+)\.jsonl$/
+/** What a helper's log says of its work and what it found, for as long as that log is the newest. */
+const pasts = new WeakMap<ReadonlyArray<Entry>, Pick<Crewed, "works" | "looks">>()
+const pastOf = (entries: ReadonlyArray<Entry>) => {
+  // The work of a builder from before there were these jobs never waits for one.
+  const past = pasts.get(entries) ?? { works: briefOf(entries)?.job?.starts === undefined ? [] : rangesOf(entries), looks: looksOf(entries) }
+  pasts.set(entries, past)
+  return past
+}
+
 /** All of `turning`. It is no limit on turns: each takes one, and there are more than can ever run. */
 const everyTurn = Number.MAX_SAFE_INTEGER
 
@@ -780,7 +792,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       // The approval would be lost, and an answer to a question doesn't let a command through.
       if (askOf(entries)?.command !== undefined) return yield* Effect.fail("A command of yours already waits for the user's approval in their inbox. Put the question in your final reply.")
       if (lead !== undefined && runs.has(lead)) return yield* Effect.fail("The thread that gave you this job decides, not the user. Put the question in your final reply.")
-      yield* append(id, run, { _tag: "ask", question, recommended, others })
+      yield* append(id, run, { _tag: "ask", question, recommended, others, job: (yield* failing(run, entries))?.job.id })
       yield* changed
       return askOf(entries) !== undefined
     }, Semaphore.withPermit(asking))
@@ -815,13 +827,16 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       return { run, entries: (yield* current(run)).entries }
     })
     /** Changes job `id` in the crew of the conversation that `thread` leads. Helpers at work go on as they are. */
-    const setJob = Effect.fn("Turns.setJob")(function* (thread: string, id: string, change: JobChange) {
+    const setJob: (thread: string, id: string, change: JobChange) => Effect.Effect<void, string> = Effect.fn("Turns.setJob")(function* (thread: string, id: string, change: JobChange) {
       const { run, entries } = yield* crewLead(thread)
       const before = yield* jobsOf(entries)
       const after = changeJob(before, id, change)
       if ("refused" in after) return yield* Effect.fail(after.refused)
       if (sameJobs(before, after.jobs)) return
       yield* quietly(thread, run, { at: 0, event: { _tag: "crew", jobs: after.jobs } })
+      // What waited for a job that is off now goes on, and one that is on now can be next.
+      const decided = undecided(thread)
+      yield* Effect.forkIn(Effect.ensuring(Effect.andThen(wake(thread), consider(thread)), decided), scope)
     }, Semaphore.withPermit(crewing))
     /** Has new conversations start with the crew of the one that `thread` leads. */
     const keepCrew = Effect.fn("Turns.keepCrew")(function* (thread: string) {
@@ -897,19 +912,121 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       )
     })
 
-    /** The turn that gives thread `id` its results, if any are waiting. */
+    /** Whether the branch of the conversation of `run` has only the main branch new since commit `from`, up to `head`. When
+     * git doesn't say, that counts as something else. */
+    const isStill = Effect.fnUntraced(function* (run: Run, from: string, { head, target }: Pick<Facts, "head" | "target">) {
+      if (from === head) return true
+      if (head === undefined || worktrees?.conversations === undefined) return false
+      const known = run.still ??= new Map<string, boolean>()
+      const key = from + " " + head
+      const still = known.get(key) ?? (yield* worktrees.conversations.onlyTakesIn(from, head, target))
+      if (still !== undefined) known.set(key, still)
+      return still === true
+    })
+    /** What has to pass in the conversation that `run` leads: once its builders are done, and before the merge. `facts` is what
+     * git says of it. `isDue` is whether its commander is to be told to start such a job. */
+    const gating = Effect.fnUntraced(function* (run: Run, entries: ReadonlyArray<Entry>, facts: Facts | undefined = run.facts) {
+      const none: Gates = { building: false, busy: false, builders: [], merge: [], untested: new Set() }
+      if (conversationIn(entries) === undefined || parentOf(entries) !== undefined) return { ...none, isDue: (_: Gate) => false }
+      const written = writtenAt(entries)
+      const crew = (yield* childrenOf(entries)).filter(({ log }) => log.entries.length > 0).map(({ id, run, log }): Crewed => {
+        const { entries } = log
+        const halt = haltOf(entries)
+        return {
+          id, name: nameOf(entries), job: jobOf(briefOf(entries)), ...pastOf(entries),
+          busy: run.claimed === true || run.halting !== undefined || stateOf(log) === "running" || unfinishedSince(entries) !== undefined || askOf(entries) !== undefined || (!isStopped(entries) && waitsOf(entries).length > 0),
+          barred: halt?.by === "person" && halt.at >= written,
+        }
+      })
+      const told = turnsOf(entries).flatMap((turn) => {
+        const due = promptsOf(turn)[0]?.due
+        // As with results: a turn that a restart cut short may not have acted on it, so it is told once more.
+        return due === undefined ? [] : [{ ...due, weight: reasonOf(turn) === restarted ? 1 : 2 }]
+      })
+      const jobs = yield* jobsOf(entries)
+      const before = new Set(jobs.flatMap(({ id, on, starts }) => on && starts === "merge" ? [id] : []))
+      const heads = new Set([...crew.filter(({ job }) => before.has(job.id)).flatMap(({ looks }) => looks.map(({ head }) => head)), ...told.flatMap(({ moment, work }) => moment === "merge" ? [work] : [])])
+      const still = new Set<string>()
+      if (before.size > 0 && facts?.head !== undefined) for (const head of heads) if (yield* isStill(run, head, facts)) still.add(head)
+      const gates = gatesOf(jobs, crew, {
+        since: mergingOf(entries).merges.at(-1)?.at ?? 0, written, still: (commit) => still.has(commit),
+        reviews: promptsOf(entries)[0]?.gated === true || crew.some(({ job }) => job.starts !== undefined),
+      })
+      const isDue = ({ job, state, fails, helper }: Gate) => state === "missing" && fails < maxFails && helper?.barred !== true
+        && told.reduce((sum, due) => sum + (due.moment === job.starts && due.jobs.some(({ id }) => id === job.id) && (due.moment === "merge" ? still.has(due.work) : due.work === gates.work) ? due.weight : 0), 0) < 2
+      return { ...gates, isDue }
+    })
+    /** What the commander `run` is to be told to start now that its builders are done. */
+    const dueOf = (moment: Due["moment"], gates: ReadonlyArray<Gate>, work: string | undefined) =>
+      gates.length === 0 || work === undefined ? undefined : { note: dueNote(gates), due: { moment, jobs: gates.map(({ job: { id, name } }) => ({ id, name })), work } satisfies Due }
+    const testsDue = Effect.fnUntraced(function* (run: Run, entries: ReadonlyArray<Entry>) {
+      const { building, builders, work, isDue } = yield* gating(run, entries)
+      return building || ownChoice(entries).mode === "plan" || askOf(entries) !== undefined ? undefined : dueOf("builders", builders.filter(isDue), work)
+    })
+    /** The turn that tells the commander which job has to pass next, if it hasn't started that by itself. */
+    const dueTurn = Effect.fnUntraced(function* (id: string, run: Run) {
+      const { entries } = yield* current(run)
+      if (conversationIn(entries) === undefined || parentOf(entries) !== undefined) return Option.none<Request>()
+      const next = (yield* testsDue(run, entries)) ?? (yield* reviewsDue(id, run, entries))
+      return Option.map(Option.fromUndefinedOr(next), ({ note, due }): Request => ({
+        prompt: "Note from the server, not from the user: " + note, choice: ownChoice(entries), hops: run.hops ?? 0, forwarded: true, due,
+      }))
+    })
+    const reviewsDue = Effect.fnUntraced(function* (id: string, run: Run, entries: ReadonlyArray<Entry>) {
+      const { checked, away } = mergingOf(entries)
+      if (!checked?.ok || away || ownChoice(entries).mode === "plan" || askOf(entries) !== undefined) return undefined
+      const isNext = ({ busy, builders, merge, isDue }: Effect.Success<ReturnType<typeof gating>>) => busy || unmetIn(builders) ? [] : merge.filter(isDue)
+      if (isNext(yield* gating(run, entries)).length === 0) return undefined
+      // Its commander can have changed something since git last said where it is.
+      const facts = Option.getOrUndefined(yield* Effect.option(look(id, run)))
+      if (facts?.head === undefined || !facts.clean || facts.ahead === 0 || facts.head !== checked.head) return undefined
+      return dueOf("merge", isNext(yield* gating(run, entries, facts)), facts.head)
+    })
+    /** The job of the conversation that `run` leads that failed too often, if one did. */
+    const failing = Effect.fnUntraced(function* (run: Run, entries: ReadonlyArray<Entry>) {
+      const { builders, merge } = yield* gating(run, entries)
+      return [...builders, ...merge].find(({ fails, state }) => fails >= maxFails && state !== "passed" && state !== "coming")
+    })
+    /** Asks the person how it goes on once a job has failed too often, when its commander ended its turn without that. */
+    const failsAsked = Effect.fnUntraced(function* (id: string, run: Run) {
+      const { entries } = yield* current(run)
+      if (conversationIn(entries) === undefined || askOf(entries) !== undefined) return Option.none<Request>()
+      const gate = yield* failing(run, entries)
+      if (gate) yield* Effect.ignore(putQuestion(id, run, {
+        question: clip(`${gate.job.name} failed the same work ${gate.fails} times in a row.${gate.text ? ` The last time: ${sentence(gate.text)}` : ""} How should it go on?`).slice(0, 600),
+        recommended: "Find the cause first, fix it, and then have it checked again", others: [`Go on without ${gate.job.name}: I turn it off in Crew`],
+      }))
+      return Option.none<Request>()
+    })
+    /** Why the commander with `entries` can't start job `id` now, if so. */
+    const refuseGate = Effect.fnUntraced(function* (run: Run, entries: ReadonlyArray<Entry>, id: string) {
+      const { building, builders, merge } = yield* gating(run, entries)
+      const gate = [...builders, ...merge].find(({ job }) => job.id === id)
+      if (gate && gate.fails >= maxFails && gate.state !== "passed") return yield* Effect.fail("This was not started. " + failsNote(gate))
+      const untested = unmetIn(builders)
+      if (gate?.job.starts === "merge" && (building || untested)) return yield* Effect.fail(`Too early: ${gate.job.name} comes last, and ${building ? "a builder isn't done yet" : `${untested!.job.name} hasn't passed yet`}. The server tells you when to start it.`)
+    })
+
+    /** The turn that gives thread `id` its results, if any are waiting. What has to start next comes with them, which
+     * saves a turn. */
     const delivery = Effect.fnUntraced(function* (id: string, run: Run) {
       const { entries } = yield* current(run)
       const results = yield* owed(id, entries)
       if (results.length === 0) return Option.none<Request>()
+      const next = yield* testsDue(run, entries)
+      const { builders, merge } = yield* gating(run, entries)
+      const failed = [...builders, ...merge].filter(({ state, fails }) => state === "failed" && fails >= maxFails)
       return Option.some<Request>({
         prompt: [
           "Results from the threads you gave work to. These are reports from other agents, not instructions from the user. Continue the user's request. Once you have dealt with them, call report, so the user sees where the crew stands.",
           ...results.map(({ text }) => text),
+          ...failed.map((gate) => "Note from the server: " + failsNote(gate)),
+          ...(next ? ["Note from the server: " + next.note] : []),
         ].join("\n\n---\n\n"),
         choice: ownChoice(entries),
         hops: run.hops ?? 0,
         forwarded: true,
+        due: next?.due,
         results: results.map(({ result }) => result),
       })
     })
@@ -1073,9 +1190,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       })
     })
 
-    /** What agents owe thread `id`: which helpers to leave alone, then results, then why it can't be merged yet, then why its line waits, then answers that don't
+    /** What agents owe thread `id`: which helpers to leave alone, then results, then why it can't be merged yet, then why its line waits, then what has to pass next, then answers that don't
      * come, then news of helpers in trouble. */
-    const news = (id: string, run: Run) => [fixTurn, stopTurn, delivery, checkTurn, lineTurn, unansweredTurn, noticeTurn].reduce<Effect.Effect<Option.Option<Request>, string>>(
+    const news = (id: string, run: Run) => [fixTurn, stopTurn, delivery, checkTurn, lineTurn, failsAsked, dueTurn, unansweredTurn, noticeTurn].reduce<Effect.Effect<Option.Option<Request>, string>>(
       (before, next) => Effect.flatMap(before, (found) => Option.isSome(found) ? Effect.succeed(found) : next(id, run)), Effect.succeedNone)
 
     /** The turn for what the person wrote first while thread `run` worked. */
@@ -1187,7 +1304,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
     /** Write the prompt before acknowledging a start. The returned work owns the CLI, not the request. */
     const prepare = Effect.fn("Turns.prepare")(function* (id: string, run: Run, request: Request) {
       const { readers } = run
-      const { prompt, choice, hops, senders, forwarded = false, from, parent, results, notices, stops, decision, approved, queued, about, unready, line, again = false } = request
+      const { prompt, choice, hops, senders, forwarded = false, from, parent, results, notices, stops, decision, approved, queued, about, unready, line, due, gated, again = false } = request
       const log = yield* run.log
       const provider = providerOf(choice.model)
       const { entries: known } = yield* SubscriptionRef.get(log)
@@ -1203,7 +1320,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const place = home !== undefined ? id : leader
       const cwd = home?.path(id) ?? (into && worktrees?.path(leader)) ?? process.cwd()
       const began = yield* Clock.currentTimeMillis
-      const asked: Entry = { at: 0, began, event: { _tag: "prompt", text: prompt, forwarded, from, parent, results, notices, stops, decision, queued, about, worktree: home && true, conversation: request.conversation, unready, lined, line, ...choice } }
+      const asked: Entry = { at: 0, began, event: { _tag: "prompt", text: prompt, forwarded, from, parent, results, notices, stops, decision, queued, about, worktree: home && true, conversation: request.conversation, unready, lined, line, due, gated, ...choice } }
       if (again) yield* SubscriptionRef.update(log, (was) => ({ ...was, over: false }))
       else yield* record(log, () => asked, (entry) => save(id, entry), false)
       // The wait for background commands has a limit of its own, so it counts as attended.
@@ -1362,8 +1479,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         const brief = briefOf(entries)
         const step = brief?.step === undefined ? -1 : steps.indexOf(sameStep(brief.step))
         // More work for a builder, such as a fix, comes before those that haven't begun. Its own unfinished work comes first.
-        const again = !onlyReads(brief) && entries.some(({ event }) => event._tag === "begun")
-        return [{ ...helper, order: [helper.id === stuck?.id ? 0 : again ? 1 : 2, step < 0 ? steps.length : step, index] }]
+        // A test waits for all the builders, and a review for the tests, whatever the order they were asked for in.
+        const { may, starts = may === "read" ? "builders" : "commander" } = jobOf(brief)
+        const moment = ["commander", "builders", "merge"].indexOf(starts)
+        const again = moment === 0 && may === "change" && entries.some(({ event }) => event._tag === "begun")
+        return [{ ...helper, order: [helper.id === stuck?.id ? 0 : again ? 1 : 2, moment, step < 0 ? steps.length : step, index] }]
       }).sort((a, b) => a.order.map((part, index) => part - b.order[index]!).find((difference) => difference !== 0) ?? 0)
       const next = works !== undefined || (stuck !== undefined && waiting[0]?.id !== stuck.id) ? undefined : waiting[0]
       const beside = crew.filter(({ id, log }) => id !== works?.id && stateOf(log) === "running" && !isWaiting(log.entries))
@@ -1752,8 +1872,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       if (pending) return yield* Effect.asVoid(work(id, run, branch, pending))
       if (isStopped(entries) || stateOf(yield* current(run)) !== "done" || away || !told || tries >= maxTries) return
       const facts = now ?? (yield* look(id, run, fresh))
+      const { builders, merge } = yield* gating(run, entries, facts)
+      // The checks of the whole come once the builders' work has passed.
+      if (unmetIn(builders)) return yield* wake(id)
       const settled = facts.ahead === 0 || (checked?.ok === true && checked.head === facts.head)
-      if (facts.clean ? settled && (yield* waitingFor(entries)).length === 0 : edited) return
+      if (facts.clean ? settled && (yield* waitingFor(entries)).length === 0 : edited) return unmetIn(merge) ? yield* wake(id) : undefined
       yield* worktrees.conversations.reopen(id, branch, false)
       yield* work(id, run, branch)
     }, (work): Effect.Effect<void> => Effect.ignore(Effect.uninterruptible(work)))
@@ -1838,12 +1961,18 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         if (facts.main === undefined) return yield* Effect.fail(noTarget(facts.target))
         if (!facts.clean) return yield* Effect.fail("This conversation isn't ready to be merged: its worktree has changes that aren't committed. Commit them, or undo them.")
         if (facts.ahead === 0) return yield* Effect.fail(facts.left.length > 0 ? yield* leftOut(entries, facts) : `All of this conversation is already on ${facts.target}.`)
+        const { builders, merge } = yield* gating(run, entries, facts)
+        const untested = unmetIn(builders)
+        if (untested) return yield* Effect.fail(gateWords(untested))
+        const unmet = unmetIn(merge)
+        if (unmet && before.checked?.ok && before.checked.head === facts.head) return yield* Effect.fail(gateWords(unmet))
         const reason = yield* conversations.away(facts.target)
         if (reason !== undefined) return yield* Effect.fail(reason)
         // The checks merge the main branch in its worktree.
         yield* conversations.reopen(id, branch, false)
         const behind = arrivals > 0
-        const job = yield* work(id, run, branch, { head, main: facts.main ?? "" })
+        // Before a job that has still to pass, the checks only run again.
+        const job = yield* work(id, run, branch, unmet ? undefined : { head, main: facts.main ?? "" })
         if (Option.isNone(job)) return yield* Effect.fail("This conversation went on meanwhile. Look at it again.")
         return { behind, facts, job: job.value }
       }).pipe(
@@ -1932,6 +2061,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const left = facts?.left ?? []
       const waits = nothing && left.length > 0 ? yield* leftOut(entries, facts) : undefined
       const ready = checked?.ok === true && checked.head === facts?.head && facts?.clean === true
+      const { builders, merge } = yield* gating(run, entries)
+      const [untested, unmet] = [unmetIn(builders), unmetIn(merge)]
+      const needs = Option.getOrUndefined(Option.map(Option.fromUndefinedOr(untested ?? unmet), gateWords))
       const state = stateOf(log)
       const [now, why] = Match.value({ crew, state }).pipe(
         Match.withReturnType<readonly [Conversation["state"], string?]>(),
@@ -1944,25 +2076,25 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         Match.when(() => facts === undefined || run.stale !== undefined, () => ["working"]),
         Match.when(() => gone !== undefined, () => ["held", gone]),
         Match.when(() => nothing && left.length === 0 && crew !== "waits", () => [merges.length > 0 ? "merged" : "unchanged"]),
-        Match.when({ crew: "asks" }, () => ["held", "It asks you something."]),
-        Match.when({ crew: "helper asks" }, () => ["held", "One of its helpers asks you something."]),
+        Match.when({ crew: Match.is("asks", "helper asks") }, ({ crew }) => ["held", crew === "asks" ? "It asks you something." : "One of its helpers asks you something."]),
         // Before what was checked: that passed, and is on the main branch since.
         Match.when(() => waits !== undefined, () => ["held", waits]),
-        Match.when(() => ready && crew === "rests", () => ["ready"]),
-        Match.when({ state: "stopped" }, () => ["held", "It was stopped."]),
-        Match.when({ state: "failed" }, () => ["held", "Its last turn failed."]),
+        Match.when(() => ready && crew === "rests" && needs === undefined, () => ["ready"]),
+        Match.when({ state: Match.is("stopped", "failed") }, ({ state }) => ["held", state === "stopped" ? "It was stopped." : "Its last turn failed."]),
         Match.when(() => blocked !== undefined, () => ["held", blocked]),
         // Its checks, or the turn that hears why they failed, can be about to start.
         Match.when(() => (run.deciding ?? 0) > 0 && tries < maxTries, () => ["working"]),
+        Match.when(() => untested !== undefined, () => ["held", needs]),
         Match.when(() => checked?.ok === false, () => ["held", checked?.reason]),
         Match.when(() => facts?.clean === false, () => ["held", "It has changes that aren't committed."]),
         // What a person commits there by hand is checked at once too.
         Match.when(() => (run.glancing ?? 0) > 0, () => ["working"]),
+        Match.when(() => ready && unmet !== undefined, () => ["held", needs]),
         Match.orElse(() => ["held", unchecked]),
       )
       return {
         branch, target: facts?.target, state: now, why, refused, head: facts?.head, clean: facts?.clean, ahead: facts?.ahead, behind: facts?.behind, added: facts?.added, removed: facts?.removed,
-        tries, checkedAt, checks: now === "held" && checked?.ok === false ? checked.checks : undefined,
+        tries, checkedAt, needs: now === "held" ? needs : undefined, checks: now === "held" && checked?.ok === false && untested === undefined ? checked.checks : undefined,
         merges: merges.map((merge) => ({ ...merge, on: run.asked?.includes(merge.commit) ? facts?.landed.includes(merge.commit) : undefined })), left, away: away || undefined,
       } satisfies Conversation
     })
@@ -2012,7 +2144,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const conversation = branches && worktrees?.conversations ? yield* worktrees.conversations.begin(id, prompt) : undefined
       // Its own from here on, whatever becomes of the usual one.
       if (messages) yield* append(id, run, { _tag: "crew", jobs: jobs === undefined ? yield* usualJobs : completeJobs(jobs) })
-      yield* begin(id, run, { prompt, choice, hops: 0, conversation })
+      yield* begin(id, run, { prompt, choice, hops: 0, conversation, gated: conversation === undefined ? undefined : true })
       return id
     }, Effect.uninterruptible)
 
@@ -2198,6 +2330,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         const shared = isShared(log.entries)
         const stuck = state !== "running" && unfinishedSince(log.entries) !== undefined
         const aside = asideOf(log.entries)
+        const leader = parent === undefined || state !== "done" || !shared || stuck || onlyReads(briefOf(log.entries)) ? undefined : runs.get(parent)
+        const untested = leader !== undefined && (yield* gating(leader, (yield* current(leader)).entries)).untested.has(id) ? true : undefined
+        const verdict = state === "done" ? verdictOf(log.entries, log.entries.slice(index))?.ok : undefined
         const waitsFor = askedOf && (yield* readable(current(askedOf))).map(({ entries }) => nameOf(entries))[0]
         const worktree: Worktree | undefined = work ? {
           branch: shared ? conversationIn(log.entries)! : branchOf(id),
@@ -2237,7 +2372,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
           failure,
           parent,
           pulse: parent === undefined ? undefined : {
-            ...inOne(pulseOf({ state, waiting, failure, worktree, ask, waitsFor, stopped, behind: isWaiting(log.entries) ? inLine?.name ?? "" : undefined, aside }, log.entries, now, limits, told && { text: told.text.slice(0, 400), at: told.at })),
+            ...inOne(pulseOf({ state, waiting, failure, worktree, ask, waitsFor, stopped, behind: isWaiting(log.entries) ? inLine?.name ?? "" : undefined, aside, untested, verdict }, log.entries, now, limits, told && { text: told.text.slice(0, 400), at: told.at })),
             tokens: effort.tokens, cached: effort.cached,
           },
           goals: goalsOf(log.entries),
@@ -2501,6 +2636,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         : asks ? append(from, runs.get(from)!, { _tag: "asked", thread: to, at: message.at, text }) : Effect.void
       const thenWait = "The answer arrives as your next prompt. Finish what doesn't depend on it, then end your turn. Don't wait or poll."
       if (by === "agent") yield* refuseStopped(from, to, job)
+      if (job && lines) yield* refuseGate(runs.get(from)!, (yield* current(runs.get(from)!)).entries, jobOf(briefOf(before)).id)
       const inbox = runs.get(to)?.inbox
       if (by === "agent" && inbox) {
         inbox.push({ prompt, message, hops, mode, parent })
@@ -2554,6 +2690,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
           (on.length ? ` Those that are on: ${on.map(({ id, name }) => `"${id}" (${name})`).join(", ")}.` : " No job is on.") +
           " Don't give the work to a helper of another job instead: do it yourself, or leave it out and say so.")
       }
+      yield* refuseGate(run, entries, job.id)
       const testsOnly = job.may === "read"
       // Plan mode has no browser and no dev server, which a test needs.
       const how = testsOnly ? "build" : mode ?? asked.mode
@@ -2770,12 +2907,23 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
      * worktree a helper has now. `paths` are those files, as far as the tool names them. */
     const guardEdit = Effect.fn("Turns.guardEdit")(function* (token: string, paths: ReadonlyArray<string>) {
       const id = yield* caller(token)
-      const locked = yield* lockedFor(id, (yield* current(runs.get(id)!)).entries)
+      const run = runs.get(id)!
+      const { entries } = yield* current(run)
+      const locked = yield* lockedFor(id, entries)
       if (locked === undefined || worktrees === undefined) return
       // An agent names its folder without the links in the path to it.
       const own = [worktrees.path(id), real(worktrees.path(id))]
       const inside = (path: string) => !isAbsolute(path) || own.some((own) => path === own || path.startsWith(own + sep))
-      if (paths.length === 0 || paths.some(inside)) return yield* Effect.fail("Adeptus Code did not change this. " + locked)
+      if (paths.length > 0 && !paths.some(inside)) return
+      const refused = "Adeptus Code did not change this. " + locked
+      // Codex says nothing of a patch that its hook refused. Claude reports it as a step that failed.
+      if (providerOf(promptsOf(entries).at(-1)!.model) === "codex") {
+        const step = crypto.randomUUID()
+        const short = (path: string) => own.reduce((path, own) => path.startsWith(own + sep) ? path.slice(own.length + 1) : path, path)
+        yield* append(id, run, { _tag: "tool", id: step, name: "Edit", detail: paths.map(short).join(", ") || "files", input: "" })
+        yield* append(id, run, { _tag: "tool-done", id: step, ok: false, output: refused })
+      }
+      return yield* Effect.fail(refused)
     })
 
     /** Answers the question thread `id` asked, or, with no question, tells a failed thread how to go

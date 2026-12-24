@@ -206,10 +206,14 @@ export const healthOf = (
     /** The name of the one before it, or "" when that isn't known yet, while its turn waits in the line. */
     readonly behind?: string | undefined
     readonly aside?: ThreadSummary["aside"]
+    /** Whether its work still has to pass a test. */
+    readonly untested?: boolean | undefined
+    /** What it said last of the work that it tested or reviewed. */
+    readonly verdict?: boolean | undefined
   },
   entries: ReadonlyArray<Entry>, now: number, limits: ReadonlyMap<string, number> = new Map(), actions = actionsOf(entries),
 ): Pulse["health"] => {
-  const { state, waiting, worktree, failure, ask, waitsFor, stopped, behind, aside } = thread
+  const { state, waiting, worktree, failure, ask, waitsFor, stopped, behind, aside, untested, verdict } = thread
   const { last, at } = newestOf(entries)
   const running = state === "running" && worktree?.state !== "merging"
   const troubles = troublesIn(thread, entries, now, limits, actions)
@@ -223,7 +227,7 @@ export const healthOf = (
     Match.when(() => stopped !== undefined, () => ({ word: "Stopped", reason: stopped!.by === "commander" ? "By the commander" : "By you", at: stopped!.at })),
     // Its work can be in while a command still waits. The person has to see that one.
     Match.when(() => state === "done" && ask !== undefined, () => ({ word: "Waiting", reason: ask!.command === undefined ? "For an answer" : "For an approval", at })),
-    Match.when({ merge: "merged" }, () => ({ word: "Done", reason: "Merged", at })),
+    Match.when({ merge: "merged" }, () => untested ? { word: "Built", reason: "Waits for the test", at } : ({ word: "Done", reason: "Merged", at })),
     // What stopped it is what someone has to see to, also when it went in circles before.
     Match.when({ state: "failed" }, () => ({ word: "Failed", reason: failure ?? "", at })),
     Match.when(() => wrong !== undefined, () => wrong!),
@@ -235,7 +239,7 @@ export const healthOf = (
     Match.when({ state: "running" }, () => ({ word: "Steady", reason: "Last action", at: actions.at(-1)?.at ?? at })),
     Match.when({ state: "stopped" }, () => ({ word: "Stopped", reason: last?.event._tag === "failed" && last.event.reason.includes("server restarted") ? "By a server restart" : "", at })),
     Match.when({ merge: "held" }, () => ({ word: worktree?.shared ? "Not finished" : "Not merged", reason: worktree?.detail ?? "", at })),
-    Match.orElse(() => ({ word: "Finished", reason: "", at })),
+    Match.orElse(() => ({ word: "Finished", reason: verdict === undefined ? "" : verdict ? "It passes" : "It doesn't pass", at })),
   )
 }
 

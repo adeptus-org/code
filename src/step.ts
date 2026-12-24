@@ -46,6 +46,9 @@ export const describeStep = (step: Step) => {
     : output?.startsWith("Loaded ") ? friendly(output) : output }
 }
 
+/** Whether the server kept the agent from doing this, rather than that it went wrong. The result says why. */
+export const isRefused = ({ state, output }: Pick<Step, "state" | "output">) => state === "failed" && /Adeptus Code did not (?:change|run) this\./.test(output ?? "")
+
 /** What a call to a tool does, while it runs. */
 export const doing = (tool: string) => Match.value(tool.replace(/^mcp__.+?__/, "")).pipe(
   Match.when("Read", () => "Reading"),

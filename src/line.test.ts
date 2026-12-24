@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Effect, Option } from "effect"
 import { expect } from "@effect/vitest"
+import { builtInJobs } from "./crew"
 import { live } from "./live.fake"
 import type { ThreadSummary } from "./threads"
 import { build, commits, conversing, reach, rests, stands, text, type Turns } from "./worktree.fake"
@@ -17,14 +18,14 @@ const subjects = (cwd: string) => execFileSync("git", ["log", "--reverse", "--fo
 live("has helpers take turns in the order of the plan, each from the committed work of the one before", () =>
   Effect.gen(function* () {
     const { git, start, call, received, release, ran } = yield* conversing
-    const { turns } = yield* start()
+    const { turns } = yield* start(true, undefined, builtInJobs)
     const lead = yield* turns.start("Lead it\nHOLD", build)
     const leading = yield* call("Lead it")
     yield* turns.setPlan(leading.token, ["One", "Two", "Test"].map((title) => ({ title, done: false, based_on: [] })))
     const one = yield* turns.create(leading.token, { title: "One", job: "builder", step: 1, brief: commits("one.txt") + "\nBuild one\nHOLD" })
     const building = yield* call("Build one")
     // Created before the second, but it is for a later step.
-    const test = yield* turns.create(leading.token, { title: "Test", job: "tester", step: 3, brief: "SH cat one.txt two.txt\nTest both" })
+    const test = yield* turns.create(leading.token, { title: "Test", job: "tester", step: 3, brief: "SH cat one.txt two.txt\nTest both\nHOLD" })
     const two = yield* turns.create(leading.token, { title: "Two", job: "builder", step: 2, brief: `SH cat one.txt\n${commits("two.txt")}\n${commits("more.txt")}\nBuild two\nHOLD` })
     expect(two.note).toContain(`The thread waits in line, at place 1: "One" works in the worktree now.`)
     expect(yield* of(turns, two.id)).toMatchObject({ state: "running", inLine: { place: 1, thread: one.id, name: "One", why: "works" }, pulse: { health: { word: "Waiting", reason: "For One" } } })
@@ -49,11 +50,15 @@ live("has helpers take turns in the order of the plan, each from the committed w
     // More work for one that is done goes before those that haven't begun.
     const three = yield* turns.create(leading.token, { title: "Three", job: "builder", brief: commits("three.txt") + "\nBuild three" })
     expect(yield* turns.message(leading.token, one.id, commits("fix.txt") + "\nFix one")).toContain("waits in line, at place 1")
-    expect((yield* of(turns, test.id)).inLine?.place).toBe(2)
-    expect((yield* of(turns, three.id)).inLine?.place).toBe(3)
+    expect((yield* of(turns, three.id)).inLine?.place).toBe(2)
+    // A test comes after all the builders, also after one that has no step.
+    expect((yield* of(turns, test.id)).inLine?.place).toBe(3)
     // One that only waits can be dropped.
     expect(yield* turns.stopHelper(leading.token, three.id)).toContain("out of the line")
     yield* release(second)
+    const testing = yield* call("Test both")
+    yield* turns.verdict(testing.token, true, "Both work")
+    yield* release(testing)
     expect(yield* reach(turns, test.id, rests)).toMatchObject({ state: "done", worktree: undefined })
     expect(subjects(leading.cwd)).toEqual(["one.txt", "two.txt", "more.txt", "fix.txt"])
     expect((yield* of(turns, three.id)).state).toBe("stopped")
@@ -81,7 +86,8 @@ live("gives a builder its work back until it is committed and passes the checks,
     yield* release(yield* call(commits("broken")))
     const back = yield* call("try 1 of 3")
     expect(back.prompt).toContain("a.test.ts broke")
-    yield* reach(turns, two.id, rests)
+    // Between its two turns it rests for a moment.
+    yield* reach(turns, two.id, ended(2))
     // The second one began only after the first one's second turn.
     const order = (yield* received).map(({ prompt }) => prompt.includes("Build two") ? "two" : prompt.includes("try 1 of 3") ? "back" : "").filter(Boolean)
     expect(order).toEqual(["back", "two", "back"])
@@ -191,7 +197,7 @@ live("waits for the commander's own edits, tells it once, and never mixes them u
 live("tells the commander which files a tester changed, and leaves them as they are", () =>
   Effect.gen(function* () {
     const { git, start, call, release } = yield* conversing
-    const { turns } = yield* start()
+    const { turns } = yield* start(true, undefined, builtInJobs)
     yield* turns.start("Lead it\nHOLD", build)
     const leading = yield* call("Lead it")
     const clean = yield* turns.create(leading.token, { title: "Clean", job: "tester", brief: "Look only" })
@@ -218,7 +224,7 @@ live("tells the commander which files a tester changed, and leaves them as they 
 live("says that a tester moved the branch or checked out something else", () =>
   Effect.gen(function* () {
     const { start, call, release } = yield* conversing
-    const { turns } = yield* start()
+    const { turns } = yield* start(true, undefined, builtInJobs)
     yield* turns.start("Lead it\nHOLD", build)
     const leading = yield* call("Lead it")
     const one = yield* turns.create(leading.token, { title: "Commits", job: "tester", brief: commits("found.txt") })

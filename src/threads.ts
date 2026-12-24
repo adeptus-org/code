@@ -119,6 +119,9 @@ export const Conversation = Schema.Struct({
   tries: Schema.Number,
   /** When it was last checked. */
   checkedAt: Schema.optional(Schema.Number),
+  /** Why a job of the crew, such as a test, has still to pass before it can be merged. It is also the `why` when nothing
+   * else holds it back. */
+  needs: Schema.optional(Schema.String),
   /** The checks that ran when it failed. */
   checks: Schema.optional(Schema.Array(Check)),
   /** Oldest first. */
@@ -211,8 +214,8 @@ export const Pulse = Schema.Struct({
   /** How many actions it took in all. */
   count: Schema.Number,
   health: Schema.Struct({
-    /** The last four are how its turn ended, for one that isn't at work. */
-    word: Schema.Literals(["Done", "In circles", "Off its brief", "Quiet", "Waiting", "Running low", "Steady", "Failed", "Stopped", "Not merged", "Not finished", "Finished"]),
+    /** The last five are how its turn ended, for one that isn't at work. `Built` is a builder whose work still has to pass a test. */
+    word: Schema.Literals(["Done", "In circles", "Off its brief", "Quiet", "Waiting", "Running low", "Steady", "Failed", "Stopped", "Not merged", "Not finished", "Built", "Finished"]),
     reason: Schema.String,
     /** The time the reason speaks of. */
     at: Schema.optional(Schema.Number),

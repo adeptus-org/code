@@ -19,9 +19,10 @@ export const jobLines = (jobs: Jobs, home: boolean) => {
   const off = jobs.filter((job) => !job.on)
   const starts = {
     commander: "Start it when you decide.",
-    builders: home ? "Start it once, after the last builder, not after each one. It waits in the line until they are done."
+    builders: home ? "Start it once for all of the builders, not after each one. It waits in the line until they are done, and their steps count as done once it passes."
       : "Start it once, when all the builders are done and their work is merged, not after each one.",
-    merge: "Start it once, when all the work is done and tested, before you tell the user that it is.",
+    merge: home ? "The server tells you when: after the last test and its own checks. Until then it can't start. The user can merge once it passes."
+      : "Start it once, when all the work is done and tested, before you tell the user that it is.",
   }
   return [
     ...(on.length === 0 ? ["- The user has turned off every job, so you have no helpers. create_thread refuses all of them."] : [
@@ -36,7 +37,7 @@ export const jobLines = (jobs: Jobs, home: boolean) => {
 /** Told to a thread that can have helpers. Without it, agents do everything themselves, however large. */
 const leadInstructions = (jobs: Jobs, home?: Home) => {
   const isOn = (id: string) => jobs.some((job) => job.id === id && job.on)
-  const [builds, tests] = [isOn("builder"), isOn("tester")]
+  const [builds, tests] = [isOn("builder"), home === undefined ? isOn("tester") : jobs.some(({ on, starts, may }) => on && starts === "builders" && may === "read")]
   return [
     "You lead the work in this thread. The user says what they want, and you decide who does it: they don't have to ask for helpers. What they or the project's guidance files say about this comes first, but which jobs are on is set by the user in the crew.",
     [
@@ -53,7 +54,12 @@ const leadInstructions = (jobs: Jobs, home?: Home) => {
           ? "Parts that change different files go to one builder each, at the same time. Parts that change the same files go to one builder."
           : "Several builders work one after another, in the order of your plan: Independent parts that should run in parallel are for the user to start as conversations of their own, so suggest that to them.")
         : "- There is no builder, so make larger changes yourself too, with their tests and docs, and commit them. If you leave something out, say so.",
-      ...(tests ? [
+      ...(tests && builds && home !== undefined ? [
+        "- Make one test of the whole the last step of your plan, the way a user would try it. Whoever built it doesn't test it for you. If you don't start it, the server tells you to once the builders are done. What you change yourself needs none.",
+        "- Keep a test as small as the change: name what changed and what it could break, with 3 goals or fewer for most changes. Don't have it repeat what the automatic tests cover.",
+        "- A test or a review ends with a pass or a fail, and the user can't merge before a pass. Send what fails to the helper that built it, and in the same turn ask the same tester to check only the fix. After three fails in a row the user decides.",
+        "- Once all of it passed, tell the user what changed, and what nobody could test.",
+      ] : tests ? [
         `- ${builds ? home === undefined ? "Once all the builders are done and their work is merged" : "After the last builder" : "Once you have committed all of a larger change"}, start one tester to test the whole the way a user would, not one after each part. Whoever built it doesn't test it for you.`,
         "- Keep a test as small as the change: name what changed and what it could break, with 3 goals or fewer for most changes. Don't have it repeat what the automatic tests cover.",
         `- ${builds ? "Send what the test finds to the helper that built it" : "Fix what the test finds yourself"}, then have the same tester check only the fix. When the same change fails its test three times, ask the user.`,
