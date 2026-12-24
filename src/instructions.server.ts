@@ -1,5 +1,6 @@
 import type { toolsFor } from "./agent.server"
 import { builtInJobs, crewLimit, isOwn } from "./crew"
+import { ownWords } from "./prompt"
 import type { Jobs } from "./threads"
 import type { Home } from "./worktree.server"
 
@@ -12,9 +13,6 @@ const askInstructions =
   "Whenever you need their answer before you can go on, call the ask_user tool of the adeptus-code server, also when they told you to ask them. " +
   "A question that is only in your reply doesn't reach the inbox. " +
   "Decide yourself what they didn't reserve for themselves, and don't use ask_user for optional follow-ups or offers of more work."
-
-/** What the person wrote for a job of their own, word for word, so that it can't pass for the server's or a commander's. */
-export const ownWords = (does: string) => `<users_own_words>\n${does}\n</users_own_words>`
 
 /** A crew's jobs that are on, for its commander: what each does, when to start it and on what it runs. */
 export const jobLines = (jobs: Jobs, home: boolean) => {

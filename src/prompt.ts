@@ -6,6 +6,14 @@ import { Schema } from "effect"
 /** Starts a message from one agent to another. The sender's ID follows on its own line. */
 export const agentHeader = "Message from another agent. Sender ID:\n"
 
+/** What the person wrote for a job of their own, word for word, so that it can't pass for the server's or a commander's. */
+export const ownWords = (does: string) => `<users_own_words>\n${does}\n</users_own_words>`
+const [ownHead, ownEnd] = `What the user wrote for this job, word for word:\n${ownWords("\0")}\n\nWhat your commander wants this time:\n`.split("\0") as [string, string]
+/** The brief for a job that the user made: their words for it, marked as theirs, then those of the commander. */
+export const withOwnWords = (does: string, brief: string) => ownHead + does + ownEnd + brief
+/** What the commander wrote in such a brief. Any other text comes back as it is. */
+export const withoutOwnWords = (text: string) => text.startsWith(ownHead) && text.includes(ownEnd) ? text.slice(text.indexOf(ownEnd) + ownEnd.length) : text
+
 /** What a helper may do: read files and run commands, or also change code. */
 export const May = Schema.Literals(["read", "change"])
 

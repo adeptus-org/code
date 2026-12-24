@@ -16,9 +16,9 @@ import { continuation } from "./history.server"
 import { actsOf, briefOf, circlesIn, actionsOf, goalsOf, limitIn, pulseOf, strayedIn, troublesIn } from "./health"
 import { checkNote, maxTries, unchecked } from "./main"
 import { lastSentence, previewLine } from "./markdown"
-import { jobLines, ownWords, standingInstructions } from "./instructions.server"
+import { jobLines, standingInstructions } from "./instructions.server"
 import { sameStep } from "./plan"
-import { agentHeader, exchangesOf, namedIn, readPrompt, type Due, type Message, type Notice, type Result } from "./prompt"
+import { agentHeader, exchangesOf, namedIn, readPrompt, withOwnWords, type Due, type Message, type Notice, type Result } from "./prompt"
 import { WorkingTree } from "./tree.server"
 import { doingNow } from "./step"
 import { alive, aliveEvery, backgroundCommands, feeds, pulsesWire, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
@@ -2741,7 +2741,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const runsNote = ` It runs on ${pinnedModel(runsOn.model)} at ${runsOn.effort} effort` +
         (job.runs ? `, which the user set for the job ${job.name}${otherwise ? ". That wins over what you named" : ""}.` : ".")
       yield* begin(id, child, {
-        prompt: jobPrompt(from, own ? `What the user wrote for this job, word for word:\n${ownWords(job.does)}\n\nWhat your commander wants this time:\n${brief}` : brief, worktree, { goals, files, testsOnly, plans: how === "plan",
+        prompt: jobPrompt(from, own ? withOwnWords(job.does, brief) : brief, worktree, { goals, files, testsOnly, plans: how === "plan",
           does: ` Your job is ${job.name}` + (own ? ", which the user made themselves. Their own words for it are below, then the brief of your commander. Where the two differ, the user's words count." : `: ${job.does}`) }, conversation),
         worktree,
         conversation,

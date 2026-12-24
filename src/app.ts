@@ -9,7 +9,7 @@ import { aboutJob, alsoOf, builtInJobs, changeJob, crewLimit, isAway, isOwn, iss
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
 import { Palette, PickBeside } from "./palette"
-import { May, readPrompt, Starts, type Asked as Prompted, type Due, type Note, type Notice as HealthNotice, type Result, type Stopped } from "./prompt"
+import { May, readPrompt, Starts, withoutOwnWords, type Asked as Prompted, type Due, type Note, type Notice as HealthNotice, type Result, type Stopped } from "./prompt"
 import { describeStep, doing, doingNow, editPreviews, isRefused, stepsSentence } from "./step"
 import { backgroundCommands, Choice, LiveFeed, SideTurn, Turn, type Landed, type Pane, type Status, type Step, type TurnState } from "./turn"
 import {
@@ -1020,7 +1020,7 @@ const spentLine = (ui: Page.TemplateUI, threads: ReadonlyArray<readonly [ThreadS
 /** What a helper was started for, without what the server adds for its agent. */
 const jobOf = (thread: ThreadSummary) => {
   const asked = readPrompt({ text: thread.prompt })
-  return asked._tag === "Notes" ? asked.notes[0]?.text ?? "" : thread.prompt
+  return asked._tag === "Notes" ? withoutOwnWords(asked.notes[0]?.text ?? "") : thread.prompt
 }
 
 /** After a helper's own name, the job that it was started for. */
@@ -4214,7 +4214,7 @@ const titleMark = (ui: Page.TemplateUI, thread: OpenThread, crew: CrewView | nul
   if (thread.conversation === undefined) return []
   const [own] = tabsOf([thread, ...(crew?.helpers ?? [])].map((thread) => ({ thread })))
   const stands = own && standsOf(own, thread.conversation.target ?? "main")
-  return stands?.mark === "done" || stands?.mark === "waits" ? [ui.el("span", { class: "title-mark" }, markBeside(ui, stands.mark, 0.94, 16), stands.words)] : []
+  return stands?.mark === "done" || stands?.mark === "waits" ? [ui.el("span", { class: "title-mark" }, markBeside(ui, stands.mark, 0.94, 16), ui.el("span", { title: stands.words }, stands.words))] : []
 }
 
 /** What can be done with the thread of a pane. */
@@ -4690,7 +4690,7 @@ const JobRow = Page.component(
       ui.el("span", { class: "job-mark", ...((!on || runs === undefined) && { "data-resting": "" }) }, glyph(ui, { model: runs?.model ?? leads, state: "done", parent: lead })),
       ui.el("div", { class: "job-words" },
         ui.el("h3", {}, isOwn(id) ? ui.el("a", { href, title: "Change this job", "data-opens": id }, name) : name, ...(unsaved ? [ui.el("small", {}, "Not saved yet")] : [])),
-        ui.el("p", { ...(isOwn(id) && { class: "own" }) }, aboutJob(job))),
+        ui.el("p", { ...(isOwn(id) && { class: "job-own" }) }, aboutJob(job))),
       ui.el("form", { ...form, class: "job-runs", key: "runs" }, ...fields(),
         runsMenu(ui, {
           id: "job-" + id, whose: "the " + name.toLowerCase(), name: "", runs, decides: mayDecide(id), away, also: (model) => alsoOf(model, id, jobs, leads),
@@ -4860,8 +4860,7 @@ const CrewJobs = Page.component(
       unseen(ui, usual && kept._tag === "Succeeded" ? "New conversations start with this crew." : "", true),
       notice(ui, [refusalOf(own(changed)), refusalOf(own(dropped)), refusalOf(kept)].filter(Boolean).join(" ")),
       ui.el("span", { hidden: true, key: "recall", ref: recallJobs({ crew: lead.id }) }),
-      ...(own(saved)._tag === "Succeeded" ? [ui.el("span", { hidden: true, key: "saved", ref: forgetSaved({ crew: lead.id, input: (saved as { readonly input?: unknown }).input }) })] : []),
-      ui.el("div", { class: "job-list", ref: keepOpener() }, ui.el("ol", {},
+      ui.el("div", { class: "job-list", key: "list", ref: keepOpener() }, ui.el("ol", {},
         ui.el("li", { class: "job", key: "commander", "data-job": "commander" },
           ui.el("span", { class: "job-mark" }, glyph(ui, { model: runs.model, state: "done" })),
           ui.el("div", { class: "job-words" }, ui.el("h3", {}, "Commander"), ui.el("p", {}, "Plans the work, starts the others and talks to you.")),
@@ -4876,7 +4875,9 @@ const CrewJobs = Page.component(
         ...(adding ? [form()] : [])),
       ...(adding ? [] : [ui.el("p", { class: "job-add", key: "add" },
         buttonLink(ui, { look: "flat", href: href(newJob), icon: "plus", text: "Add a job", attrs: { "data-opens": newJob } }),
-        ...(waiting ? [ui.el("small", {}, waiting.name.trim() ? `“${waiting.name.trim()}” isn't added yet` : "What you typed isn't added yet")] : []))])))
+        ...(waiting ? [ui.el("small", {}, waiting.name.trim() ? `“${waiting.name.trim()}” isn't added yet` : "What you typed isn't added yet")] : []))])),
+      // Last, so that nothing else changes its place.
+      ...(own(saved)._tag === "Succeeded" ? [ui.el("span", { hidden: true, key: "saved " + JSON.stringify((saved as { readonly input?: unknown }).input), ref: forgetSaved({ crew: lead.id, input: (saved as { readonly input?: unknown }).input }) })] : []))
   },
 )
 

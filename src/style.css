@@ -439,7 +439,8 @@ summary.group:hover { color: var(--text2); }
 .newest-merges { display: grid; gap: 14px; }
 .newest-merges:empty { display: none; }
 .exchange > .merged-card { margin-top: 14px; }
-.title-mark { display: flex; flex: none; align-items: center; gap: 5px; margin: 0 6px; color: var(--text2); font-size: 11px; white-space: nowrap; }
+.title-mark { display: flex; flex: none; max-width: 55%; align-items: center; gap: 5px; margin: 0 6px; color: var(--text2); font-size: 11px; white-space: nowrap; }
+.title-mark > span { overflow: hidden; text-overflow: ellipsis; }
 
 .agent-message { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .agent-message > :empty { display: none; }
@@ -1108,7 +1109,7 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .job-words h3 > a { min-width: 0; overflow: hidden; border-radius: 5px; color: inherit; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
 .job-words h3 > a:hover { text-decoration: underline; }
 :is(.job-words h3, .job-add) > small { flex: none; color: var(--text3); font-size: 11px; font-weight: 400; line-height: 16px; }
-.job-words > .own { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.job-words > .job-own { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .job[data-off] .job-words { color: var(--text3); }
 .job[data-off] h3 { color: var(--text2); }
 .job form { margin: 0; }
@@ -1142,6 +1143,8 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .job-form > form { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .job-form .text-input.boxed { padding-inline: 12px; background: var(--raised); }
 .job-form input.text-input { height: 34px; }
+.job-form .text-input { display: block; }
+.job-form [data-slot="field-error"] { margin-top: 6px; font-size: 12px; line-height: 16px; }
 .job-top { display: grid; grid-template-columns: minmax(0, 1fr) 208px; gap: 14px; }
 .job-picks { display: flex; flex-wrap: wrap; gap: 14px 32px; }
 .one-of { display: flex; flex-wrap: wrap; gap: 2px; width: fit-content; padding: 3px; border-radius: 9px; background: var(--sunken); }
@@ -1154,6 +1157,8 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .button.job-delete { color: var(--fault); }
 .job-add { display: flex; align-items: center; gap: 8px; min-width: 0; padding-top: 10px; }
 .job-add > .picker { flex: none; margin-left: -4px; }
+/* Its words start where those of a job do. */
+.job-add > .picker > .tx { margin-left: 10px; }
 .job-add > small { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .job-helpers { display: flex; flex-wrap: wrap; grid-column: 2 / -1; gap: 6px 16px; min-width: 0; padding-top: 9px !important; font-size: 11px; line-height: 16px; }
 .job-helpers > li { min-width: 0; max-width: 100%; }
