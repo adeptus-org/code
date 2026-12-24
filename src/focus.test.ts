@@ -1,7 +1,7 @@
 import { Effect, Layer } from "effect"
 import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
-import { drawing, find, paneOf, run } from "./page.fake"
+import { drawing, find, paneOf, run, type Drawn } from "./page.fake"
 import type { Layout } from "./threads"
 import { fakeThreads, thread } from "./threads.fake"
 import { SideTurn, Turn } from "./turn"
@@ -12,6 +12,7 @@ const watched = Effect.gen(function* () {
   yield* Effect.acquireRelease(
     Effect.sync(() => vi.stubGlobal("EventSource", class extends EventTarget { close() {} }).stubGlobal("sessionStorage", { getItem: () => null })
       .stubGlobal("window", { innerHeight: 100 }).stubGlobal("CSS", { escape: (text: string) => text })
+      .stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} })
       .stubGlobal("MutationObserver", class {
         constructor(readonly told: () => void) {}
         observe() { watching.add(this.told) }
@@ -44,8 +45,8 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
             const heading = { isConnected: true, closest: () => null, matches: () => false, focus: () => focus(heading) }
             const pane = Object.assign(new EventTarget(), { ownerDocument: doc, contains: (node: unknown) => node === stop || node === field || node === heading, querySelector: () => heading })
             const answer = { click: vi.fn(), getBoundingClientRect: () => ({ top: 0, bottom: 1 }) }
-            const area = { ownerDocument: doc, closest: () => pane, getBoundingClientRect: () => ({ top: 0, bottom: 1 }),
-              querySelector: (selector: string) => selector.startsWith("button[data-digit") ? answer : selector === ".code-block" ? null : field }
+            const area = Object.assign(new EventTarget(), { ownerDocument: doc, scrollTop: 0, closest: () => pane, getBoundingClientRect: () => ({ top: 0, bottom: 1 }),
+              querySelector: (selector: string) => /data-digit|data-answer/.test(selector) ? answer : selector === ".code-block" ? null : field })
             const dock = find(paneOf(page, name), (node) => node.attributes.class === "composer-area")!
             const connect = Effect.gen(function* () {
               yield* Effect.forkScoped(run(dock, area, mounted.signal), { startImmediately: true })
@@ -166,6 +167,96 @@ it.effect("moves focus from a helper's Stop to its name when the helper ends by 
       for (const told of watching) told()
       expect(doc.activeElement, had + " to " + then).toBe(at[to])
       mounted.abort()
+    }
+  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+)
+
+const ask = { question: "This publishes a package.", command: "npm publish", recommended: "Yes, run it once", others: ["No, don't run it"] }
+/** How many of the drawn buttons give an answer or start work. */
+const answersIn = (node: Drawn): number => ("data-answer" in node.attributes ? 1 : 0) + node.children.reduce((sum, child) => sum + (child._tag === "Element" ? answersIn(child) : 0), 0)
+
+/** An answer at `top` in what `node` connects, and how to press it at a time, in milliseconds from when it came. */
+const pressing = (node: Drawn, watching: ReadonlySet<() => void>) =>
+  Effect.gen(function* () {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(10_000)
+    const doc = Object.assign(new EventTarget(), { body: {}, activeElement: {} })
+    const place = { top: 0 }
+    const answer = { closest: () => answer, getBoundingClientRect: () => ({ top: place.top, bottom: place.top + 1 }) }
+    const around = { scrollTop: 0, contains: () => false, querySelector: () => null }
+    const area = Object.assign(new EventTarget(), { ownerDocument: doc, scrollTop: 0, closest: () => around, querySelector: (selector: string) => selector === "[data-answer]" ? answer : null })
+    const mounted = new AbortController()
+    yield* Effect.forkScoped(run(node, area, mounted.signal), { startImmediately: true })
+    const send = (type: string, at: number, about: object) => {
+      const event = Object.defineProperties(Object.assign(new Event(type, { cancelable: true }), about), { target: { value: answer }, timeStamp: { value: 10_000 + at } })
+      if (type === "pointerdown") doc.dispatchEvent(event)
+      else {
+        area.dispatchEvent(event)
+        doc.dispatchEvent(new Event("click"))
+      }
+      return !event.defaultPrevented
+    }
+    return {
+      /** Whether a press that begins at `down` and ends at `up` gives the answer. */
+      press: (down: number, up = down + 50) => (send("pointerdown", down, {}), send("click", up, { detail: 1 })),
+      /** The click of a key or a screen reader. */
+      click: (at: number) => send("click", at, { detail: 0 }),
+      /** At `at`, elements came or went, and the answer now stands at `top`. */
+      redraw: (at: number, top = place.top) => {
+        clock.mockReturnValue(10_000 + at)
+        place.top = top
+        for (const told of watching) told()
+      },
+      leave: () => {
+        clock.mockRestore()
+        mounted.abort()
+      },
+    }
+  })
+
+for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
+  it.effect(`holds back a press on an answer that only just appeared, in the layout "${layout}"`, () =>
+    Effect.gen(function* () {
+      const watching = yield* watched
+      const page = yield* (yield* drawing(fakeThreads(new Set(), { ...thread, ask, askedAt: 1 }, () => false, { layout, threads: [thread] })))("/t/a1?with=b2")
+      for (const name of ["main", "side"]) {
+        const dock = find(paneOf(page, name), (node) => node.attributes.class === "composer-area")!
+        expect(answersIn(dock)).toBe(2)
+        const answer = yield* pressing(dock, watching)
+        // At once, on what stood there before, and by a finger that stays down until the time is over.
+        expect([answer.press(0), answer.press(-40), answer.press(-40, 900), answer.press(500, 900), answer.click(300)]).toEqual([false, false, false, false, false])
+        expect([answer.press(700), answer.click(700)]).toEqual([true, true])
+        // A busy thread redraws it again and again where it is, and a notice above moves it.
+        for (let at = 100; at < 2000; at += 100) answer.redraw(at)
+        expect(answer.press(2000)).toBe(true)
+        answer.redraw(3000, 40)
+        expect([answer.press(3100), answer.press(3700)]).toEqual([false, true])
+        answer.leave()
+      }
+    }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+  )
+}
+
+it.effect("holds back a press on an inbox answer that moved up to where another was", () =>
+  Effect.gen(function* () {
+    const watching = yield* watched
+    const waits = { ...thread, ask, askedAt: 1 }
+    const inbox = yield* (yield* drawing(fakeThreads(new Set(), waits, () => false, { layout: "sidebar", threads: [waits] }), "thread fresh"))("/inbox")
+    const item = find(inbox, (node) => node.attributes.class === "plan ask")!
+    expect(answersIn(item)).toBe(2)
+    const answer = yield* pressing(item, watching)
+    expect([answer.press(100), answer.press(700)]).toEqual([false, true])
+    answer.redraw(5000, -200)
+    expect([answer.press(5010), answer.press(4990, 5700), answer.press(5700)]).toEqual([false, false, true])
+    answer.leave()
+  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+)
+
+it.effect("also marks the buttons that try again and that fix a merge", () =>
+  Effect.gen(function* () {
+    yield* watched
+    for (const over of [{ state: "failed" as const, failure: "It broke." }, { worktree: { branch: "builder/a1", state: "held" as const, detail: "It conflicts with main in src/app.ts." } }]) {
+      const page = yield* (yield* drawing(fakeThreads(new Set(), { ...thread, ...over })))("/t/a1")
+      expect(answersIn(find(paneOf(page, "main"), (node) => node.attributes.class === "composer-area")!), JSON.stringify(over)).toBe(1)
     }
   }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
 )
