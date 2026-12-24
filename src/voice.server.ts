@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
+import { rmSync } from "node:fs"
 import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -71,15 +72,32 @@ const appServer = (cwd: string) => Effect.callback<ReadonlyArray<string>, NoText
 })
 
 const folder = "adeptus-code-voice-"
-/** A folder of this server's own, outside every repository, that goes with all that is in it. */
+const exits = ["exit", "SIGINT", "SIGTERM", "SIGHUP"] as const
+/** A folder of this server's own, outside every repository, that goes with all that is in it, also when
+ * the server is stopped meanwhile. */
 const ownFolder = (parent: string) => Effect.acquireRelease(
-  Effect.tryPromise({ try: () => mkdtemp(join(parent, folder)), catch: (error) => broken("No folder for recordings: " + error) }),
-  (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+  Effect.tryPromise({
+    try: async () => {
+      const dir = await mkdtemp(join(parent, folder))
+      const onExit = (signal: unknown) => {
+        rmSync(dir, { recursive: true, force: true })
+        // Listening for a signal replaces Node's default of exiting on it, so exit as it would.
+        if (typeof signal === "string" && process.listenerCount(signal) === 0) process.kill(process.pid, signal)
+      }
+      for (const name of exits) process.once(name, onExit)
+      return { dir, onExit }
+    },
+    catch: (error) => broken("No folder for recordings: " + error),
+  }),
+  ({ dir, onExit }) => Effect.promise(() => {
+    for (const name of exits) process.off(name, onExit)
+    return rm(dir, { recursive: true, force: true })
+  }),
 )
 
 /** Codex, ready to take recordings. */
 const openCodex = (parent: string, command: ReadonlyArray<string> | undefined) => Effect.gen(function* () {
-  const dir = yield* ownFolder(parent)
+  const { dir } = yield* ownFolder(parent)
   const child = yield* agentProcess(command ?? (yield* appServer(dir)), dir, 1000, planEnv())
   const asked = new Map<number, Deferred.Deferred<typeof Answer.Type, NoText>>()
   const heard = new Map<string, { readonly text: Array<string>; readonly over: Deferred.Deferred<void, NoText> }>()
