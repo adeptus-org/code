@@ -9,8 +9,9 @@ import { branchOf, mergeRanges, openWorktrees, worktreesDir } from "./worktree.s
 import { Actions, layoutIn, Merged, Plans, Thread, Workspace, type DiffLine, type FileChange, type HelperChanges, type MainBranch, type Piece, type Place, type ThreadSummary } from "./threads"
 
 // A git failure here is the server's fault, not the reader's, so it fails as a defect (a 500).
+// Only looks, so it never locks the index, which would make an agent's commit fail.
 const gitIn = (cwd: string) => Effect.map(makeGit, (git) => (...args: ReadonlyArray<string>) =>
-  Effect.flatMap(git(cwd, args), ({ ok, out, err }) => ok ? Effect.succeed(out) : Effect.die(new Error(`git ${args[0]} failed: ${err}`))))
+  Effect.flatMap(git(cwd, ["--no-optional-locks", ...args]), ({ ok, out, err }) => ok ? Effect.succeed(out) : Effect.die(new Error(`git ${args[0]} failed: ${err}`))))
 
 /** How many lines of one file's diff the panel shows. */
 const lineLimit = 400

@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { Effect, Exit, Layer, Option, Schedule, Scope } from "effect"
@@ -153,6 +153,21 @@ live("tells what a builder merged from what others did, also for logs from befor
     expect(yield* mergeRanges([{ commit: landed.commit! }, { commit: "abc1234", base: "def5678" }], "main", dir)).toEqual([{ commit: landed.commit }, { commit: "abc1234" }])
   }))
 
+live("looks at a conversation without locking its index, so its agent can always commit", () =>
+  Effect.gen(function* () {
+    const { dir, git } = yield* repository
+    const trees = yield* makeWorktrees({ root: dir, checks: [] })
+    const id = "77777777-seven"
+    const branch = yield* trees.conversations.begin(id, "Look at it")
+    const cwd = trees.path(id)
+    const index = git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index")
+    // The same text with another time, which git would write into the index, under its lock.
+    yield* Effect.promise(() => utimes(join(cwd, "a.txt"), 1, 1))
+    const before = yield* Effect.promise(() => readFile(index))
+    expect(yield* trees.conversations.facts(id, branch, [], [])).toMatchObject({ clean: true, ahead: 0 })
+    expect((yield* Effect.promise(() => readFile(index))).equals(before)).toBe(true)
+  }))
+
 live("removes a worktree, and keeps the branch only when it has work that was not merged", () =>
   Effect.gen(function* () {
     const { dir, git, write } = yield* repository
@@ -164,6 +179,8 @@ live("removes a worktree, and keeps the branch only when it has work that was no
     const cwd = yield* trees.open(unfinished)
     yield* Effect.promise(() => writeFile(join(cwd, "c.txt"), "c\n"))
     expect((yield* openWorktrees(dir)).map(({ id }) => id).sort()).toEqual([merged, unfinished])
+    // Its agent was ended in the middle of a commit.
+    yield* Effect.promise(() => writeFile(git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index.lock"), ""))
 
     yield* trees.remove(merged)
     yield* trees.remove(unfinished)

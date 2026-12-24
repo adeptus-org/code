@@ -3607,11 +3607,9 @@ const stepTabs = (event: KeyboardEvent) => Effect.sync(() => {
  * which of the two parts shows. `fresh` while New thread is open, which then has the last tab. */
 const TopBar = Page.component(
   { uses: { feed: LiveFeed, tabs: Tabs, nav: Navigator, router: RouterStatus }, follows: ({ feed, tabs, router }, { fresh }: { readonly fresh: boolean }) => ({ live: feed.pulses, edges: tabs.edges, held: tabs.held, kept: tabs.kept, started: router.form(start), going: fresh ? router.navigation : tabs.still }) },
-  ({ threads, newHref, plans, main, parts, shown, ...props }: Pick<ThreadsProps, "threads" | "newHref"> & {
+  ({ threads, newHref, plans, parts, shown, ...props }: Pick<ThreadsProps, "threads" | "newHref"> & {
     /** The page that connects the plans, and whether it is open. */
     readonly plans: { readonly href: string; readonly current: boolean }
-    /** The view of the main branch, once a conversation has a branch of its own. */
-    readonly main: { readonly href: string; readonly current: boolean; readonly name: string } | undefined
     readonly open: string | undefined
     readonly fresh: boolean
     readonly parts: { readonly left: string; readonly right: string; readonly crew: boolean } | undefined
@@ -3672,7 +3670,6 @@ const TopBar = Page.component(
         { href: parts.left, text: parts.crew ? "Commander" : "Thread", current: shown === "left", end: asks && shown === "right" ? [stateTile(ui, own!.need!, true)] : [] },
         { href: parts.right, text: parts.crew ? "Crew" : "Changes", current: shown === "right" },
       ] })] : []),
-      ...(main === undefined ? [] : [buttonLink(ui, { look: "flat", class: "plans-link main-link", href: main.href, icon: "gitBranch", text: main.name, attrs: { "aria-label": "What is on " + main.name, title: "What is on " + main.name, ...(main.current && { "aria-current": "page" as const }) } })]),
       buttonLink(ui, { look: "flat", class: "plans-link", href: plans.href, text: "Plans", attrs: { "aria-label": "Connect your plans", title: "Connect your plans", ...(plans.current && { "aria-current": "page" as const }) } }))
   },
 )
@@ -4605,14 +4602,13 @@ export const shell = App.layout({
       "div",
       // The page's toolbar leaves room for the button, whose counts are in a font of one width.
       { class: "app", "data-layout": page.data.layout, ...(sides && works && { "data-part": right ? "right" : "left" }), style: `--counts: ${counts.length}; --digits: ${changeDigits(files)}`, ref: followServer(page.data.versions) },
-      Palette(ui, { ...threads, paths: page.data.paths }),
+      Palette(ui, { ...threads, paths: page.data.paths, main }),
       ui.el("span", { hidden: true, ref: tellPlan({ state: page.data.plans.codex }) }),
       ...(sides ? [
-        TopBar(ui, { threads: threads.threads, newHref: threads.newHref, plans: { href: page.href(connectPage), current: page.url.pathname === "/connect" }, main: main && { ...main, current: page.url.pathname === "/main" }, open, fresh: page.url.pathname === "/", shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : crewed ? partTabs[0]![1] : partTabs[2]![1], crew: crewed } : undefined }),
+        TopBar(ui, { threads: threads.threads, newHref: threads.newHref, plans: { href: page.href(connectPage), current: page.url.pathname === "/connect" }, open, fresh: page.url.pathname === "/", shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : crewed ? partTabs[0]![1] : partTabs[2]![1], crew: crewed } : undefined }),
       ] : []),
       ui.el("nav", { class: "sidebar", "aria-label": "Threads", ref: rememberCrews() }, Brand(ui, threads),
         ThreadList(ui, { ...threads, threads: threads.threads.slice(0, page.data.threads.length) }, ui.el("div", { class: "home-links" },
-          ...(main === undefined ? [] : [buttonLink(ui, { class: "main-link", href: main.href, icon: "gitBranch", text: "What is on " + main.name })]),
           buttonLink(ui, { href: page.href(connectPage), text: connectWords(page.data.plans)[0] ?? "Plans" }),
           // It reads the last pair when it is drawn, so each visit draws it anew.
           ...(open === undefined ? [ReopenPair(ui, {})] : []))),
