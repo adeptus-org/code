@@ -37,6 +37,7 @@ Felipe approved this on December 23, 2026, as the answer to "Before you build it
 - When main conflicts or a check fails, the commander is told. After three failed tries the conversation is held back, and waits for the person.
 - A conversation gets one merge commit on main, so main's history has a line for each, and one command undoes it. What was checked is what is merged.
 - Two copies of the app can serve one repository. A merge may not rely on a lock inside one process alone.
+- The person can commit their own changes in the main folder while conversations work or merge. Only a turn that works in that folder itself, of an older thread, holds the commit up. The commit and the step of a merge that moves main wait for each other.
 - The branch that a conversation goes into is fixed when it begins, and kept in git's config by the thread's ID, not with the branch, which an agent can rename. A merge into any other branch is refused. If nothing says the target any more, nothing is merged.
 - A helper belongs to its conversation by that ID too. Another conversation can get the same branch name later, and never gets the work of the first one's helpers.
 - No merge overwrites a file that git ignores, in the main folder or in a worktree. It is refused, with the names of the files. A file with the same content isn't in the way.

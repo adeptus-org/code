@@ -519,8 +519,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const found = limitIn(entries)
       if (found) limits.set(found.model, found.limit)
     }
-    // Any number of threads run at once, one turn each. A commit takes all of this, so that no turn
-    // edits files beside it.
+    // Any number of threads run at once, one turn each. A commit in the main folder takes all of this, so that no
+    // turn there edits files beside it. A turn in a worktree doesn't count.
     const turning = yield* Semaphore.make(everyTurn)
     // One wake at a time, so two results arriving together can't each leave it to the other.
     const waking = yield* Semaphore.make(1)
@@ -1073,6 +1073,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       if ((request.conversation ?? conversationIn(before)) !== undefined) yield* calm((before.length > 0 ? parentOf(before) : undefined) ?? request.parent ?? id)
       const inbox: NonNullable<Run["inbox"]> = []
       run.inbox = inbox
+      const apart = worktrees !== undefined && ((request.worktree ?? promptsOf(before)[0]?.worktree) || (request.conversation ?? conversationIn(before)) !== undefined)
       const first = yield* prepare(id, run, request)
 
       const following = Effect.gen(function* () {
@@ -1103,7 +1104,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           }))
         }
       }).pipe(
-        Semaphore.withPermit(turning),
+        apart ? (turn) => turn : Semaphore.withPermit(turning),
         // Also ends a turn that was still waiting for a commit.
         Effect.onInterrupt(() => cutShort(id, run)),
         Effect.ensuring(settle(id, run)),
@@ -2199,15 +2200,15 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** The list's version now, then each time a turn starts or ends. */
     const changes = SubscriptionRef.changes(version)
 
-    /** Runs `work` while no turn runs. One that is asked for meanwhile starts after it. A turn
-     * that just reported its result gets a moment for its CLI to exit, as a follow-up does.
-     * Answers none when a turn is still running after that. */
+    /** Runs `work`, which changes the main folder, while no turn runs there and no merge moves its branch. A turn
+     * that is asked for meanwhile starts after it. One that just reported its result gets a moment for its CLI to
+     * exit, as a follow-up does. Answers none when a turn is still running there after that. */
     const whileIdle = <A, E, R>(work: Effect.Effect<A, E, R>) =>
       Semaphore.takeScoped(turning, everyTurn).pipe(
         Effect.timeoutOption("2 seconds"),
         Effect.flatMap(Option.match({
           onNone: () => Effect.succeedNone,
-          onSome: () => Effect.map(work, Option.some),
+          onSome: () => Effect.map(worktrees === undefined ? work : worktrees.still(work), Option.some),
         })),
         Effect.scoped,
       )

@@ -46,13 +46,13 @@ export default [
     redirect: () => app.href(newThread),
   }),
   ...ServerActions.forPage(shell.layout, {
-    // A running turn may be halfway through its edits, so it isn't committed until it ends.
+    // A turn in the main folder may be halfway through its edits, so they aren't committed until it ends.
     commit: ({ input }) =>
       Effect.gen(function* () {
         const tree = yield* WorkingTree
         const made = yield* (yield* Turns).whileIdle(tree.commit(input.message))
         if (Option.isNone(made)) {
-          return yield* new CommitRefused({ reason: "A turn is running. Wait for it to end, or stop it, then commit." })
+          return yield* new CommitRefused({ reason: "A turn is running in the main folder. Wait for it to end, or stop it, then commit." })
         }
         return made.value
       }),

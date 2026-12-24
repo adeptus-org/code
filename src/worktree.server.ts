@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { lstat, readFile, readdir, readlink, realpath } from "node:fs/promises"
 import { connect } from "node:net"
 import { basename, dirname, join, resolve, sep } from "node:path"
-import { Effect, FileSystem, Option, Result, Schedule, Semaphore } from "effect"
+import { Effect, Fiber, FileSystem, Option, Result, Schedule, Semaphore } from "effect"
 import { agentProcess } from "./agent.server"
 import { makeGit, type Answer } from "./git.server"
 import { namesError } from "./health"
@@ -632,7 +632,10 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         return false
       })
       yield* take.pipe(Effect.repeat({ until: (taken) => taken, schedule: Schedule.spaced("50 millis") }))
-      return yield* use.pipe(Effect.ensuring(Effect.ignore(files.remove(lock))))
+      // The hooks of a commit can take longer than a lock may be old.
+      const renew = Effect.suspend(() => Effect.ignore(files.utimes(lock, new Date(), new Date())))
+      const renewing = yield* Effect.forkChild(Effect.interruptible(Effect.forever(Effect.delay(renew, "30 seconds"))))
+      return yield* use.pipe(Effect.ensuring(Effect.andThen(Fiber.interrupt(renewing), Effect.ignore(files.remove(lock)))))
     }).pipe(Effect.uninterruptible)
 
     /** Moves the checkout at `cwd` on to `commit`, which contains what it is on. Git refuses instead of
@@ -1057,7 +1060,9 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     }, Effect.uninterruptible)
 
     const conversations = { adopt, begin, reopen, home, discard, survey, facts, unready, check, prepare, away, arrive, arrived, retire }
-    return { path, modules, open, unfinishedMerge, land, remove, target, checks: checks.map((check) => check.join(" ")), conversations }
+    /** Runs `use`, which changes the main folder, while no merge does. */
+    const still = <A, E, R>(use: Effect.Effect<A, E, R>) => alone(root, use)
+    return { path, modules, still, open, unfinishedMerge, land, remove, target, checks: checks.map((check) => check.join(" ")), conversations }
   })
 type Made = Effect.Success<ReturnType<typeof makeWorktrees>>
 export type Conversations = Made["conversations"]

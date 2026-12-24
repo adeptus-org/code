@@ -47,7 +47,7 @@ const setup = (idleAfter: Duration.Input = "5 minutes", land?: Worktrees["land"]
     })`
   const worktrees: Worktrees | undefined = land && {
     checks: [], land, path: () => dir, modules: () => [], open: () => Effect.succeed(dir), unfinishedMerge: () => Effect.succeedNone,
-    remove: () => Effect.void, target: () => Effect.succeed("main"),
+    remove: () => Effect.void, still: (use) => use, target: () => Effect.succeed("main"),
   }
   const server = makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir, messages: true, idleAfter, worktrees })
   const received = Effect.promise(async () =>

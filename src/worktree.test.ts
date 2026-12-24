@@ -1210,6 +1210,45 @@ live("refuses to merge over edits in the main folder, or while that is on anothe
     expect(yield* text(dir, "a.txt")).toBe("mine\n")
   }))
 
+live("commits the person's own changes while conversations work and merge, but not beside a turn in the main folder", () =>
+  Effect.gen(function* () {
+    const { dir, git, start, call, release } = yield* conversing
+    const older = yield* start(false)
+    const old = yield* older.turns.start("Begun before", build)
+    yield* reach(older.turns, old, rests)
+    yield* older.shutdown
+    const { turns } = yield* start()
+    const tree = yield* makeWorkingTree({ cwd: dir })
+    const ids = yield* Effect.forEach(["one", "two", "three"], (name) => turns.start(`Ship number ${name}\n${commits(name + ".txt")}`, build))
+    for (const id of ids) yield* reach(turns, id, stands("ready"))
+    yield* turns.start("Works on and on\nHOLD", build)
+    const leading = yield* call("Works on and on")
+    yield* turns.create(leading.token, { title: "Builder", brief: "Builds on and on\nHOLD" })
+    yield* call("Builds on and on")
+    const mine = (name: string) => Effect.gen(function* () {
+      yield* Effect.promise(() => writeFile(join(dir, name), "mine\n"))
+      return yield* turns.whileIdle(tree.commit(name))
+    })
+    expect(Option.isSome(yield* mine("own.txt"))).toBe(true)
+    // A merge only moves main between two commits of the person, never during one.
+    yield* Effect.promise(() => writeFile(join(dir, ".git/hooks/pre-commit"), "#!/bin/sh\ncase $PWD in */worktrees/*) ;; *) sleep 0.3;; esac\n", { mode: 0o755 }))
+    for (const [nth, id] of ids.entries()) {
+      yield* Effect.all([press(turns, id), mine(`own-${nth}.txt`)], { concurrency: 2, discard: true })
+      yield* reach(turns, id, landed)
+    }
+    expect(git(dir, "status", "--porcelain")).toBe("")
+    expect(git(dir, "ls-files").split("\n")).toEqual([".gitignore", "a.txt", "one.txt", "own-0.txt", "own-1.txt", "own-2.txt", "own.txt", "three.txt", "two.txt"])
+    expect(git(dir, "log", "--no-merges", "--format=%s", "main").split("\n").filter((name) => name.startsWith("own"))).toHaveLength(4)
+
+    // A thread from before the switch works in the main folder itself.
+    yield* turns.reply(old, "Edits right here\nHOLD", build)
+    const editing = yield* call("Edits right here")
+    expect(Option.isNone(yield* mine("later.txt"))).toBe(true)
+    yield* release(editing)
+    yield* reach(turns, old, rests)
+    expect(Option.isSome(yield* mine("later.txt"))).toBe(true)
+  }))
+
 live("closes the tabs of what is over, and never one that has something to merge", () =>
   Effect.gen(function* () {
     const { git, start } = yield* conversing
