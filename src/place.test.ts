@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { anchorAt, scrollFor, type Block } from "./place"
+import { anchorAt, foldsAfter, isOpen, mostFolds, scrollFor, type Block, type Fold } from "./place"
 
 /** Blocks of these heights, with 14 pixels between them, the first at `top`. A height of 0 is folded away. */
 const blocks = (top: number, ...heights: ReadonlyArray<number>): ReadonlyArray<Block> =>
@@ -41,4 +41,16 @@ it("keeps the room above a first block, and has no place where nothing shows", (
   expect(scrollFor(anchor, blocks(8, 40, 80), 200)).toBe(0)
   expect(anchorAt(1, [])).toBeUndefined()
   expect(anchorAt(1, blocks(0, 0, 0))).toBeUndefined()
+})
+
+it("remembers what was unfolded in every turn, up to a limit", () => {
+  const [steps, files] = [{ turn: 1, name: "steps" }, { turn: 4, name: "files" }]
+  const both = foldsAfter(foldsAfter(undefined, steps, true), files, true)
+  expect([isOpen(both, steps), isOpen(both, files), isOpen(both, { turn: 4, name: "steps" }), isOpen(undefined, steps)]).toEqual([true, true, false, false])
+  expect(foldsAfter(both, steps, false)).toEqual([files])
+  // Opened again, it is the newest, so it is the last to go.
+  let folds: ReadonlyArray<Fold> = foldsAfter(both, steps, true)
+  for (let turn = 10; turn < 10 + mostFolds - 1; turn++) folds = foldsAfter(folds, { turn, name: "steps" }, true)
+  expect(folds).toHaveLength(mostFolds)
+  expect([isOpen(folds, steps), isOpen(folds, files)]).toEqual([true, false])
 })

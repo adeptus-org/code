@@ -1,6 +1,6 @@
-import { execFile } from "node:child_process"
 import { createInterface } from "node:readline"
 import { Duration, Effect, FiberHandle, Option, Queue, Schema, Stream } from "effect"
+import { claudeConnected, installed } from "./accounts.server"
 import { agentProcess, clip, resultBlocks } from "./agent.server"
 import { pinnedModel } from "./threads"
 import type { Choice, TurnEvent } from "./turn"
@@ -215,9 +215,9 @@ export const readArgs = (folders: ReadonlyArray<string>): ReadonlyArray<string> 
   folders.map((folder) => `Read(/${folder}/**)`).join(","),
 ]
 
-const subscription =Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
-  loggedIn: Schema.Literal(true), authMethod: Schema.Literal("claude.ai"), apiProvider: Schema.Literal("firstParty"),
-})))
+/** How long Claude Code may take to say whether it is signed in, at each try. That takes under a second,
+ * but on a busy computer it can be much more. */
+const signInPatience: ReadonlyArray<Duration.Input> = ["15 seconds", "30 seconds"]
 
 /** How long the CLI may stay after a result: to exit, or for its background tasks to end. It wakes
  * up when one ends and continues the turn, but a server left running never does. */
@@ -229,7 +229,7 @@ const plus = (a: number | undefined, b: number | undefined) => (a === undefined 
 /** One Claude Code turn on the signed-in subscription, in `cwd`, run by `command` with the
  * flags for its mode and model. It is done once the CLI has nothing left to wait for, not at its
  * first result. Closing the stream stops it.
- * `command`, `grace` and `linger` are for tests, which run a stand-in for the CLI. */
+ * `command`, `grace`, `linger` and `tries` are for tests, which run a stand-in for the CLI. */
 export const claudeTurn = (
   prompt: string,
   cwd: string,
@@ -237,6 +237,7 @@ export const claudeTurn = (
   grace = 3000,
   linger: { readonly exit: Duration.Input; readonly tasks: Duration.Input } = patience,
   extraEnv: Readonly<Record<string, string>> = {},
+  tries = signInPatience,
 ): Stream.Stream<TurnEvent> =>
   Stream.callback<TurnEvent>(
     Effect.fnUntraced(function* (queue) {
@@ -245,13 +246,14 @@ export const claudeTurn = (
       delete env.ANTHROPIC_API_KEY
       delete env.ANTHROPIC_AUTH_TOKEN
       if (file === "claude") {
-        const signedIn = yield* Effect.callback<boolean>((resume) => {
-          const check = execFile(file, ["auth", "status", "--json"], { cwd, env, timeout: 15000 }, (error, stdout) =>
-            resume(Effect.succeed(!error && Option.isSome(subscription(stdout)))))
-          return Effect.sync(() => { check.kill() })
-        })
+        let signedIn: boolean | undefined
+        for (const patience of tries) if (signedIn === undefined) signedIn = yield* claudeConnected([file], { cwd, env, patience })
+        // Without a yes no turn starts, since it could be billed. But only a no is a no.
         if (!signedIn) {
-          Queue.offerUnsafe(queue, { _tag: "failed", reason: "Claude isn't connected to your plan. Connect your plans to continue. API billing is disabled." })
+          Queue.offerUnsafe(queue, { _tag: "failed", reason: signedIn === false
+            ? "Claude isn't connected to your plan. Connect your plans to continue. API billing is disabled."
+            : !installed(file, env.PATH) ? "Claude Code isn't installed on this computer. Connect your plans to set it up."
+            : "Claude Code didn't answer when asked about your plan, so this turn did not start. This computer may be busy. Try again." })
           return void Queue.endUnsafe(queue)
         }
       }
