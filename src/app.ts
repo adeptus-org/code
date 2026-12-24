@@ -2840,27 +2840,59 @@ const edgesIn = (strip: HTMLElement): Edges => {
       return { id: tab.dataset.thread!, left, right }
     }))
 }
-/** Scrolls `strip` until all of `tab` is in sight, clear of the edges, and no further. Browsers differ in how
- * far `scrollIntoView` and the focus go. */
-const bring = (strip: HTMLElement, tab: Element | null | undefined, behavior: ScrollBehavior = "auto") => {
+/** How far a tab is from each edge of the strip. */
+interface EdgeRoom { readonly before: number; readonly after: number }
+/** Scrolls `strip` until all of `tab` is in sight, clear of the edges, and no further. With `room` it only gets
+ * that far from each edge. Browsers differ in how far `scrollIntoView` and the focus go. */
+const bring = (strip: HTMLElement, tab: Element | null | undefined, behavior: ScrollBehavior = "auto", room?: EdgeRoom) => {
   if (!tab) return
   const [{ scrollPaddingInlineEnd, columnGap }, at, { left: from, right: to }] = [getComputedStyle(strip), tab.getBoundingClientRect(), strip.getBoundingClientRect()]
   // The styles may still hold it at the edge. Its own place is after the one before.
   const held = getComputedStyle(tab).position === "sticky" ? tab.previousElementSibling : null
   const left = held ? held.getBoundingClientRect().right + parseFloat(columnGap) : at.left
   const clear = parseFloat(scrollPaddingInlineEnd)
-  const by = left < from + clear ? left - from - clear : Math.max(0, left + at.width - to + clear)
+  const { before, after } = room ?? { before: clear, after: clear }
+  const by = left < from + before ? left - from - before : Math.max(0, left + at.width - to + after)
   // Safari drops the fraction of a pixel, which would show.
   if (by !== 0) strip.scrollBy({ left: Math.round(by), behavior })
 }
-/** Keeps the open tab in sight in a strip that scrolls. The styles put it there in the first page. `tabs`
- * are the ones in it. */
-const showTab = Page.ref<HTMLElement, { readonly tabs: string; readonly open: string }>()((strip, _, __, signal) => Effect.sync(() => {
-  const show = () => bring(strip, strip.querySelector('[aria-current="page"]')?.closest("li"))
+/** Brings the open tab in sight, where the styles put it in the first page, and keeps it there while tabs come,
+ * go and change their width: it stays as far from each edge as it was, up to where it is clear of it. Once the
+ * person has scrolled it out of sight, the strip stays where they left it, until another tab opens. */
+const showTab = Page.ref<HTMLElement, { readonly open: string }>()((strip, _, __, signal) => Effect.sync(() => {
+  const tab = () => strip.querySelector('[aria-current="page"]')?.closest("li")
+  let room: EdgeRoom | "new" | "away" = "new"
+  let placed = 0
+  const look = () => {
+    placed = strip.scrollLeft
+    const [box, at, clear] = [strip.getBoundingClientRect(), tab()?.getBoundingClientRect(), parseFloat(getComputedStyle(strip).scrollPaddingInlineEnd)]
+    // Less than a pixel is only rounding.
+    room = at === undefined || at.left < box.left - 1 || at.right > box.right + 1 ? "away" : { before: Math.min(clear, at.left - box.left), after: Math.min(clear, box.right - at.right) }
+  }
+  const keep = () => {
+    // A phone hides it.
+    if (strip.clientWidth === 0) room = "new"
+    else if (room === "new") {
+      bring(strip, tab())
+      look()
+    } else if (room !== "away") {
+      bring(strip, tab(), "auto", room)
+      placed = strip.scrollLeft
+    }
+  }
   // It also tells the first size.
-  const sized = new ResizeObserver(show)
-  sized.observe(strip)
-  signal.addEventListener("abort", () => sized.disconnect())
+  const sized = new ResizeObserver(keep)
+  for (const part of [strip, ...strip.children]) sized.observe(part)
+  const changed = new MutationObserver((changes) => {
+    for (const { addedNodes } of changes) for (const node of addedNodes) if (node instanceof Element) sized.observe(node)
+    // It can have been the last one, which has nothing to be clear of.
+    if (room !== "away") room = "new"
+    keep()
+  })
+  changed.observe(strip, { childList: true })
+  // Its own scrolling is no choice of the person's, and tabs may have grown again since.
+  strip.addEventListener("scroll", () => { if (strip.scrollLeft !== placed) look() }, { signal, passive: true })
+  signal.addEventListener("abort", () => { sized.disconnect(); changed.disconnect() })
 }))
 /** Looks again at what the strip hides when a tab comes, goes, needs the person or changes its width.
  * The strip itself hears when it scrolls. */
@@ -2922,10 +2954,12 @@ const tabCard = (ui: Page.TemplateUI, { lead: { thread }, from, need }: TabCrew,
   ]
 }
 
+/** The tab that the pointer moved on. A tab that scrolls under a resting pointer isn't pointed at. */
+let pointed: string | undefined
 /** One conversation's tab: its name and state, and a card about it unless it is open. `stop` is whether the
  * Tab key stops at it. It can't be closed: that would put the conversation away, and there is no such thing yet. */
 const ThreadTab = Page.component(
-  { uses: { tabs: Tabs, room: Room }, follows: ({ tabs, room }) => ({ reports: tabs.reports, room }), state: () => false },
+  { uses: { tabs: Tabs, room: Room }, follows: ({ tabs, room }) => ({ reports: tabs.reports, room }), state: (): "closed" | "waits" | "open" => "closed" },
   ({ crew, words, current, stop }: { readonly crew: TabCrew; readonly words: string; readonly current: boolean; readonly stop: boolean }, { tabs }, ui, { reports, room }) => {
     const { lead: { thread, href }, need, group, helpers } = crew
     const title = titleOf(thread.title)
@@ -2934,9 +2968,16 @@ const ThreadTab = Page.component(
     const read = () => current || helpers.length === 0 ? Effect.void : tabs.readReport(thread.id)
     return ui.el("li", { class: "tab", "data-thread": thread.id, "data-state": need ? "need" : words ? "words" : "none", ...(title.length < 9 && { "data-short": "" }), ...(!works && !need && { "data-resting": "" }) },
       HoverCard(ui, {
-        id: "tab-card-" + thread.id, class: "tab-card", side: "bottom", open: ui.state.value && !current, disabled: current || room === "phone", onOpenChange: (next) => Effect.andThen(ui.state.set(next), next ? read() : Effect.void),
+        id: "tab-card-" + thread.id, class: "tab-card", side: "bottom", open: ui.state.value === "open" && !current, disabled: current || room === "phone",
+        onOpenChange: (next) => Effect.suspend(() => {
+          const meant = pointed === thread.id || document.activeElement?.closest<HTMLElement>(".tab")?.dataset.thread === thread.id
+          return Effect.andThen(ui.state.set(!next ? "closed" : meant ? "open" : "waits"), next ? read() : Effect.void)
+        }),
         host: { class: "tab-host" },
-        link: { class: "tab-link", href, ...(!stop && { tabindex: "-1" }), ...(current && { "aria-current": "page" as const }), on: { pointerenter: read, focus: read } },
+        link: { class: "tab-link", href, ...(!stop && { tabindex: "-1" }), ...(current && { "aria-current": "page" as const }), on: {
+          pointerenter: () => Effect.suspend(() => { pointed = undefined; return read() }), focus: read,
+          pointermove: () => Effect.suspend(() => { pointed = thread.id; return ui.state.value === "waits" ? ui.state.set("open") : Effect.void }),
+        } },
         words: [
           glyph(ui, { model: thread.model, state: works ? "running" : "done" }),
           ui.el("span", { class: "title" }, title),
@@ -2961,16 +3002,20 @@ const stepTabs = (event: KeyboardEvent) => Effect.sync(() => {
 /** The top of the window in the layout without a sidebar: a tab for each conversation, and on a narrow window
  * which of the two parts shows. `fresh` while New thread is open, which then has the last tab. */
 const TopBar = Page.component(
-  { uses: { feed: LiveFeed, tabs: Tabs, nav: Navigator }, follows: ({ feed, tabs }) => ({ live: feed.pulses, edges: tabs.edges, held: tabs.held }) },
-  ({ threads, newHref, plans, open, fresh, parts, shown }: Pick<ThreadsProps, "threads" | "newHref"> & {
+  { uses: { feed: LiveFeed, tabs: Tabs, nav: Navigator, router: RouterStatus }, follows: ({ feed, tabs, router }) => ({ live: feed.pulses, edges: tabs.edges, held: tabs.held, started: router.form(start), going: router.navigation }) },
+  ({ threads, newHref, plans, parts, shown, ...props }: Pick<ThreadsProps, "threads" | "newHref"> & {
     /** The page that connects the plans, and whether it is open. */
     readonly plans: { readonly href: string; readonly current: boolean }
     readonly open: string | undefined
     readonly fresh: boolean
     readonly parts: { readonly left: string; readonly right: string; readonly crew: boolean } | undefined
     readonly shown: "left" | "right"
-  }, { tabs: { measure, held: hold }, nav }, ui, { live, edges, held }) => {
+  }, { tabs: { measure, held: hold }, nav }, ui, { live, edges, held, started, going }) => {
     const crews = tabsOf(threads)
+    // The thread that New thread just started has its tab a moment before its page shows. New thread's becomes it at once,
+    // but only on the way there: the start is still known when New thread opens again.
+    const begun = props.fresh && started._tag === "Succeeded" && going._tag === "Pending" && going.href.includes(started.result) && crews.some(({ lead }) => lead.thread.id === started.result) ? started.result : undefined
+    const [open, fresh] = begun === undefined ? [props.open, props.fresh] : [begun, false]
     const ids = crews.map(({ lead }) => lead.thread.id)
     const own = crews.find((crew) => isIn(crew, open))
     const asks = own?.need !== undefined && own.need !== "held"
@@ -2988,7 +3033,7 @@ const TopBar = Page.component(
       ui.el("nav", { "aria-label": "Threads", ...(edges && { "data-measured": "" }), ...(edges?.left.more && { "data-before": edges.left.needs ? "needs" : "more" }), ...(edges?.right.more && { "data-after": edges.right.needs ? "needs" : "more" }),
         ref: watchEdges({ tabs: ids.join(".") + (fresh ? ".new" : ""), needs: crews.map(({ need = "" }) => need).join(".") }) },
         ...(edges?.left.needs ? [edgeButton(ui, "left", edges.left)] : []),
-        ui.el("ul", { class: "tab-strip", key: "strip", ref: showTab({ tabs: ids.join("."), open: fresh ? "new" : own?.lead.thread.id ?? "" }), on: {
+        ui.el("ul", { class: "tab-strip", key: "strip", ref: showTab({ open: fresh ? "new" : own?.lead.thread.id ?? "" }), on: {
           scroll: ({ currentTarget }: Event) => measure(currentTarget as HTMLElement),
           keydown: stepTabs,
           focusout: () => SubscriptionRef.set(hold, undefined),
