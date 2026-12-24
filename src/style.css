@@ -97,7 +97,8 @@ summary.group:hover { color: var(--text2); }
 .thread-link[data-need] .glyph { margin-top: 2px; }
 .thread-link > .tile { align-self: center; }
 /* The page that a link leads to waits for its whole conversation. */
-a:is([data-navigation="pending"], [aria-busy="true"]) { opacity: 0.6; cursor: progress; }
+a[data-navigation="pending"] { opacity: 0.6; cursor: progress; }
+a[data-navigation="failed"] { color: var(--fault); }
 .thread-link .words { flex: 1; min-width: 0; }
 .thread-link :is(.title, .why) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-link[data-strong] .title { font-weight: 500; }
@@ -343,11 +344,10 @@ a:is([data-navigation="pending"], [aria-busy="true"]) { opacity: 0.6; cursor: pr
 }
 .conversation > * { flex: none; }
 .history, .exchange { display: flex; flex-direction: column; gap: 14px; }
-/* ADEPTUS-WORKAROUND: nothing public says that the server's page isn't taken over yet, so this goes by an internal mark.
-   The server's page has the whole conversation, but only a script can scroll it to its place. Until the app takes the
-   page over and removes this mark, it isn't shown at its start, which would jump away. Without the app it shows after a moment. */
+/* The server's page has the whole conversation, but only a script can scroll it to its place. Until the app runs, and so
+   knows its room, it isn't shown at its start, which would jump away. Without the app it shows after a moment. */
 @media (scripting: enabled) {
-  [data-router-render] .conversation { animation: arriving 1s step-end; }
+  .app:not(:has(> .changes-toggle > [data-room])) .conversation { animation: arriving 1s step-end; }
 }
 @keyframes arriving { from { opacity: 0; } }
 .history:empty { display: none; }
@@ -636,7 +636,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
   .app[data-layout="sidebar"] .start > .composer-area { flex: none; }
 }
 
-.not-loaded { display: grid; flex: 1; place-content: safe center; justify-items: center; gap: 16px; padding: 24px; color: var(--text2); text-align: center; }
+.not-loaded { display: grid; flex: 1; place-content: center; }
 
 .composer-area {
   width: min(760px, 100%);

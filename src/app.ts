@@ -1,6 +1,5 @@
-import { Context, Effect, Layer, Match, Option, Predicate, Queue, Schema, Semaphore, Stream, SubscriptionRef } from "effect"
+import { Context, Effect, Layer, Match, Option, Queue, Schema, Semaphore, Stream, SubscriptionRef } from "effect"
 import { FormAction, Route, type QueryContext } from "@adeptus/core"
-import { Store } from "@adeptus/core/advanced"
 import { App, Form, NavigationStatus, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, isShown, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
@@ -11,7 +10,7 @@ import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
 import { Palette, PickBeside } from "./palette"
 import { readPrompt, type Asked as Prompted, type Note, type Notice as HealthNotice, type Result, type Stopped } from "./prompt"
 import { describeStep, doing, doingNow, editPreviews, stepsSentence } from "./step"
-import { backgroundCommands, Choice, LiveFeed, logEndpoint, Logs, Opened, redraw, showing, SideTurn, Turn, type Landed, type OpenedPage, type Pane, type Status, type Step, type TurnReader, type ReadThread } from "./turn"
+import { backgroundCommands, Choice, LiveFeed, logEndpoint, Opened, SideTurn, Turn, type Landed, type Pane, type Status, type Step, type TurnReader, type ReadThread } from "./turn"
 import {
   actionsEndpoint,
   CommitRefused,
@@ -912,21 +911,8 @@ const threadCard = (ui: Page.TemplateUI, { thread, files }: Pick<ThreadsProps["t
   ]
 }
 
-// ADEPTUS-WORKAROUND: the router marks the link element that was clicked, so the mark is lost when that link is drawn anew.
-/** Keeps a row dimmed that moved to another group while its thread loads, as when that thread starts a turn. */
-const stayPending = (row: HTMLElement) => Effect.gen(function* () {
-  const { navigation } = yield* RouterStatus
-  const link = row.querySelector("a.thread-link")
-  const loads = (now: NavigationStatus) => now._tag === "Pending" && now.href === link?.getAttribute("href")
-  if (!link || !loads(yield* SubscriptionRef.get(navigation))) return
-  link.setAttribute("data-navigation", "pending")
-  const over = Stream.runHead(Stream.filter(SubscriptionRef.changes(navigation), (now) => !loads(now)))
-  // Also when the row is drawn again before that.
-  yield* Effect.forkScoped(Effect.ensuring(over, Effect.sync(() => link.removeAttribute("data-navigation"))), { startImmediately: true })
-})
-
 /** On a phone, a finger held on a row opens the thread's details. */
-const holdForDetails = Page.ref<HTMLElement, { readonly href: string }>()((row, { href }, _, signal) => Effect.flatMap(Effect.andThen(stayPending(row), Navigator), (nav) => {
+const holdForDetails = Page.ref<HTMLElement, { readonly href: string }>()((row, { href }, _, signal) => Effect.flatMap(Navigator, (nav) => {
   const phone = matchMedia("(max-width: 760px)")
   let start: PointerEvent | undefined
   let held = false
@@ -1269,7 +1255,7 @@ const ChangesDrawer = Page.component(
     return Drawer(ui, {
       id: "changes-drawer", title: "Changes", look: phone ? "tall" : "side", open, finalFocus: ".changes-button",
       onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)),
-      host: { ref: followRoom() },
+      host: { ref: followRoom(), "data-room": room },
       content: ({ close }) => [
         sidePanelHead(ui, { shown: "changes", count: fileCount(countedIn(props.shown)), changes: panelHref(props.closed, "changes"), ...(props.crewed && !phone && { crew: panelHref(props.closed, "crew") }) },
           close("Close changes")),
@@ -3168,6 +3154,12 @@ const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "lates
   }),
 )
 
+/** Remembers the last pair whose threads both exist, and tells when the page is left. */
+const keepPage = Page.ref<HTMLElement, { readonly id: string; readonly with: string | undefined; readonly pair: boolean }>()(
+  (_, { id, with: side, pair }) => Effect.flatMap(LiveFeed, ({ left }) => Effect.acquireRelease(Effect.sync(() => {
+    if (pair) saveStored(lastPair, JSON.stringify([id, side]))
+  }), () => left({ id, with: side }))),
+)
 const pairHref = (main: string, side: string): string => app.href(threadPage, { id: main }, { search: { with: side } })
 const readPair = Page.ref<HTMLElement, { show: (href: string) => Effect.Effect<void> }>()((_, { show }) =>
   Option.match(Option.flatMap(readStored(lastPair), decodePair), {
@@ -3175,11 +3167,6 @@ const readPair = Page.ref<HTMLElement, { show: (href: string) => Effect.Effect<v
     onSome: ([main, side]) => show(pairHref(main, side)),
   }),
 )
-/** Tells the feed what the page shows, and remembers the last pair whose threads both exist. */
-const showPage = Page.ref<HTMLElement, { readonly id: string; readonly with: string | undefined; readonly data: OpenedPage }>()((_, { data, ...page }) => {
-  if (data.id !== null && data.beside !== null) saveStored(lastPair, JSON.stringify([page.id, page.with]))
-  return showing(page, data)
-})
 const ReopenPair = Page.component({ state: () => "" }, (_: {}, _services, ui) =>
   ui.state.value
     ? buttonLink(ui, { class: "reopen", href: ui.state.value, text: "Reopen last pair" })
@@ -4608,32 +4595,6 @@ const missingPane = (ui: Page.TemplateUI, id: string, close?: string) =>
     MissingNotice(ui, { key: id, pane: close === undefined ? "main" : "side", id }),
   )
 
-const notLoaded = "Could not load this thread"
-/** Loads the page again. */
-const LoadAgain = Page.component({ uses: { router: RouterStatus }, follows: ({ router }) => ({ page: router.page }) }, (_: {}, _services, ui, { page }) =>
-  buttonLink(ui, { look: "main", href: page.href, text: "Try again" }))
-/** Loads only the thread of `pane` again, which leaves the other one as it is. Without JavaScript it loads the page. */
-const LoadPane = Page.component(
-  { uses: { router: RouterStatus, feed: LiveFeed }, follows: ({ router, feed }) => ({ page: router.page, trying: feed.trying }) },
-  ({ pane }: { readonly pane: Pane }, { feed }, ui, { page, trying }) => buttonLink(ui, { look: "main", href: page.href, text: "Try again", attrs: {
-    "aria-busy": trying === pane ? "true" : undefined,
-    on: { click: (event) => Effect.suspend(() => {
-      event.preventDefault()
-      return feed.tryAgain(pane)
-    }) },
-  } }),
-)
-/** A thread that the server didn't send: the whole page, or one of two panes. */
-const failedPane = <R>(ui: Page.TemplateUI, again: Page.TemplateNode<R>, close?: string) =>
-  ui.el(
-    "section",
-    close === undefined ? { class: "thread", "data-pane": "main", "aria-label": "Thread" } : sideAttrs,
-    close === undefined ? toolbar(ui, {}, ui.el("h1", focusHere, notLoaded)) : sideHead(ui, { title: notLoaded, close }),
-    ui.el("div", { class: "not-loaded", role: "status" },
-      ui.el("p", {}, "The server didn't answer in time, or sent an error."),
-      again),
-  )
-
 /** The panel open beside the page. The shell draws the changes, and a thread's page its crew. The crew
  * view, `now` or `history`, takes the conversation's place, or is a sheet on a phone. `map` was its address before. `thread` is
  * the left part of the layout without a sidebar, where a narrow window has room for one. */
@@ -4661,28 +4622,15 @@ const besideLead = ({ params, search, url }: { readonly params: { readonly id: s
   return yield* Route.redirect(`/t/${encodeURIComponent(lead)}?${next}${url.hash}`)
 })
 
-// ADEPTUS-WORKAROUND: a query is always or never drawn stale, and this one only may be while its page is open. A guard
-// can't wait for it instead: the link isn't marked as pending before the guards are done.
-/** Makes the router load a thread that was open here before as if for the first time. It would draw what it kept of the
- * page at once and load it again behind that, which would show the end of a conversation and then move it. A page that
- * is open already is drawn from what it has. */
-const loadAgain = ({ params: { id }, search: { with: side } }: { readonly params: { readonly id: string }; readonly search: { readonly with?: string | undefined } }) => Effect.gen(function* () {
-  const shown = yield* Effect.flatMap(Logs, ({ screen }) => SubscriptionRef.get(screen))
-  if (shown?.id === id && shown.with === side) return
-  const key = Opened.keyOf({ id, with: side })
-  const store = yield* Store.fromPorts
-  const kept = key === null ? Option.none() : store.peek(key)
-  if (key === null || Option.isNone(kept)) return
-  // What the feed read since on another page is known here too.
-  if (!kept.value.stale && !isPartial(kept.value.data)) return yield* redraw({ id, with: side })
-  yield* store.adopt(key, kept.value.data, { lifetime: Store.spent })
-})
-/** A page without one of its threads, or with less than the server has. */
-const isPartial = (page: unknown) => Predicate.hasProperty(page, "failed") || Predicate.hasProperty(page, "late")
+/** The page of a thread that couldn't be loaded, at its own address. A link that leads to one stays where it is. */
+const NotLoaded = Page.component({ uses: { router: RouterStatus }, follows: ({ router }) => ({ page: router.page }) }, (_: {}, _services, ui, { page }) =>
+  ui.el("section", { class: "thread", "aria-label": "Thread" },
+    toolbar(ui, {}, ui.el("h1", focusHere, "Could not load this thread")),
+    ui.el("div", { class: "not-loaded" }, buttonLink(ui, { look: "main", href: page.href, text: "Try again" }))))
 
 export const threadPage = Page.define({
   path: "/t/:id",
-  guard: (page) => Effect.flatMap(besideLead(page), (away) => Effect.as(loadAgain(page), away)),
+  guard: besideLead,
   params: { id: Schema.String },
   // The step whose inspector is open, so it can be shared and Back closes it.
   // `manage` opens the rename or delete dialog from a link, so they work without JavaScript.
@@ -4699,7 +4647,6 @@ export const threadPage = Page.define({
   },
   query: ({ params, search }: QueryContext<{ readonly id: string }, { readonly with?: string }>) =>
     Route.query(Opened, { id: params.id, with: search.with }),
-  onLoadError: "destination",
   provides: Layer.mergeAll(Turn.layer, SideTurn.layer),
   // A new name shows at once, and goes back if the server refuses it.
   actions: ({ action }) => ({
@@ -4715,11 +4662,11 @@ export const threadPage = Page.define({
     remove: action({ ...remove }),
   }),
   head: (page) => Match.valueTags(page, {
-    Ready: ({ data }) => ({ title: data.id === null ? (data.failed ? notLoaded : "Thread not found") + " · Adeptus Code" : (data.state === "running" ? "● " : "") + titleOf(data.title) + " · Adeptus Code" }),
-    Failed: () => ({ title: notLoaded + " · Adeptus Code" }),
+    Ready: ({ data }) => ({ title: data.id === null ? "Thread not found · Adeptus Code" : (data.state === "running" ? "● " : "") + titleOf(data.title) + " · Adeptus Code" }),
+    Failed: () => ({}),
   }),
   screens: {
-    error: (_, ui) => ui.el("div", { class: "panes" }, failedPane(ui, LoadAgain(ui, {}))),
+    error: (_, ui) => ui.el("div", { class: "panes" }, NotLoaded(ui, {})),
   },
   view: (page, ui) => {
     // The thread beside stays open through this page's own links.
@@ -4752,7 +4699,7 @@ export const threadPage = Page.define({
     const links = (pane: Pane): StepLinks => ({ pane, href: (step) => page.hrefSelf({ search: { ...keep, step } }), open: page.search.step })
     const dock = { answer: page.intent("answer"), retry: page.intent("retry"), about, address }
     const part = !sides || crew === null || side !== undefined || panel === "changes" ? undefined : view ?? "now"
-    const main = page.data.failed === "main" ? failedPane(ui, LoadPane(ui, { pane: "main" })) : page.data.id === null ? missingPane(ui, page.params.id) : ui.el(
+    const main = page.data.id === null ? missingPane(ui, page.params.id) : ui.el(
       "section",
       { class: "thread", key: "main", "data-pane": "main", "aria-label": sides && leads ? "Commander" : "Thread", ref: watch({ pane: "main", id: page.params.id, turns: page.data.turns }) },
       toolbar(ui, {},
@@ -4817,7 +4764,7 @@ export const threadPage = Page.define({
     return ui.el(
       "div",
       { class: "panes", ...(side === undefined ? {} : { "data-split": "" }), ...(helper && { "data-helper": "" }),
-        ref: showPage({ id: page.params.id, with: page.search.with, data: page.data }) },
+        ref: keepPage({ id: page.params.id, with: page.search.with, pair: page.data.id !== null && page.data.beside !== null }) },
       ...(side === undefined
         ? [main, ...(crew && part ? [ui.el("section", { class: "thread crew-part", key: "crew", "aria-label": "Crew" },
             toolbar(ui, { ref: takeFocus() }, crewTabs(ui, part, tabs)),
@@ -4827,7 +4774,7 @@ export const threadPage = Page.define({
             // A window that gets as narrow as a phone goes on with the part that showed.
             PaneTabs(ui, { key: `tabs:${side}${panel === "thread" ? ":thread" : ""}`, ...(sides && panel !== "thread" && { first: "side" as const }) }),
             main,
-            page.data.failed === "side" ? failedPane(ui, LoadPane(ui, { pane: "side" }), alone) : page.data.beside === null
+            page.data.beside === null
               ? missingPane(ui, side, alone)
               : SidePane(ui, {
                   providers: page.data.providers,
@@ -4864,7 +4811,7 @@ const rememberCrews = Page.ref<HTMLElement>()((_, __, signal) => Effect.andThen(
 
 // Starts the layout's change feed once the shell is in the browser.
 const followServer = Page.ref<HTMLElement, Versions>()((_, versions) =>
-  Effect.flatMap(Effect.all([LiveFeed, RouterStatus]), ([feed, { refresh, navigation }]) => Effect.andThen(feed.watch(versions, refresh), feed.endLeft(navigation))))
+  Effect.flatMap(Effect.all([LiveFeed, RouterStatus]), ([feed, { refresh }]) => feed.watch(versions, refresh)))
 
 /** Fits the app to the part of the screen left over by the browser's bars and the phone's keyboard,
  * so the composer stays at its bottom and the page behind it has nothing to scroll. */
@@ -4916,7 +4863,7 @@ export const shell = App.layout({
   // The tabs' width follows their names, so another font would move them after the first paint.
   head: (page) => page._tag === "Ready" && page.data.layout === "sides"
     ? { links: ["Regular", "Medium"].map((weight) => ({ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: `/fonts/allo/Allo-${weight}.woff2` })) } : {},
-  provides: Layer.mergeAll(Layer.provideMerge(LiveFeed.layer, Logs.layer), Crews.layer, PickBeside.layer, Room.layer, Tabs.layer, Dictation.layer),
+  provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Tabs.layer, Dictation.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
   actions: { commit, merge, putAway, closeTabs },
   pages: [newThread, connectPage, inboxPage, mainPage, threadPage],

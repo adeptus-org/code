@@ -341,7 +341,7 @@ const reads = Layer.unwrap(Effect.gen(function* () {
     const [threads, older] = [listed.map(whole), rest?.map(whole)]
     return { ...repository, layout: picked, versions, ...gitState, checkout: placeOf(tree, "", false), plans: yield* accounts.known, builders: helpers(), read: builders.read() && merges.read(), main: mainOf([...threads, ...older ?? []]), threads, ...(older && { older }) }
   })),
-  Thread.toLayer(({ id }) =>
+  Thread.toLayer(({ id, with: other }) =>
     Effect.gen(function* () {
       const read = (key: string) => Option.match(turns.open(key), { onNone: () => Effect.succeed(null),
         onSome: (open) => Effect.gen(function* () {
@@ -350,7 +350,8 @@ const reads = Layer.unwrap(Effect.gen(function* () {
           return { ...thread, ...(thread.conversation && { conversation: wholeOf(thread.conversation, helpers, true) }), place: placeOf(tree, thread.shares ?? key, thread.apart === true || thread.shares !== undefined, thread.conversation?.branch) }
         }) })
       const thread = yield* read(id)
-      return { ...repository, layout: yield* layout, ...(thread ?? { id: null }), crew: Option.getOrNull(yield* turns.crew(id)) }
+      const beside = other === undefined || other === id ? null : yield* read(other)
+      return { ...repository, layout: yield* layout, ...(thread ?? { id: null }), beside, crew: Option.getOrNull(yield* turns.crew(id)) }
     }),
   ))
 }))
@@ -363,7 +364,10 @@ const placeOf = (tree: WorkingTree["Service"], id: string, apart: boolean, branc
 export const threadServices = Layer.mergeAll(
   reads,
   Plans.toLayer(() => Effect.flatMap(Accounts, ({ read }) => Effect.all({ claude: read("claude"), codex: read("codex") }, { concurrency: 2 }))),
-  Log.toLayer(({ id, after }) => Effect.flatMap(Turns, ({ soFar }) => Option.getOrElse(soFar(id, after), () => Effect.succeed(null)))),
+  Log.toLayer(({ id, with: other }) => Effect.flatMap(Turns, ({ soFar }) => {
+    const read = (id: string | undefined) => Option.getOrElse(Option.flatMap(Option.fromUndefinedOr(id), soFar), () => Effect.succeed(null))
+    return Effect.all({ own: read(id), beside: read(other === id ? undefined : other) })
+  })),
   Actions.toLayer(({ id }) => Effect.flatMap(Turns, ({ acts }) => acts(id))),
   Layer.unwrap(Effect.gen(function* () {
     const turns = yield* Turns

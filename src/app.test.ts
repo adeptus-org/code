@@ -1,15 +1,14 @@
-import { Effect, Layer, Stream, SubscriptionRef } from "effect"
+import { Context, Effect, Layer, Stream, SubscriptionRef } from "effect"
 import { expect, it } from "@effect/vitest"
 import type { RefreshStatus } from "@adeptus/core/web"
 import { Testing } from "@adeptus/core/testing"
 import { Store } from "@adeptus/core/advanced"
 import * as Cache from "@adeptus/core/cache"
 import { TestClock } from "effect/testing"
-import { layoutIn } from "./threads"
+import { layoutIn, Thread } from "./threads"
 import { vi } from "vitest"
-import { Opened, Turn } from "./turn"
+import { LiveFeed, Turn } from "./turn"
 import { app, edgesOf, leftOf, noticeFor, trackPaneFocus } from "./app"
-import { feeding } from "./feed.fake"
 import { fakeThreads, thread } from "./threads.fake"
 
 // The router runs without a browser: in-memory history, no session, no cache and
@@ -40,7 +39,7 @@ it.effect("refreshes either deleted pane in place even with a stale sidebar", ()
       yield* router.navigate(href)
       expect((yield* router.state).screen).toMatchObject({ data: { id: "a1", beside: { id: "b2" } } })
       removed.add(id)
-      yield* Opened.invalidateAll.pipe(Store.provide(router.store))
+      yield* Thread.invalidateAll.pipe(Store.provide(router.store))
       yield* TestClock.adjust(1)
       expect((yield* router.state).screen).toMatchObject({
         _tag: "Ready", href,
@@ -67,8 +66,10 @@ it.effect("knows since when the server can't be heard, until it can again", () =
       }
     }
     yield* Effect.acquireRelease(Effect.sync(() => vi.stubGlobal("EventSource", Source)), () => Effect.sync(() => vi.unstubAllGlobals()))
-    const { services, feed: start } = yield* feeding(fakeThreads())
-    const feed = yield* start(yield* Testing.router(app, { services }))
+    const services = fakeThreads()
+    const router = yield* Testing.router(app, { services })
+    const feed = yield* Layer.build(LiveFeed.layer.pipe(Layer.provide(services))).pipe(
+      Effect.map((context) => Context.get(context, LiveFeed)), Store.provide(router.store))
     yield* feed.watch({ threads: 0, tree: 0, accounts: 0, places: 0 }, yield* SubscriptionRef.make<RefreshStatus>({ _tag: "Idle" }))
     const lostAfter = (millis: number) => Effect.andThen(TestClock.adjust(millis), SubscriptionRef.get(feed.lost))
     expect(yield* lostAfter(1000)).toBeUndefined()
@@ -101,12 +102,11 @@ it.effect("shows a deletion the feed announced once, whichever of its reads fail
     const removed = new Set<string>()
     let offline: ReadonlyArray<string> = []
     const reads: string[] = []
-    const href = "/t/a1?with=b2"
-    const { services, feed: start } = yield* feeding(fakeThreads(removed, thread, (path) => (reads.push(path), offline.includes(path))))
+    const services = fakeThreads(removed, thread, (path) => (reads.push(path), offline.includes(path)))
     // The browser's own cache, which keeps what it reads.
     const router = yield* Testing.router(app, { services: Layer.merge(services, Store.ports(Cache.memory)) })
-    yield* router.navigate(href)
-    const feed = yield* start(router)
+    const feed = yield* Layer.build(LiveFeed.layer.pipe(Layer.provide(services))).pipe(
+      Effect.map((context) => Context.get(context, LiveFeed)), Store.provide(router.store))
     // What the mounted app's RouterStatus says, from the same screen.
     const refresh = yield* SubscriptionRef.make<RefreshStatus>({ _tag: "Idle" })
     yield* router.changes.pipe(
@@ -131,6 +131,7 @@ it.effect("shows a deletion the feed announced once, whichever of its reads fail
       // Several turns for the reads to start and end, well before they are checked.
       for (let turn = 0; turn < 10; turn++) yield* TestClock.adjust(1)
     })
+    const href = "/t/a1?with=b2"
     // The router draws what it kept, then reads it again.
     const open = Effect.gen(function* () {
       removed.clear()
@@ -140,17 +141,15 @@ it.effect("shows a deletion the feed announced once, whichever of its reads fail
       yield* pass(1)
     })
     const both = ["/_data/thread", "/_data/workspace"]
-    // Each pane reads its own thread.
-    const all = ["/_data/thread", ...both]
     for (const [failing, id] of [[["/_data/thread"], "a1"], [["/_data/thread"], "b2"], [["/_data/workspace"], "a1"], [both, "b2"], [[], "a1"]] as const) {
       yield* open
       expect((yield* router.state).screen).toMatchObject({ data: { id: "a1", beside: { id: "b2" } } })
       offline = failing
       yield* remove(id)
-      expect(reads.toSorted()).toEqual(all)
+      expect(reads.toSorted()).toEqual(both)
       yield* pass(5)
       // Only a read that failed is asked for again.
-      expect(new Set(reads.slice(3))).toEqual(new Set(failing))
+      expect(new Set(reads.slice(2))).toEqual(new Set(failing))
       offline = []
       yield* pass(5)
       expect((yield* router.state).screen).toMatchObject({

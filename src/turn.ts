@@ -1,10 +1,9 @@
-import { Cause, Clock, Context, Deferred, Effect, Fiber, FiberHandle, Layer, Match, MutableRef, Option, PubSub, Queue, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
+import { Cause, Clock, Context, Deferred, Effect, Fiber, FiberHandle, Layer, Match, Option, PubSub, Queue, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
 import { Query } from "@adeptus/core"
 import { Loads, Store } from "@adeptus/core/advanced"
-import type * as Cache from "@adeptus/core/cache"
-import type { NavigationStatus, RefreshStatus } from "@adeptus/core/web"
+import type { RefreshStatus } from "@adeptus/core/web"
 import { Decision, Message, Notice, readPrompt, Result, Stopped, Unready, Asked } from "./prompt"
-import { Actions, Ask, Check, defaultEffort, Effort, Merged, MissingThread, Mode, Model, OpenThread, Plans, PlanStep, Pulses, StoppedBy, Thread, ThreadView, Workspace, type Act, type FileChange, type Versions } from "./threads"
+import { Actions, Ask, Check, defaultEffort, Effort, Merged, MissingThread, Mode, Model, OpenThread, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type FileChange, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -305,20 +304,6 @@ const newTurn = {
 /** Thread `id` before its log is read. */
 export const unread = (id: string): Reading => ({ id, seen: 0, ended: 0, history: [], costs: {}, ...newTurn })
 
-/** The entries that a reading shows something of. The page reads the rest from its queries. */
-const shown = new Set<TurnEvent["_tag"]>(["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed"])
-
-/** The entries that a reading needs, for the wire: a reply came word by word, and goes as one text. */
-export const compact = (entries: ReadonlyArray<Entry>): ReadonlyArray<Entry> => {
-  const kept: Array<Entry> = []
-  for (const entry of entries) {
-    const [last, { event }] = [kept.at(-1), entry]
-    if (event._tag === "text" && last?.event._tag === "text") kept[kept.length - 1] = { ...last, event: { _tag: "text", text: last.event.text + event.text } }
-    else if (shown.has(event._tag)) kept.push(entry)
-  }
-  return kept
-}
-
 /** `was` after one more entry of its log. What the entry says nothing about stays the same object, so only the
  * parts of the page that show the rest are drawn again. */
 export const readOn = (was: Reading, { at, event, began }: Entry): Reading => {
@@ -367,78 +352,10 @@ export const readOn = (was: Reading, { at, event, began }: Entry): Reading => {
       return over("failed", { _tag: "Failed", reason: event.reason })
     case "landed":
       return { ...now, landed: event }
-    // One of `shown` has its own case above.
+    // The page reads the rest from its queries.
     default:
       return now
   }
-}
-
-/** The one that has read further. */
-const further = (a: Reading, b: Reading | undefined) => b !== undefined && b.seen > a.seen ? b : a
-
-/** A thread as it was last read, and how many events the feed had told by then. */
-interface Known {
-  readonly view: ThreadView
-  readonly at: number
-}
-/** The address of a thread's page. */
-interface Screen {
-  readonly id: string
-  readonly with?: string | undefined
-}
-/** The thread beside, unless it is the page's own. */
-const sideOf = (screen: Screen) => screen.with === screen.id ? undefined : screen.with
-
-/** What this browser knows of each thread, for as long as the app is open, and which ones the page shows. A thread that
- * is opened again asks only for what came since. It is apart from the queries' cache: whatever makes an answer old there
- * also takes it away, or starts the load of a page that is about to open again. */
-export class Logs extends Context.Service<Logs, {
-  readonly get: (id: string) => Reading | undefined
-  readonly keep: (reading: Reading) => void
-  /** Whether a pane shows the thread and reads on by itself. */
-  readonly isOpen: (id: string) => boolean
-  /** A pane shows the thread that `reading` tells of, until the answer is called. */
-  readonly open: (id: string, reading: () => Reading) => () => void
-  readonly views: Map<string, Known>
-  /** The panes that say that their thread could not be loaded. */
-  readonly failed: Set<string>
-  /** The threads of the page on screen, by its address. */
-  readonly screen: SubscriptionRef.SubscriptionRef<Screen | undefined>
-  /** How many times the feed said that threads changed. */
-  readonly events: MutableRef.MutableRef<number>
-  /** The panes that a page wants read again. */
-  readonly asked: Queue.Queue<Pane>
-}>()("harness/Logs") {
-  static readonly layer = Layer.effect(Logs, Effect.gen(function* () {
-    const screen = yield* SubscriptionRef.make<Screen | undefined>(undefined)
-    const asked = yield* Queue.unbounded<Pane>()
-    const views = new Map<string, Known>()
-    const kept = new Map<string, Reading>()
-    const open = new Set<{ readonly id: string; readonly reading: () => Reading }>()
-    const get = (id: string) => [...open].filter((pane) => pane.id === id).map(({ reading }) => reading())
-      .reduce<Reading | undefined>((most, reading) => further(reading, most), kept.get(id))
-    const keep = (reading: Reading) => {
-      const most = further(reading, kept.get(reading.id))
-      // The one kept longest ago goes first.
-      kept.delete(reading.id)
-      kept.set(reading.id, most)
-      if (kept.size <= 20) return
-      const [oldest] = kept.keys()
-      kept.delete(oldest!)
-      views.delete(oldest!)
-    }
-    return {
-      get, keep, views, screen, asked, failed: new Set(), events: MutableRef.make(0),
-      isOpen: (id) => [...open].some((pane) => pane.id === id),
-      open: (id, reading) => {
-        const pane = { id, reading }
-        open.add(pane)
-        return () => {
-          if (open.delete(pane)) keep(reading())
-        }
-      },
-    }
-  }))
 }
 
 /** What of a reading the page draws. */
@@ -485,26 +402,17 @@ export interface TurnReader {
 // Given with the page's `provides`: leaving the page closes the scope, which stops reading
 // and closes the connection. The turn itself runs on the server until it ends or is stopped.
 const makeTurn: Effect.Effect<TurnReader, never, Scope.Scope> = Effect.gen(function* () {
-  // Tests of a pane alone have none.
-  const logs = Option.getOrUndefined(yield* Effect.serviceOption(Logs))
   const states = new Map<string, TurnState>()
   const nothing = makeState(unread(""))
   const reading = yield* FiberHandle.make()
-  let watched: { readonly id: string; readonly close: () => void } | undefined
-  const leave = () => {
-    watched?.close()
-    watched = undefined
-  }
-  yield* Effect.addFinalizer(() => Effect.sync(leave))
+  let watched: string | undefined
 
   const of: TurnReader["of"] = (log) => {
     if (!log) return nothing
     const held = states.get(log.id)
     // The one on screen reads on by itself.
-    if (held && watched?.id === log.id) return held
-    const most = further(log, logs?.get(log.id))
-    if (held && held.reading().seen >= most.seen) return held
-    const state = makeState(most)
+    if (held && (watched === log.id || held.reading().seen >= log.seen)) return held
+    const state = makeState(log)
     states.set(log.id, state)
     return state
   }
@@ -522,23 +430,17 @@ const makeTurn: Effect.Effect<TurnReader, never, Scope.Scope> = Effect.gen(funct
   )
 
   const watch = (id: string, turns: number) => Effect.gen(function* () {
-    const state = of(logs?.get(id) ?? unread(id))
-    if (watched?.id !== id) {
+    const state = states.get(id) ?? of(unread(id))
+    if (watched !== id) {
       // Stop reading the previous one first, so none of its events land in this one.
       yield* FiberHandle.clear(reading)
-      leave()
       for (const other of states.keys()) if (other !== id) states.delete(other)
-      watched = { id, close: logs?.open(id, state.reading) ?? (() => {}) }
+      watched = id
     }
     if (state.reading().ended < turns) yield* resume(id, turns, state)
   })
 
-  const missing = (id: string) => Effect.gen(function* () {
-    if (watched?.id !== id) return false
-    yield* FiberHandle.clear(reading)
-    watched.close()
-    return true
-  })
+  const missing = (id: string) => watched === id ? Effect.as(FiberHandle.clear(reading), true) : Effect.succeed(false)
 
   return { of, watch, missing }
 })
@@ -552,17 +454,12 @@ export class SideTurn extends Context.Service<SideTurn, TurnReader>()("harness/S
   static readonly layer = Layer.effect(SideTurn, makeTurn)
 }
 
-/** Thread `id`'s log after its first `after` entries, up to now. Null for a thread that isn't there. */
+/** The conversations of a thread's page so far: its own, and the one beside. It is loaded once each time the page is
+ * opened. Its panes read on from there, so what changes meanwhile doesn't make it old. */
 export class Log extends Query.Service<Log>()("harness/Log", {
-  args: { id: Schema.String, after: Schema.Number },
-  staleTime: "5 seconds",
-  success: Schema.NullOr(Schema.Struct({
-    /** Where `entries` start, which is 0 when the log is shorter than asked for. */
-    after: Schema.Number,
-    /** How many entries the log has. `entries` has fewer, since they are compacted. */
-    seen: Schema.Number,
-    entries: Schema.Array(Entry),
-  })),
+  args: Thread.definition.args,
+  staleTime: "1 hour",
+  success: Schema.Struct({ own: Schema.NullOr(Reading), beside: Schema.NullOr(Reading) }),
   error: Query.TransportError,
 }) {}
 export const logEndpoint = Query.endpoint(Log, { path: "/_data/log" })
@@ -570,157 +467,23 @@ export const logEndpoint = Query.endpoint(Log, { path: "/_data/log" })
 /** An open thread with its log so far. */
 export const ReadThread = Schema.Struct({ ...OpenThread.fields, log: Schema.NullOr(Reading) })
 export type ReadThread = typeof ReadThread.Type
-const panes = {
-  ...MissingThread.fields,
-  beside: Schema.NullOr(ReadThread),
-  /** The pane whose thread could not be loaded, while the other one could. It has no thread here. */
-  failed: Schema.optional(Schema.Literals(["main", "side"])),
-  /** Whether the server didn't answer in time, so this is what was kept from the last visit. */
-  late: Schema.optional(Schema.Literal(true)),
-}
-const OpenedPage = Schema.Union([Schema.Struct({ ...panes, ...ReadThread.fields }), Schema.Struct(panes)])
-export type OpenedPage = typeof OpenedPage.Type
+const panes = { ...MissingThread.fields, beside: Schema.NullOr(ReadThread) }
 
-/** How long a page may take to open: a slow server with a long log, and one whose conversation is kept here. The
- * kept one opens without what is new, which then comes behind it. */
-const openWithin = { first: "30 seconds", again: "5 seconds" } as const
-
-// These ask the server themselves, not through the queries' cache: a load there is shared, so an event would start it
-// again and a request that never answers would be waited for by whoever comes next.
-const uncached: Query.Fetch = { signal: new AbortController().signal, cache: "default", respond: () => {} }
-/** Reads thread `id` again. */
-const readView = Effect.fnUntraced(function* (id: string) {
-  const { views, events } = yield* Logs
-  const at = MutableRef.get(events)
-  const view = yield* Effect.scoped((yield* Thread)({ id }, uncached))
-  // An older answer can come after a newer one.
-  if ((views.get(id)?.at ?? 0) <= at) views.set(id, { view, at })
-})
-/** Reads what came in the log of thread `id` since it was last read here. */
-const readLog = Effect.fnUntraced(function* (id: string) {
-  const logs = yield* Logs
-  const known = logs.get(id)
-  const more = yield* Effect.scoped((yield* Log)({ id, after: known?.seen ?? 0 }, uncached))
-  if (more === null) return
-  logs.keep({ ...more.entries.reduce(readOn, known?.seen === more.after ? known : unread(id)), seen: more.seen })
-})
-/** Reads thread `id` with its whole conversation. One that a pane shows is read on there. */
-const readThread = Effect.fnUntraced(function* (id: string) {
-  const { isOpen, failed } = yield* Logs
-  yield* Effect.all([readView(id), isOpen(id) ? Effect.void : readLog(id)], { concurrency: "unbounded", discard: true })
-  failed.delete(id)
-})
-
-/** The page at `screen` as its threads are known by now. What isn't known here is as it `was`, such as on the page that
- * the server drew. */
-const pageOf = (logs: Logs["Service"], screen: Screen, was?: OpenedPage): OpenedPage | undefined => {
-  const side = sideOf(screen)
-  const known = (id: string) => logs.failed.has(id) ? undefined : logs.views.get(id)?.view
-  const own = known(screen.id)
-  const other = side === undefined ? undefined : known(side)
-  const base = own ?? was ?? other
-  if (base === undefined) return undefined
-  const { project, providers, layout } = base
-  const second = (): OpenedPage["beside"] => {
-    if (other === undefined || side === undefined) return logs.failed.has(side ?? "") ? null : was?.beside ?? null
-    if (other.id === null) return null
-    const { project: _, providers: __, layout: ___, crew: ____, ...thread } = other
-    return { ...thread, log: logs.get(side) ?? null }
-  }
-  const beside = second()
-  const failed = logs.failed.has(screen.id) ? "main" as const : side !== undefined && logs.failed.has(side) ? "side" as const : undefined
-  const page = { project, providers, layout, beside, ...(failed && { failed }) }
-  if (failed === "main") return { ...page, id: null, crew: null }
-  if (own === undefined) return was && (({ failed: _, late: __, ...was }) => ({ ...was, ...page }))(was)
-  return own.id === null ? { ...own, ...page } : { ...own, ...page, log: logs.get(own.id) ?? null }
-}
-
-/** Keeps what the page at `screen` shows, if it isn't known here, as on the page that the server drew. Answers how many
- * events the feed had told when its threads were read. */
-const learn = (screen: Screen, { beside, failed, late: _, ...page }: OpenedPage) => Effect.map(Logs, ({ views }) => {
-  const { project, providers, layout } = page
-  const side = sideOf(screen)
-  if (failed !== "main" && !views.has(screen.id)) views.set(screen.id, { view: page, at: 0 })
-  // The page doesn't tell the crew of the one beside, so that is always read.
-  if (side !== undefined && failed !== "side" && !views.has(side)) views.set(side, { view: { project, providers, layout, crew: null, ...(beside ?? { id: null }) }, at: -1 })
-  return Math.min(...[screen.id, side].map((id) => id === undefined ? Infinity : views.get(id)?.at ?? Infinity))
-})
-
-/** What a thread's page waits for: its thread and the one beside, each with its whole conversation. */
+/** All that a thread's page shows: its thread and the one beside, each with its conversation. */
 export const Opened = Query.define("harness/Opened", {
-  args: { id: Schema.String, with: Schema.optional(Schema.String) },
+  args: Thread.definition.args,
   staleTime: "5 seconds",
-  success: OpenedPage,
+  // Otherwise a conversation would open at an old end, and then move.
+  whenStale: "wait",
+  success: Schema.Union([Schema.Struct({ ...panes, ...ReadThread.fields }), Schema.Struct(panes)]),
   error: Query.TransportError,
-  fetch: (screen) => Effect.gen(function* () {
-    const logs = yield* Logs
-    const { id } = screen
-    const side = sideOf(screen)
-    const now = yield* SubscriptionRef.get(logs.screen)
-    // The page is on screen, and is read again after an action, say. The feed reads on what takes longer, and the pane beside.
-    if (now?.id === id && now.with === screen.with) {
-      if (side !== undefined) yield* Queue.offer(logs.asked, "side")
-      const read = logs.failed.has(id) ? false : yield* readView(id).pipe(Effect.timeout(openWithin.again), Effect.isSuccess)
-      if (!read) yield* Queue.offer(logs.asked, "main")
-      const page = pageOf(logs, screen)
-      if (page !== undefined) return page
-    }
-    const inPane = now === undefined ? [] : [now.id, now.with]
-    /** Loads one thread, and answers whether that is what was kept, or why there is nothing. */
-    const load = (id: string) => Effect.gen(function* () {
-      const kept = logs.views.has(id) && logs.get(id) !== undefined
-      if (kept && inPane.includes(id) && !logs.failed.has(id)) return "read" as const
-      const failure = yield* readThread(id).pipe(
-        Effect.timeoutOrElse({ duration: kept ? openWithin.again : openWithin.first, orElse: () => Effect.fail(new Query.TransportError({ path: "/_data/thread", message: "The server did not answer in time." })) }),
-        Effect.as(undefined), Effect.catch(Effect.succeed))
-      if (failure === undefined) return "read" as const
-      if (!kept) return failure
-      logs.failed.delete(id)
-      return "kept" as const
-    })
-    const [first, second] = yield* Effect.all([load(id), side === undefined ? Effect.succeed("read" as const) : load(side)], { concurrency: "unbounded" })
-    // One of two threads can be there without the other.
-    if (typeof first !== "string") {
-      if (side === undefined || typeof second !== "string") return yield* Effect.fail(first)
-      logs.failed.add(id)
-    }
-    if (side !== undefined && typeof second !== "string") logs.failed.add(side)
-    const page = pageOf(logs, screen)
-    if (page === undefined) return yield* Effect.die("A thread was read, and isn't known.")
-    return first === "kept" || second === "kept" ? { ...page, late: true as const } : page
-  }),
+  fetch: (page) => Effect.all([Thread.get(page), Log.get(page)], { concurrency: "unbounded" }).pipe(
+    Effect.map(([thread, { own, beside: log }]) => {
+      const beside = thread.beside && { ...thread.beside, log }
+      return thread.id === null ? { ...thread, beside } : { ...thread, beside, log: own }
+    }),
+    Effect.catchTag("InvalidQueryArgs", Effect.die)),
 })
-/** Draws the page at `screen` with what is known of its threads by now, without a load. */
-export const redraw = (screen: Screen): Effect.Effect<void, never, Logs | Cache.Cache | Loads.Loads> => Effect.gen(function* () {
-  const logs = yield* Logs
-  const key = Opened.keyOf(screen)
-  if (key !== null) yield* (yield* Store.fromPorts).update(Store.key(key, OpenedPage), (was) => pageOf(logs, screen, was) ?? was)
-})
-
-// ADEPTUS-WORKAROUND: a load that nobody waits for goes on for 5 s, which whoever comes back meanwhile joins. So a request
-// that never answers would be waited for again.
-/** Ends the load of `key` unless someone still waits for it. */
-const endLeft = (key: Store.DataKey) => Effect.gen(function* () {
-  const loads = yield* Loads.Loads
-  yield* Option.match(yield* loads.current().inFlight(key), { onNone: () => Effect.void, onSome: ({ abandon }) => abandon })
-})
-
-/** What the page at `href` loads, if it is a thread's. */
-const openedAt = (href: string) => {
-  const { pathname, searchParams } = new URL(href, "http://localhost")
-  const id = /^\/t\/([^/]+)$/.exec(pathname)?.[1]
-  return id === undefined ? null : Opened.keyOf({ id: decodeURIComponent(id), with: searchParams.get("with") ?? undefined })
-}
-
-/** Ends what a navigation still loads once the reader went elsewhere, so that coming back asks the server again. */
-const endLeftLoads = (navigation: SubscriptionRef.SubscriptionRef<NavigationStatus>) => {
-  let last: Store.DataKey | null = null
-  return Stream.runForEach(SubscriptionRef.changes(navigation), (now) => {
-    const left = last
-    last = now._tag === "Pending" ? openedAt(now.href) : null
-    return left === null || left === last ? Effect.void : endLeft(left)
-  })
-}
 
 /** Which of a thread page's two panes a component draws. */
 export type Pane = "main" | "side"
@@ -759,59 +522,30 @@ const serverChanges = (initial: Versions) => {
 }
 
 /** Loads again what is on screen but could not be refreshed, until it works. The feed says only once
- * that something changed, so without this a thread deleted during an outage would stay in the list. */
-const retryRefreshes = (refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>, workspace: Effect.Effect<void>) =>
+ * that something changed, so without this a thread deleted during an outage would stay on screen. */
+const retryRefreshes = (refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>, workspace: Effect.Effect<void>, thread: Effect.Effect<void>) =>
   SubscriptionRef.changes(refresh).pipe(
     Stream.debounce("2 seconds"),
     Stream.runForEach((status) => status._tag === "Idle" ? Effect.void : Effect.forEach(status.failures, ({ key }) =>
       Match.value(key).pipe(
         Match.when((key) => key === Workspace.keyOf({}), () => workspace),
         Match.when((key) => key === Plans.keyOf({}), () => Effect.ignore(Plans.invalidate({}))),
-        // The panes are read by themselves.
-        Match.orElse(() => Effect.void),
+        Match.orElse(() => thread),
       ), { discard: true })),
   )
 
 /** How long a load may take before it is taken to hang and is started again, in milliseconds: first, and at most. */
 const patience = { first: 10_000, most: 120_000 }
 
-/** Answers how to `ask` for `load` again. What is asked for during a load is loaded once more after it, so each load is
- * finished and the last change is always read. One that hangs is started again, also when nothing else changes. Each try
- * may take twice as long as the one before, so a slow server gets to answer. After an outage, `renew` asks without
- * waiting for what still runs from before: that load won't be answered any more. `running` waits for what others load. */
-const paced = Effect.fnUntraced(function* <R>(load: Effect.Effect<unknown, never, R>, running: Effect.Effect<void> = Effect.void) {
-  const asked = yield* Queue.sliding<void>(1)
-  const renewed = yield* Queue.sliding<void>(1)
-  let limit = patience.first
-  /** Waits for a load, and tells whether it ended in time. */
-  const ending = <R>(run: Effect.Effect<unknown, never, R>) => Effect.suspend(() => run.pipe(Effect.timeoutOption(limit),
-    Effect.map((done) => Option.isSome(done) ? "ended" as const : "late" as const), Effect.raceFirst(Effect.as(Queue.take(renewed), "renewed" as const))))
-  const again = Effect.gen(function* () {
-    while (true) {
-      yield* Queue.clear(asked)
-      yield* Queue.clear(renewed)
-      const began = yield* Clock.currentTimeMillis
-      const end = yield* ending(load)
-      if (end === "late") limit = Math.min(limit * 2, patience.most)
-      if (end === "ended") {
-        // A server that needed longer gets as long the next time.
-        if ((yield* Clock.currentTimeMillis) - began < patience.first) limit = patience.first
-        return
-      }
-    }
-  })
-  yield* Queue.take(asked).pipe(Effect.andThen(ending(running)), Effect.andThen(again), Effect.forever, Effect.forkScoped)
-  const ask = Effect.asVoid(Queue.offer(asked, undefined))
-  return { ask, renew: Effect.suspend(() => {
-    limit = patience.first
-    return Effect.andThen(Queue.offer(renewed, undefined), ask)
-  }) }
-})
-
 // ADEPTUS-WORKAROUND: invalidate ends the load that already runs and starts another. While changes come faster than a
 // load takes, none ever finishes, and the page shows none of them.
-/** `paced` for the workspace, which the router loads. */
-const pacedWorkspace = Effect.gen(function* () {
+/** Answers how to `ask` for `query` again, which `invalidate` does. What is asked for during a load is loaded once more
+ * after it, so each load is finished and the last change is always read. One that hangs is started again, also when
+ * nothing else changes. Each try may take twice as long as the one before, so a slow server gets to answer. After an
+ * outage, `renew` asks without waiting for what still runs from before: that load won't be answered any more. */
+const paced = Effect.fnUntraced(function* <R>(query: { readonly definition: { readonly name: string } }, invalidate: Effect.Effect<void, never, R>) {
+  const asked = yield* Queue.sliding<void>(1)
+  const renewed = yield* Queue.sliding<void>(1)
   const loads = yield* Loads.Loads
   const expired = yield* (yield* Store.fromPorts).expirations
   const ended = (key: Store.DataKey): Effect.Effect<void> => Effect.flatMap(loads.current().inFlight(key), Option.match({
@@ -820,24 +554,33 @@ const pacedWorkspace = Effect.gen(function* () {
   }))
   // What was loaded again since the last time, whoever asked for it.
   const settled = Effect.flatMap(PubSub.takeUpTo(expired, Infinity), (batches) =>
-    Effect.forEach(new Set(batches.flatMap(({ keys }) => keys).filter((key) => key.includes(Workspace.definition.name + ":"))), (key) => ended(Store.DataKey.make(key)), { discard: true }))
-  // The router starts the load a moment after invalidate returns.
-  return yield* paced(Effect.ignore(Workspace.invalidate({})).pipe(Effect.andThen(Effect.sleep("50 millis")), Effect.andThen(settled)), settled)
-})
-
-/** Reads the thread that `pane` shows again and draws it, whatever the other pane does. It is over once that thread has
- * left the screen. A thread on screen is read until that works, and one that never was, once. */
-const readPane = (pane: Pane, trying: SubscriptionRef.SubscriptionRef<Pane | undefined>) => Effect.gen(function* () {
-  const logs = yield* Logs
-  const idIn = (screen: Screen | undefined) => screen && (pane === "main" ? screen.id : sideOf(screen))
-  const id = idIn(yield* SubscriptionRef.get(logs.screen))
-  if (id === undefined) return
-  // It goes on after a try took too long, so the button stays pressed until there is an answer.
-  const read = Effect.ignore(logs.failed.has(id) ? readThread(id) : Effect.retry(readThread(id), Schedule.spaced("2 seconds")))
-  // Nothing is on screen for a moment while the page draws itself again.
-  const left = SubscriptionRef.changes(logs.screen).pipe(Stream.debounce("50 millis"), Stream.filter((screen) => idIn(screen) !== id), Stream.runHead)
-  yield* Effect.raceFirst(Effect.andThen(read, Effect.flatMap(SubscriptionRef.get(logs.screen), (screen) => screen && idIn(screen) === id ? redraw(screen) : Effect.void)), left)
-  yield* SubscriptionRef.update(trying, (now) => now === pane ? undefined : now)
+    Effect.forEach(new Set(batches.flatMap(({ keys }) => keys).filter((key) => key.includes(query.definition.name + ":"))), (key) => ended(Store.DataKey.make(key)), { discard: true }))
+  let limit = patience.first
+  /** Waits for the loads that run, and tells whether they ended in time. */
+  const ending = (start: Effect.Effect<void>) => Effect.suspend(() => start.pipe(Effect.andThen(settled), Effect.timeoutOption(limit),
+    Effect.map((done) => Option.isSome(done) ? "ended" as const : "late" as const), Effect.raceFirst(Effect.as(Queue.take(renewed), "renewed" as const))))
+  const load = Effect.gen(function* () {
+    while (true) {
+      yield* Queue.clear(asked)
+      yield* Queue.clear(renewed)
+      yield* invalidate
+      const began = yield* Clock.currentTimeMillis
+      // The router starts the load a moment after invalidate returns.
+      const end = yield* ending(Effect.sleep("50 millis"))
+      if (end === "late") limit = Math.min(limit * 2, patience.most)
+      if (end === "ended") {
+        // A server that needed longer gets as long the next time.
+        if ((yield* Clock.currentTimeMillis) - began < patience.first) limit = patience.first
+        return
+      }
+    }
+  })
+  yield* Queue.take(asked).pipe(Effect.andThen(ending(Effect.void)), Effect.andThen(load), Effect.forever, Effect.forkScoped)
+  const ask = Effect.asVoid(Queue.offer(asked, undefined))
+  return { ask, renew: Effect.suspend(() => {
+    limit = patience.first
+    return Effect.andThen(Queue.offer(renewed, undefined), ask)
+  }) }
 })
 
 interface ReadActs {
@@ -860,12 +603,8 @@ export class LiveFeed extends Context.Service<LiveFeed, {
   readonly watch: (versions: Versions, refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>) => Effect.Effect<void>
   /** Reads the thread page again, for what the feed doesn't tell. */
   readonly readThreads: Effect.Effect<void>
-  /** Tries again to load the thread of a pane that says it couldn't. */
-  readonly tryAgain: (pane: Pane) => Effect.Effect<void>
-  /** The pane for which that goes on. */
-  readonly trying: SubscriptionRef.SubscriptionRef<Pane | undefined>
-  /** Ends what a navigation still loads once the reader went elsewhere. */
-  readonly endLeft: (navigation: SubscriptionRef.SubscriptionRef<NavigationStatus>) => Effect.Effect<void>
+  /** A thread's page was left, so its conversations are loaded again when it is opened the next time. */
+  readonly left: (page: typeof Thread.definition.args.Type) => Effect.Effect<void>
   /** The newest pulses of the helpers that work, by thread. Those of the others come with the threads. */
   readonly pulses: SubscriptionRef.SubscriptionRef<Pulses>
   /** Since when the server can't be heard, by this computer's clock. Nobody knows then what still works. */
@@ -886,26 +625,19 @@ export class LiveFeed extends Context.Service<LiveFeed, {
       const started = yield* Deferred.make<readonly [Versions, SubscriptionRef.SubscriptionRef<RefreshStatus>]>()
       const pulses = yield* SubscriptionRef.make<Pulses>({})
       const lost = yield* SubscriptionRef.make<number | undefined>(undefined)
-      const { asked, events } = yield* Logs
-      const trying = yield* SubscriptionRef.make<Pane | undefined>(undefined)
-      const { ask: readWorkspace, renew: renewWorkspace } = yield* pacedWorkspace
-      const pacedPane = (pane: Pane) => paced(readPane(pane, trying))
-      const panes = { main: yield* pacedPane("main"), side: yield* pacedPane("side") }
-      const readThreads = Effect.andThen(panes.main.ask, panes.side.ask)
-      yield* Effect.forkScoped(Effect.forever(Effect.flatMap(Queue.take(asked), (pane) => panes[pane].ask)))
-      const changed = Effect.sync(() => MutableRef.update(events, (n) => n + 1))
-      const renewThreads = Effect.andThen(panes.main.renew, panes.side.renew)
-      const refreshThreads = Effect.andThen(changed, Effect.andThen(readWorkspace, readThreads))
+      const { ask: readWorkspace, renew: renewWorkspace } = yield* paced(Workspace, Effect.ignore(Workspace.invalidate({})))
+      const { ask: readThreads, renew: renewThreads } = yield* paced(Opened, Effect.andThen(Thread.invalidateAll, Opened.invalidateAll))
+      const refreshThreads = Effect.andThen(readWorkspace, readThreads)
       yield* Deferred.await(started).pipe(
         Effect.flatMap(([versions, refresh]) => Effect.all([
-          retryRefreshes(refresh, readWorkspace),
+          retryRefreshes(refresh, readWorkspace, readThreads),
           // The shell reads threads, branch and changes in one query, so either feed reloads it.
           // A turn that starts or ends also reloads the thread page's read: a turn started from
           // another tab, or by the thread beside, changes its count, and its pane reads it live.
           Stream.runForEach(serverChanges(versions), (feed) =>
             Match.value(feed).pipe(
               // The first count after an outage comes before "back".
-              Match.when("threads", () => Effect.flatMap(SubscriptionRef.get(lost), (since) => since === undefined ? refreshThreads : Effect.andThen(changed, Effect.andThen(renewWorkspace, renewThreads)))),
+              Match.when("threads", () => Effect.flatMap(SubscriptionRef.get(lost), (since) => since === undefined ? refreshThreads : Effect.andThen(renewWorkspace, renewThreads))),
               Match.when("tree", () => readWorkspace),
               // New thread shows which plan is missing.
               Match.when("accounts", () => Effect.andThen(Effect.ignore(Plans.invalidate({})), readWorkspace)),
@@ -920,10 +652,9 @@ export class LiveFeed extends Context.Service<LiveFeed, {
         ], { concurrency: "unbounded", discard: true })),
         Effect.forkScoped,
       )
-      const loads = yield* Effect.context<Loads.Loads>()
       const acts = yield* SubscriptionRef.make<ReadActs | undefined>(undefined)
       const merged = yield* SubscriptionRef.make<ReadMerged | undefined>(undefined)
-      const reads = yield* Effect.context<Effect.Services<ReturnType<typeof Actions.get> | ReturnType<typeof Merged.get>>>()
+      const reads = yield* Effect.context<Effect.Services<ReturnType<typeof Actions.get> | ReturnType<typeof Merged.get> | ReturnType<typeof Log.invalidate>>>()
       return {
         pulses,
         lost,
@@ -936,20 +667,8 @@ export class LiveFeed extends Context.Service<LiveFeed, {
           Effect.flatMap((read) => SubscriptionRef.set(merged, read)), Effect.provideContext(reads)),
         watch: (versions, refresh) => Effect.asVoid(Deferred.succeed(started, [versions, refresh])),
         readThreads,
-        trying,
-        tryAgain: (pane) => Effect.andThen(SubscriptionRef.set(trying, pane), panes[pane].renew),
-        endLeft: (navigation) => Effect.provideContext(endLeftLoads(navigation), loads),
+        left: (page) => Effect.provideContext(Effect.ignore(Log.invalidate(page)), reads),
       }
     }),
   )
 }
-
-/** Tells the feed which threads the page shows, for as long as it does. One that changed while the page loaded, or that
- * is only what was kept of it, is read again. */
-export const showing = (page: Screen, data: OpenedPage) => Effect.gen(function* () {
-  const { screen, events } = yield* Logs
-  const { readThreads } = yield* LiveFeed
-  const read = yield* learn(page, data)
-  yield* Effect.acquireRelease(SubscriptionRef.set(screen, page), () => SubscriptionRef.update(screen, (now) => now === page ? undefined : now))
-  if (data.late || read < MutableRef.get(events)) yield* readThreads
-})

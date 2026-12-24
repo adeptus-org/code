@@ -1,7 +1,7 @@
 import { Effect, Layer } from "effect"
 import { Query } from "@adeptus/core"
 import type { connectWords } from "./app"
-import { Log, type Entry } from "./turn"
+import { Log, readOn, unread, type Entry } from "./turn"
 import { Actions, Merged, Plans, Thread, Workspace, type Layout, type HelperChanges, type Place, type ThreadSummary } from "./threads"
 
 /** The thread screen's reads over fixed data, for tests. They fail while `offline` says so. */
@@ -33,14 +33,17 @@ export const fakeThreads = (removed = new Set<string>(), current = thread, offli
     }),
   ),
   Plans.toLayer(() => Effect.succeed({ claude: { state: "connected" as const }, codex: { state: "missing" as const } })),
-  Log.toLayer(({ id }) => Effect.succeed(removed.has(id) || (id !== current.id && id !== "b2") ? null : { after: 0, seen: logOf(current).length, entries: logOf(current) })),
+  Log.toLayer(({ id, with: side }) => {
+    const read = (id: string | undefined) => id === undefined || removed.has(id) || (id !== current.id && id !== "b2") ? null : logOf(current).reduce(readOn, unread(id))
+    return offline("/_data/log") ? Effect.fail(new Query.TransportError({ path: "/_data/log", message: "offline" })) : Effect.succeed({ own: read(id), beside: read(side) })
+  }),
   Merged.toLayer(() => Effect.succeed([])),
   Actions.toLayer(() => Effect.succeed({ now: 0, acts: [] })),
-  Thread.toLayer(({ id }) => offline("/_data/thread") ? Effect.fail(new Query.TransportError({ path: "/_data/thread", message: "offline" })) : Effect.succeed({
+  Thread.toLayer(({ id, with: side }) => offline("/_data/thread") ? Effect.fail(new Query.TransportError({ path: "/_data/thread", message: "offline" })) : Effect.succeed({
     ...repository,
     layout,
-    ...(removed.has(id) ? { id: null } : id === current.id ? open(current)
-      : id === "b2" ? { ...open(current), id, ...(helper && { parent: current.id, others: [current] }) } : { id: null }),
+    ...(id === current.id && !removed.has(id) ? open(current) : { id: null }),
     crew: null,
+    beside: side === "b2" && !removed.has(side) ? { ...open(current), id: side, ...(helper && { parent: current.id, others: [current] }) } : null,
   })),
 )

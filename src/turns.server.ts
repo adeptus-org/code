@@ -18,7 +18,7 @@ import { sameStep } from "./plan"
 import { agentHeader, exchangesOf, namedIn, readPrompt, type Message, type Notice, type Result } from "./prompt"
 import { WorkingTree } from "./tree.server"
 import { doingNow } from "./step"
-import { alive, aliveEvery, backgroundCommands, compact, feeds, pulsesWire, tags, terminal, wire, type Choice, type Entry, type TurnEvent } from "./turn"
+import { alive, aliveEvery, backgroundCommands, feeds, pulsesWire, readOn, tags, terminal, unread, wire, type Choice, type Entry, type TurnEvent } from "./turn"
 import { defaultEffort, lesserMode, providerOf, type Ask, type Conversation, type ConversationMerge, type CrewView, type HelperName, type OpenThread, type Passed, type PlanStep, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
 import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Into, type Survey, type Worktrees } from "./worktree.server"
 
@@ -1672,14 +1672,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
 
     const find = (id: string) => Option.fromUndefinedOr(runs.get(id))
 
-    /** Thread `id`'s log so far, after its first `after` entries, as `read` would have sent it by now. */
-    const soFar = (id: string, after: number) =>
-      Option.map(find(id), (run) => Effect.map(Effect.orDie(current(run)), (log) => {
+    /** What thread `id`'s log comes to so far, as `read` would have sent it by now. */
+    const soFar = (id: string) =>
+      Option.map(find(id), (run) => Effect.map(Effect.orDie(current(run)), (log) =>
         // Its last result waits until the thread is free, as in `read`.
-        const seen = log.over || stateOf(log) === "running" ? log.entries.length : Math.max(0, log.entries.findLastIndex(terminal))
-        const from = after > seen ? 0 : after
-        return { after: from, seen, entries: compact(log.entries.slice(from, seen)) }
-      }))
+        log.entries.slice(0, log.over || stateOf(log) === "running" ? undefined : Math.max(0, log.entries.findLastIndex(terminal))).reduce(readOn, unread(id))))
 
     /** Turn `id`'s log after the first `after` entries, numbered from 1, ending with its last entry. */
     const read = (id: string, after: number) =>
