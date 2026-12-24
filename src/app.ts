@@ -1796,6 +1796,22 @@ const focused = new WeakMap<TurnState, Element>()
 const docked = new WeakSet<Element>()
 /** When a key was last pressed in a pane. */
 const typedAt = new WeakMap<TurnState, number>()
+/** The controls that were last pressed by neither a key nor a mouse, so a text field that takes their
+ * focus could open a keyboard on the screen. A screen reader's click without a press counts as one. */
+const touched = new WeakSet<Element>()
+/** The names of panes that took the focus of such a control. */
+const parked = new WeakSet<Element>()
+/** The pane's control that had focus, if it is gone and left that to the page's body. */
+const droppedIn = (turn: TurnState, doc: Document) => {
+  const last = focused.get(turn)
+  return last?.isConnected === false && doc.activeElement === doc.body ? last : undefined
+}
+/** Calls `look` whenever elements of `area` come or go. */
+const whenChanged = (area: Element, look: () => void, signal: AbortSignal) => {
+  const changed = new MutationObserver(look)
+  changed.observe(area, { childList: true, subtree: true })
+  signal.addEventListener("abort", () => changed.disconnect())
+}
 export const trackPaneFocus = (element: HTMLElement, turn: TurnState, signal: AbortSignal) => {
   const remember = () => {
     const active = element.ownerDocument.activeElement
@@ -1806,7 +1822,20 @@ export const trackPaneFocus = (element: HTMLElement, turn: TurnState, signal: Ab
   }
   remember()
   element.ownerDocument.addEventListener("focusin", remember, { signal })
-  element.addEventListener("keydown", () => typedAt.set(turn, performance.now()), { signal })
+  let press: KeyboardEvent | PointerEvent | undefined
+  element.addEventListener("keydown", (event) => {
+    press = event
+    typedAt.set(turn, performance.now())
+  }, { signal })
+  element.addEventListener("pointerdown", (event) => { press = event }, { signal })
+  element.addEventListener("click", ({ target }) => {
+    const control = (target as Element).closest("button, a")
+    if (!control) return
+    // TalkBack can press as a mouse does, but without pressure.
+    const plain = press && control.contains(press.target as Node) && (!("pointerType" in press) || press.pointerType === "mouse" && press.pressure > 0)
+    if (plain) touched.delete(control)
+    else touched.add(control)
+  }, { signal })
   // Some browsers blur a node as it is removed. Distinguish that from leaving it voluntarily.
   element.addEventListener("focusout", () => queueMicrotask(() => {
     if (focused.get(turn)?.isConnected) remember()
@@ -2036,7 +2065,8 @@ const nothingOpen = (doc: Document) =>
 
 /** The dock's keys, and its focus. Escape stops the turn, and a number presses the answer it marks.
  * `shows` changes with what the dock asks: when a control that had focus went away with the last one,
- * focus moves to the new text field, where a key that is being typed can't approve anything. */
+ * focus moves to the new text field, where a key that is being typed can't approve anything. After a
+ * touch it moves to the pane's name instead, which opens no keyboard, and a number approves nothing there. */
 const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: string; readonly hold: (shows: string) => Effect.Effect<void> }>()((dock, { pane, shows, hold }, _, signal) =>
   Effect.gen(function* () {
     const turn = yield* turnIn(pane)
@@ -2044,20 +2074,21 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
     const section = dock.closest("section.thread")!
     // A helper's bar has no field, only the way to its commander.
     const field = dock.querySelector<HTMLElement>("textarea, input[name='prompt']:not([type='hidden']), .bar .main")
-    /** Whether the dock's control that had focus is gone, and left it to the page's body. */
-    const dropped = () => {
-      const last = focused.get(turn)
-      return last?.isConnected === false && docked.has(last) && doc.activeElement === doc.body
+    /** Moves the focus that a control of the dock left behind, and answers whether one did. */
+    const refocus = () => {
+      const last = droppedIn(turn, doc)
+      if (!last || !docked.has(last)) return false
+      const name = touched.has(last) && !field?.matches(".main") ? section.querySelector<HTMLElement>("h1, h2") : null
+      if (name) parked.add(name)
+      ;(name ?? field)?.focus({ preventScroll: true })
+      return true
     }
-    const moved = dropped()
-    if (moved) field?.focus({ preventScroll: true })
+    const moved = refocus()
     // A control can also go while the dock asks the same, as Stop does when its turn ends. When the
-    // field went too, the dock asks something else, and the line above moves focus to the new one.
-    const changed = new MutationObserver(() => {
-      if (field?.isConnected && dropped()) field.focus({ preventScroll: true })
-    })
-    changed.observe(dock, { childList: true, subtree: true })
-    signal.addEventListener("abort", () => changed.disconnect())
+    // field went too, the dock asks something else, and the line above moves focus for the new one.
+    whenChanged(dock, () => {
+      if (field?.isConnected !== false) refocus()
+    }, signal)
     let since = performance.now()
     // Someone may still be typing a message when a request takes its place. Until they pause, the first
     // Enter doesn't send the rest of it as the answer. The dock then says so, and the next one does.
@@ -2086,7 +2117,7 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
       const mine = section.contains(active) || (active?.contains(section) && !doc.querySelector(".panes[data-split]"))
       if (!mine || event.defaultPrevented || event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !nothingOpen(doc)) return
       if (event.key === "Escape") return dock.querySelector<HTMLButtonElement>("button:is(.stop, .halt)")?.click()
-      if (active?.matches("input:not([type='hidden']), textarea, select, [contenteditable]")) return
+      if (active && (parked.has(active) || active.matches("input:not([type='hidden']), textarea, select, [contenteditable]"))) return
       const answer = dock.querySelector<HTMLButtonElement>(`button[data-digit="${CSS.escape(event.key)}"]`)
       const command = dock.querySelector(".code-block")
       // The answer was on screen long enough to be read, and all of what it approves is.
@@ -3764,6 +3795,14 @@ const takeFocus = Page.ref<HTMLElement>()((part) => Effect.gen(function* () {
 const aloneOnPhone = Page.ref<HTMLElement, { readonly id: string }>()((_, { id }) => Effect.flatMap(Navigator, (nav) =>
   matchMedia("(max-width: 760px)").matches ? nav.go(threadHref(id) + location.hash, { history: "replace" }) : Effect.void))
 
+/** A helper's name takes the focus of the Stop beside it, which goes when the helper ends by itself. */
+const takeStop = Page.ref<HTMLElement>()((name, _, signal) => Effect.gen(function* () {
+  const turn = yield* turnIn("side")
+  whenChanged(name.closest("header")!, () => {
+    if (droppedIn(turn, name.ownerDocument)?.closest(".side-stop")) name.focus()
+  }, signal)
+}))
+
 /** The top of what is open beside a thread in the layout without a sidebar. For a helper it also has its
  * Stop, what it did, its goals and its health. */
 const SideTop = Page.component(
@@ -3776,7 +3815,7 @@ const SideTop = Page.component(
     const pulse = newest(thread, live)
     const stops = helps && (thread.state === "running" || pulse?.health.word === "Waiting")
     const notStopped = helps && "input" in stopped && stopped.input.thread === thread.id ? refusalOf(stopped) : ""
-    // Its Stop goes away, so its name takes the focus.
+    // Its Stop goes away once pressed, so its name takes the focus. `takeStop` sees one that wasn't pressed.
     const keepFocus = ({ target }: Event) => Effect.sync(() => {
       if (target instanceof Element && target.contains(document.activeElement)) target.closest("header")?.querySelector("h2")?.focus()
     })
@@ -3785,7 +3824,7 @@ const SideTop = Page.component(
         ui.el("div", { class: "thread-title" },
           buttonLink(ui, { look: "flat", class: "side-back", href: back.href, icon: "chevronLeft", text: back.words }),
           glyph(ui, thread, true),
-          ui.el("h2", focusHere, title),
+          ui.el("h2", { ...focusHere, ...(helps && { ref: takeStop() }) }, title),
           ...(crew && crew.helpers.length > 1 ? [HelperSwitch(ui, crew, thread.id)] : []),
           paneActions(ui, "side",
             ...(swap === undefined ? [] : [ui.el("a", { href: swap }, "Swap sides")]),
@@ -3827,7 +3866,7 @@ export const noticeFor = (turn: TurnState, id: string, node: HTMLElement) =>
   Effect.gen(function* () {
     const deleted = yield* turn.missing(id)
     const doc = node.ownerDocument
-    if (deleted && focused.get(turn)?.isConnected === false && doc.activeElement === doc.body) {
+    if (deleted && droppedIn(turn, doc)) {
       node.closest("section")?.querySelector<HTMLElement>("h1, h2")?.focus()
     }
     focused.delete(turn)

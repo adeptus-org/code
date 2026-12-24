@@ -9,7 +9,7 @@ export const thread: ThreadSummary = { id: "a1", prompt: "What does src/app.ts d
 export const checkout: Place = { path: "/demo", branch: "main", own: false }
 const open = (thread: ThreadSummary) => ({ ...thread, place: thread.apart ? { path: "/demo/w/" + thread.id, branch: "builder/" + thread.id, own: true } : checkout, asked: { _tag: "Words" as const, text: thread.latest }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] })
 const repository = { project: "demo", providers: { claude: true, codex: false }, layout: "sidebar" as Layout }
-export const fakeThreads = (removed = new Set<string>(), current = thread, offline = (_path: string) => false, { layout, threads, builders = [], plans = {} }: { readonly layout: Layout; readonly threads: ReadonlyArray<ThreadSummary>; readonly builders?: ReadonlyArray<HelperChanges>; readonly plans?: Parameters<typeof connectWords>[0] } = { layout: "sidebar", threads: [thread] }) => Layer.mergeAll(
+export const fakeThreads = (removed = new Set<string>(), current = thread, offline = (_path: string) => false, { layout, threads, helper = false, builders = [], plans = {} }: { readonly layout: Layout; readonly threads: ReadonlyArray<ThreadSummary>; /** Whether the thread beside is a helper of the page's own. */ readonly helper?: boolean; readonly builders?: ReadonlyArray<HelperChanges>; readonly plans?: Parameters<typeof connectWords>[0] } = { layout: "sidebar", threads: [thread] }) => Layer.mergeAll(
   Workspace.toLayer(() =>
     offline("/_data/workspace") ? Effect.fail(new Query.TransportError({ path: "/_data/workspace", message: "offline" })) : Effect.succeed({
       ...repository,
@@ -32,6 +32,6 @@ export const fakeThreads = (removed = new Set<string>(), current = thread, offli
     layout,
     ...(id === current.id && !removed.has(id) ? open(current) : { id: null }),
     crew: null,
-    beside: side === "b2" && !removed.has(side) ? { ...open(current), id: side } : null,
+    beside: side === "b2" && !removed.has(side) ? { ...open(current), id: side, ...(helper && { parent: current.id, others: [current] }) } : null,
   })),
 )
