@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { tabsOf } from "./groups"
-import { changedBy, distance, canCheckAgain, firstOf, headlineOf, holdOf, mainView, mergeWords, standsOf, unchecked, unpushedWords } from "./main"
+import { changedBy, distance, canCheckAgain, firstOf, headlineOf, heldBefore, holdOf, mainView, mergeWords, standsOf, unchecked, unpushedWords } from "./main"
 import { thread as plain } from "./threads.fake"
 import type { Conversation, FileChange, HelperChanges, Piece, ThreadSummary } from "./threads"
 
@@ -41,11 +41,29 @@ it("offers to check a conversation again only when nothing is in the way, and sa
   expect([can({ clean: false }), can({ clean: undefined }), can({ left: ["h"] }), can({ ahead: 0 }), can({ ahead: undefined }), can({ head: undefined }), can({ why: unchecked }), can({}, { ask }), can({}, {}, [{ ...plain, ask }]), can({ state: "merging" }), can({ state: "ready" })])
     .toEqual(Array(11).fill(false))
   const words = (more: Partial<Conversation>, again = false) => mergeWords(conversation({ ...held, ...more }), "main", { files: 0, crewed: true, left: [], again })
-  expect(words({}, true)).toBe("The checks run again, and it is merged if they pass. It was held back: Tests failed. error TS1: No.")
+  expect(words({}, true)).toBe("The checks run again, and it is merged if they pass. Last time the tests failed. error TS1: No.")
   expect(words({ clean: false })).toBe("You can't merge it yet. Tests failed. error TS1: No. Its worktree also has changes that aren't committed.")
   expect(words({ clean: false, why: "It conflicts with main in a.ts." })).toBe("You can't merge it yet. Conflict with main in a.ts.")
   expect(words({ state: "merging" })).toBe("The checks are running on its branch again. It is merged once they pass.")
   expect(words({ state: "merging", tries: 0 })).toBe("It is being merged. If main has moved, the checks run again first.")
+})
+
+it("says why a conversation was held back as a sentence, whatever the reason", () => {
+  expect([
+    "`npm run typecheck` failed:\nerror TS1: No.", "`npm test` did not finish in 10 minutes.", "`make check` failed:\n", "It conflicts with main in a.ts, b.ts. The conflict markers are in its worktree: resolve them.",
+    "It was stopped.", "Its last turn failed.", unchecked, "It has changes that aren't committed. Commit them, or undo them.", "It has a merge that isn't finished. Run git commit in its worktree.",
+    "Its worktree isn't on its own branch, x, but at commit 1234567. If that", 'The work of "Form" (thread 1) isn\'t in this conversation yet. It conflicts.', "fatal: bad object", undefined,
+  ].map(heldBefore)).toEqual([
+    "Last time the type check failed. error TS1: No.", "Last time the tests didn't finish.", "Last time make check failed.", "Last time it conflicted with main in a.ts, b.ts.",
+    "It was stopped.", "Its last turn failed.", "It hasn't been checked yet.", "Last time it had changes that weren't committed.", "Last time it had a merge that wasn't finished.",
+    "Last time its worktree wasn't on its own branch.", "Last time a helper's work wasn't in it.", "This held it back: fatal: bad object.", "It wasn't ready before.",
+  ])
+})
+
+it("says once whose work was left out, and on which branch", () => {
+  const why = 'The work of "Form" and "Tests" isn\'t in this conversation. It is on builder/1234abcd and builder/5678abcd. Ask for it here, or put this conversation away.'
+  expect(holdOf(why)).toEqual({ why: "A helper's work isn't in it", line: 'On builder/1234abcd and builder/5678abcd: "Form" and "Tests"' })
+  expect(mergeWords(conversation({ state: "held", ahead: 0, why, left: ["a", "b"] }), "main", { files: 0, crewed: true, left: ["Form", "Tests"] })).toBe("You can't merge it yet. " + why)
 })
 
 it("names the helper that changed a file, or how many did", () => {
@@ -70,6 +88,9 @@ it("marks a conversation that nobody works on, and never says that one is over w
   expect(mark({ ...over, ahead: 1 })).toBeUndefined()
   // A reset took its merge away.
   expect(mark({ ...over, merges: [...over.merges, { commit: "d", at: 2, on: false }] })).toBeUndefined()
+  // It was merged again after that.
+  expect(mark({ ...over, merges: [{ commit: "b", at: 0, on: false }, ...over.merges] })).toBe("done: On trunk")
+  expect(mark({ ...over, ahead: 1, merges: [{ commit: "b", at: 0, on: false }, ...over.merges] })).toBeUndefined()
   // Git hasn't said enough.
   expect(mark({ ...over, loose: undefined })).toBeUndefined()
   expect(mark({ ...over, ahead: undefined })).toBeUndefined()

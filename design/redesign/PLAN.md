@@ -293,6 +293,10 @@ The second version settled some of these. Their numbers stay, because commits an
 151. **A helper of a conversation with a branch says "Finished"** in Now, History, its own thread, its results and its changes. The merge is a row of the commander in History, "Merged into main", with a check on its line, which the board doesn't draw. A helper of an older thread did merge into main, so it still says "Merged".
 152. **What the server tells a commander about the checks** is a card as its other messages are: why, a line of the failure, and "Try 1 of 3". The prompt records the reason and the try. Logs from before that are known by the old text, so they have the card too.
 153. **One that was held back can be checked again.** In Changes the button says "Check again and merge", with why it was held under it. In the view of main that is in the row's menu, above "Put away", and "Pick up" stays its button. No turn starts for it. It is off, or not in the menu, while the worktree has something that isn't committed, which a conflict in the files is too, while a helper has work that isn't in the branch, and while somebody asks. The words then say so. While the checks run, both say "Checking", and the row stays in its place. After that it is merged, or has the new reason.
+154. **The branch and "Own worktree" stay under the title**, which NoSideMainDone and NoSideChanges don't have. Felipe asked for them.
+155. **The check comes back when a conversation is merged again** after a reset took its first merge away: only the newest merge counts, together with nothing being ahead of main.
+156. **Work left at a helper** has its branch first in the row of the view of main, then whose it is, on two lines if it has to. Changes says it once, with what to do.
+157. **The view of main without branches**, which only its URL opens then, says that conversations work in the main folder and that it lists what helpers still have to merge.
 
 ## History's lines, after the first test
 

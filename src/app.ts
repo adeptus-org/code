@@ -3437,6 +3437,7 @@ const MainScreen = Page.component(
       ui.el("div", { role: "status" }, ui.el("h1", focusHere, view.headline)),
       notice(ui, refusalOf(run)),
       ...(data.layout === "sidebar" && data.threads.length >= 50 ? [ui.el("p", { class: "main-note" }, "This layout knows only the newest 50 threads. Older ones aren't counted.")] : []),
+      ...(threads.length > 0 && threads.every(({ conversation }) => conversation === undefined) ? [ui.el("p", { class: "main-note" }, "No conversation has a branch of its own. They work in the main folder, so this lists only what their helpers still have to merge.")] : []),
       ...group(`Not on ${main}, and waiting for you`, view.waiting, "waiting"),
       ...group("On its way", view.going, "going"),
       OwnRow(ui, { key: "own", files: data.files, checkout: data.checkout, intent: commit }),

@@ -1,4 +1,5 @@
-import { Cause, Clock, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
+import { Cause, Clock, Context, Deferred, Effect, Fiber, FiberHandle, Layer, Match, Option, PubSub, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
+import { Loads, Store } from "@adeptus/core/advanced"
 import type { RefreshStatus } from "@adeptus/core/web"
 import { Decision, Message, Notice, readPrompt, Result, Stopped, Unready, type Asked } from "./prompt"
 import { Actions, Ask, Check, defaultEffort, Effort, Merged, Mode, Model, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type FileChange, type Versions } from "./threads"
@@ -476,16 +477,38 @@ const serverChanges = (initial: Versions) => {
 
 /** Loads again what is on screen but could not be refreshed, until it works. The feed says only once
  * that something changed, so without this a thread deleted during an outage would stay on screen. */
-const retryRefreshes = (refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>) =>
+const retryRefreshes = (refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>, workspace: Effect.Effect<void>, thread: Effect.Effect<void>) =>
   SubscriptionRef.changes(refresh).pipe(
     Stream.debounce("2 seconds"),
     Stream.runForEach((status) => status._tag === "Idle" ? Effect.void : Effect.forEach(status.failures, ({ key }) =>
       Match.value(key).pipe(
-        Match.when((key) => key === Workspace.keyOf({}), () => Effect.ignore(Workspace.invalidate({}))),
+        Match.when((key) => key === Workspace.keyOf({}), () => workspace),
         Match.when((key) => key === Plans.keyOf({}), () => Effect.ignore(Plans.invalidate({}))),
-        Match.orElse(() => Thread.invalidateAll),
+        Match.orElse(() => thread),
       ), { discard: true })),
   )
+
+/** How long a load may keep the next one waiting. One that hangs is then replaced. */
+const patience = "10 seconds"
+
+// ADEPTUS-WORKAROUND: invalidate ends the load that already runs and starts another. While changes come faster than a
+// load takes, none ever finishes, and the page shows none of them.
+/** Answers how to ask for `query` again, which `invalidate` does. What is asked for during a load is loaded once more
+ * after it, so each load is finished and the last change is always read. */
+const paced = Effect.fnUntraced(function* <R>(query: { readonly definition: { readonly name: string } }, invalidate: Effect.Effect<void, never, R>) {
+  const asked = yield* Queue.sliding<void>(1)
+  const loads = yield* Loads.Loads
+  const expired = yield* (yield* Store.fromPorts).expirations
+  const ended = (key: Store.DataKey): Effect.Effect<void> => Effect.flatMap(loads.current().inFlight(key), Option.match({
+    onNone: () => Effect.void,
+    onSome: ({ fiber }) => Effect.andThen(Fiber.await(fiber), Effect.suspend(() => ended(key))),
+  }))
+  // What was loaded again since the last time, whoever asked for it.
+  const settled = Effect.flatMap(PubSub.takeUpTo(expired, Infinity), (batches) =>
+    Effect.forEach(new Set(batches.flatMap(({ keys }) => keys).filter((key) => key.includes(query.definition.name + ":"))), (key) => ended(Store.DataKey.make(key)), { discard: true }))
+  yield* Queue.take(asked).pipe(Effect.andThen(Effect.timeoutOption(settled, patience)), Effect.andThen(invalidate), Effect.forever, Effect.forkScoped)
+  return Effect.asVoid(Queue.offer(asked, undefined))
+})
 
 interface ReadActs {
   readonly id: string
@@ -527,19 +550,21 @@ export class LiveFeed extends Context.Service<LiveFeed, {
       const started = yield* Deferred.make<readonly [Versions, SubscriptionRef.SubscriptionRef<RefreshStatus>]>()
       const pulses = yield* SubscriptionRef.make<Pulses>({})
       const lost = yield* SubscriptionRef.make<number | undefined>(undefined)
-      const refreshThreads = Effect.andThen(Effect.ignore(Workspace.invalidate({})), Thread.invalidateAll)
+      const readWorkspace = yield* paced(Workspace, Effect.ignore(Workspace.invalidate({})))
+      const readThreads = yield* paced(Thread, Effect.asVoid(Thread.invalidateAll))
+      const refreshThreads = Effect.andThen(readWorkspace, readThreads)
       yield* Deferred.await(started).pipe(
         Effect.flatMap(([versions, refresh]) => Effect.all([
-          retryRefreshes(refresh),
+          retryRefreshes(refresh, readWorkspace, readThreads),
           // The shell reads threads, branch and changes in one query, so either feed reloads it.
           // A turn that starts or ends also reloads the thread page's read: a turn started from
           // another tab, or by the thread beside, changes its count, and its pane reads it live.
           Stream.runForEach(serverChanges(versions), (feed) =>
             Match.value(feed).pipe(
               Match.when("threads", () => refreshThreads),
-              Match.when("tree", () => Effect.ignore(Workspace.invalidate({}))),
+              Match.when("tree", () => readWorkspace),
               // New thread shows which plan is missing.
-              Match.when("accounts", () => Effect.andThen(Effect.ignore(Plans.invalidate({})), Effect.ignore(Workspace.invalidate({})))),
+              Match.when("accounts", () => Effect.andThen(Effect.ignore(Plans.invalidate({})), readWorkspace)),
               // A checkout went to another branch, which each thread there shows.
               Match.when("places", () => refreshThreads),
               // Each failed attempt to connect says so again. The first one counts.
@@ -565,7 +590,7 @@ export class LiveFeed extends Context.Service<LiveFeed, {
           Effect.match({ onSuccess: (files) => ({ thread, commit, files }), onFailure: () => ({ thread, commit }) }),
           Effect.flatMap((read) => SubscriptionRef.set(merged, read)), Effect.provideContext(reads)),
         watch: (versions, refresh) => Effect.asVoid(Deferred.succeed(started, [versions, refresh])),
-        readThreads: Effect.provideContext(Thread.invalidateAll, yield* Effect.context<Effect.Services<typeof Thread.invalidateAll>>()),
+        readThreads,
       }
     }),
   )

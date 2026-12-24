@@ -433,7 +433,7 @@ summary.group:hover { color: var(--text2); }
 .merged-head code { color: var(--text3); font: 12px/16px var(--mono); }
 .merged-card :is(time, small) { color: var(--text3); font-size: 11px; font-variant-numeric: tabular-nums; }
 .merged-card ul li { align-items: center; gap: 10px; padding: 8px 14px; }
-.merged-card .counts { display: flex; gap: 6px; }
+.merged-card .counts { display: flex; gap: 5px; font: 11px/16px var(--mono); }
 .merged-card > p { padding: 9px 14px; border-top: 1px solid var(--line); color: var(--text2); }
 .merged-card > p code { font: 12px/16px var(--mono); }
 .newest-merges { display: grid; gap: 14px; }
@@ -1186,6 +1186,8 @@ button.branch-file[aria-pressed="true"] { background: var(--raised); }
 .main-group[data-group="waiting"] > ul { border-bottom: 1px solid var(--line); }
 .main-row .words { display: grid; gap: 1px; min-width: 0; }
 .main-row :is(.title, .state, small, .pieces) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Why it waits, such as whose work was left out and where that is. */
+.main-row .words > small[role="status"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .main-row .title { justify-self: start; max-width: 100%; color: var(--text); font-weight: 600; text-decoration: none; }
 .main-row a.title:hover { text-decoration: underline; text-underline-offset: 3px; }
 .main-row .state { font-weight: 500; }
@@ -1235,6 +1237,7 @@ button.branch-file[aria-pressed="true"] { background: var(--raised); }
   .main-row > .mark { align-self: start; }
   .main-row > .counts { grid-area: state; align-self: start; }
   .main-row > .words + .words, .main-row > .pieces { grid-area: state; }
+  .main-row .state { white-space: normal; overflow-wrap: anywhere; }
   .main-row > .does { grid-area: does; gap: 2px; }
   .main-row .does > .actions { position: relative; right: auto; margin: 0; }
   .main-row .does > .actions > summary { width: 36px; height: 44px; }
