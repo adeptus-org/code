@@ -95,8 +95,8 @@ it.live("keeps the last answer about the plans, so that nobody waits for the age
     // Nothing is known before an agent has answered.
     expect(yield* accounts.known).toEqual({})
     yield* write("codex")
-    yield* Effect.map(accounts.known, ({ codex }) => codex).pipe(Effect.delay("10 millis"), Effect.repeat({ until: (codex) => codex === "connected" }), Effect.timeout("20 seconds"))
-    expect(yield* accounts.known).toMatchObject({ claude: "disconnected", codex: "connected" })
+    // Each agent answers in its own time.
+    yield* accounts.known.pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ claude, codex }) => claude === "disconnected" && codex === "connected" }), Effect.timeout("20 seconds"))
     // A login here is noticed, and so is a plan that is signed out somewhere else.
     const before = yield* accounts.version
     yield* accounts.connect("claude")
