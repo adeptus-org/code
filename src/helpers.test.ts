@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Clock, Effect, Exit, Fiber, Option, Scope, Stream, type Duration } from "effect"
 import { expect, it } from "@effect/vitest"
+import { builtInJobs } from "./crew"
 import { live } from "./live.fake"
 import { needsYou } from "./threads"
 import { makeTurns } from "./turns.server"
@@ -96,9 +97,9 @@ live("returns each helper's result once, to a busy or an idle thread, for as man
     // longer than the limit to start.
     const reader = yield* Effect.forkScoped(Stream.runDrain(Option.getOrThrow(turns.read(lead, 0))))
     const first = yield* turn("Ship the board")
-    const planner = yield* turns.create(first.token, { title: "Plan it", brief: "Write the plan", model: "haiku" })
+    const planner = yield* turns.create(first.token, { title: "Plan it", job: "builder", brief: "Write the plan", model: "haiku" })
     yield* Fiber.interrupt(reader)
-    const builder = yield* turns.create(first.token, { title: "Build it", brief: "Write the code" })
+    const builder = yield* turns.create(first.token, { title: "Build it", job: "builder", brief: "Write the code" })
 
     // They belong to the lead, on the model asked for or its own.
     const listed = yield* turns.list
@@ -157,8 +158,8 @@ live("reports a helper that failed, and tells of one that a person stopped, whic
     const turns = yield* server
     const id = yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
-    const failing = yield* turns.create(lead.token, { title: "Failing", brief: "Job one" })
-    const halted = yield* turns.create(lead.token, { title: "Halted", brief: "Job two" })
+    const failing = yield* turns.create(lead.token, { title: "Failing", job: "builder", brief: "Job one" })
+    const halted = yield* turns.create(lead.token, { title: "Halted", job: "builder", brief: "Job two" })
     yield* finish(yield* turn("Job one"), "Half of it", false)
     yield* turn("Job two")
     // Written before the stop below, and read after it.
@@ -200,8 +201,8 @@ live("stops the helpers with the thread that asked, whether it is working or wai
     const id = yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
     // All of them run at once, beside the lead and what else the person starts.
-    const jobs = [1, 2, 3, 4, 5, 6]
-    const helpers = yield* Effect.forEach(jobs, (n) => turns.create(lead.token, { title: "Job " + n, brief: "Do job " + n }))
+    const jobs = [1, 2, 3]
+    const helpers = yield* Effect.forEach(jobs, (n) => turns.create(lead.token, { title: "Job " + n, job: "builder", brief: "Do job " + n }))
     yield* Effect.forEach(jobs, (n) => turn("Do job " + n))
     yield* finish(lead, "Waiting")
     yield* settled(turns, id, "done")
@@ -218,7 +219,7 @@ live("stops the helpers with the thread that asked, whether it is working or wai
     // A result that was ready when the lead itself was stopped waits for the person's next turn.
     yield* turns.reply(id, "Try again", build)
     const again = yield* turn("Try again")
-    const kept = yield* turns.create(again.token, { title: "Kept", brief: "Do the last job" })
+    const kept = yield* turns.create(again.token, { title: "Kept", job: "builder", brief: "Do the last job" })
     yield* finish(yield* turn("Do the last job"), "Kept result")
     yield* settled(turns, kept.id, "done")
     yield* turns.stop(id)
@@ -236,7 +237,7 @@ live("gives a helper no more access than the thread that asked", () =>
     const modeOf = (id: string) => Effect.map(Option.getOrThrow(turns.get(id)), ({ mode }) => mode)
     const lead = yield* turns.start("Lead with full access", { ...build, mode: "full" })
     const first = yield* turn("Lead with full access")
-    const helper = yield* turns.create(first.token, { title: "Helper", brief: "Do a job" })
+    const helper = yield* turns.create(first.token, { title: "Helper", job: "builder", brief: "Do a job" })
     expect(yield* modeOf(helper.id)).toBe("full")
     yield* finish(yield* turn("Do a job"), "Did it")
     yield* settled(turns, helper.id, "done")
@@ -264,8 +265,8 @@ live("delivers after a restart what was still owed, and not what was already act
     const one = yield* start
     const id = yield* one.turns.start("Lead", build)
     const lead = yield* turn("Lead")
-    const ready = yield* one.turns.create(lead.token, { title: "Ready", brief: "Quick job" })
-    yield* one.turns.create(lead.token, { title: "Cut", brief: "Slow job" })
+    const ready = yield* one.turns.create(lead.token, { title: "Ready", job: "builder", brief: "Quick job" })
+    yield* one.turns.create(lead.token, { title: "Cut", job: "builder", brief: "Slow job" })
     yield* finish(yield* turn("Quick job"), "Quick result")
     yield* turn("Slow job")
     yield* settled(one.turns, ready.id, "done")
@@ -289,11 +290,183 @@ live("delivers after a restart what was still owed, and not what was already act
     yield* four.shutdown
   }))
 
+live("starts at most three helpers of a crew at once, also by a message", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, finish } = yield* setup()
+    const turns = yield* server
+    yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const job = (n: number) => ({ title: "Job " + n, job: "builder", brief: "Do job " + n })
+    const first = yield* turns.create(lead.token, job(1))
+    yield* finish(yield* turn("Do job 1"), "Did it")
+    yield* settled(turns, first.id, "done")
+    // Asked for together, only as many start as may.
+    const asked = yield* Effect.forEach([2, 3, 4, 5], (n) => Effect.exit(turns.create(lead.token, job(n))), { concurrency: "unbounded" })
+    expect(asked.filter(Exit.isSuccess)).toHaveLength(3)
+    const refused = yield* Effect.flip(turns.create(lead.token, job(6)))
+    expect(refused).toContain("at most 3 may be")
+    expect(refused).toContain("once one of their results has come")
+    // One at rest can't start either, and nobody else can start it.
+    expect(yield* Effect.flip(turns.message(lead.token, first.id, "Once more"))).toContain("this was not sent")
+    const busy = (yield* turns.list).filter(({ parent, state }) => parent !== undefined && state === "running")
+    const other = yield* turn(busy[0]!.title.replace("Job", "Do job"))
+    expect(yield* Effect.flip(turns.message(other.token, first.id, "Which one?", true))).toContain("this was not sent")
+    // One at work still gets its messages, and another conversation has its own three.
+    expect(yield* turns.message(lead.token, busy[1]!.id, "Mind the tests")).toContain("Queued")
+    yield* turns.start("Second conversation", build)
+    yield* turns.create((yield* turn("Second conversation")).token, { title: "Elsewhere", job: "builder", brief: "Do it elsewhere" })
+    // Once one is done, the next can start.
+    yield* finish(other, "Done")
+    yield* settled(turns, busy[0]!.id, "done")
+    yield* turns.message(lead.token, first.id, "Once more")
+    yield* turn("Once more")
+    expect((yield* received).some(({ prompt }) => prompt.includes("Do job 6"))).toBe(false)
+  }))
+
+live("lets a question's answer start its helper, though three others work", () =>
+  Effect.gen(function* () {
+    const { server, turn, finish } = yield* setup()
+    const turns = yield* server
+    yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const asker = yield* turns.create(lead.token, { title: "Asker", job: "builder", brief: "Ask first" })
+    const other = yield* turns.create(lead.token, { title: "Other", job: "builder", brief: "Answer later" })
+    const asking = yield* turn("Ask first")
+    yield* turns.message(asking.token, other.id, "Which field?", true)
+    yield* finish(asking, "Waiting")
+    yield* settled(turns, asker.id, "done")
+    yield* finish(yield* turn("Answer later"), "Done")
+    const answering = yield* turn("Which field?")
+    yield* turns.create(lead.token, { title: "Two", job: "builder", brief: "Do two" })
+    yield* turns.create(lead.token, { title: "Three", job: "builder", brief: "Do three" })
+    yield* turns.message(answering.token, asker.id, "The first")
+    yield* turn("The first")
+  }))
+
+live("starts only jobs that are on, on the model that is set for them, and tells the commander", () =>
+  Effect.gen(function* () {
+    const { dir, server, turn, finish } = yield* setup()
+    const start = Effect.gen(function* () {
+      const scope = yield* Scope.make()
+      const turns = yield* Scope.provide(server, scope)
+      return { turns, shutdown: Scope.close(scope, Exit.void) }
+    })
+    const one = yield* start
+    const { turns } = one
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const job = { title: "Job", brief: "Do it" }
+    const off = yield* Effect.flip(turns.create(lead.token, { ...job, job: "reviewer" }))
+    expect(off).toContain('turned off the job "reviewer"')
+    expect(off).toContain('Those that are on: "builder" (Builder), "tester" (Tester).')
+    expect(yield* Effect.flip(turns.create(lead.token, { ...job, job: "painter" }))).toContain('no job "painter"')
+
+    // A tester's model is always the one that is set, whatever the commander names, and it isn't a plan.
+    const summary = (helper: string) => Option.getOrThrow(turns.get(helper))
+    const tester = yield* turns.create(lead.token, { title: "Test", brief: "Test it", job: "tester", model: "claude-opus-5-6", effort: "high", mode: "plan" })
+    expect(tester.note).toContain("It runs on sonnet at medium effort, which the user set for the job Tester. That wins over what you named.")
+    expect(yield* summary(tester.id)).toMatchObject({ model: "sonnet", effort: "medium", mode: "build", job: { id: "tester", name: "Tester" } })
+    expect((yield* turn("Test it")).prompt).toContain("Your job is Tester: Tests what was changed")
+    expect(yield* Effect.flip(turns.setJob(id, "tester", { model: "commander" }))).toContain("always runs on the model that is set here")
+    // Until one is set, the commander's word counts for a builder.
+    const free = yield* turns.create(lead.token, { title: "Free", brief: "Build one", job: "builder", model: "haiku" })
+    expect(free.note).toContain("It runs on haiku at medium effort.")
+    expect(yield* Effect.flip(turns.setJob(id, "builder", { effort: "high" }))).toContain("Pick a model first")
+    expect(yield* Effect.flip(turns.setJob(free.id, "builder", { on: false }))).toContain("no crew of its own")
+    yield* turns.setJob(id, "builder", { model: "default", effort: "high" })
+    const set = yield* turns.create(lead.token, { title: "Set", brief: "Build two", job: "builder", model: "haiku" })
+    expect(yield* summary(set.id)).toMatchObject({ model: "claude-opus-5-6", effort: "high" })
+    // The one at work stays on its model.
+    expect(yield* summary(free.id)).toMatchObject({ model: "haiku" })
+
+    // The commander hears of it with its next turn, and a restart keeps it.
+    yield* turns.setJob(id, "tester", { on: false })
+    yield* one.shutdown
+    const two = yield* start
+    const { jobs } = yield* Option.getOrThrow(two.turns.open(id))
+    expect(jobs?.usual).toBe(false)
+    expect(jobs?.list.map(({ id, on, runs }) => [id, on, runs?.model, runs?.effort])).toEqual([["builder", true, "claude-opus-5-6", "high"], ["tester", false, "sonnet", "medium"], ["reviewer", false, undefined, undefined]])
+    yield* two.turns.reply(id, "Go on", build)
+    const next = yield* turn("Go on")
+    expect(next.prompt).toContain("these are the jobs of your crew now")
+    expect(next.prompt).toContain("These jobs are off: Tester, Reviewer.")
+    // It is told once.
+    yield* two.turns.reply(id, "And on", build)
+    yield* finish(next, "Right")
+    expect((yield* turn("And on")).prompt).not.toContain("the jobs of your crew now")
+    // A log of its own has the job of each helper.
+    expect(yield* Effect.promise(() => readFile(join(dir, tester.id + ".jsonl"), "utf8"))).toContain('"job":{"id":"tester","name":"Tester","may":"read","starts":"builders"}')
+    yield* two.shutdown
+  }))
+
+live("starts a conversation with the usual crew, which a person can replace, and does without a file that is broken", () =>
+  Effect.gen(function* () {
+    const { dir } = yield* setup()
+    const crewFile = join(dir, "kept", "crew.json")
+    const command = [process.execPath, "-e", "process.stdin.resume(); setInterval(() => {}, 1000)", "--"]
+    const start = Effect.gen(function* () {
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      return { turns: yield* Scope.provide(makeTurns({ command, grace: 0, dir, crewFile, messages: true }), scope), shutdown: Scope.close(scope, Exit.void) }
+    })
+    const jobsOf = (turns: Turns, id: string) => Effect.map(Option.getOrThrow(turns.open(id)), ({ jobs }) => jobs!)
+    const one = yield* start
+    expect(yield* one.turns.usualJobs).toEqual(builtInJobs)
+    const [first, second] = [yield* one.turns.start("First", build), yield* one.turns.start("Second", build)]
+    yield* one.turns.setJob(first, "reviewer", { on: true, model: "gpt-6.3-astra" })
+    expect((yield* jobsOf(one.turns, first)).usual).toBe(false)
+    yield* one.turns.keepCrew(first)
+    const kept = (yield* jobsOf(one.turns, first))
+    expect(kept.usual).toBe(true)
+    // Conversations that exist keep theirs.
+    expect((yield* jobsOf(one.turns, second)).list).toEqual(builtInJobs)
+    yield* one.shutdown
+
+    const two = yield* start
+    expect(yield* two.turns.usualJobs).toEqual(kept.list)
+    expect((yield* jobsOf(two.turns, yield* two.turns.start("Third", build))).list).toEqual(kept.list)
+    expect((yield* jobsOf(two.turns, yield* two.turns.start("With its own", build, builtInJobs))).list).toEqual(builtInJobs)
+    // Before a conversation has it, too. The built-in jobs can't be left out or renamed.
+    yield* two.turns.keepUsual([{ ...builtInJobs[0]!, name: "Other", on: false }])
+    expect(yield* two.turns.usualJobs).toEqual([{ ...builtInJobs[0]!, on: false }, ...builtInJobs.slice(1)])
+    yield* Effect.promise(() => writeFile(crewFile, "{ broken"))
+    expect(yield* two.turns.usualJobs).toEqual(builtInJobs)
+    expect((yield* jobsOf(two.turns, first)).list).toEqual(kept.list)
+  }))
+
+live("reads logs from before there were jobs, with their testers and builders, and gives them the usual crew", () =>
+  Effect.gen(function* () {
+    const { dir, server, turn } = yield* setup()
+    const line = (event: object) => JSON.stringify({ at: 0, began: 1000, event }) + "\n"
+    const prompt = (text: string, more: object = {}) => line({ _tag: "prompt", text, mode: "build", model: "sonnet", effort: "medium", ...more })
+    const done = line({ _tag: "done", ok: true, ms: 1 })
+    const brief = (more: object = {}) => ({ forwarded: true, parent: "lead", from: [{ thread: "lead", turn: 1, at: 1, text: "Do it", ...more }] })
+    yield* Effect.promise(async () => {
+      await writeFile(join(dir, "lead.jsonl"), prompt("Lead") + line({ _tag: "child", thread: "tests" }) + line({ _tag: "child", thread: "builds" }) + done)
+      await writeFile(join(dir, "tests.jsonl"), prompt("Do it", brief({ testsOnly: true })) + done)
+      await writeFile(join(dir, "builds.jsonl"), prompt("Do it", brief()) + done)
+    })
+    const turns = yield* server
+    const job = (id: string) => Effect.map(Option.getOrThrow(turns.get(id)), ({ job }) => job)
+    expect(yield* job("lead")).toBeUndefined()
+    expect(yield* job("tests")).toEqual({ id: "tester", name: "Tester" })
+    expect(yield* job("builds")).toEqual({ id: "builder", name: "Builder" })
+    const log = Effect.promise(() => readFile(join(dir, "lead.jsonl"), "utf8"))
+    yield* turns.reply("lead", "Go on", build)
+    const lead = yield* turn("Go on")
+    expect(yield* log).not.toContain('"_tag":"crew"')
+    yield* turns.create(lead.token, { title: "New", job: "tester", brief: "Look at it" })
+    expect(yield* log).toContain('"_tag":"crew"')
+    // The old tester is still one when it gets more work.
+    yield* turns.message(lead.token, "tests", "Check the fix")
+    yield* turn("Check the fix")
+  }))
+
 live("limits who can create threads", () =>
   Effect.gen(function* () {
     const { server, turn } = yield* setup()
     const turns = yield* server
-    const job = { title: "Job", brief: "Do a job" }
+    const job = { title: "Job", job: "builder", brief: "Do a job" }
     yield* turns.start("Only plan", { ...build, mode: "plan" })
     expect(yield* Effect.flip(turns.create((yield* turn("Only plan")).token, job))).toContain("Plan mode")
 
@@ -315,7 +488,7 @@ live("keeps what a person writes to a busy thread, and has its commander pass on
     const one = yield* start
     const id = yield* one.turns.start("Lead", build)
     const lead = yield* turn("Lead")
-    const helper = yield* one.turns.create(lead.token, { title: "Theme switch", brief: "Add the switch" })
+    const helper = yield* one.turns.create(lead.token, { title: "Theme switch", job: "builder", brief: "Add the switch" })
     const view = (turns: Turns) => Option.getOrThrow(turns.open(id))
     yield* one.turns.reply(id, "Mind the tests", build)
     yield* one.turns.reply(id, "System goes first", { ...build, mode: "full" }, helper.id)
@@ -404,7 +577,7 @@ live("keeps an agent's question for the user until they answer it, and only once
     const turns = yield* server
     const lead = yield* turns.start("Lead the release", build)
     const first = yield* turn("Lead the release")
-    const helper = yield* turns.create(first.token, { title: "Check it", brief: "Check the release" })
+    const helper = yield* turns.create(first.token, { title: "Check it", job: "builder", brief: "Check the release" })
     const checking = yield* turn("Check the release")
     const question = { question: "Publish 0.6.0?\nIt can't be undone.", recommended: "Yes, publish 0.6.0", others: ["Not yet"] }
     // A helper answers to its lead, not to the user.
@@ -448,7 +621,7 @@ live("holds back a risky command until the user approves it, for that command an
     const turns = yield* server
     const lead = yield* turns.start("Lead the release", build)
     const first = yield* turn("Lead the release")
-    const helper = yield* turns.create(first.token, { title: "Push it", brief: "Push the release" })
+    const helper = yield* turns.create(first.token, { title: "Push it", job: "builder", brief: "Push the release" })
     const pushing = yield* turn("Push the release")
     const waiting = Effect.map(turns.list, (threads) => needsYou(threads).map(({ id, ask }) => ({ id, command: ask?.command })))
     const push = "git push --force origin main"
@@ -516,7 +689,7 @@ live("keeps a commander's plan, its helpers' goals and its report, and stops a h
     const id = yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
     const plan = [{ title: "Build the form", based_on: [] }, { title: "Save it", based_on: [1] }]
-    const job = { title: "Form", brief: "Do the form", goals: ["It has labels", "It shows errors"], files: ["src/form.ts"] }
+    const job = { title: "Form", job: "builder", brief: "Do the form", goals: ["It has labels", "It shows errors"], files: ["src/form.ts"] }
     expect(yield* Effect.flip(turns.create(lead.token, { ...job, step: 1 }))).toContain("Call set_plan first")
     expect(yield* Effect.flip(turns.setPlan(lead.token, [...plan].reverse()))).toContain("Step 1 can only be based on steps before it")
     expect(yield* Effect.flip(turns.setPlan(lead.token, [plan[0]!, { title: " build the form", based_on: [] }]))).toContain("Two steps are called")
@@ -572,7 +745,7 @@ live("tells a commander once of each trouble of a helper, whether it works or re
     yield* turns.resume
     const id = yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
-    const helper = yield* turns.create(lead.token, { title: "Theme", brief: "Do the theme", goals: ["It works"], files: ["src/theme.ts"] })
+    const helper = yield* turns.create(lead.token, { title: "Theme", job: "builder", brief: "Do the theme", goals: ["It works"], files: ["src/theme.ts"] })
     const working = yield* turn("Do the theme")
     const word = Effect.map(Option.getOrThrow(turns.get(helper.id)), ({ pulse }) => pulse?.health.word)
     const reaches = (expected: string) => word.pipe(Effect.delay("10 millis"), Effect.repeat({ until: (now) => now === expected }), Effect.timeout("30 seconds"))
@@ -607,8 +780,8 @@ live("has a helper wait for the thread it asked, and go on with its job once tha
     const turns = yield* server
     yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
-    const form = yield* turns.create(lead.token, { title: "Form", brief: "Do the form" })
-    const theme = yield* turns.create(lead.token, { title: "Theme", brief: "Do the theme" })
+    const form = yield* turns.create(lead.token, { title: "Form", job: "builder", brief: "Do the form" })
+    const theme = yield* turns.create(lead.token, { title: "Theme", job: "builder", brief: "Do the theme" })
     const [one, two] = [yield* turn("Do the form"), yield* turn("Do the theme")]
     const health = Effect.map(Option.getOrThrow(turns.get(theme.id)), ({ pulse }) => pulse?.health)
     yield* turns.message(two.token, form.id, "Which field?", true)
@@ -645,8 +818,8 @@ live("tells who asked that no answer comes, and watches a turn that a question s
     yield* turns.resume
     const id = yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
-    const form = yield* turns.create(lead.token, { title: "Form", brief: "Do the form", files: ["src/form.ts"] })
-    const theme = yield* turns.create(lead.token, { title: "Theme", brief: "Do the theme" })
+    const form = yield* turns.create(lead.token, { title: "Form", job: "builder", brief: "Do the form", files: ["src/form.ts"] })
+    const theme = yield* turns.create(lead.token, { title: "Theme", job: "builder", brief: "Do the theme" })
     yield* finish(yield* turn("Do the form"), "The form is in")
     yield* settled(turns, form.id, "done")
     const two = yield* turn("Do the theme")
@@ -723,7 +896,7 @@ live("keeps each question open until its own answer comes, whatever turns come b
     const turns = yield* server
     const id = yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
-    const [form, theme, icons] = yield* Effect.forEach(["form", "theme", "icons"], (name) => turns.create(lead.token, { title: name, brief: "Do the " + name }))
+    const [form, theme, icons] = yield* Effect.forEach(["form", "theme", "icons"], (name) => turns.create(lead.token, { title: name, job: "builder", brief: "Do the " + name }))
     const [one, two, three] = [yield* turn("Do the form"), yield* turn("Do the theme"), yield* turn("Do the icons")]
     const health = Effect.map(Option.getOrThrow(turns.get(form!.id)), ({ pulse }) => pulse?.health)
     const told = Effect.map(received, (all) => all.filter(({ prompt }) => prompt.includes("Note from the server")))
@@ -824,8 +997,8 @@ live("ends a crew's waits when a person stops it, also after a restart, but tell
     const other = yield* turn("Outside")
     const id = yield* one.turns.start("Lead", build)
     const lead = yield* turn("Lead")
-    const form = yield* one.turns.create(lead.token, { title: "Form", brief: "Do the form" })
-    const theme = yield* one.turns.create(lead.token, { title: "Theme", brief: "Do the theme" })
+    const form = yield* one.turns.create(lead.token, { title: "Form", job: "builder", brief: "Do the form" })
+    const theme = yield* one.turns.create(lead.token, { title: "Theme", job: "builder", brief: "Do the theme" })
     const asking = yield* turn("Do the form")
     yield* turn("Do the theme")
     yield* one.turns.message(asking.token, theme.id, "Which field?", true)
@@ -870,8 +1043,8 @@ live("starts nothing after a Stop, whatever was about to end, and still delivers
     const other = yield* turn("Outside")
     const id = yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
-    const form = yield* turns.create(lead.token, { title: "Form", brief: "Do the form" })
-    const theme = yield* turns.create(lead.token, { title: "Theme", brief: "Do the theme" })
+    const form = yield* turns.create(lead.token, { title: "Form", job: "builder", brief: "Do the form" })
+    const theme = yield* turns.create(lead.token, { title: "Theme", job: "builder", brief: "Do the theme" })
     const asking = yield* turn("Do the form")
     yield* turn("Do the theme")
     yield* turns.message(asking.token, theme.id, "Which field?", true)
@@ -921,7 +1094,7 @@ live("answers each of several changes at once from what it left behind, and keep
     const id = yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
     const goals = ["One", "Two", "Three", "Four", "Five"]
-    const helper = yield* turns.create(lead.token, { title: "Form", brief: "Do the form", goals })
+    const helper = yield* turns.create(lead.token, { title: "Form", job: "builder", brief: "Do the form", goals })
     const { token } = yield* turn("Do the form")
     const atOnce = { concurrency: "unbounded" } as const
     const left = Effect.map(Option.getOrThrow(turns.get(helper.id)), (thread) => thread.goals!.flatMap(({ done }, index) => done === undefined ? [index + 1] : []))
@@ -954,7 +1127,7 @@ live("totals what a helper worked and used, while it runs and however its turns 
     const one = yield* start
     const lead = yield* one.turns.start("Lead", build)
     const first = yield* turn("Lead")
-    const { id } = yield* one.turns.create(first.token, { title: "Form", brief: "Do the form" })
+    const { id } = yield* one.turns.create(first.token, { title: "Form", job: "builder", brief: "Do the form" })
     const read = (turns: Turns) => Option.getOrThrow(turns.get(id))
     const until = (turns: Turns, reached: (thread: Effect.Success<ReturnType<typeof read>>) => boolean) =>
       read(turns).pipe(Effect.delay("10 millis"), Effect.repeat({ until: reached }), Effect.timeout("30 seconds"))
@@ -1090,7 +1263,7 @@ live("closes a tab without touching the thread, until it is opened, written to o
     const id = yield* turns.start("Ship the board", build)
     const read = Effect.map(Option.getOrThrow(turns.get(id)), ({ closed, state, updated }) => ({ closed, state, updated }))
     const lead = yield* turn("Ship the board")
-    const helper = yield* turns.create(lead.token, { title: "Build it", brief: "Write the code" })
+    const helper = yield* turns.create(lead.token, { title: "Build it", job: "builder", brief: "Write the code" })
     // Somebody works on it, and goes on.
     yield* turns.closeTabs([id, "gone"], "closed")
     expect(yield* read).toMatchObject({ closed: true, state: "running" })

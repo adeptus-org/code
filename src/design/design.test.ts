@@ -4,7 +4,7 @@ import { Testing } from "@adeptus/core/testing"
 import { App, Page } from "@adeptus/core/web"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Button, choice, choices, ConfirmDialog, Dialog, disclosure, Drawer, HoverCard, IconButton, notice, tabs, TextField, TextInput, Tooltip } from "./index"
+import { Button, choice, choices, ConfirmDialog, Dialog, disclosure, Drawer, HoverCard, IconButton, notice, Switch, tabs, TextField, TextInput, Tooltip } from "./index"
 
 const files = (dir: string) => readdirSync(dir, { recursive: true, encoding: "utf8" })
   .filter((name) => /\.(css|ts)$/.test(name) && !/^\.adeptus|\.(server|test|fake)\.ts$/.test(name)).map((name) => join(dir, name))
@@ -68,6 +68,12 @@ it.effect("sends a form only from a button that says so, and keeps a busy one in
   expect(tag(text, 'name="save"')).not.toMatch(/\sdisabled/)
   expect(tag(text, 'name="send"')).toMatch(/\sdisabled/)
   expect(tag(text, 'name="close"')).toContain('aria-label="Close"')
+}))
+
+it.effect("has a switch that sends its form and says its state", () => Effect.gen(function* () {
+  const text = yield* html((ui) => ui.el("form", {}, Switch(ui, { id: "a", on: true, label: "Tester", attrs: { name: "tester" } }), Switch(ui, { id: "b", on: false, label: "Reviewer", attrs: { name: "reviewer" } })))
+  for (const part of ['type="submit"', 'role="switch"', 'aria-checked="true"', 'aria-label="Tester"']) expect(tag(text, 'name="tester"')).toContain(part)
+  expect(tag(text, 'name="reviewer"')).toContain('aria-checked="false"')
 }))
 
 // Without a key of its own, a control drawn where another was goes on as that one, and keeps its focus.

@@ -79,7 +79,7 @@ live("reads a deleted thread as missing in its own pane, and never one that is o
     const lead = yield* turns.start("Lead", build)
     const held = yield* Effect.promise(() => readFile(token, "utf8").catch(() => "")).pipe(
       Effect.delay("10 millis"), Effect.repeat({ until: (found) => found !== "" }), Effect.timeout("30 seconds"))
-    const helper = yield* turns.create(held, { title: "Helper", brief: "Work" })
+    const helper = yield* turns.create(held, { title: "Helper", job: "builder", brief: "Work" })
     expect(yield* page(`/t/${helper.id}?with=${lead}`)).toMatchObject({ status: 200, main: "Helper", side: "Lead" })
     yield* turns.remove(helper.id)
     expect(existsSync(worktrees.path(helper.id))).toBe(false)

@@ -2,7 +2,9 @@
 .text-input { width: 100%; min-width: 0; padding: 0; border: 0; color: var(--text); background: transparent; font: inherit; }
 .text-input::placeholder { color: var(--text3); opacity: 1; }
 .text-input.boxed { height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--inner); background: var(--page); }
+textarea.text-input.boxed { height: auto; min-height: 58px; padding-block: 7px; resize: none; }
 .field { min-width: 0; }
+.field-title { display: block; margin-bottom: 6px; color: var(--text2); font-size: 11px; font-weight: 500; line-height: 16px; }
 .field > [data-slot="field-error"] { color: var(--fault); overflow-wrap: anywhere; }
 
 /* iOS Safari zooms into a field whose text is under 16px, and the page stays shifted. A phone on its
@@ -10,4 +12,5 @@
 @media (max-width: 760px), (pointer: coarse) {
   .text-input { font-size: 16px; }
   .text-input.boxed { height: 44px; padding: 0 16px; }
+  textarea.text-input.boxed { padding-block: 10px; }
 }

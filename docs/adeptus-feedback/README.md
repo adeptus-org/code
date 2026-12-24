@@ -41,6 +41,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | `invalidate` ends the load that runs, so a busy feed keeps a page from ever refreshing | Open, item 16, with a workaround |
 | `provides` can't start a service from the loaded data | Open, item 17 |
 | A query made from one with `staleTime: 0` is loaded without end | Open, item 18 |
+| A `Switch` can't send the form around it | Open, item 19, with a workaround |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -402,6 +403,24 @@ const Opened = Query.define("Opened", {
 **What the app does instead:** `Log` in `src/turn.ts` has one second. "loads a conversation only for a visit or a change" in `src/opened.test.ts` fails with 0.
 
 **Suggested change:** don't load an entry on screen again only because it was old when it was made, or warn about it in development. The guides should say that a query is never fresher than what it reads.
+
+## 19. A `Switch` can't send the form around it
+
+Found with `@adeptus/ui` 0.7.1.
+
+**Expected:** a switch that saves at once, as most do, is a submit button of a small form: it posts without JavaScript, and through the form's action with it. `Switch.Root` takes `type: "submit"` and the attributes of an intent, and the server's HTML has them.
+
+**What happened:** nothing is posted once the page runs. The control's `press` always calls `preventDefault()` on the click and only asks for the other state through `onCheckedChange`. Its warning then says to update `checked`, not that the form wasn't sent.
+
+```ts
+ui.el("form", { method: "post" },
+  toggle.render({ checked: saved }, () =>
+    Switch.Root(ui, toggle, { attrs: { ...page.intent("save"), type: "submit" } }, Switch.Thumb(ui, toggle, {}))))
+```
+
+**Workaround:** `src/design/switch.ts` is a `Button` with `role="switch"` and `aria-checked`, which the form's action keeps up to date.
+
+**Suggested change:** a `Switch.Root` of type `submit` leaves the click alone, so that the browser sends the form, and shows what `checked` says. The skill should have an example of a switch that saves at once with a form action and `optimistic`.
 
 ## What worked
 

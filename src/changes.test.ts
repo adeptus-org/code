@@ -29,7 +29,7 @@ it("lists a commander's helpers that changed files, and gives a helper its own",
 })
 
 const branched: ThreadSummary = { ...thread, apart: true, conversation: { branch: "ship-it", target: "main", state: "ready", head: "abc", ahead: 2, behind: 0, tries: 0, merges: [], left: [] } }
-const branch = { threads: [branched, helper("w1"), helper("w2"), helper("r1", { apart: undefined, shares: "a1" })], read: true,
+const branch = { threads: [branched, helper("w1"), helper("w2"), helper("r1", { apart: undefined, shares: "a1" }), helper("r2", { apart: undefined, shares: "a1", state: "stopped", aside: { at: 0 } })], read: true,
   builders: [{ thread: "a1", files: [file("a.ts", 3), file("b.ts"), file("mine.ts")], by: { "a.ts": ["w1"], "b.ts": ["w1", "w2"] } }, { thread: "w1", files: [file("a.ts", 9)] }] }
 
 it("gives a conversation with a branch all that is on it, and a helper that shares its folder nothing", () => {
@@ -65,6 +65,7 @@ it.effect("draws a conversation's branch with its merge, and who changed each fi
     const shares = yield* read("r1")
     expect(shares).toContain("works in its commander's folder")
     expect(shares).not.toMatch(/value="(commit|merge)"|src\/app\.ts/)
+    expect(yield* read("r2")).toContain("Its work was set aside")
   }))
 
 it("adds up what several merges changed in one file", () => {

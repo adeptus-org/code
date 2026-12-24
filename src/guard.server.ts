@@ -19,8 +19,8 @@ const ask =
  * `ask` comes from the environment. */
 const hook = 'eval "${ADEPTUS_CODE_GUARD:-exit 2}"'
 
-/** The tools that run a shell command. */
-const matcher = "Bash|Monitor"
+/** The tools that run a shell command, and those that change files, by their names in both agents. */
+const matcher = "Bash|Monitor|Edit|Write|MultiEdit|NotebookEdit|apply_patch"
 
 export const guardPath = "/api/guard"
 /** What the hook needs from the environment of the CLI that runs it. */
@@ -466,6 +466,22 @@ const riskIn = (script: string, depth: number, visit?: Visit): string | undefine
 /** Why `command`, a shell script, needs the user's approval, or nothing if it doesn't. */
 export const riskOf = (command: string): string | undefined => riskIn(command, 0)
 
+/** The files that a patch of Codex changes. */
+export const patchedFiles = (patch: string) => [...patch.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)].map(([, path]) => path!.trim())
+
+/** Whether `command` has git change files or commits where it runs, or only `mends` a checkout: it leaves an unfinished
+ * merge, or goes to a branch. Like `riskOf`, it reads the command. What else changes files isn't told. */
+export const movesFiles = (command: string): "moves" | "mends" | undefined => {
+  const found: Array<"moves" | "mends"> = []
+  riskIn(command, 0, (program, args) => {
+    if (program !== "git") return
+    const { rest: [sub = "", ...rest] } = opening(args, /^(-C|-c|--(git-dir|work-tree|namespace|exec-path|config-env))$/)
+    if ((/^(merge|rebase|cherry-pick|revert|am)$/.test(sub) && rest.length === 1 && rest[0] === "--abort") || (sub === "switch" && rest.length === 1 && !rest[0]!.startsWith("-"))) found.push("mends")
+    else if (moving.test(sub) || /^(add|stage|switch|checkout|restore|rm|mv|apply|read-tree|checkout-index)$/.test(sub) || (sub === "clean" && !dry(rest)) || (sub === "stash" && !/^(list|show)$/.test(rest[0] ?? ""))) found.push("moves")
+  })
+  return found.includes("moves") ? "moves" : found[0]
+}
+
 /** Where a conversation's agents work, for `mainRiskOf`. */
 export interface Around {
   /** The folder that the command starts in. */
@@ -481,7 +497,8 @@ export interface Around {
   readonly branch: string
 }
 
-const real = (path: string) => {
+/** `path` without the links in it. */
+export const real = (path: string) => {
   try {
     return realpathSync(path)
   } catch {

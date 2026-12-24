@@ -2,8 +2,8 @@ import { Cause, Clock, Context, Deferred, Effect, Fiber, FiberHandle, Layer, Mat
 import { Query } from "@adeptus/core"
 import { Loads, Store } from "@adeptus/core/advanced"
 import type { RefreshStatus } from "@adeptus/core/web"
-import { Decision, Message, Notice, readPrompt, Result, Stopped, Unready, Asked } from "./prompt"
-import { Actions, Ask, Check, defaultEffort, Effort, Merged, MissingThread, Mode, Model, OpenThread, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type FileChange, type Versions } from "./threads"
+import { Decision, Due, LineNotice, Message, Notice, readPrompt, Result, Resumes, Stopped, Unready, Asked } from "./prompt"
+import { Actions, Ask, Check, defaultEffort, Effort, Jobs, Merged, MissingThread, Mode, Model, OpenThread, Out, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type FileChange, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -58,6 +58,22 @@ export const TurnEvent = Schema.Union([
     // On the first turn of a thread: the branch of the conversation that it leads or helps. The person merges
     // that branch as a whole. Without one, the thread is from before conversations had a branch, and stays so.
     conversation: Schema.optional(Schema.String),
+    // True for a turn of a helper that needs the files of its conversation's worktree to stay still. It waits in line
+    // until `begun`.
+    lined: Schema.optional(Schema.Boolean),
+    // Set when the server started this turn only to say that the line waits: for the helper `thread`, and why.
+    line: Schema.optional(LineNotice),
+    // The jobs that this prompt tells their commander to start. Being listed here is what marks that as told, for
+    // this work. It can come with results.
+    due: Schema.optional(Due),
+    // On the first turn of a thread that leads a conversation: the jobs before the merge count from its start. In one from
+    // before that, they count once a builder starts that is newer.
+    gated: Schema.optional(Schema.Boolean),
+    // Set when this turn goes on with one that was cut off because its plan ran out, on `model` if the person picked another, or
+    // by a restart of the server.
+    resumes: Schema.optional(Resumes),
+    // True when the person knows that the plan of its model ran out, and wants it tried all the same.
+    anyway: Schema.optional(Schema.Boolean),
     ...Choice,
     // Left out by logs written before turns recorded an effort: what they ran at isn't known.
     effort: Schema.optional(Effort),
@@ -94,10 +110,23 @@ export const TurnEvent = Schema.Union([
     // How many tokens the model's context can hold.
     limit: Schema.optional(Schema.Number),
   }),
-  Schema.TaggedStruct("failed", { reason: Schema.String }),
+  // `limit` when its plan ran out. Such a turn is no fail of the agent's.
+  Schema.TaggedStruct("failed", { reason: Schema.String, limit: Schema.optional(Out) }),
+  // The commander knows that the plan for this turn ran out, so it isn't told again.
+  Schema.TaggedStruct("out", {}),
   // Whether the work of the turn that just ended was merged, as which commit, or why not. Without
   // a commit there was nothing to merge.
   Landed,
+  // The turn has the conversation's worktree to itself from here on, with the branch at `head`.
+  Schema.TaggedStruct("begun", { head: Schema.String }),
+  // What that turn left there. Its commits are those after `from`, up to `to`. Of a job that only reads and runs, also
+  // the files it changed, and what else it moved.
+  Schema.TaggedStruct("worked", { from: Schema.String, to: Schema.String, files: Schema.optional(Schema.Array(Schema.String)), moved: Schema.optional(Schema.String) }),
+  // The commander set the helper's work aside: `commit` takes back all it had committed until then.
+  Schema.TaggedStruct("aside", { commit: Schema.optional(Schema.String) }),
+  // What a job that only reads and runs found: a pass or a fail, and in a sentence or two why. `head` is the commit that
+  // it looked at. The newest of a turn counts.
+  Schema.TaggedStruct("verdict", { ok: Schema.Boolean, text: Schema.String, head: Schema.String }),
   // The rest is only in the log of a thread that leads a conversation with a branch of its own. First, what the
   // checks said of it once its crew was done: on which commit of the branch, which has all of the main branch
   // up to `main`. Each that failed is a try.
@@ -118,7 +147,11 @@ export const TurnEvent = Schema.Union([
   // A thread this one's agent created.
   Schema.TaggedStruct("child", { thread: Schema.String }),
   // A question for the user, which the inbox shows.
-  Schema.TaggedStruct("ask", Ask.fields),
+  // `job` is one that failed too often, if that led to it: turning that job off takes the question back.
+  // `waits` are the helpers that waited for a plan that ran out, if the question is about that.
+  Schema.TaggedStruct("ask", { ...Ask.fields, job: Schema.optional(Schema.String), waits: Schema.optional(Schema.Array(Schema.String)) }),
+  // The server took that question back: the plan is back, so there is nothing left to decide.
+  Schema.TaggedStruct("unasked", {}),
   // What a commander sent to a helper from the person's message about it. The helper's log has it only
   // once it is read, which a Stop or a restart can prevent.
   Schema.TaggedStruct("passed", { thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String }),
@@ -126,6 +159,8 @@ export const TurnEvent = Schema.Union([
   // by their numbers from 1.
   Schema.TaggedStruct("plan", { steps: Schema.Array(PlanStep) }),
   Schema.TaggedStruct("report", { text: Schema.String }),
+  // The jobs of the conversation's crew, each time they are set: all of them, as they are from then on.
+  Schema.TaggedStruct("crew", { jobs: Jobs }),
   // A helper marked goal `goal`, counted from 1, as done, or its commander undid that.
   Schema.TaggedStruct("goal", { goal: Schema.Number, done: Schema.Boolean }),
   // The agent asked `thread` something, and can't go on without the answer. `at` is that message's time.
@@ -140,7 +175,7 @@ export const TurnEvent = Schema.Union([
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew", "begun", "worked", "aside", "verdict", "out", "unasked"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -175,7 +210,7 @@ export const Status = Schema.Union([
     ok: Schema.Boolean, left: Schema.optional(Schema.Number), ms: Schema.Number, turns: Schema.optional(Schema.Number),
     tokens: Schema.optional(Schema.Number), cached: Schema.optional(Schema.Number), cost: Schema.optional(Schema.Number),
   }),
-  Schema.TaggedStruct("Failed", { reason: Schema.String }),
+  Schema.TaggedStruct("Failed", { reason: Schema.String, limit: Schema.optional(Out) }),
 ])
 export type Status = typeof Status.Type
 
@@ -294,19 +329,22 @@ export const Reading = Schema.Struct({
   /** The newest turn's session with Claude, and what each session had cost by its last turn. */
   session: Schema.optional(Schema.String),
   costs: Schema.Record(Schema.String, Schema.Number),
+  /** How many seconds the newest turn waited in the line before it began. That isn't work, so its times start after it. */
+  waited: Schema.Number,
 })
 export type Reading = typeof Reading.Type
 
 const newTurn = {
   began: undefined, asked: { _tag: "Words", text: "" }, mode: "plan", effort: undefined, status: { _tag: "Connecting" },
-  steps: [], reply: [], model: "", elapsed: 0, landed: undefined, prompt: "", partsAtTool: 0, session: undefined,
+  steps: [], reply: [], model: "", elapsed: 0, landed: undefined, prompt: "", partsAtTool: 0, session: undefined, waited: 0,
 } satisfies Partial<Reading>
 /** Thread `id` before its log is read. */
 export const unread = (id: string): Reading => ({ id, seen: 0, ended: 0, history: [], costs: {}, ...newTurn })
 
 /** `was` after one more entry of its log. What the entry says nothing about stays the same object, so only the
  * parts of the page that show the rest are drawn again. */
-export const readOn = (was: Reading, { at, event, began }: Entry): Reading => {
+export const readOn = (was: Reading, { at: written, event, began }: Entry): Reading => {
+  const at = written - was.waited
   const now = { ...was, seen: was.seen + 1 }
   // A tool still running when the turn ends never reports back: it ends with the turn.
   const over = (state: Step["state"], status: Status): Reading => ({
@@ -321,6 +359,8 @@ export const readOn = (was: Reading, { at, event, began }: Entry): Reading => {
         history: was.prompt ? [...was.history, { began: was.began, asked, mode, effort, status, steps, reply, model, elapsed, landed }] : was.history,
       }
     }
+    case "begun":
+      return { ...now, waited: written, began: was.began === undefined ? undefined : was.began + written * 1000 }
     case "start":
       return { ...now, session: event.provider === "claude" ? event.session : undefined, model: event.model, status: { _tag: "Running", model: event.model } }
     case "text-start":
@@ -349,7 +389,7 @@ export const readOn = (was: Reading, { at, event, began }: Entry): Reading => {
       return { ...over(event.ok ? "done" : "failed", { _tag: "Done", ...result, cost }), ...(was.session && total !== undefined && { costs: { ...was.costs, [was.session]: total } }) }
     }
     case "failed":
-      return over("failed", { _tag: "Failed", reason: event.reason })
+      return over("failed", { _tag: "Failed", reason: event.reason, limit: event.limit })
     case "landed":
       return { ...now, landed: event }
     // The page reads the rest from its queries.
@@ -638,8 +678,8 @@ export class LiveFeed extends Context.Service<LiveFeed, {
               // The first count after an outage comes before "back".
               Match.when("threads", () => Effect.flatMap(SubscriptionRef.get(lost), (since) => since === undefined ? refreshThreads : Effect.andThen(renewWorkspace, renewThreads))),
               Match.when("tree", () => readWorkspace),
-              // New thread shows which plan is missing.
-              Match.when("accounts", () => Effect.andThen(Effect.ignore(Plans.invalidate({})), readWorkspace)),
+              // New thread shows which plan is missing, and a crew which of its models that takes away.
+              Match.when("accounts", () => Effect.andThen(Effect.ignore(Plans.invalidate({})), refreshThreads)),
               // A checkout went to another branch, which each thread there shows.
               Match.when("places", () => refreshThreads),
               // Each failed attempt to connect says so again. The first one counts.

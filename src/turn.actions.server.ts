@@ -3,17 +3,19 @@ import { ServerActions } from "@adeptus/core/server"
 import { app, connectPage, inboxPage, newThread, answer, remove, rename, reply, replyBeside, retry, sendBack, sendBeside, shell, stop, stopBeside, threadPage } from "./app"
 import { Accounts } from "./accounts.server"
 import { WorkingTree } from "./tree.server"
-import { CommitRefused } from "./threads"
+import { CommitRefused, dropJob, keepCrew, saveJob, setJob, type Jobs } from "./threads"
 import type { Choice } from "./turn"
 import { Turns } from "./turns.server"
 
-const start = ({ input: { prompt, ...choice } }: { readonly input: { readonly prompt: string } & Choice }) =>
-  Effect.flatMap(Turns, (turns) => turns.start(prompt, choice))
+const start = ({ input: { prompt, crew, ...choice } }: { readonly input: { readonly prompt: string; readonly crew?: Jobs | undefined } & Choice }) =>
+  Effect.flatMap(Turns, (turns) => turns.start(prompt, choice, crew))
 // After a turn starts, the browser moves to its thread's page, with or without JavaScript.
 const toThread = { start: { redirect: (id: string) => app.href(threadPage, { id }) } }
 
+const crewOf = (id: string) => app.href(threadPage, { id }, { search: { panel: "crew" } })
+
 export default [
-  ...ServerActions.forPage(newThread, { start }, toThread),
+  ...ServerActions.forPage(newThread, { start, keepJobs: ({ input }) => Effect.flatMap(Turns, (turns) => turns.keepUsual(input.crew)) }, toThread),
   ...ServerActions.forPage(connectPage, {
     connect: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.connect(input.provider)),
     finish: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.finish(input.code)),
@@ -41,6 +43,16 @@ export default [
   ServerActions.bind(threadPage, "rename", rename, ({ input, params }) => Effect.flatMap(Turns, (turns) => turns.rename(params.id, input.title)), {
     fields: ["title"],
   }),
+  ServerActions.bind(threadPage, "setJob", setJob, ({ input: { thread, job, on, ...runs } }) =>
+    Effect.flatMap(Turns, (turns) => turns.setJob(thread, job, { ...runs, on: on === undefined ? undefined : on === "on" })), { fields: ["thread", "job"] }),
+  // The page without the form shows what became of it. After a refusal, the form keeps what was typed.
+  ServerActions.bind(threadPage, "saveJob", saveJob, ({ input: { thread, job, name, does, may, starts, ...runs }, params }) =>
+    Effect.flatMap(Turns, (turns) => Effect.as(turns.saveJob(thread, job, { ...runs, words: { name, does, may, starts } }), params.id)), {
+    redirect: crewOf, fields: ["thread", "job", "name", "does", "may", "starts", "model", "effort"],
+  }),
+  ServerActions.bind(threadPage, "dropJob", dropJob, ({ input: { thread, job }, params }) =>
+    Effect.flatMap(Turns, (turns) => Effect.as(turns.setJob(thread, job, { gone: true }), params.id)), { redirect: crewOf, fields: ["thread", "job"] }),
+  ServerActions.bind(threadPage, "keepCrew", keepCrew, ({ input }) => Effect.flatMap(Turns, (turns) => turns.keepCrew(input.thread)), { fields: ["thread"] }),
   // A deleted thread has no page, so the browser goes on to a new one.
   ServerActions.bind(threadPage, "remove", remove, ({ params }) => Effect.flatMap(Turns, (turns) => turns.remove(params.id)), {
     redirect: () => app.href(newThread),

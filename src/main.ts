@@ -1,6 +1,8 @@
 import { Match } from "effect"
 import { byHealth, heldReason, tabsOf, type Crew } from "./groups"
-import type { Conversation, HelperChanges, MainBranch, ThreadSummary } from "./threads"
+import { planOut, withBack } from "./limits"
+import type { Asked, Result } from "./prompt"
+import type { Conversation, CrewView, HelperChanges, MainBranch, ThreadSummary } from "./threads"
 
 // What the app says about a conversation with a branch of its own, and about the main branch.
 
@@ -11,6 +13,10 @@ const list = (names: ReadonlyArray<string>) => names.length < 2 ? names.join("")
 
 /** Why nothing more is known of a conversation for a moment, between its last turn and its checks. */
 export const unchecked = "It hasn't been checked yet."
+/** Whether it only waits, for a plan that ran out or for a job of the crew, such as a test, that nobody has done yet. Nothing failed then. */
+export const onlyWaits = ({ state, why, needs, limit }: Conversation) => state === "held" && (limit !== undefined || needs !== undefined && why === needs && holdOf(needs).why.endsWith(" yet"))
+/** The plan that ran out, if a conversation waits for it, and when it is back. */
+const planWords = ({ state, why = "", limit }: Conversation, now: number) => state === "held" && limit ? withBack(why, limit, now) : undefined
 /** Whose work isn't in the conversation, and the branches that have it, if that is why it is held back. */
 const leftOutOf = (why = "") => {
   const [, whose, on] = /^The work of (.+) isn't in this conversation\. It is on (.+?)\. Ask for it here/.exec(why) ?? []
@@ -18,6 +24,8 @@ const leftOutOf = (why = "") => {
 }
 /** Why a conversation isn't ready, in a few words. `line` is what a failed check said. */
 export const holdOf = (why = "It isn't ready"): { readonly why: string; readonly line?: string | undefined } => {
+  const verdict = /^(Not [^.]+|.+? (?:hasn't done its part yet|failed(?: \d+ times in a row)?))\. ([^]*?) ?To go on without it, turn off /.exec(why)
+  if (verdict) return { why: verdict[1]!, line: verdict[2] || undefined }
   // A path has dots of its own, so the sentence ends where one is followed by a space.
   const conflict = /^It conflicts with (\S+) in (.*?)\.(?:\s|$)/.exec(why)
   if (conflict) return { why: `Conflict with ${conflict[1]} in ${conflict[2]}` }
@@ -25,6 +33,28 @@ export const holdOf = (why = "It isn't ready"): { readonly why: string; readonly
   if (left) return { why: "A helper's work isn't in it", line: `On ${left.on}: ${left.whose}` }
   const { why: words, line } = heldReason(why)
   return { why: words, line }
+}
+
+/** What the turns after one of the commander brought: what came back from its helpers, and whether the conversation was merged. */
+export interface Since { readonly results: ReadonlyArray<Result>; readonly merged: boolean }
+export const sinceOf = (later: ReadonlyArray<Asked>, began: number | undefined, merges: ReadonlyArray<{ readonly at: number }>): Since =>
+  ({ results: later.flatMap((asked) => asked._tag === "Results" ? asked.results : []), merged: began !== undefined && merges.some(({ at }) => at >= began) })
+/** What came first of a job that had to pass, once a helper with that job is done. */
+export const resultFor = (job: string, { results }: Since, helpers: ReadonlyArray<Pick<ThreadSummary, "id" | "job">>) =>
+  results.find(({ thread, cut }) => !cut && helpers.find(({ id }) => id === thread)?.job?.id === job)
+
+/** Why no helper in the line of a crew can start and what the person can do about it, when nobody works on that. */
+export const stillWords = ({ lead: { conversation, ask }, helpers }: Pick<CrewView, "helpers"> & { readonly lead: Pick<ThreadSummary, "conversation" | "ask"> }, now = Date.now()): string => {
+  const line = helpers.find(({ inLine }) => inLine?.place === 1)?.inLine
+  if (line === undefined || conversation === undefined || ["working", "checking", "merging"].includes(conversation.state)) return ""
+  const before = helpers.find(({ id }) => id === line.thread)
+  const asks = ask ? "The commander" : before?.ask ? `“${firstLine(before.title)}”` : undefined
+  if (asks) return `${asks} asks you something. The helpers that wait go on once you have answered.`
+  const limit = line.limit ?? before?.limit
+  if (limit) return `${withBack(`The ${planOut(limit)}.`, limit, now)} ${limit.until === undefined ? "Tell the commander to try again, or which other model to use." : "The helpers then go on by themselves. To go on sooner, tell the commander which other model to use."}`
+  if (line.why === "stuck") return `Nobody can start, because the work of “${firstLine(line.name)}” isn't finished. Tell the commander to have it go on, or to set that work aside.`
+  if (line.why === "edits") return `Nobody can start: ${/^Its helpers can't start: ([^]+?)\.?$/.exec(conversation.why ?? "")?.[1] ?? "the commander's worktree isn't ready"}. Tell the commander to put that right.`
+  return ""
 }
 
 const checkNames: Record<string, string> = { "npm run typecheck": "the type check", "npm test": "the tests" }
@@ -54,13 +84,14 @@ export const distance = ({ ahead, behind }: Pick<Conversation, "ahead" | "behind
   ahead === undefined ? "" : (ahead === 0 && !behind ? `Even with ${main}` : `${plural(ahead, "commit")} ahead of ${main}${behind ? `, ${behind} behind` : ""}`)
 
 /** What the button says that has a conversation checked again. */
-export const againText = "Check again and merge"
+export const againText = ({ needs }: Pick<Conversation, "needs">) => needs === undefined ? "Check again and merge" : "Check again"
 /** Whether the person can have the conversation that `lead` leads checked again, and merged if that passes. The
  * server refuses it while something isn't committed, which a conflict in the files is too, or while somebody
  * asks. It would leave out what a helper still has. Right after a turn the checks start by themselves. */
 export const canCheckAgain = ({ conversation, ask }: Pick<ThreadSummary, "conversation" | "ask">, helpers: ReadonlyArray<Pick<ThreadSummary, "ask">>): boolean =>
   conversation?.state === "held" && conversation.head !== undefined && conversation.clean === true && Boolean(conversation.ahead) && conversation.left.length === 0
-    && (conversation.why !== unchecked || conversation.away === true) && [ask, ...helpers.map(({ ask }) => ask)].every((ask) => ask === undefined)
+    // The checks don't help with what a job of the crew has still to say.
+    && (conversation.needs === undefined || conversation.why !== conversation.needs) && (conversation.why !== unchecked || conversation.away === true) && [ask, ...helpers.map(({ ask }) => ask)].every((ask) => ask === undefined)
 /** Whether the checks run again before the merge that the person asked for, because they had not passed. */
 export const checksAgain = ({ state, tries, checkedAt }: Conversation) => state === "merging" && (tries > 0 || checkedAt === undefined)
 
@@ -70,18 +101,19 @@ export const queues = ({ state, why }: Conversation) => state === "merging" && w
 /** Whether the merge can be pressed is in `state`, and for one that was held back in `again`. This says why it can't,
  * or what it will do. `left` are the names of the helpers whose work isn't in the branch. */
 export const mergeWords = (conversation: Conversation, main: string, { files, crewed, left, again = false }: { readonly files: number; readonly crewed: boolean; readonly left: ReadonlyArray<string>; readonly again?: boolean }): string => {
-  const { state, why, ahead, away, clean } = conversation
+  const { state, why, ahead, away, clean, needs } = conversation
   const hold = holdOf(why)
   const waits = state === "held" ? leftOutOf(why) : undefined
   const held = `${hold.why}.${hold.line ? " " + hold.line : ""}`
   // Its reason can be from before the edits that are in the way now.
   const edits = clean === false && !/^It (conflicts|has) /.test(why ?? "") ? " Its worktree also has changes that aren't committed." : ""
+  const plan = planWords(conversation, Date.now())
   const next = Match.value(state).pipe(
     Match.when("working", () => ahead === undefined && why === undefined && files === 0 ? "Reading its branch…" : `You can merge once ${crewed ? "the crew" : "it"} is done.`),
     Match.when("checking", () => "The checks are running on its branch. You can merge once they pass."),
     Match.when("ready", () => "The checks passed on its branch."),
     Match.when("merging", () => queues(conversation) ? "It waits until another conversation is merged. Then the checks run again, and it is merged if they pass." : checksAgain(conversation) ? "The checks are running on its branch again. It is merged once they pass." : `It is being merged. If ${main} has moved, the checks run again first.`),
-    Match.when("held", () => again ? `The checks run again, and it is merged if they pass. ${heldBefore(why)}` : waits !== undefined ? `You can't merge it yet. ${why}` : `You can't merge it yet. ${held}${edits}`),
+    Match.when("held", () => plan ? `You can't merge it yet. ${plan}` : again ? `The checks run again${needs === undefined ? ", and it is merged if they pass" : ""}. ${heldBefore(why)}` : needs !== undefined && why === needs ? `You can't merge it yet. ${why}` : waits !== undefined ? `You can't merge it yet. ${why}` : `You can't merge it yet. ${held}${edits}`),
     Match.when("merged", () => `Everything it changed is on ${main}.`),
     Match.when("unchanged", () => "There is nothing to merge."),
     Match.exhaustive,
@@ -104,7 +136,7 @@ export interface Stands {
 }
 /** None while somebody works or asks, for a conversation that was put away, and for as long as git hasn't said
  * enough to be sure. A wrong mark would be worse than none. */
-export const standsOf = ({ lead: { thread }, helpers, need, group }: Crew<{ readonly thread: ThreadSummary }>, main: string): Stands | undefined => {
+export const standsOf = ({ lead: { thread }, helpers, need, group }: Crew<{ readonly thread: ThreadSummary }>, main: string, now = Date.now()): Stands | undefined => {
   const { conversation, state } = thread
   if (conversation === undefined || conversation.away || group === "working" || need === "question" || need === "approval") return undefined
   if ([thread, ...helpers.map(({ thread }) => thread)].some(({ state }) => state === "running")) return undefined
@@ -112,10 +144,12 @@ export const standsOf = ({ lead: { thread }, helpers, need, group }: Crew<{ read
   const over = conversation.state === "merged" || conversation.state === "unchanged"
   if (conversation.state === "working" || conversation.state === "checking" || ahead === undefined) return undefined
   if (conversation.state === "merging") return { mark: "waits", words: queues(conversation) ? "Waits to merge" : checksAgain(conversation) ? "Checking again" : "Merging" }
+  const plan = planWords(conversation, now)
+  if (plan) return { mark: "waits", words: plan.replace(/\.$/, "") }
   if (state === "failed") return { mark: "fault", words: "Its last turn failed" }
   if (state === "stopped") return { mark: "stopped", words: "Stopped" }
   if (conversation.state === "ready") return { mark: "waits", words: "Ready to merge" }
-  if (conversation.state === "held") return why === unchecked ? undefined : { mark: "fault", words: holdOf(why).why }
+  if (conversation.state === "held") return why === unchecked ? undefined : { mark: onlyWaits(conversation) ? "waits" : "fault", words: holdOf(why).why }
   if (!over || loose === undefined) return undefined
   if (loose.length > 0) return { mark: "fault", words: "Not merged" }
   const newest = merges.at(-1)
@@ -186,7 +220,7 @@ const when = (word: string, at: number | undefined, now: number, today = "at ") 
 
 /** Days after which merges are no longer folded one by one. */
 const week = 7
-const unwell: Partial<Record<Health, string>> = { "In circles": "is in circles", "Off its brief": "is off its brief", "Quiet": "is quiet", "Failed": "failed", "Not merged": "isn't merged" }
+const unwell: Partial<Record<Health, string>> = { "In circles": "is in circles", "Off its brief": "is off its brief", "Quiet": "is quiet", "Failed": "failed", "Not merged": "isn't merged", "Not finished": "isn't finished" }
 const pieces = (count: number) => plural(count, "piece") + " of work"
 const sum = (files: ReadonlyArray<Lines>): Lines => ({ added: files.reduce((total, { added }) => total + added, 0), removed: files.reduce((total, { removed }) => total + removed, 0) })
 
@@ -271,6 +305,7 @@ export const mainView = ({ threads, builders, main, now, own = false, healthOf =
       return { thread, mark, about, state, why: lost ? `Its merge isn't on ${main} any more` : why, fault, lines, action, again: action === "pick" && canCheckAgain(thread, helpers), asks: asks && crew.from.id, awayable: conversation !== undefined, waits: action !== undefined }
     }
     const hold = holdOf(conversation?.why)
+    const plan = conversation && planWords(conversation, now)
     const found = Match.value({ state: conversation?.state, asks }).pipe(
       Match.when(() => conversation !== undefined && queues(conversation), () => row("ready", "Waits to merge", "Another one is merged first", "merge")),
       Match.when(() => conversation !== undefined && checksAgain(conversation), () => row("ready", "Checking again", "It is merged once the checks pass", "merge")),
@@ -281,9 +316,10 @@ export const mainView = ({ threads, builders, main, now, own = false, healthOf =
       Match.when({ state: "checking" }, () => row("works", "Checking", "The checks run on its branch", undefined)),
       Match.when(() => works, () => {
         const ill = byHealth(helpers, healthOf).find((helper) => unwell[healthOf(helper) ?? "Steady"])
-        const busy = helpers.filter(({ state }) => state === "running")
+        const busy = helpers.filter(({ state, inLine }) => state === "running" && inLine === undefined)
         return row("works", "Working", ill ? `${firstLine(ill.title)} ${unwell[healthOf(ill)!]}` : busy.length === 1 ? `${firstLine(busy[0]!.title)} works on it` : busy.length ? `${plural(busy.length, "helper")} work on it` : "", undefined)
       }),
+      Match.when(() => plan !== undefined, () => row("ready", plan!.replace(/\.$/, ""), when("Since", conversation?.limit?.since ?? thread.updated, now, ""), "pick")),
       Match.when(() => conversation === undefined || over, () => {
         const [first] = left
         const held = left.length === 1 && first?.worktree?.state === "held" ? holdOf(first.worktree.detail).why : undefined
@@ -293,6 +329,7 @@ export const mainView = ({ threads, builders, main, now, own = false, healthOf =
       Match.when(() => thread.state === "failed", () => row("fault", "Its last turn failed", thread.failure ?? "", "pick")),
       // Its turn is over, and its checks, or the turn that hears why they failed, are about to start.
       Match.when({ state: "working" }, () => row("works", "Working", "", undefined)),
+      Match.when(() => conversation !== undefined && onlyWaits(conversation), () => row("ready", hold.why, hold.line ?? when("Since", conversation?.checkedAt ?? thread.updated, now, ""), "pick")),
       Match.orElse(() => row("fault", hold.why, hold.line ?? when("Since", conversation?.checkedAt ?? thread.updated, now, ""), "pick")),
     )
     if (conversation?.away) away.push(found)

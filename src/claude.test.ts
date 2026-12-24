@@ -53,6 +53,32 @@ it("pins Opus 5.6 for the default and the retired opus alias, and always sends t
   expect(flags("sonnet", "medium")).toEqual(["sonnet", "medium"])
 })
 
+const windowsOf = (five: string, seven: string) => ({ five_hour: { utilization: 1, resetsAt: 1798155600, status: five }, seven_day: { utilization: 1, resetsAt: 1798387200, status: seven } })
+const rate = (status: string, rateLimitType = "five_hour", unifiedWindows?: object) => ({ type: "rate_limit_event", rate_limit_info: { status, resetsAt: 1798155600, rateLimitType, ...(unifiedWindows && { unifiedWindows }) } })
+const failing = (text: string, status?: number) => ({ type: "result", subtype: "success", is_error: true, result: text, duration_ms: 5, num_turns: 1, ...(status && { api_error_status: status }) })
+it.live("says that a plan ran out and until when, only when that ended the turn", () =>
+  Effect.gen(function* () {
+    const last = (output: ReadonlyArray<object>, model = "claude-opus-5-6") => claudeTurn("", process.cwd(), [process.execPath, "-e", `for (const line of ${JSON.stringify(output)}) console.log(JSON.stringify(line))`, "--", "--model", model], 0)
+      .pipe(Stream.runCollect, Effect.map((events) => events.at(-1)))
+    const hit = failing("You've hit your session limit · resets 3:45pm", 429)
+    const out = { _tag: "failed", reason: "Your Claude plan ran out." }
+    expect(yield* last([rate("allowed_warning"), rate("rejected"), hit])).toEqual({ ...out, limit: { until: 1798155600_000 } })
+    // With the week used up too, that one counts.
+    expect(yield* last([rate("rejected", "five_hour", windowsOf("rejected", "rejected")), hit])).toEqual({ ...out, limit: { until: 1798387200_000 } })
+    expect(yield* last([rate("rejected", "five_hour", windowsOf("rejected", "allowed")), hit])).toEqual({ ...out, limit: { until: 1798155600_000 } })
+    expect(yield* last([rate("rejected", "seven_day_opus"), hit])).toEqual({ _tag: "failed", reason: "Your Claude plan ran out of Opus.", limit: { models: ["claude-opus-5-6"], until: 1798155600_000 } })
+    // A window that isn't known counts for the turn's model alone.
+    expect(yield* last([rate("rejected", "seven_day_new"), hit], "haiku")).toMatchObject({ limit: { models: ["haiku"] } })
+    // Without the event only the words tell, and not until when.
+    expect(yield* last([hit])).toEqual({ ...out, limit: {} })
+    expect(yield* last([failing("You've hit your Sonnet limit · resets Mon 12:00am")])).toMatchObject({ limit: { models: ["sonnet"] } })
+    // One that ends before its result.
+    expect(yield* last([rate("rejected")])).toMatchObject({ limit: { until: 1798155600_000 } })
+    // Being near a limit, a busy service, another error and a turn that went on all the same are none.
+    for (const output of [[rate("allowed_warning"), failing("Overloaded", 529)], [failing("API Error: Server is temporarily limiting requests (not your usage limit)", 429)], [rate("rejected"), failing("Overloaded", 529)], [rate("rejected"), { ...hit, is_error: false }], [rate("rejected"), rate("allowed"), failing("It broke")]])
+      expect(yield* last(output)).toMatchObject({ _tag: "done" })
+  }), 60_000)
+
 it("turns Claude Code's stream into the page's events", () => {
   expect([...lines, "not json", "null"].flatMap((line) => toEvents(line))).toEqual([
     { _tag: "start", provider: "claude", model: "claude-opus-5-5", session: "s1" },
@@ -1000,7 +1026,7 @@ live("reopens a Claude bookmark outside the recent 50 and resumes its original s
   }),
 )
 
-live("hands the threads over when new services build before the old ones are released", () =>
+for (const linked of [false, true]) live(`hands the threads over when new services build before the old ones are released${linked ? ", also when they know the folder by a link" : ""}`, () =>
   Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
@@ -1017,7 +1043,8 @@ live("hands the threads over when new services build before the old ones are rel
     const id = yield* old.start("Keep going", plan)
     yield* Option.getOrThrow(old.read(id, 0)).pipe(Stream.takeUntil(({ entry }) => entry.event._tag === "tool"), Stream.runDrain)
     // The dev server builds the next services while the old ones still hold a request.
-    const next = yield* makeTurns({ command: busy, grace: 200, dir })
+    if (linked) yield* Effect.acquireRelease(Effect.promise(() => symlink(dir, dir + "-link")), () => Effect.promise(() => rm(dir + "-link", { force: true })))
+    const next = yield* makeTurns({ command: busy, grace: 200, dir: linked ? dir + "-link" : dir })
     const file = Effect.promise(() => readFile(join(dir, id + ".jsonl"), "utf8"))
     const written = (yield* file).trim().split("\n")
     expect(JSON.parse(written.at(-1)!).event).toEqual({ _tag: "failed", reason: "Stopped when the server restarted." })

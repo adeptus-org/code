@@ -3,6 +3,7 @@ import { checkCommands, lowContext, quietAfter, sameErrors } from "./health.sett
 import { describeStep, editPreviews, shellCommand } from "./step"
 import type { Notice } from "./prompt"
 import type { Act, Goal, Pulse, ThreadSummary } from "./threads"
+import { planNames } from "./limits"
 import type { Entry, Step } from "./turn"
 
 // What a helper did, as one action per tool call, and how it is doing. Both come from its log alone:
@@ -188,7 +189,7 @@ export const troublesIn = (
   const { last, at } = newestOf(entries)
   const running = state === "running" && worktree?.state !== "merging"
   // A command that takes long is still an action.
-  const idle = running && !waiting && last?.event._tag !== "prompt" && actions.at(-1)?.ok !== undefined && at !== undefined && now - at >= quietAfter
+  const idle = running && !waiting && last?.event._tag !== "prompt" && last?.event._tag !== "begun" && actions.at(-1)?.ok !== undefined && at !== undefined && now - at >= quietAfter
   const used = running ? contextOf(entries, limits) ?? 0 : 0
   return [
     ...(circles ? [{ word: "In circles" as const, reason: `Same error ${circles.count} times` }] : []),
@@ -203,10 +204,19 @@ export const healthOf = (
   thread: Pick<ThreadSummary, "state" | "waiting" | "worktree" | "failure" | "ask" | "stopped"> & {
     /** The name of the thread that it asked something and that hasn't answered. */
     readonly waitsFor?: string | undefined
+    /** The name of the one before it, or "" when that isn't known yet, while its turn waits in the line. */
+    readonly behind?: string | undefined
+    readonly aside?: ThreadSummary["aside"]
+    /** Whether its work still has to pass a test. */
+    readonly untested?: boolean | undefined
+    /** What it said last of the work that it tested or reviewed. */
+    readonly verdict?: boolean | undefined
+    /** The plan that ran out, while it waits for that. */
+    readonly limit?: ThreadSummary["limit"]
   },
   entries: ReadonlyArray<Entry>, now: number, limits: ReadonlyMap<string, number> = new Map(), actions = actionsOf(entries),
 ): Pulse["health"] => {
-  const { state, waiting, worktree, failure, ask, waitsFor, stopped } = thread
+  const { state, waiting, worktree, failure, ask, waitsFor, stopped, behind, aside, untested, verdict, limit } = thread
   const { last, at } = newestOf(entries)
   const running = state === "running" && worktree?.state !== "merging"
   const troubles = troublesIn(thread, entries, now, limits, actions)
@@ -214,23 +224,26 @@ export const healthOf = (
   const wrong = troubles.find((trouble) => trouble !== low)
   return Match.value({ state, merge: worktree?.state }).pipe(
     Match.withReturnType<Pulse["health"]>(),
+    Match.when(() => aside !== undefined, () => ({ word: "Stopped", reason: "Its work was set aside", at: aside!.at })),
+    Match.when(() => limit !== undefined, () => ({ word: "Waiting", reason: `For the ${planNames[limit!.provider]} plan`, limit, at })),
+    Match.when(() => behind !== undefined, () => ({ word: "Waiting", reason: behind === "" ? "To start" : "For " + behind, at })),
     // Someone chose this, so it says more than how the helper was doing.
     Match.when(() => stopped !== undefined, () => ({ word: "Stopped", reason: stopped!.by === "commander" ? "By the commander" : "By you", at: stopped!.at })),
     // Its work can be in while a command still waits. The person has to see that one.
     Match.when(() => state === "done" && ask !== undefined, () => ({ word: "Waiting", reason: ask!.command === undefined ? "For an answer" : "For an approval", at })),
-    Match.when({ merge: "merged" }, () => ({ word: "Done", reason: "Merged", at })),
+    Match.when({ merge: "merged" }, () => untested ? { word: "Built", reason: "Waits for the test", at } : ({ word: "Done", reason: "Merged", at })),
     // What stopped it is what someone has to see to, also when it went in circles before.
     Match.when({ state: "failed" }, () => ({ word: "Failed", reason: failure ?? "", at })),
     Match.when(() => wrong !== undefined, () => wrong!),
     Match.when({ merge: "merging" }, () => ({ word: "Waiting", reason: "For the checks", at })),
     Match.when(() => running && waiting === true, () => ({ word: "Waiting", reason: "For background commands", at })),
-    Match.when(() => running && last?.event._tag === "prompt", () => ({ word: "Waiting", reason: "To start", at })),
+    Match.when(() => running && (last?.event._tag === "prompt" || last?.event._tag === "begun"), () => ({ word: "Waiting", reason: "To start", at })),
     Match.when(() => state === "done" && waitsFor !== undefined, () => ({ word: "Waiting", reason: "For " + waitsFor, at })),
     Match.when(() => low !== undefined, () => low!),
     Match.when({ state: "running" }, () => ({ word: "Steady", reason: "Last action", at: actions.at(-1)?.at ?? at })),
     Match.when({ state: "stopped" }, () => ({ word: "Stopped", reason: last?.event._tag === "failed" && last.event.reason.includes("server restarted") ? "By a server restart" : "", at })),
-    Match.when({ merge: "held" }, () => ({ word: "Not merged", reason: worktree?.detail ?? "", at })),
-    Match.orElse(() => ({ word: "Finished", reason: "", at })),
+    Match.when({ merge: "held" }, () => ({ word: worktree?.shared ? "Not finished" : "Not merged", reason: worktree?.detail ?? "", at })),
+    Match.orElse(() => ({ word: "Finished", reason: verdict === undefined ? "" : verdict ? "It passes" : "It doesn't pass", at })),
   )
 }
 

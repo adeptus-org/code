@@ -17,13 +17,15 @@ const visible = (text: string) => text
 
 /** A completed native turn already includes all context handed to it. After an interrupted
  * handoff we cannot tell what the CLI saved, so rebuild instead of appending twice. */
-export const continuation = (entries: ReadonlyArray<Entry>, provider: Provider, prompt: string) => {
+export const continuation = (entries: ReadonlyArray<Entry>, provider: Provider, prompt: string, cutShort = false) => {
   const index = entries.findLastIndex(({ event }) => event._tag === "start" && event.provider === provider)
   const start = entries[index]?.event
   const missed = index < 0 ? entries : entries.slice(index + 1)
   const end = missed.findIndex(({ event }) => event._tag === "done" || event._tag === "failed" || event._tag === "prompt")
   const last = missed[end]?.event
-  const session = start?._tag === "start" && last?._tag === "done" && last.ok
+  // The agent keeps the session of a turn that was cut short as far as it got, once it did anything there.
+  const kept = cutShort && last?._tag === "failed" && entries.slice(entries.findLastIndex(({ event }) => event._tag === "prompt")).some(({ event }) => event._tag === "text" || event._tag === "tool-done")
+  const session = start?._tag === "start" && ((last?._tag === "done" && last.ok) || kept)
     ? Option.some(start.session) : Option.none<string>()
   const messages: Array<Prompt.MessageEncoded> = []
   let reply = ""

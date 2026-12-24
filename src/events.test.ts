@@ -239,3 +239,20 @@ it("begins each line where its turn did, so that no dot stands alone", () => {
   // As long as nothing comes of it, there is no line.
   expect(lineIn(railOf(late, "lead", []), "b")).toEqual(["leaves  ended", "done returns end", undefined, undefined])
 })
+
+it("counts a turn in the line from when it began, and ends the line of one whose work was set aside", () => {
+  const lined = { ...tree, worktree: undefined, lined: true, conversation: "fix-it", parent: "lead" }
+  const events = eventsOf([
+    { id: "lead", entries: turn(0, "Build it.", [[1, child("a")], [2, child("b")], [10, done]], { conversation: "fix-it" }) },
+    { id: "a", entries: turn(0, "Job", [[5, { _tag: "begun", head: "0" }], [65, done], [65, { _tag: "worked", from: "0", to: "1" }], [70, typeError(4)], [600, { _tag: "aside", commit: "abcdef1234" }]], lined) },
+    { id: "b", entries: turn(0, "Job", [[660, { _tag: "begun", head: "1" }], [720, done], [721, landed({ commit: "def" })]], lined) },
+  ])
+  expect(events.map(({ kind, by, to, took, commit }) => [kind, by, to.join(), took, commit]).slice(2)).toEqual([
+    ["held", "a", "", 65_000, undefined],
+    ["aside", "lead", "a", undefined, "abcdef1"],
+    ["finished", "b", "", 61_000, undefined],
+  ])
+  const { rows } = railOf(events, "lead", [])
+  expect(rows[3]!.cells.find(({ thread }) => thread === "a")).toMatchObject({ mark: "stopped", up: undefined, down: "fault" })
+  expect(tallyOf(events, "lead", [])).toMatchObject({ stopped: 1, done: 1, works: 0, waits: 0 })
+})

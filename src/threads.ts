@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { FormAction, Query } from "@adeptus/core"
-import { Asked, Exchange } from "./prompt"
+import { Asked, Exchange, May, Starts } from "./prompt"
 
 // The reads behind the thread screen. The server answers them in `threads.server.ts`; the
 // browser reaches the same answers through each endpoint.
@@ -19,6 +19,21 @@ export const lesserMode = (a: Mode, b: Mode): Mode => Mode.literals.find((mode) 
 export const Model = Schema.Literals(["default", "claude-opus-5-6", "opus", "sonnet", "haiku", "gpt-6.3-astra", "gpt-6.2-sol"])
 export type Model = typeof Model.Type
 export const providerOf = (model: string) => model.startsWith("gpt-") ? "codex" : "claude"
+export const Provider = Schema.Literals(["claude", "codex"])
+export type Provider = typeof Provider.Type
+/** What ran out of a plan, and until when. */
+export const Out = Schema.Struct({
+  /** The only models it ran out for. Without them, it did for all. */
+  models: Schema.optional(Schema.Array(Model)),
+  /** When it is back, by the clock. Missing when the agent didn't say. */
+  until: Schema.optional(Schema.Number),
+})
+export type Out = typeof Out.Type
+/** A plan that ran out, and since when the server knows. */
+export const Limit = Schema.Struct({ ...Out.fields, provider: Provider, since: Schema.Number })
+export type Limit = typeof Limit.Type
+export const Limits = Schema.Array(Limit)
+export type Limits = typeof Limits.Type
 /** The Opus a turn runs on when it asks for the default, or for the retired "opus" alias. */
 export const defaultOpus = "claude-opus-5-6" as const
 export const pinnedModel = (model: Model): Model => model === "default" || model === "opus" ? defaultOpus : model
@@ -26,6 +41,24 @@ export const pinnedModel = (model: Model): Model => model === "default" || model
 export const Effort = Schema.Literals(["low", "medium", "high", "xhigh", "max"])
 export type Effort = typeof Effort.Type
 export const defaultEffort = "medium" as const
+
+/** A job that a helper can be started for. `crew.ts` has the ones that every crew has. */
+export const Job = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  /** What it does, which its commander and the helper are told. */
+  does: Schema.String,
+  /** The commander can't start a helper for a job that is off. */
+  on: Schema.Boolean,
+  /** The model and effort that the person set. Without them the commander decides. */
+  runs: Schema.optional(Schema.Struct({ model: Model, effort: Effort })),
+  may: May,
+  /** When it starts: when the commander decides, once after all the builders are done, or before the merge. */
+  starts: Starts,
+})
+export type Job = typeof Job.Type
+export const Jobs = Schema.Array(Job)
+export type Jobs = typeof Jobs.Type
 
 /** A command that must pass before a builder's work is merged. `ok` once it ran, with the first
  * line of its output that names an error if it failed. */
@@ -44,6 +77,9 @@ export const Worktree = Schema.Struct({
   checks: Schema.optional(Schema.Array(Check)),
   /** Its work goes into the branch of its conversation, which only the person merges into the main branch. */
   helps: Schema.optional(Schema.Boolean),
+  /** It commits on that branch itself, in the conversation's worktree, so nothing is merged. `merging` then only
+   * means that the checks run. */
+  shared: Schema.optional(Schema.Boolean),
 })
 export type Worktree = typeof Worktree.Type
 
@@ -98,6 +134,11 @@ export const Conversation = Schema.Struct({
   tries: Schema.Number,
   /** When it was last checked. */
   checkedAt: Schema.optional(Schema.Number),
+  /** Why a job of the crew, such as a test, has still to pass before it can be merged. It is also the `why` when nothing
+   * else holds it back. */
+  needs: Schema.optional(Schema.String),
+  /** The plan that ran out, when that is what it waits for. */
+  limit: Schema.optional(Limit),
   /** The checks that ran when it failed. */
   checks: Schema.optional(Schema.Array(Check)),
   /** Oldest first. */
@@ -134,6 +175,33 @@ export const closeTabs = FormAction.define({
   success: Schema.Void,
   error: Schema.String,
 })
+/** Changes one job in the crew of the conversation that `thread` leads, for the helpers that start from then on. Fields
+ * that are left out stay as they are. The model "commander" lets the commander decide, which a tester's can't. */
+export const setJob = FormAction.define({
+  input: Schema.Struct({
+    thread: Schema.String, job: Schema.String, on: Schema.optional(Schema.Literals(["on", "off"])),
+    model: Schema.optional(Schema.Union([Schema.Literal("commander"), Model])), effort: Schema.optional(Effort),
+  }),
+  success: Schema.Void,
+  error: Schema.String,
+})
+/** Adds a job of the person's own to the crew of the conversation that `thread` leads, or changes `job` there. Helpers that
+ * were started for it go on as they began. What is wrong comes back by its field, or in `form`. It answers with the thread
+ * whose page was open. */
+export const saveJob = FormAction.define({
+  input: Schema.Struct({
+    thread: Schema.String, job: Schema.optional(Schema.String), name: Schema.String, does: Schema.String, may: May, starts: Starts,
+    model: Schema.Union([Schema.Literal("commander"), Model]), effort: Schema.optional(Effort),
+  }),
+  success: Schema.String,
+  error: Schema.Struct({ name: Schema.optional(Schema.String), does: Schema.optional(Schema.String), form: Schema.optional(Schema.String) }),
+})
+/** Deletes a job of the person's own from that crew. What waits for it goes on without it. */
+export const dropJob = FormAction.define({ input: Schema.Struct({ thread: Schema.String, job: Schema.String }), success: Schema.String, error: Schema.String })
+/** Makes the crew of the conversation that `thread` leads the usual one, which new conversations start with. */
+export const keepCrew = FormAction.define({ input: Schema.Struct({ thread: Schema.String }), success: Schema.Void, error: Schema.String })
+/** Makes `crew`, the jobs as JSON, the usual one before there is a conversation that has it. */
+export const keepJobs = FormAction.define({ input: Schema.Struct({ crew: Schema.fromJsonString(Jobs) }), success: Schema.Void, error: Schema.String })
 /** The checkout where a thread works. */
 export const Place = Schema.Struct({
   path: Schema.String,
@@ -176,11 +244,13 @@ export const Pulse = Schema.Struct({
   /** How many actions it took in all. */
   count: Schema.Number,
   health: Schema.Struct({
-    /** The last four are how its turn ended, for one that isn't at work. */
-    word: Schema.Literals(["Done", "In circles", "Off its brief", "Quiet", "Waiting", "Running low", "Steady", "Failed", "Stopped", "Not merged", "Finished"]),
+    /** The last five are how its turn ended, for one that isn't at work. `Built` is a builder whose work still has to pass a test. */
+    word: Schema.Literals(["Done", "In circles", "Off its brief", "Quiet", "Waiting", "Running low", "Steady", "Failed", "Stopped", "Not merged", "Not finished", "Built", "Finished"]),
     reason: Schema.String,
     /** The time the reason speaks of. */
     at: Schema.optional(Schema.Number),
+    /** The plan that it waits for. */
+    limit: Schema.optional(Limit),
   }),
   /** How many of its newest actions go in circles, from the first failure on. */
   circles: Schema.optional(Schema.Number),
@@ -232,6 +302,24 @@ export class Actions extends Query.Service<Actions>()("harness/Actions", {
 export const StoppedBy = Schema.Literals(["person", "crew", "commander"])
 export type StoppedBy = typeof StoppedBy.Type
 
+/** Where a helper is in the line of those that need the files of the conversation's worktree to stay still. */
+export const InLine = Schema.Struct({
+  /** 1 for the one that is next. */
+  place: Schema.Number,
+  /** Whom it waits for: the one before it in the line, or else what `why` says. */
+  thread: Schema.String,
+  name: Schema.String,
+  /** - `works`: that one works in the worktree now
+   * - `waits`: that one waits too
+   * - `stuck`: that one's work isn't finished, and somebody has to see to it
+   * - `edits`: that one is the commander, whose worktree has uncommitted edits or is on something else
+   * - `room`: that one is one of the helpers that only plan, of which as many work as may
+   * - `plan`: its own plan ran out, which `limit` tells, and `thread` is the commander */
+  why: Schema.Literals(["works", "waits", "stuck", "edits", "room", "plan"]),
+  limit: Schema.optional(Limit),
+})
+export type InLine = typeof InLine.Type
+
 export const ThreadSummary = Schema.Struct({
   id: Schema.String,
   /** The first prompt. */
@@ -265,6 +353,8 @@ export const ThreadSummary = Schema.Struct({
   parent: Schema.optional(Schema.String),
   /** How many threads are working for this one now. It continues when they finish. */
   helpers: Schema.optional(Schema.Number),
+  /** What a helper was started for. */
+  job: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String })),
   /** Only a thread that another one started has these. `step` is the title of the commander's step it
    * does. Neither is known for a helper from before there were plans. */
   pulse: Schema.optional(Pulse),
@@ -272,10 +362,19 @@ export const ThreadSummary = Schema.Struct({
   step: Schema.optional(Schema.String),
   /** Whether its turn only waits for commands it left running in the background. */
   waiting: Schema.optional(Schema.Boolean),
+  /** Set while its turn waits in the line and hasn't begun. Its `state` is `running` then too. */
+  inLine: Schema.optional(InLine),
+  /** A builder in the conversation's worktree whose work isn't finished, and which isn't at work: it failed, was
+   * stopped or didn't pass the checks. The line waits until it goes on or its work is set aside. */
+  stuck: Schema.optional(Schema.Boolean),
+  /** Its commander set its work aside, with the commit that took it back if there was any. */
+  aside: Schema.optional(Schema.Struct({ at: Schema.Number, commit: Schema.optional(Schema.String) })),
   /** Who stopped it and when, until its next turn. */
   stopped: Schema.optional(Schema.Struct({ by: StoppedBy, at: Schema.Number })),
   /** Why its newest turn failed, in the agent's words. */
   failure: Schema.optional(Schema.String),
+  /** The plan that ran out, if that is why. */
+  limit: Schema.optional(Limit),
   /** What its agent asked the user, until they write to the thread again. */
   ask: Schema.optional(Ask),
   askedAt: Schema.optional(Schema.Number),
@@ -303,8 +402,6 @@ export type ThreadSummary = typeof ThreadSummary.Type
 export const needsYou = (threads: ReadonlyArray<ThreadSummary>) => threads.filter(({ ask, state, inactive, parent }) =>
   ask !== undefined || (state === "failed" && !inactive && !threads.some(({ id }) => id === parent)))
 
-export const Provider = Schema.Literals(["claude", "codex"])
-export type Provider = typeof Provider.Type
 /** Whether an agent is signed in to its plan, or `unanswered` when it didn't say, which isn't a no. While someone signs in, `url` is the page to open:
  * Claude's shows a code to `paste` back here, and ChatGPT's asks for `code`. */
 export const Account = Schema.Struct({
@@ -318,6 +415,9 @@ export type Account = typeof Account.Type
 
 const Providers = Schema.Struct({ claude: Schema.Boolean, codex: Schema.Boolean })
 export type Providers = typeof Providers.Type
+/** How each plan was when its agent was last asked. One that hasn't answered yet is missing. */
+const PlanStates = Schema.Struct({ claude: Schema.optional(Account.fields.state), codex: Schema.optional(Account.fields.state) })
+export type PlanStates = typeof PlanStates.Type
 /** How a wide window is laid out: the threads in a sidebar, or the open one on the left and its crew or
  * its changes on the right. Each browser picks its own and keeps it in a cookie, so the server's first
  * page already has it. */
@@ -333,7 +433,7 @@ const repository = { project: Schema.String, providers: Providers, layout: Layou
 // A failed background refresh keeps the last screen. Missing panes are successful reads
 // so the router can replace their composers even when the other pane is still live.
 /** A helper's name and mark, for a commander's message box and its messages. */
-export const HelperName = Schema.Struct({ id: Schema.String, title: Schema.String, model: Model, state: ThreadState, parent: Schema.String })
+export const HelperName = Schema.Struct({ id: Schema.String, title: Schema.String, model: Model, state: ThreadState, /** Whether it only waits in the line. */ waiting: Schema.optional(Schema.Boolean), parent: Schema.String })
 export type HelperName = typeof HelperName.Type
 
 /** What a commander passed on to a helper from the person, in its own words, and what came of it.
@@ -356,7 +456,12 @@ export const OpenThread = Schema.Struct({
   exchanges: Schema.Array(Exchange),
   asking: Schema.Array(ThreadSummary),
   crewed: Schema.Array(HelperName),
+  /** Who is first in the line of its crew, and whom that one waits for. */
+  line: Schema.Array(ThreadSummary),
   passed: Schema.Array(Passed),
+  /** The jobs of its conversation's crew, which a helper shares with its commander. `usual` is whether new
+   * conversations start with the same. */
+  jobs: Schema.optional(Schema.Struct({ list: Jobs, usual: Schema.Boolean })),
   /** What the person wrote while it worked, which it hasn't read yet. */
   queued: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String) })),
 })
@@ -366,9 +471,9 @@ export type OpenThread = typeof OpenThread.Type
 export const CrewEvent = Schema.Struct({
   /** The person `asked`, `answered`, `approved` or `refused`, and then nobody is `by`. A helper `asks`
    * the person something or `wants` to run a command. The commander `started` helpers, sent one `back`
-   * after its work came to nothing, or `passed` on what the person wrote. Threads send each other
+   * after its work came to nothing, set one's work `aside`, or `passed` on what the person wrote. Threads send each other
    * a `question` and its `reply`, or one `missed` to answer. */
-  kind: Schema.Literals(["question", "reply", "missed", "asked", "answered", "approved", "refused", "started", "wrote", "back", "passed", "asks", "wants", "held", "merged", "finished", "failed", "stopped"]),
+  kind: Schema.Literals(["question", "reply", "missed", "asked", "answered", "approved", "refused", "started", "wrote", "back", "passed", "asks", "wants", "held", "merged", "finished", "failed", "stopped", "aside"]),
   by: Schema.optional(Schema.String),
   to: Schema.Array(Schema.String),
   at: Schema.Number,
@@ -401,7 +506,7 @@ export const CrewView = Schema.Struct({
 })
 export type CrewView = typeof CrewView.Type
 // The crew is that of the page's own thread, if it is in one.
-const panes = { ...repository, beside: Schema.NullOr(OpenThread), crew: Schema.NullOr(CrewView) }
+const panes = { ...repository, plans: Schema.optional(PlanStates), limits: Schema.optional(Limits), beside: Schema.NullOr(OpenThread), crew: Schema.NullOr(CrewView) }
 export const MissingThread = Schema.Struct({ ...panes, id: Schema.Null })
 export const ThreadView = Schema.Union([
   Schema.Struct({ ...panes, ...OpenThread.fields }),
@@ -491,8 +596,11 @@ export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
     versions: Versions,
     /** The main checkout. */
     checkout: Place,
-    /** How each plan was when its agent was last asked. One that hasn't answered yet is missing. */
-    plans: Schema.Struct({ claude: Schema.optional(Account.fields.state), codex: Schema.optional(Account.fields.state) }),
+    plans: PlanStates,
+    /** The plans that ran out. */
+    limits: Schema.optional(Limits),
+    /** The usual crew, which a new conversation starts with. */
+    usualJobs: Schema.optional(Jobs),
     threads: Schema.Array(ThreadSummary),
     /** The threads that `threads` leaves out, only in the layout without a sidebar, where each has a tab.
      * They have no more than that needs: their prompts are empty, and nothing tells how they are doing. */

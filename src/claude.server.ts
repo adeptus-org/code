@@ -2,7 +2,8 @@ import { createInterface } from "node:readline"
 import { Duration, Effect, FiberHandle, Option, Queue, Schema, Stream } from "effect"
 import { claudeConnected, installed } from "./accounts.server"
 import { agentProcess, clip, resultBlocks } from "./agent.server"
-import { pinnedModel } from "./threads"
+import { ranOut } from "./limits"
+import { defaultOpus, pinnedModel, type Model, type Out } from "./threads"
 import type { Choice, TurnEvent } from "./turn"
 
 // The lines of `claude -p --output-format stream-json` the page uses, trimmed to the fields it
@@ -104,6 +105,51 @@ const makeSpending = () => {
   return { add, total }
 }
 
+const seconds = Schema.optional(Schema.NullOr(Schema.Number))
+const words = Schema.optional(Schema.NullOr(Schema.String))
+/** The lines that tell of the plan's limits. Claude Code says after each call to the model how the plan stands: `status` is
+ * `rejected` once a window is used up, and `allowed_warning` close to that. `resetsAt` is in seconds. `unifiedWindows`, which
+ * its types leave out, has every window. */
+const limitLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([
+  Schema.Struct({ type: Schema.Literal("rate_limit_event"), rate_limit_info: Schema.Struct({
+    status: Schema.String, resetsAt: seconds, rateLimitType: words,
+    unifiedWindows: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Struct({ status: words, resetsAt: seconds })))),
+  }) }),
+  Schema.Struct({ type: Schema.Literal("result"), is_error: Schema.optional(Schema.Boolean), api_error_status: Schema.optional(Schema.NullOr(Schema.Number)), result: words }),
+])))
+/** The windows that are for all models. The others are for a family, or for what only the turn's own model is known to use. */
+const shared = ["five_hour", "seven_day", "overage"]
+const familyOf = (window: string): ReadonlyArray<Model> | undefined => window === "seven_day_opus" ? [defaultOpus] : window === "seven_day_sonnet" ? ["sonnet"] : undefined
+
+/** Follows what a turn on `model` says of its plan. `add` answers with what ran out if `line` ends the turn for that, and
+ * `out` with what the plan last refused. */
+const makePlanWatch = (model: Model) => {
+  let refused: Out | undefined
+  const until = (at: number | null | undefined) => at ? { until: at * 1000 } : {}
+  const add = (line: string): Out | undefined => {
+    // Most lines are bits of text.
+    const told = line.includes('"rate_limit_event"') || line.includes('"result"') ? Option.getOrUndefined(limitLine(line)) : undefined
+    if (told?.type === "rate_limit_event") {
+      const { status, resetsAt, rateLimitType: window, unifiedWindows } = told.rate_limit_info
+      if (status !== "rejected") {
+        refused = undefined
+        return
+      }
+      const whole = window == null || shared.includes(window)
+      // With the week used up too, the end of the five hours brings nothing back.
+      const ends = whole ? Object.entries(unifiedWindows ?? {}).flatMap(([name, { status, resetsAt }]) => shared.includes(name) && status === "rejected" && resetsAt ? [resetsAt] : []) : []
+      refused = { ...(!whole && { models: familyOf(window) ?? [model] }), ...until(Math.max(resetsAt ?? 0, ...ends)) }
+      return
+    }
+    // A 429 can also mean that the service is busy, and any other error isn't about the plan.
+    if (!told?.is_error || (told.api_error_status ?? 429) !== 429) return
+    const [, what] = /^You've (?:hit|reached) your ([^·]*?)limit/i.exec(told.result?.trim() ?? "") ?? []
+    const family: Model | undefined = /opus/i.test(what ?? "") ? defaultOpus : /sonnet/i.test(what ?? "") ? "sonnet" : undefined
+    return refused ?? (what === undefined ? undefined : family ? { models: [family] } : {})
+  }
+  return { add, out: () => refused }
+}
+
 const windows = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Struct({ contextWindow: Schema.Number, cacheReadInputTokens: Schema.Number })))
 /** How many tokens the context of a turn's model holds. A turn can use other models too, such as a
  * subagent's, and Claude Code plans on Sonnet when it is asked for Haiku. So without `model`, it is the
@@ -140,7 +186,7 @@ const toolDetail = (input: unknown): string => {
 }
 
 /** Turns one line of `claude -p --output-format stream-json` into the events the page draws.
- * Lines the page has no use for, such as hooks, thinking and rate limits, give none. `model` is the
+ * Lines the page has no use for, such as hooks and thinking, give none. `model` is the
  * one that the turn started with. */
 export const toEvents = (line: string, model = ""): ReadonlyArray<TurnEvent> => {
   const decoded = decodeLine(line)
@@ -208,6 +254,10 @@ export const choiceArgs = ({ mode, model, effort }: Choice): ReadonlyArray<strin
   "--effort", effort,
 ]
 
+/** The CLI flags that take away the tools which edit files, for a turn that only reads and runs. It can still run
+ * commands, which its browser and a dev server need, so this alone doesn't keep it from changing a file. */
+export const noEditArgs: ReadonlyArray<string> = ["--disallowedTools", "Edit,Write,NotebookEdit"]
+
 /** The CLI flags that let a turn read, but not edit, everything in `folders`, given as absolute
  * paths. In a rule, "//" starts an absolute path; a single "/" is relative to the settings. */
 export const readArgs = (folders: ReadonlyArray<string>): ReadonlyArray<string> => [
@@ -260,12 +310,14 @@ export const claudeTurn = (
       const child = yield* agentProcess(command, cwd, grace, env)
       let finished = false
       let stderr = ""
-      const fail = (reason: string) => {
+      const end = (event: TurnEvent) => {
         if (finished) return
         finished = true
-        Queue.offerUnsafe(queue, { _tag: "failed", reason })
+        Queue.offerUnsafe(queue, event)
         Queue.endUnsafe(queue)
       }
+      const fail = (reason: string) => end({ _tag: "failed", reason })
+      const plan = makePlanWatch(pinnedModel(command.includes("--model") ? command[command.indexOf("--model") + 1] as Model : "default"))
       child.stderr.on("data", (chunk) => (stderr = (stderr + chunk).slice(-2000)))
       child.on("error", (error) => fail("Could not start " + file + ": " + error.message))
       let tasks = 0
@@ -290,6 +342,9 @@ export const claudeTurn = (
       const runTimer = yield* FiberHandle.runtime(timer)<never>()
       createInterface({ input: child.stdout }).on("line", (line) => {
         if (finished) return
+        const out = plan.add(line)
+        // Its background commands have nobody left who hears how they end.
+        if (out) return end(ranOut("claude", out))
         tasks = Option.match(backgroundTasks(line), { onNone: () => tasks, onSome: (changed) => changed.tasks.length })
         if (spending.add(line)) Queue.offerUnsafe(queue, { _tag: "spent", ...spending.total() })
         for (const e of toEvents(line, model)) {
@@ -309,6 +364,8 @@ export const claudeTurn = (
       })
       child.on("close", (code) => {
         if (waiting) return finish()
+        const out = plan.out()
+        if (out) return end(ranOut("claude", out))
         fail(stderr.trim() || file + " exited with code " + code)
       })
       // The prompt goes in on stdin, so one that starts with "-" is never read as a flag.

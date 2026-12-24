@@ -26,6 +26,7 @@ import question from "@primer/octicons/build/svg/question-16.svg?raw"
 import reply from "@primer/octicons/build/svg/reply-16.svg?raw"
 import screenFull from "@primer/octicons/build/svg/screen-full-16.svg?raw"
 import search from "@primer/octicons/build/svg/search-16.svg?raw"
+import sparkle from "@primer/octicons/build/svg/sparkle-16.svg?raw"
 import squareFill from "@primer/octicons/build/svg/square-fill-16.svg?raw"
 import stopwatch from "@primer/octicons/build/svg/stopwatch-16.svg?raw"
 import sync from "@primer/octicons/build/svg/sync-16.svg?raw"
@@ -44,7 +45,7 @@ const mic = '<path d="M8 1a3 3 0 0 0-3 3v4a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Zm1.5 7a
 const files = {
   alert, arrowRight, check, chevronDown, chevronLeft, chevronRight, columns, comment, copy, eye, fileAdded, fileDiff, fileRemoved,
   gitBranch, gitCommit, gitMerge, gitMergeQueue, hourglass, kebab, link, linkExternal, mic, pencil, plus, question, reply,
-  screenFull, search, squareFill, stopwatch, sync, terminal, trash, workflow, x, xCircleFill, zap,
+  screenFull, search, sparkle, squareFill, stopwatch, sync, terminal, trash, workflow, x, xCircleFill, zap,
 }
 export type IconName = keyof typeof files
 

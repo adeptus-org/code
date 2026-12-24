@@ -73,7 +73,7 @@ live("keeps a helper in Changes once its work is merged, while the server runs",
     // The page is open before there is anything to merge.
     yield* says(lead, "No uncommitted files")
     const held = yield* once(Effect.promise(() => readFile(token, "utf8").catch(() => "")), (found) => found !== "")
-    const { id } = yield* turns.create(held, { title: "Helper", brief: "Write one" })
+    const { id } = yield* turns.create(held, { title: "Helper", job: "builder", brief: "Write one" })
     yield* once(Effect.flatten(Effect.sync(() => Option.getOrThrow(turns.get(id)))), ({ worktree }) => worktree?.state === "merged")
     // Nothing else happens in the lead, which still works, so only the merge itself can bring it here.
     yield* once(panel(lead), (html) => /helper-changes.*?Helper.*?Merged.*?1 file/s.test(html))

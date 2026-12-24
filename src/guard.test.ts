@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { mainRiskOf, riskOf } from "./guard.server"
+import { mainRiskOf, movesFiles, patchedFiles, riskOf } from "./guard.server"
 
 // Claude's usual way to write a commit message: a here-document in a substitution.
 const commit = (message: string) => `git add -A && git commit -m "$(cat <<'EOF'\n${message}\nEOF\n)"`
@@ -329,4 +329,15 @@ it("keeps the agents of a conversation off the main branch, and off packages tha
   mkdirSync(join(own, "node_modules"))
   expect(judge("npm install left-pad")).toBe("")
   rmSync(root, { recursive: true, force: true })
+})
+
+it("tells which commands of git change a worktree, and which only bring it back to a branch", () => {
+  for (const command of ["git add -A", "git commit -m x", "cd src && git checkout -- a.ts", "git -C /w reset --hard", "git switch -c other", "git stash", "git restore .", "git clean -fd", "git merge --abort && git commit -am x", "bash -c 'git rebase main'"])
+    expect.soft(movesFiles(command), command).toBe("moves")
+  for (const command of ["git merge --abort", "git switch my-branch", "git status && git rebase --abort"]) expect.soft(movesFiles(command), command).toBe("mends")
+  for (const command of ["git status", "git log -3", "git diff main", "git show HEAD:a.ts", "git stash list", "git clean -n", "npm test", "echo git commit"]) expect.soft(movesFiles(command), command).toBeUndefined()
+})
+
+it("names the files of a patch as Codex writes it", () => {
+  expect(patchedFiles("*** Begin Patch\n*** Update File: src/a.ts\n*** Move to: src/b.ts\n@@\n-*** Add File: no\n+x\n*** Add File: c d.md\n+y\n*** Delete File: old.ts\n*** End Patch")).toEqual(["src/a.ts", "src/b.ts", "c d.md", "old.ts"])
 })

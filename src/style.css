@@ -441,7 +441,8 @@ a[data-navigation="failed"] { color: var(--fault); }
 .newest-merges { display: grid; gap: 14px; }
 .newest-merges:empty { display: none; }
 .exchange > .merged-card { margin-top: 14px; }
-.title-mark { display: flex; flex: none; align-items: center; gap: 5px; margin: 0 6px; color: var(--text2); font-size: 11px; white-space: nowrap; }
+.title-mark { display: flex; flex: none; max-width: 55%; align-items: center; gap: 5px; margin: 0 6px; color: var(--text2); font-size: 11px; white-space: nowrap; }
+.title-mark > span { overflow: hidden; text-overflow: ellipsis; }
 
 .agent-message { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .agent-message > :empty { display: none; }
@@ -914,6 +915,7 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .crew-now { flex: 1; min-height: 0; padding: 12px max(24px, (100% - 1110px) / 2) 24px; overflow-y: auto; }
 .crew-now > header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 20px; }
 .crew-now > header > div { flex: 1; min-width: 0; }
+.crew-now > .alone { max-width: 60ch; color: var(--text2); }
 .crew-now > .notice { padding-bottom: 8px; }
 .crew-now h2 { margin: 8px 0 0; color: var(--text); font-size: 20px; font-weight: 500; line-height: 1.4; letter-spacing: -0.01em; }
 .crew-now h2.report { max-width: 760px; }
@@ -947,6 +949,10 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .step-of b { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; color: var(--text); font-weight: 600; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .step-of:hover b { text-decoration: underline; }
 .step-of > span { display: flex; align-items: center; gap: 7px; margin-top: 2px; }
+.step-of .named { display: flex; flex: 1; min-width: 0; }
+.step-of .named > .title { min-width: 0; }
+/* It gives way first. Losing even a fraction of a pixel would shorten the title too. */
+.step-of .named > .basis { flex: 0 1000000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .step-of .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .step-pulse { position: relative; min-width: 0; }
 .step-pulse:has(> small) { justify-self: start; margin-bottom: 20px; }
@@ -1089,6 +1095,107 @@ button.goals:hover { color: var(--text); background: var(--raised); }
   .crew-history [data-crowded] .state-mark { display: block; }
   .crew-history > [data-crowded] { margin-left: 0; }
 }
+/* ---------------------------------------------------------------- Who works on a conversation */
+
+.crew-jobs { flex: 1; min-height: 0; padding: 16px 24px 24px; overflow-y: auto; }
+.crew-jobs > * { max-width: 760px; }
+.crew-jobs > header { display: flex; align-items: flex-end; gap: 24px; padding-bottom: 20px; color: var(--text2); }
+.crew-jobs > header > div { flex: 1; min-width: 0; }
+.crew-jobs h2 { margin: 0 0 3px; color: var(--text); font-size: 17px; font-weight: 500; line-height: 1.42; letter-spacing: -0.01em; outline: none; }
+.crew-jobs > header > small { flex: none; color: var(--text3); font-size: 11px; line-height: 16px; }
+.crew-jobs > .notice { padding-bottom: 16px; }
+.line-still { display: flex; gap: 8px; margin: 0; line-height: 1.45; }
+.line-still > svg { flex: none; margin-top: 3px; }
+.panel-body > .line-still { padding: 12px 0; }
+.crew-jobs :is(ol, ul) { margin: 0; padding: 0; list-style: none; }
+.job-list > ol { border-bottom: 1px solid var(--line); }
+.job { display: grid; grid-template-columns: 20px minmax(0, 1fr) 208px 34px; align-items: center; column-gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }
+.job-mark { align-self: start; padding-top: 2px; }
+.job-words { min-width: 0; color: var(--text2); overflow-wrap: anywhere; }
+.job-words h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 1px; color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.5; }
+.job-words h3 > a { min-width: 0; overflow: hidden; border-radius: 5px; color: inherit; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+.job-words h3 > a:hover { text-decoration: underline; }
+:is(.job-words h3, .job-add) > small { flex: none; color: var(--text3); font-size: 11px; font-weight: 400; line-height: 16px; }
+.job-words > .job-own { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.job[data-off] .job-words { color: var(--text3); }
+.job[data-off] h3 { color: var(--text2); }
+.job form { margin: 0; }
+.job-on { justify-self: end; }
+.job .choices > summary { --px: 12px; flex: 1; height: 34px; padding-right: 8px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--ring); }
+.job .choices > summary:hover { background: var(--sunken); }
+.job .choices[open] > summary { background: var(--raised); box-shadow: inset 0 0 0 1px var(--accent); }
+.job .choices > summary > .tx { flex: 1; margin: 0; }
+.job .choices > summary > .ico { flex: none; width: 12px; margin: 0; }
+.job .choices .name { color: var(--text); }
+.job .choices .name[data-open] { color: var(--text3); }
+.job .choices > summary small { flex: none; }
+.job .choices > summary small[data-tone="fault"] { font-size: 12px; color: var(--fault); }
+/* Its menu is wider than it, and ends where it ends. */
+.job .choices > .menu { top: calc(100% + 7px); right: 0; bottom: auto; left: auto; width: 296px; max-width: none; max-height: none; padding: 0; scroll-margin-block: 12px; }
+.job .menu > div { padding: 6px; }
+.job .menu > div + div { border-top: 1px solid var(--line); }
+.job .menu .choice { min-height: 34px; padding: 7px 10px; }
+.job .menu > div:not(.efforts) .choice:has(input:checked) > .choice-words { font-weight: 600; }
+.job .menu .choice > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job .menu .choice-words { flex: 1 0 auto; }
+.job .menu .choice:not(:has(input:checked)) > small + .octicon { display: none; }
+.job .menu .glyph { opacity: 0.55; }
+.job .menu > .efforts { padding: 10px 8px 8px; }
+.efforts > span { display: block; padding: 0 8px 6px; color: var(--text3); font-size: 11px; line-height: 16px; }
+.efforts > div { display: flex; gap: 2px; }
+.job .efforts .choice { flex: 1 1 auto; justify-content: center; width: auto; min-height: 28px; padding: 4px 5px; color: var(--text2); font-weight: 500; }
+.job .efforts .choice:has(input:checked) { color: var(--text); background: var(--line); }
+.job-form { grid-template-columns: 20px minmax(0, 1fr); align-items: start; padding: 16px 0 18px; }
+.job-form > .job-mark { padding-top: 26px; }
+.job-form > form { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.job-form .text-input.boxed { padding-inline: 12px; background: var(--raised); }
+.job-form input.text-input { height: 34px; }
+.job-form .text-input { display: block; }
+.job-form [data-slot="field-error"] { margin-top: 6px; font-size: 12px; line-height: 16px; }
+.job-top { display: grid; grid-template-columns: minmax(0, 1fr) 208px; gap: 14px; }
+.job-picks { display: flex; flex-wrap: wrap; gap: 14px 32px; }
+.one-of { display: flex; flex-wrap: wrap; gap: 2px; width: fit-content; padding: 3px; border-radius: 9px; background: var(--sunken); }
+.one-of > .choice { width: auto; min-height: 26px; padding: 3px 10px; border-radius: 6px; color: var(--text2); font-weight: 500; }
+.one-of > .choice:hover { color: var(--text); }
+.one-of > .choice:has(input:checked) { color: var(--text); background: var(--raised); box-shadow: 0 0 0 1px var(--line); }
+.job-note { color: var(--text3); font-size: 11px; line-height: 16px; }
+.job-form .notice:empty { margin-top: -14px; }
+.job-ends { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 2px; }
+.button.job-delete { color: var(--fault); }
+.job-add { display: flex; align-items: center; gap: 8px; min-width: 0; padding-top: 10px; }
+.job-add > .picker { flex: none; margin-left: -4px; }
+/* Its words start where those of a job do. */
+.job-add > .picker > .tx { margin-left: 10px; }
+.job-add > small { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-helpers { display: flex; flex-wrap: wrap; grid-column: 2 / -1; gap: 6px 16px; min-width: 0; padding-top: 9px !important; font-size: 11px; line-height: 16px; }
+.job-helpers > li { min-width: 0; max-width: 100%; }
+.job-helpers a { display: flex; align-items: center; border-radius: 5px; color: var(--text); text-decoration: none; }
+.job-helpers a:hover .title { text-decoration: underline; }
+.job-helpers .glyph { width: 14px; height: 14px; margin-right: 6px; }
+.job-helpers svg { width: 14px; height: 14px; }
+.job-helpers .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-helpers small { flex: none; color: var(--text3); font-size: inherit; white-space: pre; }
+@container thread (max-width: 560px) {
+  .crew-jobs { padding-inline: 16px; }
+  .crew-jobs > header { flex-wrap: wrap; }
+  .crew-jobs > header > div { flex-basis: 100%; }
+  .job { grid-template-columns: 20px minmax(0, 1fr) 34px; }
+  .job > .job-runs { grid-row: 2; grid-column: 2 / -1; max-width: 296px; margin-top: 9px; }
+  .job .choices > .menu { right: auto; left: 0; }
+  .job-form { grid-template-columns: 20px minmax(0, 1fr); }
+  .job-top { grid-template-columns: minmax(0, 1fr); }
+}
+@media (pointer: coarse) {
+  .job .choices > summary, .job-form input.text-input { height: 44px; }
+  .one-of > .choice { min-height: 44px; }
+  .job .menu .choice { min-height: 44px; }
+  .job-helpers a { min-height: 32px; }
+}
+
+/* The job of a helper, after its name, which is cut first. */
+.job-name { flex: none; max-width: 50%; overflow: hidden; color: var(--text3); font-weight: 400; text-overflow: ellipsis; white-space: pre; }
+.thread-title > .job-name { margin-left: -4px; line-height: 20px; }
+
 /* On a low screen a request leaves the crew no room, so both scroll as one page. */
 @media (max-height: 480px) {
   /* What gets the focus stops below the toolbar, which stays on top. */
@@ -1139,14 +1246,15 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 
 /* A conversation's branch against the main one: how far it is, the merge, its files, and the diff of one. */
 .branch-changes { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 12px 14px 14px; container: branch / inline-size; }
-.branch-changes > :is(.merge, .files, .file-diff) { grid-column: 1 / -1; }
+.branch-changes > :is(.files, .file-diff) { grid-column: 1 / -1; }
 .branch-head { display: flex; grid-column: 1; grid-row: 1; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; min-height: 32px; padding-right: 12px; }
 .branch-head > .octicon { flex: none; color: var(--text3); }
-.branch-name { min-width: 0; overflow: hidden; font: 12px/18px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+/* A long one takes the rest of its line, beside the icon. */
+.branch-name { min-width: 0; max-width: calc(100% - 26px); overflow: hidden; font: 12px/18px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .distance { color: var(--text3); }
-/* Its button stands at the end of the line above, and its words below that. */
-.branch-changes > .merge { display: grid; grid-template-columns: subgrid; grid-row: 1 / span 2; }
-.branch-changes > .merge > .button { grid-column: 2; justify-self: end; }
+/* Its button stands at the end of the line above, and its words below that, however many lines it takes. */
+.branch-changes > .merge { display: contents; }
+.branch-changes > .merge > .button { grid-row: 1; grid-column: 2; align-self: start; justify-self: end; }
 .branch-changes > .merge > :is(.merge-why, .notice) { grid-column: 1 / -1; }
 .merge-why { margin: 16px 0 14px; color: var(--text3); font-size: 11px; line-height: 16px; overflow-wrap: anywhere; }
 .branch-changes .notice:not(:empty) { margin-bottom: 14px; }

@@ -2,7 +2,7 @@
  * right. A phone keeps its own layout, and a page without JavaScript the one with the sidebar. */
 
 /* What only this layout draws, until it shows. */
-.bar-top, .toolbar.new-head { display: none; }
+.bar-top, .toolbar.new-head, .crew-ready { display: none; }
 .side-state { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin: 6px 24px 0; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 .side-state .health { text-align: end; }
 .side-top { flex: none; }
@@ -189,6 +189,10 @@
     .start > .welcome { gap: 14px; width: 100%; margin: 0; padding: 8px max(20px, (100% - 680px) / 2) 0; overflow-y: auto; }
     .start > .welcome > h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .start > .welcome > :is(.connect-button, .reopen) { justify-self: start; margin: 0; }
+    .start > .welcome > p { display: none; }
+    .start .crew-ready { display: block; padding: 0 10px 14px; color: var(--text3); }
+    /* Nothing has changed yet, and its tab is off. */
+    &:has(.start) > .changes-toggle { display: none; }
     .start > .composer-area { width: min(760px, 100%); margin: auto auto 0; padding: 14px; }
 
     /* ---- The crew beside its commander */

@@ -2,7 +2,7 @@ import { execFile, type ChildProcess } from "node:child_process"
 import { accessSync, constants } from "node:fs"
 import { delimiter, join } from "node:path"
 import { createInterface } from "node:readline"
-import { Clock, Context, type Duration, Effect, FiberMap, Layer, Match, Option, Schema, SubscriptionRef } from "effect"
+import { Clock, Context, type Duration, Effect, Fiber, FiberMap, Layer, Match, Option, Schema, SubscriptionRef } from "effect"
 import { agentProcess } from "./agent.server"
 import type { Account, Provider } from "./threads"
 
@@ -117,6 +117,14 @@ export const makeAccounts = ({ commands, fresh = 60_000, patience = "15 seconds"
       return Object.fromEntries(states) as Partial<Record<Provider, Account["state"]>>
     })
 
+    /** The same, but it waits for the agents when they weren't asked lately. One that doesn't answer keeps what it said last. */
+    const current = Effect.gen(function* () {
+      yield* known
+      const check = yield* FiberMap.get(running, "check")
+      if (Option.isSome(check)) yield* Fiber.await(check.value)
+      return yield* known
+    })
+
     /** Runs Claude Code's login. It prints a link, then waits for the code that page shows, or for
      * a browser on this computer to finish by itself. */
     const claudeLogin = (child: ChildProcess, report: (account: Account) => void, end: (error?: string) => void) => {
@@ -200,7 +208,7 @@ export const makeAccounts = ({ commands, fresh = 60_000, patience = "15 seconds"
       yield* show(provider, undefined)
     })
 
-    return { read, known, connect, finish, cancel, version: SubscriptionRef.get(version), changes: SubscriptionRef.changes(version) }
+    return { read, known, current, connect, finish, cancel, version: SubscriptionRef.get(version), changes: SubscriptionRef.changes(version) }
   })
 
 /** The plans the agents are signed in to, built once for the server in `appLayer`. */

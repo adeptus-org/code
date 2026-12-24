@@ -2,9 +2,16 @@
 // `cases` adds long titles, a crew of one and of ten, a long command and work that was held back. `many` adds 72 older ones, for 80 conversations. `empty` has no threads. `main` has the conversations of the
 // boards about the main branch, each with real commits and a remote that doesn't have today's, and `main40` has 40 of them: use these two with `branches`. With `branches`, each new
 // conversation gets its own worktree and branch, as with ADEPTUS_CODE_BRANCHES=1, and npm test passes at once. A Claude
-// thread told to "commit notes.txt" commits that file, and one told to "give work" has a helper do so. It copies this
+// thread told to "commit notes.txt" commits that file, and one told to "give work" has a helper do so. Told to "line up", it
+// starts two builders and a tester, each of which takes 20 seconds, with "line up a failure" the first one never passes the
+// type check, and "set aside" takes that one's work out. Once a builder is done, "test it" and "review it" have it tested or
+// reviewed with a pass, "fail the test" with a fail, and "test it silently" without either. "Keep failing" fails it three times
+// in a row. 'Have "Design check" done' starts a helper for a job of your own of that name, which repeats the words it got for it: one that reads passes, and one
+// that changes code commits a file. "Run out of Sonnet" has two builders on that model start, and its plan runs out in the middle of the first one's
+// work, with one file committed and one not. Haiku, Opus, Claude and ChatGPT work too, "for 90 seconds" sets when the plan is back, and "for good" gives no time. The commander
+// then asks you what to do: "wait", or a model it is to use. "Run out before the test" does it to a tester. "Disconnect ChatGPT" and "connect ChatGPT" end and start a login. A Codex thread told to "edit beside" has a helper work and then edits a file itself, which is refused. It copies this
 // checkout to a temporary folder and runs a dev server there, so your threads, files and Git history
-// are never touched. Write "Ask me" to a Claude thread and it asks you a question. Edits in `src` here are copied over as you make them. Stand-ins take the place
+// are never touched. An edit of a server file, or `touch` of one in the copy, restarts the app's services, as a restart of the server does. Write "Ask me" to a Claude thread and it asks you a question. Edits in `src` here are copied over as you make them. Stand-ins take the place
 // of Claude Code and Codex, so threads really run, merge and answer, without using a plan.
 import { execFileSync, spawn } from "node:child_process"
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs"
@@ -90,8 +97,13 @@ const job = (text, from = lead) =>
   `${header}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message. You work in your own git worktree, on your own branch.\n\n${text}`
 const message = (from, text) => `${header}${from}\nIf asked to reply, use send_message with thread set to the sender ID.\n\n${text}`
 const helper = { forwarded: true, parent: lead, worktree: true }
+const builder = { id: "builder", name: "Builder", may: "change" }
+const tester = { id: "tester", name: "Tester", may: "read" }
 /** The job of a helper that was given goals: its commander's step, what it has to reach and the files it may change. */
-const given = (text, ago, step, goals, files = [], from = lead) => ({ ...helper, parent: from, from: [{ thread: from, turn: 1, at: minutes(ago), text, step, goals, files }] })
+const given = (text, ago, step, goals, files = [], from = lead, job = builder) => ({ ...helper, parent: from, from: [{ thread: from, turn: 1, at: minutes(ago), text, step, goals, files, job }] })
+/** The crew that a person set for a conversation. The server knows the rest of each job. */
+const crewOf = (runs) => [{ at: 0, event: { _tag: "crew", jobs: [builder, tester, { id: "reviewer", name: "Reviewer", may: "read" }].map((job) =>
+  ({ ...job, does: "", on: job.id !== "reviewer", starts: "commander", ...(runs[job.id] && { runs: runs[job.id] }) })) } }]
 /** It marks the goals from `first` to `last` as reached, one a second. */
 const reach = (at, last, first = 1) => Array.from({ length: last - first + 1 }, (_, i) => [at + i, { _tag: "goal", goal: first + i, done: true }])
 
@@ -164,9 +176,10 @@ write(tests, "Settings tests",
   turn(9, job("Test the settings page."), opus, [
     ...read(4, "src/app.test.ts"), ...reach(40, 1), ...say(50, "The tests for the form are in. A reload can't be tested before the saved preferences are merged."), ...done(52, 8_000),
     [80, { _tag: "landed", ok: true }]],
-  given("Test the settings page.", 9, "Test that settings survive a reload", ["The form is tested", "A reload is tested", "Both run in under a second"], ["src/app.test.ts"])))
+  given("Test the settings page.", 9, "Test that settings survive a reload", ["The form is tested", "A reload is tested", "Both run in under a second"], ["src/app.test.ts"], lead, tester)))
 // The results of its helpers aren't listed as delivered, so the server starts the turn that gets them.
 write(lead, "Ship the settings page",
+  crewOf({ builder: { model: "sonnet", effort: "high" }, tester: { model: "claude-opus-5-6", effort: "high" } }),
   turn(24, "Build the settings page. Run in parallel what you can.", opus, [
     [90, { _tag: "plan", steps: [{ title: "Build the form", based_on: [] }, { title: "Save preferences between visits", based_on: [] }, { title: "Switch between light, dark and system", based_on: [1] }, { title: "Test that settings survive a reload", based_on: [1, 2] }, { title: "Check everything together", based_on: [1, 2, 3, 4] }] }],
     ...tool(100, "mcp__adeptus-code__create_thread", "Settings form", { title: "Settings form" }, "Started."), [101, { _tag: "child", thread: form }],
@@ -385,12 +398,51 @@ appendFileSync(join(root, "README.md"), "\n## Settings\n\nOpen Settings from the
 
 const agent = (provider) => `#!${process.execPath}
 const provider = ${JSON.stringify(provider)}, args = process.argv.slice(2)
+${half.toString()}
+${whole.toString()}
 ${codex.toString()}
 ${standIn.toString()}
+${ranOut.toString()}
+const plans = ranOut(${JSON.stringify(join(home, "plans.json"))})
 standIn(provider, args, ${JSON.stringify({ theme, tests, ...(onMain && { circles: saved }) })})
 `
+/** What the person said of their plans, for every stand-in: which models ran out and until when, and which login ended. */
+function ranOut(path) {
+  const { readFileSync, writeFileSync } = process.getBuiltinModule("node:fs")
+  const read = () => { try { return JSON.parse(readFileSync(path, "utf8")) } catch { return {} } }
+  return {
+    change: (more) => writeFileSync(path, JSON.stringify({ ...read(), ...more })),
+    without: (provider) => read().without === provider,
+    /** Why a turn on `model` can't go on, if so. */
+    of: (model) => { const { out } = read(); return out?.models.includes(model) && (out.until === undefined || out.until * 1000 > Date.now()) ? out : undefined },
+  }
+}
+/** The first work of a builder whose plan runs out: a commit, and a file that isn't in one. */
+async function half() {
+  const { execFileSync } = process.getBuiltinModule("node:child_process")
+  const { appendFileSync, existsSync } = process.getBuiltinModule("node:fs")
+  if (existsSync("half.txt")) return
+  await new Promise((resolve) => setTimeout(resolve, 3000))
+  appendFileSync("begun.txt", "begun\n")
+  execFileSync("git", ["add", "begun.txt"])
+  execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "Begin"])
+  appendFileSync("half.txt", "half\n")
+}
+/** The end of that work, once the plan is back or on another model. */
+function whole() {
+  const { execFileSync } = process.getBuiltinModule("node:child_process")
+  execFileSync("git", ["add", "-A"])
+  execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "Finish"])
+}
 /** Codex's app-server for one turn. Asked to fix held-back work, it commits a change to it. */
 async function codex(out) {
+  let messaging, model
+  const callTool = async (name, input) => {
+    const ask = (body, session) => fetch(messaging.url, { method: "POST", headers: { ...messaging.http_headers, "content-type": "application/json", accept: "application/json, text/event-stream", ...(session && { "mcp-session-id": session }) }, body: JSON.stringify({ jsonrpc: "2.0", ...body }) })
+    const hello = await ask({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fixture", version: "1" } } })
+    await hello.text()
+    return (await ask({ id: 2, method: "tools/call", params: { name, arguments: input } }, hello.headers.get("mcp-session-id"))).text()
+  }
   const { createInterface } = await import("node:readline")
   const { execFileSync } = await import("node:child_process")
   const { appendFileSync } = await import("node:fs")
@@ -409,8 +461,29 @@ async function codex(out) {
   for await (const line of createInterface({ input: process.stdin })) {
     const { id, method, params } = JSON.parse(line)
     if (id === undefined) continue
+    model = params?.model ?? model
+    if (method === "account/rateLimits/read") {
+      const until = plans.of(model)?.until
+      out({ id, result: { rateLimits: { limitId: "codex", primary: { usedPercent: 100, windowDurationMins: 10080, ...(until && { resetsAt: until }) }, secondary: null } } })
+      continue
+    }
+    messaging = params?.config?.mcp_servers?.["adeptus-code"] ?? messaging
     out({ id, result: answers[method]?.(params) ?? {} })
     if (method !== "turn/start") continue
+    const works = params.input[0].text.includes("Stop halfway.")
+    if (works && plans.of(model)) await half()
+    // What Codex says of a plan that ran out. Until when it says only when asked.
+    if (plans.of(model)) {
+      say("turn/completed", { turn: { status: "failed", error: { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" } } })
+      continue
+    }
+    if (works) whole()
+    if (/\bedit beside\b/i.test(params.input[0].text)) {
+      await callTool("create_thread", { title: "Commit helper.txt", brief: "Then take 20 seconds. Please commit helper.txt", goals: ["helper.txt is committed"], files: ["helper.txt"], job: "builder", model: "sonnet" })
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+      // As its hook does before each patch. Codex itself reports nothing of one that was refused.
+      await fetch(new URL("/api/guard", messaging.url), { method: "POST", headers: { ...messaging.http_headers, "content-type": "application/json" }, body: JSON.stringify({ tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Update File: src/theme.ts\n@@\n-a\n+b\n*** End Patch" } }) })
+    }
     const fixing = params.input[0].text.includes("Fix what kept your work from being merged")
     if (fixing) {
       const command = "git commit -am 'Give the preferences their type'"
@@ -427,10 +500,17 @@ async function codex(out) {
 /** Speaks each CLI's protocol for as long as the app's screens need. What it does depends on the prompt. */
 async function standIn(provider, args, ids) {
   const out = (line) => process.stdout.write(JSON.stringify(line) + "\n")
-  if (provider === "claude" && args[0] === "auth") return out({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty" })
-  if (provider === "codex") return args[0] === "login" ? console.log("Logged in using ChatGPT") : codex(out)
+  if (provider === "claude" && args[0] === "auth") return out({ loggedIn: !plans.without("claude"), authMethod: "claude.ai", apiProvider: "firstParty" })
+  if (provider === "codex") return args[0] === "login" ? plans.without("codex") ? (console.error("Not logged in"), process.exit(1)) : console.log("Logged in using ChatGPT") : codex(out)
   let prompt = ""
   for await (const chunk of process.stdin) prompt += chunk
+  // Each session keeps what it was asked last, so one that a restart of the server cut off can do that again.
+  const { existsSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs")
+  const session = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : crypto.randomUUID()
+  const memory = process.argv[1] + "-sessions"
+  mkdirSync(memory, { recursive: true })
+  if (prompt.includes("Note from the server: it restarted and cut your turn off") && existsSync(memory + "/" + session)) prompt = readFileSync(memory + "/" + session, "utf8")
+  writeFileSync(memory + "/" + session, prompt)
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const forever = () => setInterval(() => {}, 1 << 30)
   let calls = 0
@@ -451,11 +531,26 @@ async function standIn(provider, args, ids) {
     const hello = await ask({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fixture", version: "1" } } })
     await hello.text()
     const answer = await ask({ id: 2, method: "tools/call", params: { name, arguments: input } }, hello.headers.get("mcp-session-id"))
-    use("mcp__adeptus-code__" + name, input, await answer.text())
+    const said = await answer.text()
+    use("mcp__adeptus-code__" + name, input, said)
+    return said
   }
   const send = (thread, text) => callTool("send_message", { thread, text, needs_reply: false })
-  out({ type: "system", subtype: "init", model: args[args.indexOf("--model") + 1], session_id: crypto.randomUUID() })
+  out({ type: "system", subtype: "init", model: args[args.indexOf("--model") + 1], session_id: session })
   await pause(300)
+  const model = args[args.indexOf("--model") + 1]
+  const works = prompt.includes("Stop halfway.")
+  if (works && plans.of(model)) await half()
+  const limit = plans.of(model)
+  if (limit) {
+    out({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: limit.window, ...(limit.until && { resetsAt: limit.until }) } })
+    return out({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: "You've hit your " + (limit.window === "five_hour" ? "session" : "weekly") + " limit", duration_ms: 2000, num_turns: 1 })
+  }
+  if (works) {
+    whole()
+    say("I went on where I was, and it is done.")
+    return finish()
+  }
   const about = /wrote this about your helper .* \(thread ([\w-]+)\)/.exec(prompt)
   if (about) {
     say("That only changes this part, so the others keep going.")
@@ -463,6 +558,125 @@ async function standIn(provider, args, ids) {
     return finish()
   }
   const asked = prompt.slice(prompt.lastIndexOf("\n\n") + 1)
+  // The server tells a commander that a helper's plan ran out, and the commander asks. Then the answer comes.
+  const askHow = async () => {
+    await callTool("ask_user", { question: "The plan that your helpers run on ran out. How should they go on? Nothing they did is lost.", recommended: "Wait until it is back", others: ["Go on with Haiku", "Go on with GPT-6.2 Sol"] })
+    say("Your helpers wait for a plan that ran out.")
+    return finish()
+  }
+  if (prompt.includes("so call ask_user now")) return askHow()
+  const picked = /\bgo on with (haiku|sonnet|opus|gpt-6\.2|gpt-6\.3)/i.exec(asked)?.[1].toLowerCase()
+  if (picked) {
+    const threads = await callTool("list_threads", {})
+    const all = [...threads.matchAll(/([0-9a-f]{8}-[0-9a-f-]{27})(?:(?![0-9a-f]{8}-[0-9a-f-]{27})[^])*?waiting, because its plan ran out/g)].map(([, id]) => id)
+    for (const thread of new Set(all)) await callTool("change_model", { thread, model: { haiku: "haiku", sonnet: "sonnet", opus: "claude-opus-5-6", "gpt-6.2": "gpt-6.2-sol", "gpt-6.3": "gpt-6.3-astra" }[picked] })
+    say(all.length ? "They go on with that model." : "Nobody waits for a plan.")
+    return finish()
+  }
+  const [, login, whose] = /\b(connect|disconnect) (claude|chatgpt)\b/i.exec(asked) ?? []
+  if (login) {
+    plans.change({ without: login.toLowerCase() === "connect" ? undefined : whose.toLowerCase() === "claude" ? "claude" : "codex" })
+    say("Load the page again in a minute to see it.")
+    return finish()
+  }
+  const [, which, seconds_, good] = /\brun out (?:of (sonnet|haiku|opus|claude|chatgpt)|before the test)(?: for (?:(\d+) seconds|(good)))?/i.exec(asked) ?? []
+  if (/\brun out (of|before)\b/i.test(asked)) {
+    const [name, models, window] = {
+      sonnet: ["sonnet", ["sonnet"], "seven_day_sonnet"], haiku: ["haiku", ["haiku"], "seven_day_haiku"], opus: ["claude-opus-5-6", ["claude-opus-5-6"], "seven_day_opus"],
+      claude: ["sonnet", ["claude-opus-5-6", "sonnet", "haiku", "default"], "five_hour"], chatgpt: ["gpt-6.3-astra", ["gpt-6.3-astra", "gpt-6.2-sol"], "weekly"],
+    }[which?.toLowerCase() ?? "sonnet"]
+    const start = (title, brief, job) => callTool("create_thread", { title, brief, goals: [title], files: [], job, model: name })
+    let told = ""
+    if (which) {
+      told += await start("Write the form", "Stop halfway.", "builder")
+      told += await start("Write two.txt", "Please commit two.txt", "builder")
+    } else told += await start("Test all of it", "Take 3 seconds", "tester")
+    // Last, so that a commander on the same plan has its helpers.
+    plans.change({ out: { models, window, ...(!good && { until: Math.ceil(Date.now() / 1000) + Number(seconds_ ?? 3 * 3600) }) } })
+    // They can't start on a plan that ran out before.
+    if (told.includes("so call ask_user now")) return askHow()
+    say("They are on it.")
+    return finish()
+  }
+  const own = /<users_own_words>\n([^]*?)\n<\/users_own_words>/.exec(prompt)?.[1]
+  // A tester or a reviewer, which says what its brief asks for.
+  if (prompt.includes("call verdict once")) {
+    const [, seconds = 3] = /take (\d+) seconds/.exec(prompt) ?? []
+    use("Read", { file_path: "src/app.ts" }, "1\tcontents")
+    await pause(seconds * 1000)
+    const [fails, keeps, silent] = [/\bfail\b/i, /\bkeep failing\b/i, /\bsilently\b/i].map((word) => word.test(prompt.slice(prompt.lastIndexOf("name that in your reply."))))
+    if (!silent) await callTool("verdict", { pass: !fails && !keeps, text: fails || keeps ? "The title overlaps the buttons on a phone" : "Tried it at both widths, and all of it works" })
+    say(keeps ? "It keeps failing." : fails ? "The title overlaps the buttons." : "I went through all of it." + (own ? " My job, in your words:\n\n" + own : ""))
+    return finish()
+  }
+  const [, wanted] = /\bhave "([^"]+)" done\b/i.exec(asked) ?? []
+  if (wanted && !prompt.includes("Note from the server, not from the user")) {
+    // The commander's instructions list each job as "id" (Name).
+    const job = args.join("\n").split("\n").map((line) => /^ *- "([^"]+)" \((.*?)\): /.exec(line)).find((found) => found?.[2].toLowerCase() === wanted.toLowerCase())?.[1]
+    const said = job ? await callTool("create_thread", { title: "Do " + wanted.toLowerCase(), brief: "Take 5 seconds. Please commit own.txt", goals: ["It is done"], files: [], job }) : "isError: true"
+    say(/isError\W+true|Too early|was not started/.test(said) ? "It can't start now." : "It is on its way.")
+    return finish()
+  }
+  if (/"Do [^"]+" \(thread/.test(prompt)) {
+    say("I have its result.")
+    return finish()
+  }
+  const starts = [["tester", /\btest it\b|\bfail the test\b|\bkeep failing\b/i], ["reviewer", /\breview it\b/i]].find(([, words]) => words.test(asked))
+  if (starts && !prompt.includes("Note from the server, not from the user")) {
+    const [job] = starts, title = job === "tester" ? "Test all of it" : "Review all of it"
+    // Every conversation has threads of this name, so each keeps which one is its own, in its worktree's part of .git.
+    const { execFileSync } = await import("node:child_process")
+    const { readFileSync, writeFileSync } = await import("node:fs")
+    const kept = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { encoding: "utf8" }).trim() + "/fixture-" + job
+    let before
+    try { before = readFileSync(kept, "utf8") } catch {}
+    const said = before ? await send(before, asked.trim()) : await callTool("create_thread", { title, brief: asked.trim(), goals: ["It works"], files: [], job })
+    const [made] = before ? [] : /[0-9a-f-]{36}/.exec(said) ?? []
+    if (made) writeFileSync(kept, made)
+    say(/isError\W+true|Too early|was not started/.test(said) ? "It can't start now." : "It is on its way.")
+    return finish()
+  }
+  if (prompt.includes("It keeps failing.") && !prompt.includes("the user decides now")) {
+    const [, tester] = /"Test all of it" \(thread ([\w-]+)\)/.exec(prompt) ?? []
+    if (tester) await send(tester, "Keep failing")
+    say("I changed it, and have it tested again.")
+    return finish()
+  }
+  // The first builder of "line up a failure" is asked to mend what it did, and doesn't.
+  if (prompt.includes("Note from the server: your work isn't finished yet")) {
+    await pause(3000)
+    say("I don't know how to fix that.")
+    return finish()
+  }
+  if (/\bset aside\b/i.test(asked)) {
+    const threads = await callTool("list_threads", {})
+    const [, stuck] = /([0-9a-f-]{36})\W+title\W+Fail the check/.exec(threads) ?? []
+    if (stuck) await callTool("set_aside", { thread: stuck })
+    say(stuck ? "I set that work aside." : "Nobody is stuck.")
+    return finish()
+  }
+  if (/\bline up\b/i.test(asked)) {
+    const failure = /failure/i.test(asked)
+    await callTool("set_plan", { steps: [failure ? "Fail the check" : "Write one.txt", "Write two.txt", "Test both files"].map((title) => ({ title, based_on: [] })) })
+    const start = (title, brief, job, step) => callTool("create_thread", { title, brief, goals: [title], files: [], job, step })
+    await (failure ? start("Fail the check", "Please commit src/broken.ts", "builder", 1) : start("Write one.txt", "Then take 20 seconds. Please commit one.txt", "builder", 1))
+    await start("Test both files", "Read them, and take 20 seconds", "tester", 3)
+    await start("Write two.txt", "Then take 20 seconds. Please commit two.txt", "builder", 2)
+    say("Three helpers are in line.")
+    return finish()
+  }
+  if (prompt.includes("Results from the threads") && /"(?:Write (?:one|two)\.txt|Test both files|Fail the check)" \(thread/.test(prompt)) {
+    say("I have their results.")
+    return finish()
+  }
+  if (/"(?:Test|Review) all of it" \(thread/.test(prompt)) {
+    say("I have the verdict.")
+    return finish()
+  }
+  if (/"(?:Write the form|Write two\.txt)" \(thread/.test(prompt)) {
+    say("I have its result.")
+    return finish()
+  }
   if (prompt.includes('"Commit helper.txt" (thread')) {
     say("The helper is done.")
     return finish()
@@ -471,14 +685,17 @@ async function standIn(provider, args, ids) {
   if (file) {
     const { execFileSync } = await import("node:child_process")
     const { appendFileSync } = await import("node:fs")
-    appendFileSync(file, file + "\n")
+    const [, seconds = 0] = /take (\d+) seconds/.exec(prompt) ?? []
+    use("Read", { file_path: "src/app.ts" }, "1\tcontents")
+    if (!existsSync(file)) appendFileSync(file, file + "\n")
+    await pause(seconds * 1000)
     execFileSync("git", ["add", file])
     execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "Add " + file])
-    say("Committed " + file + " in " + process.cwd() + ".")
+    say("Committed " + file + " in " + process.cwd() + "." + (own ? " My job, in your words:\n\n" + own : ""))
     return finish()
   }
   if (/\bgive work\b/i.test(asked)) {
-    await callTool("create_thread", { title: "Commit helper.txt", brief: "Please commit helper.txt", goals: ["helper.txt is committed"], files: ["helper.txt"], tests_only: false })
+    await callTool("create_thread", { title: "Commit helper.txt", brief: "Please commit helper.txt", goals: ["helper.txt is committed"], files: ["helper.txt"], job: "builder" })
     say("A helper is on it.")
     return finish()
   }

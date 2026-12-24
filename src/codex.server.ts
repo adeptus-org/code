@@ -1,10 +1,12 @@
 import { createInterface } from "node:readline"
 import { type Duration, Effect, Option, Queue, Schema, Stream } from "effect"
 import type { Home } from "./worktree.server"
-import { agentProcess, clip, resultBlocks, standingInstructions, toolsFor } from "./agent.server"
+import { agentProcess, clip, resultBlocks, toolsFor } from "./agent.server"
 import { codexBrowser } from "./browser.server"
 import { codexGuard, codexGuardKey } from "./guard.server"
-import type { Ask } from "./threads"
+import { standingInstructions } from "./instructions.server"
+import { ranOut } from "./limits"
+import type { Ask, Jobs, Out } from "./threads"
 import type { Choice, TurnEvent } from "./turn"
 
 const optionalText = Schema.optional(Schema.NullOr(Schema.String))
@@ -15,6 +17,9 @@ const Item = Schema.Struct({
   questions: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ title: Schema.String, options: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))) })))),
 })
 const Usage = Schema.Struct({ totalTokens: Schema.Number, cachedInputTokens: Schema.optional(Schema.Number) })
+/** How much of a plan is used. `resetsAt` is in seconds. */
+const Window = Schema.optional(Schema.NullOr(Schema.Struct({ usedPercent: Schema.Number, resetsAt: Schema.optional(Schema.NullOr(Schema.Number)) })))
+const Usages = Schema.Struct({ limitId: optionalText, normalModelSlug: optionalText, primary: Window, secondary: Window })
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   id: Schema.optional(Schema.Union([Schema.Number, Schema.String])),
   method: Schema.optional(Schema.String),
@@ -23,22 +28,36 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
     account: Schema.optional(Schema.NullOr(Schema.Struct({ type: Schema.String }))),
     thread: Schema.optional(Schema.Struct({ id: Schema.String })), model: optionalText, modelProvider: optionalText,
     sandbox: Schema.optional(Schema.Struct({ type: Schema.String })), approvalPolicy: optionalText, approvalsReviewer: optionalText,
+    rateLimits: Schema.optional(Schema.NullOr(Usages)), rateLimitsByLimitId: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Usages))),
     data: Schema.optional(Schema.Array(Schema.Struct({
       hooks: Schema.optional(Schema.Array(Schema.Struct({ key: Schema.String, currentHash: Schema.String, trustStatus: Schema.String, enabled: Schema.Boolean }))),
     }))),
   })),
   params: Schema.optional(Schema.Struct({
     threadId: optionalText, itemId: optionalText, delta: optionalText, item: Schema.optional(Item),
+    rateLimits: Schema.optional(Schema.NullOr(Usages)),
     tokenUsage: Schema.optional(Schema.Struct({
       total: Usage, last: Usage,
       modelContextWindow: Schema.optional(Schema.NullOr(Schema.Number)),
     })),
     turn: Schema.optional(Schema.Struct({
       status: Schema.String, durationMs: Schema.optional(Schema.NullOr(Schema.Number)),
-      error: Schema.optional(Schema.NullOr(Schema.Struct({ message: Schema.String }))),
+      error: Schema.optional(Schema.NullOr(Schema.Struct({ message: Schema.String, codexErrorInfo: Schema.optional(Schema.Unknown) }))),
     })),
   })),
 })))
+
+/** What ran out for a turn on `model` that hit a limit, from how much of each limit is used. The one called "codex" is the
+ * plan's own, and one of a single model names that. Nothing that is full means that nothing tells when it is back. */
+const outOf = (limits: ReadonlyArray<typeof Usages.Type>, model: string): Out => {
+  const full = limits.flatMap(({ limitId, normalModelSlug, primary, secondary }) => {
+    const ends = [primary, secondary].flatMap((window) => window && window.usedPercent >= 100 ? [window.resetsAt ?? 0] : [])
+    const own = normalModelSlug === model && limitId !== "codex"
+    return ends.length > 0 && (own || !limitId || limitId === "codex") ? [{ own, until: Math.max(...ends) * 1000 }] : []
+  })
+  const { own, until = 0 } = full.find(({ own }) => !own) ?? full[0] ?? {}
+  return { ...(own && { models: [model as Choice["model"]] }), ...(until > 0 && { until }) }
+}
 
 const toolEvent = (item: typeof Item.Type, completed: boolean): TurnEvent | undefined => {
   const { type, id, command, changes } = item
@@ -117,7 +136,7 @@ const permissions = {
 
 /** One app-server per turn. A new process must check its login before receiving any history. */
 export const codexTurn = (
-  prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; helper?: boolean; home?: Home | undefined; replyTo?: ReadonlyArray<string>; env: Readonly<Record<string, string>> } | undefined,
+  prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; helper?: boolean; judges?: boolean; jobs?: Jobs; home?: Home | undefined; replyTo?: ReadonlyArray<string>; env: Readonly<Record<string, string>> } | undefined,
   command?: ReadonlyArray<string>, grace?: number, cwd = process.cwd(), browser?: string,
   /** How long Codex may take to tell the hash of the hook, at each try. */
   tries: ReadonlyArray<Duration.Input> = ["15 seconds", "30 seconds"],
@@ -135,7 +154,7 @@ export const codexTurn = (
     }
     guard = codexGuard(hash.value)
   }
-  const available = toolsFor(choice.mode, messaging?.helper ?? false)
+  const available = toolsFor(choice.mode, messaging?.helper ?? false, messaging?.judges)
   const tools = available.has
   const child = yield* agentProcess(command ?? appServer(choice, cwd, guard, messaging !== undefined && tools.includes("create_thread")), cwd, grace, env)
   const send = rpcTo(child)
@@ -148,6 +167,10 @@ export const codexTurn = (
   let spent: { readonly tokens: number; readonly cached?: number } | undefined
   // The newest answer's tokens are all that the model had in its context.
   let context: { readonly used: number; readonly limit?: number } | undefined
+  // How much of the plan is used, as Codex last said by itself, and whether this turn ended because it ran out.
+  let used: ReadonlyArray<typeof Usages.Type> = []
+  let limited = false
+  const endOut = (limits: ReadonlyArray<typeof Usages.Type>) => emit(ranOut("codex", outOf(limits, choice.model)))
   const emit = (event: TurnEvent) => {
     if (finished) return
     Queue.offerUnsafe(queue, event)
@@ -163,7 +186,7 @@ export const codexTurn = (
   }), "45 seconds"))
   child.stderr.resume()
   child.on("error", () => fail("Could not start Codex. Install the Codex CLI and sign in with ChatGPT."))
-  child.on("close", () => fail("Codex closed before the turn finished. Check your Codex installation and login."))
+  child.on("close", () => limited ? endOut(used) : fail("Codex closed before the turn finished. Check your Codex installation and login."))
   const plan = choice.mode === "plan"
   const { ask, confirmed } = permissions[choice.mode]
   // Codex's reasoning efforts stop at xhigh, so a turn asked to run at max runs at xhigh.
@@ -177,7 +200,7 @@ export const codexTurn = (
     } }) } }
     send(Option.isSome(session) ? "thread/resume" : "thread/start", 3, {
       threadId: Option.getOrUndefined(session), cwd, model: choice.model, modelProvider: "openai",
-      ...ask, config, ...(messaging && { developerInstructions: standingInstructions(available, messaging.home) }),
+      ...ask, config, ...(messaging && { developerInstructions: standingInstructions(available, messaging.home, messaging.jobs) }),
     })
   }
   createInterface({ input: child.stdout }).on("line", (line) => {
@@ -185,6 +208,9 @@ export const codexTurn = (
     if (!rpc || finished) return
     const { id, method, result, params, error } = rpc
     if (method && id !== undefined) return fail("Codex requested approval. This workspace cannot approve that action.")
+    if (id === 7) return endOut(result?.rateLimitsByLimitId ? Object.values(result.rateLimitsByLimitId) : result?.rateLimits ? [result.rateLimits] : used)
+    if (limited) return
+    if (method === "account/rateLimits/updated" && params?.rateLimits) used = [params.rateLimits]
     if (error) return fail(clip(error.message))
     if (id === 1) {
       send("initialized")
@@ -239,6 +265,12 @@ export const codexTurn = (
         const ask = method === "item/completed" ? askEvent(item) : undefined
         if (ask) emit(ask)
       } else if (method === "turn/completed" && turn) {
+        if (turn.error?.codexErrorInfo === "usageLimitExceeded") {
+          // The error doesn't say until when.
+          limited = true
+          send("account/rateLimits/read", 7, {})
+          return void setTimeout(() => endOut(used), 5000).unref()
+        }
         if (turn.status !== "completed") return fail(clip(turn.error?.message ?? "Codex interrupted the turn."))
         emit({ _tag: "done", ok: true, ms: turn.durationMs ?? 0, ...spent })
       }

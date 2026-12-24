@@ -6,6 +6,20 @@ import { Schema } from "effect"
 /** Starts a message from one agent to another. The sender's ID follows on its own line. */
 export const agentHeader = "Message from another agent. Sender ID:\n"
 
+/** What the person wrote for a job of their own, word for word, so that it can't pass for the server's or a commander's. */
+export const ownWords = (does: string) => `<users_own_words>\n${does}\n</users_own_words>`
+const [ownHead, ownEnd] = `What the user wrote for this job, word for word:\n${ownWords("\0")}\n\nWhat your commander wants this time:\n`.split("\0") as [string, string]
+/** The brief for a job that the user made: their words for it, marked as theirs, then those of the commander. */
+export const withOwnWords = (does: string, brief: string) => ownHead + does + ownEnd + brief
+/** What the commander wrote in such a brief. Any other text comes back as it is. */
+export const withoutOwnWords = (text: string) => text.startsWith(ownHead) && text.includes(ownEnd) ? text.slice(text.indexOf(ownEnd) + ownEnd.length) : text
+
+/** What a helper may do: read files and run commands, or also change code. */
+export const May = Schema.Literals(["read", "change"])
+
+/** When a job starts: when the commander decides, once after all the builders are done, or before the merge. */
+export const Starts = Schema.Literals(["commander", "builders", "merge"])
+
 /** What one thread wrote to another, and from which turn of the sender, counted from 1. */
 export const Message = Schema.Struct({
   thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String,
@@ -18,8 +32,11 @@ export const Message = Schema.Struct({
   /** The server wrote this: no answer came, and `text` says why. */
   missed: Schema.optional(Schema.Boolean),
   /** For a helper's first message, its job: the commander's step that it does, by its title, what it
-   * has to reach, the files it may change, and whether it only tests, so nothing of it is merged. */
+   * has to reach and the files it may change. `job` is what it was started for, by its name then: with "read" nothing
+   * of it is merged. Logs from before there were jobs have `testsOnly` for that. */
   step: Schema.optional(Schema.String),
+  /** `starts` is when the job starts. Without it, the helper is from before the server saw to tests and reviews. */
+  job: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String, may: May, starts: Schema.optional(Starts), does: Schema.optional(Schema.String) })),
   testsOnly: Schema.optional(Schema.Boolean),
   goals: Schema.optional(Schema.Array(Schema.String)),
   files: Schema.optional(Schema.Array(Schema.String)),
@@ -32,12 +49,16 @@ export const Result = Schema.Struct({
   thread: Schema.String,
   turn: Schema.Number,
   ok: Schema.optional(Schema.Boolean),
+  /** Whether it was cut off because its plan ran out. It goes on later. */
+  cut: Schema.optional(Schema.Boolean),
   /** How its reply ends. */
   said: Schema.optional(Schema.String),
   /** The commit its work was merged as. */
   commit: Schema.optional(Schema.String),
   /** Why its work was not merged. */
   held: Schema.optional(Schema.String),
+  /** For a job that has to say pass or fail: which it was, and why. Empty when it ended without that. */
+  verdict: Schema.optional(Schema.Struct({ ok: Schema.optional(Schema.Boolean), text: Schema.optional(Schema.String) })),
 })
 export type Result = typeof Result.Type
 
@@ -52,7 +73,21 @@ export type Notice = typeof Notice.Type
 export const Stopped = Schema.Struct({ thread: Schema.String, at: Schema.Number })
 export type Stopped = typeof Stopped.Type
 
-/** Why a conversation can't be merged yet, and how many times in a row its commander was told so. */
+/** Why the line of helpers doesn't move, and the one that is next in it. `plan` when its plan ran out, which is back at
+ * `until` if that is known. */
+export const LineNotice = Schema.Struct({ thread: Schema.String, reason: Schema.String, plan: Schema.optional(Schema.Boolean), until: Schema.optional(Schema.Number) })
+export type LineNotice = typeof LineNotice.Type
+
+/** A turn that goes on with one that was cut off: by a `restart` of the server, or else because its plan ran out, and then on
+ * `model` if the person picked another. */
+export const Resumes = Schema.Struct({ model: Schema.optional(Schema.String), restart: Schema.optional(Schema.Boolean) })
+export type Resumes = typeof Resumes.Type
+
+/** The jobs that have to pass next, such as a test once the builders are done, and the commit that is to pass. */
+export const Due = Schema.Struct({ moment: Starts.pick(["builders", "merge"]), jobs: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })), work: Schema.String })
+export type Due = typeof Due.Type
+
+/** Why a conversation can't be merged yet, or a builder's work isn't finished, and how many times in a row its thread was told so. */
 export const Unready = Schema.Struct({ reason: Schema.String, tries: Schema.Number })
 export type Unready = typeof Unready.Type
 
@@ -80,6 +115,9 @@ export const Asked = Schema.Union([
   Schema.TaggedStruct("Stops", { stops: Schema.Array(Stopped) }),
   Schema.TaggedStruct("Decision", Decision.fields),
   Schema.TaggedStruct("Unready", Unready.fields),
+  Schema.TaggedStruct("Line", LineNotice.fields),
+  Schema.TaggedStruct("Due", Due.fields),
+  Schema.TaggedStruct("Resumes", Resumes.fields),
 ])
 export type Asked = typeof Asked.Type
 
@@ -109,7 +147,7 @@ const legacyNotes = (text: string): ReadonlyArray<Note> => {
 }
 
 /** Reads a prompt from a thread's log. */
-export const readPrompt = ({ text, forwarded, from, results, notices, stops, decision, unready, about }: {
+export const readPrompt = ({ text, forwarded, from, results, notices, stops, decision, unready, line, due, about, resumes }: {
   readonly text: string
   readonly forwarded?: boolean | undefined
   readonly from?: ReadonlyArray<Message> | undefined
@@ -118,12 +156,18 @@ export const readPrompt = ({ text, forwarded, from, results, notices, stops, dec
   readonly stops?: ReadonlyArray<Stopped> | undefined
   readonly decision?: typeof Decision.Type | undefined
   readonly unready?: Unready | undefined
+  readonly line?: LineNotice | undefined
+  readonly due?: Due | undefined
   readonly about?: string | undefined
+  readonly resumes?: Resumes | undefined
 }): Asked => {
+  if (resumes) return { _tag: "Resumes", ...resumes }
   if (decision) return { _tag: "Decision", ...decision }
   if (results?.length) return { _tag: "Results", results }
   if (notices?.length) return { _tag: "Notices", notices }
   if (stops?.length) return { _tag: "Stops", stops }
+  if (line) return { _tag: "Line", ...line }
+  if (due) return { _tag: "Due", ...due }
   // A person can paste one of these texts. Only the server's own prompts are messages.
   const failed = unready ?? (forwarded === true ? legacyUnready(text) : undefined)
   if (failed) return { _tag: "Unready", ...failed }
@@ -135,6 +179,7 @@ export const readPrompt = ({ text, forwarded, from, results, notices, stops, dec
 export const namedIn = (asked: Asked): ReadonlyArray<string> =>
   asked._tag === "Results" ? asked.results.map(({ thread }) => thread)
     : asked._tag === "Notices" ? asked.notices.map(({ thread }) => thread)
+    : asked._tag === "Line" ? [asked.thread]
     : asked._tag === "Stops" ? asked.stops.map(({ thread }) => thread)
     : asked._tag === "Notes" ? asked.notes.flatMap(({ thread }) => thread ?? []) : []
 

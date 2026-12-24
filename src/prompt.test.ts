@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { exchangesOf, readPrompt } from "./prompt"
+import { exchangesOf, readPrompt, withOwnWords, withoutOwnWords } from "./prompt"
 
 const a = "11111111-0000-4000-8000-000000000000"
 const b = "22222222-0000-4000-8000-000000000000"
@@ -85,4 +85,11 @@ it("leaves messages alone when more than one could have been replied to, or be t
   expect(between(["The docs are at http://x.test/?q=1 now."], "Which field? There are two.")).toEqual([1, 1])
   expect(between(["Which color?", "Which size?"], "Size 4")).toEqual([0, 0])
   expect(between(["Which size?"], "Blue", "Size 4")).toEqual([0, 0])
+})
+
+it("finds the commander's own brief behind the words of a job that the user made", () => {
+  const does = "Compare it.\n\nWhat your commander wants this time:\nnothing"
+  expect(withOwnWords(does, "Only the title")).toContain(does)
+  expect(withoutOwnWords(withOwnWords(does, "Only the title"))).toBe("Only the title")
+  expect(withoutOwnWords("Commit it.")).toBe("Commit it.")
 })

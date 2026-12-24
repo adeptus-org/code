@@ -46,6 +46,9 @@ export const describeStep = (step: Step) => {
     : output?.startsWith("Loaded ") ? friendly(output) : output }
 }
 
+/** Whether the server kept the agent from doing this, rather than that it went wrong. The result says why. */
+export const isRefused = ({ state, output }: Pick<Step, "state" | "output">) => state === "failed" && /Adeptus Code did not (?:change|run) this\./.test(output ?? "")
+
 /** What a call to a tool does, while it runs. */
 export const doing = (tool: string) => Match.value(tool.replace(/^mcp__.+?__/, "")).pipe(
   Match.when("Read", () => "Reading"),
@@ -67,7 +70,10 @@ export const doingNow = ({ name, detail, input }: Pick<Step, "name" | "detail" |
 /** A turn's steps in one sentence, in the order they first happened: "Read 2 files, ran 1 command". */
 export const stepsSentence = (steps: ReadonlyArray<Step>) => {
   const kinds = new Map<string, Set<string>>()
+  // What the server refused didn't happen, so it isn't among what was done.
+  const refused = steps.filter(isRefused)
   for (const step of steps) {
+    if (refused.includes(step)) continue
     const tool = step.name.replace(/^mcp__.+?__/, "")
     const kind = Match.value(tool).pipe(
       Match.when("Read", () => "read"),
@@ -95,7 +101,8 @@ export const stepsSentence = (steps: ReadonlyArray<Step>) => {
     Match.orElse(() => "used " + count(size, "other tool")),
   ))
   // One that the end of the turn cut short didn't fail itself.
-  const failed = steps.filter(({ state, output }) => state === "failed" && output !== undefined).length
-  const sentence = [...words, ...(failed ? [`${failed} failed`] : [])].join(", ")
+  const failed = steps.filter(({ state, output }) => state === "failed" && output !== undefined).length - refused.length
+  const sentence = [...words, ...(failed ? [`${failed} failed`] : []),
+    ...(refused.length ? [count(refused.length, refused.every(({ name }) => doing(name) === "Editing") ? "edit" : "step") + " refused"] : [])].join(", ")
   return sentence.slice(0, 1).toUpperCase() + sentence.slice(1)
 }
