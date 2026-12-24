@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline"
 import { Effect, Option, Queue, Schema, Stream } from "effect"
+import type { Home } from "./worktree.server"
 import { agentProcess, clip, resultBlocks, standingInstructions, toolsFor } from "./agent.server"
 import { codexBrowser } from "./browser.server"
 import { codexGuard, codexGuardKey } from "./guard.server"
@@ -115,7 +116,7 @@ const permissions = {
 
 /** One app-server per turn. A new process must check its login before receiving any history. */
 export const codexTurn = (
-  prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; helper?: boolean; replyTo?: ReadonlyArray<string>; env: Readonly<Record<string, string>> } | undefined,
+  prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; helper?: boolean; home?: Home | undefined; replyTo?: ReadonlyArray<string>; env: Readonly<Record<string, string>> } | undefined,
   command?: ReadonlyArray<string>, grace?: number, cwd = process.cwd(), browser?: string,
 ): Stream.Stream<TurnEvent> => Stream.callback<TurnEvent>(Effect.fnUntraced(function* (queue) {
   const env: NodeJS.ProcessEnv = { ...process.env, ...messaging?.env }
@@ -164,7 +165,7 @@ export const codexTurn = (
     } }) } }
     send(Option.isSome(session) ? "thread/resume" : "thread/start", 3, {
       threadId: Option.getOrUndefined(session), cwd, model: choice.model, modelProvider: "openai",
-      ...ask, config, ...(messaging && { developerInstructions: standingInstructions(available) }),
+      ...ask, config, ...(messaging && { developerInstructions: standingInstructions(available, messaging.home) }),
     })
   }
   createInterface({ input: child.stdout }).on("line", (line) => {

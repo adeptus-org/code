@@ -7,7 +7,7 @@ import { clip, standingInstructions, toolsFor } from "./agent.server"
 import { claudeBrowser } from "./browser.server"
 import { eventsOf } from "./events"
 import { fixable, requestsOf, troubleOf } from "./groups"
-import { claudeGuard, guardEnv, riskOf } from "./guard.server"
+import { claudeGuard, guardEnv, mainRiskOf, riskOf } from "./guard.server"
 import { choiceArgs, claudeCommand, claudeTurn, readArgs } from "./claude.server"
 import { codexTurn } from "./codex.server"
 import { continuation } from "./history.server"
@@ -19,7 +19,7 @@ import { WorkingTree } from "./tree.server"
 import { doingNow } from "./step"
 import { backgroundCommands, feeds, pulsesWire, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
 import { defaultEffort, lesserMode, providerOf, type Ask, type CrewView, type HelperName, type OpenThread, type Passed, type PlanStep, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
-import { branchOf, makeWorktrees, resolveMarkers, type Worktrees } from "./worktree.server"
+import { branchOf, makeWorktrees, resolveMarkers, worktreesDir, type Home, type Worktrees } from "./worktree.server"
 
 interface Log {
   readonly entries: ReadonlyArray<Entry>
@@ -28,7 +28,7 @@ interface Log {
 }
 type Prompt = Extract<TurnEvent, { _tag: "prompt" }>
 /** What a turn is asked, and by whom. */
-interface Request extends Pick<Prompt, "about" | "decision" | "forwarded" | "from" | "notices" | "parent" | "queued" | "results" | "stops" | "worktree"> {
+interface Request extends Pick<Prompt, "about" | "conversation" | "decision" | "forwarded" | "from" | "notices" | "parent" | "queued" | "results" | "stops" | "worktree"> {
   readonly prompt: string
   readonly choice: Choice
   /** How many messages between threads led here: 0 when a person asked. */
@@ -87,6 +87,9 @@ const turnsOf = (entries: ReadonlyArray<Entry>) => {
 }
 const promptsOf = (entries: ReadonlyArray<Entry>) => entries.flatMap(({ event }) => (event._tag === "prompt" ? [event] : []))
 const parentOf = (entries: ReadonlyArray<Entry>) => promptsOf(entries)[0]?.parent
+/** The branch of the conversation that a thread leads or helps, if that has one. Its first prompt says so for
+ * good, whatever the switch is now. */
+const branchIn = (entries: ReadonlyArray<Entry>) => promptsOf(entries)[0]?.conversation
 const titleOf = (entries: ReadonlyArray<Entry>) =>
   entries.flatMap(({ event }) => (event._tag === "title" ? [event.text] : [])).at(-1) ?? promptsOf(entries)[0]?.text ?? ""
 const nameOf = (entries: ReadonlyArray<Entry>) => titleOf(entries).split("\n")[0]!.trim()
@@ -370,6 +373,9 @@ export interface TurnsOptions {
   /** Gives each builder that another thread creates its own worktree. Without them, every thread
    * works in the main checkout. */
   readonly worktrees?: Worktrees
+  /** The switch: gives each new conversation a worktree and a branch, which the person merges as a whole.
+   * Threads that exist stay as they began. */
+  readonly branches?: boolean
   /** Gives each turn that builds its own browser, and keeps its screenshots here, in a folder per
    * thread. Without it, turns have no browser. */
   readonly browsers?: string
@@ -383,16 +389,18 @@ export const ServerOrigin = Context.Reference<string>("harness/ServerOrigin", { 
  * agents can't keep each other busy for ever. */
 const maxHops = 3
 
+/** Where the messaging tools are, for a thread whose conversation has a branch of its own, or for another. */
+export const messagingPath = (branched: boolean) => branched ? "/api/mcp/conversation" : "/api/mcp"
 /** The CLI flags that connect a turn to the messaging tools, as the thread holding `token`. */
-const messagingArgs = (origin: string, token: string, tools: ReturnType<typeof toolsFor>): ReadonlyArray<string> => [
+const messagingArgs = (origin: string, token: string, tools: ReturnType<typeof toolsFor>, home?: Home): ReadonlyArray<string> => [
   "--mcp-config",
-  JSON.stringify({ mcpServers: { "adeptus-code": { type: "http", url: origin + "/api/mcp", headers: { Authorization: "Bearer " + token } } } }),
+  JSON.stringify({ mcpServers: { "adeptus-code": { type: "http", url: origin + messagingPath(home !== undefined), headers: { Authorization: "Bearer " + token } } } }),
   "--allowedTools",
   tools.has.map((name) => "mcp__adeptus-code__" + name).join(","),
   "--disallowedTools",
   tools.lacks.map((name) => "mcp__adeptus-code__" + name).join(","),
   "--append-system-prompt",
-  standingInstructions(tools),
+  standingInstructions(tools, home),
 ]
 
 const fileName = /^([\w-]+)\.jsonl$/
@@ -402,7 +410,7 @@ const everyTurn = Number.MAX_SAFE_INTEGER
 /** Where the process keeps, for each threads directory, how to retire the services that own it. */
 const ownersKey = Symbol.for("adeptus-code/turns-owners")
 
-export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messages = false, worktrees, browsers }: TurnsOptions = {}) =>
+export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messages = false, worktrees, branches = false, browsers }: TurnsOptions = {}) =>
   Effect.gen(function* () {
     const files = yield* FileSystem.FileSystem
     // Owns every turn. Closing it, on release or when new services take over, stops them.
@@ -811,9 +819,15 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const { entries: before } = yield* SubscriptionRef.get(log)
       // A thread stays where it began: Claude Code finds a session only from the folder it ran in.
       const home = worktrees !== undefined && (request.worktree ?? promptsOf(before)[0]?.worktree) ? worktrees : undefined
-      const cwd = home?.path(id) ?? process.cwd()
+      const branch = request.conversation ?? branchIn(before)
+      const leader = (promptsOf(before).length > 0 ? parentOf(before) : parent) ?? id
+      /** The conversation with a branch of its own that this thread is in. */
+      const into = branch === undefined ? undefined : { lead: leader, branch }
+      // In such a conversation, a helper that builds nothing works where its commander does.
+      const place = home !== undefined ? id : leader
+      const cwd = home?.path(id) ?? (into && worktrees?.path(leader)) ?? process.cwd()
       const began = yield* Clock.currentTimeMillis
-      const asked: Entry = { at: 0, began, event: { _tag: "prompt", text: prompt, forwarded, from, parent, results, notices, stops, decision, queued, about, worktree: home && true, ...choice } }
+      const asked: Entry = { at: 0, began, event: { _tag: "prompt", text: prompt, forwarded, from, parent, results, notices, stops, decision, queued, about, worktree: home && true, conversation: request.conversation, ...choice } }
       yield* record(log, () => asked, (entry) => save(id, entry), false)
       // The wait for background commands has a limit of its own, so it counts as attended.
       const attended = Stream.zipLatestWith(SubscriptionRef.changes(readers), SubscriptionRef.changes(log),
@@ -840,17 +854,17 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const waiting = (yield* Effect.forEach(askersOf(before), (asker) => readable(Effect.map(questionTo(asker, id), (at) => at === undefined ? [] : [asker])))).flat(2)
       // Pages can be changed through a browser, so a plan has none.
       const browser = browsers === undefined || choice.mode === "plan" ? undefined : join(browsers, id)
-      const streamOf = ({ session, input }: ReturnType<typeof continuation>) => Match.value(provider).pipe(
+      const streamOf = ({ session, input }: ReturnType<typeof continuation>, around: Home | undefined) => Match.value(provider).pipe(
         Match.when("codex", () => {
           // Past the last hop, only a question that was let through still gets its answer.
           const replyTo = hops === 0 ? undefined : [...new Set([...waiting, ...(hops < maxHops ? senders ?? [] : (senders ?? []).filter((sender) => from?.some(({ thread, asks }) => asks && thread === sender)))])]
-          return codexTurn(input, choice, session, messages ? { url: origin + "/api/mcp", token, helper, replyTo, env: guardEnv(origin, token) } : undefined, command, grace, cwd, browser)
+          return codexTurn(input, choice, session, messages ? { url: origin + messagingPath(around !== undefined), token, helper, replyTo, home: around, env: guardEnv(origin, token) } : undefined, command, grace, cwd, browser)
         }),
         Match.when("claude", () => {
-          const tools = messages ? [...messagingArgs(origin, token, toolsFor(choice.mode, helper)), ...claudeGuard] : []
+          const tools = messages ? [...messagingArgs(origin, token, toolsFor(choice.mode, helper), around), ...claudeGuard] : []
           // A worktree's dependencies, with the guides AGENTS.md points to, are outside its folder.
           // So are the browser's screenshots.
-          const reads = [...(home?.modules(id) ?? []), ...(browser === undefined ? [] : [browser])]
+          const reads = [...(into ? worktrees?.modules(place, leader) ?? [] : home?.modules(id) ?? []), ...(browser === undefined ? [] : [browser])]
           const resume = Option.match(session, { onNone: () => [], onSome: (id) => ["--resume", id] })
           return claudeTurn(input, cwd, [...(command ?? claudeCommand), ...choiceArgs(choice), ...(reads.length ? readArgs(reads) : []), ...tools, ...(browser === undefined ? [] : claudeBrowser(browser)), ...resume], grace, undefined, messages ? guardEnv(origin, token) : {})
         }),
@@ -859,23 +873,27 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       // Brings the worktree up to date, and answers with what its agent must know first. Only the
       // agent is told: the log keeps the prompt as it was asked.
       const opened = Effect.gen(function* () {
-        if (home === undefined) return []
+        if (into !== undefined && worktrees?.conversations === undefined) return yield* Effect.fail("This conversation has a worktree of its own, which this server can't open.")
+        if (home === undefined) {
+          if (into) yield* worktrees!.conversations!.reopen(leader, into.branch, leader === id)
+          return []
+        }
         // Only the lead is sent a merge's outcome, so a builder hears why its own was held back here.
         const landed = standingOf(before)
         const reason = landed?.ok === false ? landed.reason ?? "" : undefined
         const note = "Note from the server: your last work was NOT merged. "
         if (choice.mode === "plan") {
-          yield* home.open(id)
+          yield* home.open(id, false, into)
           // It can't edit, so it hears what happened, not what to do about it.
           return reason === undefined ? [] : [`${note}${reason.replace(resolveMarkers, "")} This turn only plans, so leave that for a build turn.`]
         }
         // It tests the code as it is, so a conflict with what it committed itself isn't its to resolve.
         if (briefOf(before)?.testsOnly) {
-          yield* home.open(id)
+          yield* home.open(id, false, into)
           return []
         }
         const left = yield* home.unfinishedMerge(id)
-        yield* home.open(id, true)
+        yield* home.open(id, true, into)
         const merge = yield* home.unfinishedMerge(id)
         // The merge as it is now says more than a reason about the same one. A merge that conflicts
         // only now is news, and the reason, such as a failed check, still holds.
@@ -888,8 +906,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         `Note from the server: the user wrote this about your helper "${nameOf(entries)}" (thread ${about}). They can't write to a helper, so you decide what it needs to hear. Pass that on with send_message to that thread in this turn: the user sees what you sent and what comes of it.`)
       const work = Effect.matchEffect(opened, {
         onFailure: (reason) => append(id, run, { _tag: "failed", reason }),
-        onSuccess: (notes) =>
-          Stream.runForEach(streamOf(continuation(before, provider, [...notes, ...named, prompt].join("\n\n"))), (event) => event._tag === "ask" ? Effect.ignore(putQuestion(id, run, event)) : append(id, run, event)),
+        onSuccess: (notes) => Effect.flatMap(into ? worktrees!.conversations!.home(place, into.branch, home && branchOf(id)) : Effect.succeed(undefined), (around) =>
+          Stream.runForEach(streamOf(continuation(before, provider, [...notes, ...named, prompt].join("\n\n")), around), (event) => event._tag === "ask" ? Effect.ignore(putQuestion(id, run, event)) : append(id, run, event))),
       })
       return Effect.suspend(() => {
         tokens.set(token, id)
@@ -1022,9 +1040,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** Starts a thread with its first turn, and answers with its ID. */
     const start = Effect.fn("Turns.start")(function* (prompt: string, choice: Choice) {
       const id = crypto.randomUUID()
-      yield* begin(id, yield* fresh([]), { prompt, choice, hops: 0 })
+      const run = yield* fresh([])
+      // Before its first turn, since it can't move later: Claude Code finds a session only from the folder it
+      // began in. A restart between the two leaves a folder without work in it.
+      const conversation = branches && worktrees?.conversations ? yield* worktrees.conversations.begin(id, prompt) : undefined
+      yield* begin(id, run, { prompt, choice, hops: 0, conversation })
       return id
-    })
+    }, Effect.uninterruptible)
 
     /** Whether thread `id` works for another one that is still here. Only that one gives it
      * instructions: a person who wants to step in writes to the commander. */
@@ -1166,7 +1188,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       // Finish any log repair and the turn's last write before removing its file.
       yield* run.log
       yield* Effect.ignore(stop(id))
-      if (promptsOf((yield* current(run)).entries)[0]?.worktree) yield* worktrees?.remove(id) ?? Effect.void
+      const first = promptsOf((yield* current(run)).entries)[0]
+      if (first?.worktree) yield* worktrees?.remove(id) ?? Effect.void
+      else if (first?.conversation !== undefined && first.parent === undefined) yield* worktrees?.conversations?.discard(id, first.conversation) ?? Effect.void
       if (browsers !== undefined) yield* Effect.ignore(files.remove(join(browsers, id), { recursive: true, force: true }))
       const askers = askersOf((yield* current(run)).entries)
       runs.delete(id)
@@ -1351,9 +1375,16 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       }))
     })
 
-    const jobPrompt = (from: string, text: string, worktree = false, { goals = [], files = [], testsOnly = false }: Pick<Message, "goals" | "files" | "testsOnly"> = {}) =>
+    const jobPrompt = (from: string, text: string, worktree = false, { goals = [], files = [], testsOnly = false }: Pick<Message, "goals" | "files" | "testsOnly"> = {}, conversation?: string) =>
       `${agentHeader}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message.` +
-      (worktree
+      (conversation !== undefined
+        ? (worktree && !testsOnly
+          ? ` You work in your own git worktree, on your own branch, made from this conversation's branch, ${conversation}. Commit your work with git add and git commit before your turn ends. The server then merges it into ${conversation} after a type check, so don't merge or push yourself. Only the user merges the conversation into the main branch.`
+          : (worktree
+            ? ` You work in your own git worktree, made from this conversation's branch, ${conversation}, so you can check out any commit there.`
+            : ` You work in the worktree of your commander, on this conversation's branch, ${conversation}, and see its files as they are. Don't check out anything else there, and don't commit.`) +
+            (testsOnly ? " Test or review what the job names, and report what you find with the steps and what you saw. Leave the code as it is, also when you know the fix: whoever built it fixes it. Remove any file that you add." : ""))
+        : worktree
         ? (testsOnly
           ? " You work in your own git worktree, made from the main branch. First check with git log that it has the commit to test, and check that commit out if it doesn't. Test or review what the job names, and report what you find with the steps and what you saw. Leave the code as it is, also when you know the fix: whoever built it fixes it. Nothing you change here is merged."
           : " You work in your own git worktree, on your own branch. Commit your work with git add and git commit before your turn ends. The server then merges it, runs the checks and moves the main branch, so don't merge or push yourself.") +
@@ -1424,7 +1455,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           "agent",
           () =>
             job
-              ? jobPrompt(from, text, promptsOf(before)[0]?.worktree, { testsOnly: briefOf(before)?.testsOnly })
+              ? jobPrompt(from, text, promptsOf(before)[0]?.worktree, { testsOnly: briefOf(before)?.testsOnly }, branchIn(before))
               : `${agentHeader}${from}\n${asks ? "The sender can't go on without your answer. Send it with send_message, with thread set to the sender ID: your reply alone doesn't reach it."
                 : answers !== undefined ? "This answers what you asked. Go on with your work." + (owes ? " The sender still waits for your answer to its own question: send it with send_message, with thread set to the sender ID." : "")
                 : "If asked to reply, use send_message with thread set to the sender ID."}\n\n${text}`,
@@ -1467,7 +1498,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** Creates a thread for the agent of a running turn, holding `token`, and gives it `brief`. */
     const create = Effect.fn("Turns.create")(function* (
       token: string,
-      { title, brief, step, goals, files, testsOnly, model, mode, effort }: { readonly title: string; readonly brief: string; readonly step?: number } & Pick<Message, "goals" | "files" | "testsOnly"> & Partial<Choice>,
+      { title, brief, step, goals, files, testsOnly, ownCheckout = false, model, mode, effort }: { readonly title: string; readonly brief: string; readonly step?: number; readonly ownCheckout?: boolean | undefined } & Pick<Message, "goals" | "files" | "testsOnly"> & Partial<Choice>,
     ) {
       const from = yield* caller(token)
       const run = runs.get(from)!
@@ -1480,22 +1511,26 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         return yield* Effect.fail(plan.length ? `Your plan has steps 1 to ${plan.length}, not ${step}. Name one of those, or set the plan again with set_plan.` : "You have no plan yet, so there is no step to name. Call set_plan first, or leave step out.")
       const id = crypto.randomUUID()
       // Only builders need one: a thread that just reads works from the main checkout.
-      const worktree = worktrees !== undefined && mode !== "plan"
-      if (worktree) yield* worktrees.open(id)
+      const conversation = branchIn(entries)
+      // In a conversation with a branch of its own, a test needs one only to check out another commit.
+      const worktree = worktrees !== undefined && mode !== "plan" && (conversation === undefined || !testsOnly || ownCheckout)
+      if (worktree) yield* worktrees.open(id, false, conversation === undefined ? undefined : { lead: from, branch: conversation })
       // The parent's note comes first: a restart between the two finds no thread, not a lost one.
       yield* append(from, run, { _tag: "child", thread: id })
       const child = yield* fresh([])
       yield* append(id, child, { _tag: "title", text: title })
       yield* begin(id, child, {
-        prompt: jobPrompt(from, brief, worktree, { goals, files, testsOnly }),
+        prompt: jobPrompt(from, brief, worktree, { goals, files, testsOnly }, conversation),
         worktree,
+        conversation,
         choice: { model: model ?? asked.model, mode: mode ?? asked.mode, effort: effort ?? asked.effort ?? defaultEffort },
         hops: run.hops ?? 0,
         forwarded: true,
         from: [{ thread: from, turn: promptsOf(entries).length, at: yield* stamp, text: brief, step: step === undefined ? undefined : plan[step - 1]!.title, goals, files, ...(testsOnly && { testsOnly }) }],
         parent: from,
       })
-      return { id, note: worktree ? jobSent + " It started from the last commit, so it can't see uncommitted edits." : jobSent }
+      return { id, note: worktree ? jobSent + (conversation === undefined ? " It started from the last commit, so it can't see uncommitted edits." : " It started from the last commit of your branch, so it can't see uncommitted edits.")
+        : conversation === undefined ? jobSent : jobSent + " It works in your worktree, so leave the files there alone until then." }
     })
 
     /** The running turn that holds `token`, if its thread may have helpers. */
@@ -1590,11 +1625,17 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
 
     /** Lets the running turn that holds `token` run `command`, or holds it back and asks the user,
      * whichever thread it is: a helper's lead can't approve this. */
-    const guard = Effect.fn("Turns.guard")(function* (token: string, command: string) {
+    const guard = Effect.fn("Turns.guard")(function* (token: string, command: string, cwd?: string) {
       const id = yield* caller(token)
-      const question = riskOf(command)
-      if (question === undefined) return
       const run = runs.get(id)!
+      const first = promptsOf((yield* current(run)).entries)[0]
+      const main = first?.conversation === undefined || worktrees?.conversations === undefined ? {} : yield* Effect.gen(function* () {
+        const { cwd: own, root, target } = yield* worktrees.conversations!.home(first.worktree ? id : first.parent ?? id, first.conversation!)
+        return mainRiskOf(command, { cwd: cwd ?? own, own, root, worktrees: join(root, worktreesDir), target })
+      })
+      if (main.refused !== undefined) return yield* Effect.fail("Adeptus Code did not run this. " + main.refused)
+      const question = riskOf(command) ?? main.asked
+      if (question === undefined) return
       if (run.approved?.trim() === command.trim()) {
         run.approved = undefined
         return
@@ -1726,7 +1767,7 @@ delete process.env.ADEPTUS_CODE_THREADS
 /** The turns this server is running or has run, built once for the server in `appLayer`. */
 export class Turns extends Context.Service<Turns, Effect.Success<ReturnType<typeof makeTurns>>>()("harness/Turns") {
   // Threads are kept in the repository they work on, which .gitignore leaves out.
-  static readonly layer = Layer.effect(Turns, Effect.flatMap(makeWorktrees(), (worktrees) => makeTurns({ dir: threadsDir, messages: true, worktrees, browsers: join(process.cwd(), ".adeptus-code", "browser") })))
+  static readonly layer = (branches: boolean) => Layer.effect(Turns, Effect.flatMap(makeWorktrees(), (worktrees) => makeTurns({ dir: threadsDir, messages: true, worktrees, branches, browsers: join(process.cwd(), ".adeptus-code", "browser") })))
 }
 
 const cursor = Schema.decodeUnknownOption(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))

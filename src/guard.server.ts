@@ -1,4 +1,6 @@
-import { basename } from "node:path"
+import { lstatSync, realpathSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, join, resolve, sep } from "node:path"
 import { Match } from "effect"
 
 // What an agent may not run until the user approves it: rewriting or deleting what was pushed, and
@@ -337,16 +339,20 @@ const gitHubRisk = (args: ReadonlyArray<string>): string | undefined => {
   )
 }
 
+/** Gets each program that a script runs, with its arguments and the variables set in front of it. */
+type Visit = (program: string, args: ReadonlyArray<string>, set: ReadonlyArray<string>) => void
+
 /** Why one command needs the user, if it does. `depth` counts the commands it is inside. */
-const commandRisk = ({ words, input }: Command, depth: number): string | undefined => {
+const commandRisk = ({ words, input }: Command, depth: number, visit?: Visit): string | undefined => {
   const start = words.findIndex((word) => !leading.test(word))
   if (start < 0) return
   if (depth > 6) return "This runs a command inside a command too many times to check."
   const [first, ...args] = words.slice(start) as [string, ...Array<string>]
   // `npx wrangler@4` runs wrangler.
   const program = basename(first).replace(/(.)@.*$/, "$1").replace(/^(netlify-cli|firebase-tools)$/, (name) => name.split("-")[0]!)
-  const script = (text: string) => riskIn(text, depth + 1)
-  const command = (rest: ReadonlyArray<string>) => commandRisk({ words: [...rest], input }, depth + 1)
+  const script = (text: string) => riskIn(text, depth + 1, visit)
+  const command = (rest: ReadonlyArray<string>) => commandRisk({ words: [...rest], input }, depth + 1, visit)
+  visit?.(program, args, words.slice(0, start))
   const asks = args.some((word) => harmless.test(word))
 
   const packageRisk = (): string | undefined => {
@@ -454,8 +460,104 @@ const commandRisk = ({ words, input }: Command, depth: number): string | undefin
   )
 }
 
-const riskIn = (script: string, depth: number): string | undefined =>
-  commandsIn(script).map((command) => commandRisk(command, depth)).find((risk) => risk !== undefined)
+const riskIn = (script: string, depth: number, visit?: Visit): string | undefined =>
+  commandsIn(script).map((command) => commandRisk(command, depth, visit)).find((risk) => risk !== undefined)
 
 /** Why `command`, a shell script, needs the user's approval, or nothing if it doesn't. */
 export const riskOf = (command: string): string | undefined => riskIn(command, 0)
+
+/** Where a conversation's agents work, for `mainRiskOf`. */
+export interface Around {
+  /** The folder that the command starts in. */
+  readonly cwd: string
+  /** The worktree that is theirs. */
+  readonly own: string
+  /** The main folder, and where the worktrees are in it. */
+  readonly root: string
+  readonly worktrees: string
+  /** The branch that only the user merges into. */
+  readonly target: string
+}
+
+const real = (path: string) => {
+  try {
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
+}
+const isIn = (path: string, folder: string) => path === folder || path.startsWith(folder + sep)
+/** What makes a commit on the branch that is checked out, or moves it. */
+const moving = /^(commit|merge|pull|rebase|cherry-pick|revert|reset|am)$/
+const installs = /^(i|install|add|ci|clean-install|update|up|upgrade|remove|rm|uninstall|un|dedupe|prune|link)$/
+
+/** Why an agent of a conversation with a branch of its own may not run `command`, or may only once the user
+ * `asked` for it: nobody but the user merges into the main branch, commits in the main folder or pushes that
+ * branch. Neither may it change packages that other worktrees use. Like `riskOf`, it reads the command, not
+ * what that goes on to do. */
+export const mainRiskOf = (command: string, { cwd, own, root, worktrees, target }: Around): { readonly refused?: string; readonly asked?: string } => {
+  const [main, apart] = [real(root), real(worktrees)]
+  let refused: string | undefined
+  let asked: string | undefined
+  // Where the script is by now, or nothing once only the shell knows.
+  let at: string | undefined = cwd
+  const from = (dir: string | undefined, path: string) =>
+    /[$*?`]/.test(path) || path === "-" ? undefined
+      : path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1))
+      : path.startsWith("/") ? path : dir === undefined ? undefined : resolve(dir, path)
+  const named = (ref: string) => ref.replace(/^\+/, "").replace(/^refs\/heads\//, "") === target
+  const pushed = `This pushes ${target}, which only the user does.`
+
+  const git: Visit = (_, args, set) => {
+    const { options, rest: [sub = "", ...rest] } = opening(args, /^(-C|-c|--(git-dir|work-tree|namespace|exec-path|config-env))$/)
+    const value = (option: string, variable: string) => {
+      const index = options.findIndex((word) => word === option || word.startsWith(option + "="))
+      return index >= 0 ? options[index]!.split("=")[1] ?? options[index + 1] : set.findLast((word) => word.startsWith(variable + "="))?.slice(variable.length + 1)
+    }
+    let dir = options.reduce((dir, word, index) => word === "-C" ? from(dir, options[index + 1] ?? "") : dir, at)
+    const [work, repository] = [value("--work-tree", "GIT_WORK_TREE"), value("--git-dir", "GIT_DIR")]
+    // Its own `.git` says which checkout a command changes, whatever folder it runs in.
+    if (repository !== undefined) dir = from(dir, repository.replace(/\/\.git\/?$/, "") || "/")
+    else if (work !== undefined) dir = from(dir, work)
+    const where = dir === undefined ? undefined : real(dir)
+    const inMain = where !== undefined && isIn(where, main) && !(isIn(where, apart) && where !== apart)
+    const words = operands(rest, /^(-[oCcmbB]|--(push-option|repo|receive-pack|exec|depth))$/)
+    if (/^(push|send-pack)$/.test(sub)) {
+      const refs = words.slice(1)
+      const all = rest.some((word) => /^--(all|branches|mirror)$/.test(word))
+      const current = refs.length === 0 || refs.some((ref) => /^\+?(HEAD|@)$/.test(ref))
+      if (!rest.some((word) => word === "--dry-run" || word === "-n") && (all || refs.some((ref) => named(ref.split(":").at(-1)!)) || (current && (inMain || where === undefined)))) asked ??= pushed
+      return
+    }
+    const forced = sub === "branch" && rest.some((word) => /^(-[a-zA-Z]*[fMmDdC][a-zA-Z]*|--(force|move|delete|copy))$/.test(word)) && rest.some(named)
+    const taken = /^(fetch|pull)$/.test(sub) && words.slice(1).some((ref) => ref.includes(":") && named(ref.split(":").at(-1)!))
+    if (forced || taken || (sub === "update-ref" && (rest.includes("--stdin") || rest.some(named)))) refused ??= `This moves ${target}, and only the user merges into it.`
+    if (!moving.test(sub)) return
+    if (inMain) refused ??= `This changes ${target} in the main folder, and only the user merges into it. Commit in your worktree, ${own}, instead.`
+    if (where === undefined) refused ??= `It can't tell in which folder this git ${sub} runs, and it may not be the main one. Write the folder out in full, or run it by itself in your worktree.`
+  }
+  const packages: Visit = (program, args) => {
+    const [verb = program === "yarn" ? "install" : ""] = operands(args, /^(--(prefix|dir|cwd|filter|registry)|-C|-F)$/)
+    if (!installs.test(verb) || args.some((word) => /^(-g|--global|--dry-run|--help|-h)$/.test(word)) || at === undefined || !isIn(real(at), apart)) return
+    // The nearest one is what the package manager writes to.
+    for (let dir = real(at); isIn(dir, apart) && dir !== apart; dir = resolve(dir, "..")) {
+      const modules = join(dir, "node_modules")
+      try {
+        if (!lstatSync(modules).isSymbolicLink()) return
+        const copy = process.platform === "darwin" ? "cp -cR" : "cp -R --reflink=auto"
+        refused ??= `node_modules here is a link to the packages that others use too, and this would change those. First give this worktree its own copy, then run it again: rm '${modules}' && ${copy} '${real(modules)}' '${modules}'`
+        return
+      } catch {
+        // None here.
+      }
+    }
+  }
+  riskIn(command, 0, (program, args, set) => {
+    if (/^(cd|pushd)$/.test(program)) at = from(at, args.find((word) => word === "-" || !word.startsWith("-")) ?? "~")
+    else if (program === "popd") at = undefined
+    else if (program === "git") git(program, args, set)
+    else if (program === "gh" && args.includes("pr") && args.includes("merge")) asked ??= `This merges on GitHub, which only the user does.`
+    else if (/^(npm|pnpm|yarn|bun)$/.test(program)) packages(program, args, set)
+  })
+  return { ...(refused !== undefined && { refused }), ...(asked !== undefined && { asked }) }
+}

@@ -1,4 +1,5 @@
-import { join } from "node:path"
+import { connect } from "node:net"
+import { dirname, join } from "node:path"
 import { Effect, FileSystem, Option, Result, Schedule, Semaphore } from "effect"
 import { agentProcess } from "./agent.server"
 import { makeGit, type Answer } from "./git.server"
@@ -8,6 +9,10 @@ import type { Check } from "./threads"
 // Each builder that another thread creates works in a git worktree of its own, on its own branch,
 // so builders never touch the same files. Its finished work reaches the main checkout only as a
 // commit that already contains the target branch and passed the checks.
+//
+// A conversation is a thread that a person started, with its helpers. One that began while the switch
+// was on has a worktree and a branch too, made from the main branch. Its builders then start from that
+// branch and merge into it, and only the person merges the conversation into the main branch.
 
 /** Where the worktrees are, from the repository's root. Inside it, so `.gitignore` leaves them out
  * and the watcher of the main checkout sees them too. */
@@ -29,8 +34,43 @@ const makeTools = Effect.gen(function* () {
 type Tools = Effect.Success<typeof makeTools>
 const said = ({ out, err }: Answer) => (err || out || "git gave no reason.").slice(-1000)
 
-/** The branch a builder's work goes to: the one the main checkout was on when it began. */
-const targetOf = ({ git }: Pick<Tools, "git">, root: string, id: string) => Effect.map(git(root, "config", `branch.${branchOf(id)}.target`), ({ out }) => out)
+/** Where the work on a builder's or a conversation's `branch` goes: the branch that the main checkout was on
+ * when it began, or for a builder of a conversation, that one's branch. */
+const targetOf = ({ git }: Pick<Tools, "git">, root: string, branch: string) => Effect.map(git(root, "config", `branch.${branch}.target`), ({ out }) => out)
+
+/** The conversation that `branch` belongs to, by the thread that leads it, or "". */
+const conversationOf = ({ git }: Pick<Tools, "git">, root: string, branch: string) =>
+  branch === "" ? Effect.succeed("") : Effect.map(git(root, "config", `branch.${branch}.thread`), ({ out }) => out)
+
+/** The conversations' branches, by the thread that leads each. */
+const conversationBranches = ({ git }: Pick<Tools, "git">, root: string) =>
+  Effect.map(git(root, "config", "--get-regexp", "^branch\\..*\\.thread$"), ({ out }) => new Map(out.split("\n").filter(Boolean).map((line) => {
+    const [key = "", thread = ""] = line.split(" ")
+    return [thread, key.slice("branch.".length, -".thread".length)] as const
+  })))
+
+/** A branch's name for a conversation called `title`, such as "ship-the-settings-page", or "" when its first
+ * line has no letters that a branch can have. */
+export const branchName = (title: string) => {
+  const words = title.trim().split("\n")[0]!.normalize("NFKD").replace(/[\u0300-\u036f'’]/g, "").toLowerCase().match(/[a-z0-9]+/g) ?? []
+  let name = words[0]?.slice(0, 40) ?? ""
+  for (const word of words.slice(1)) {
+    if (name.length + 1 + word.length > 40) break
+    name += "-" + word
+  }
+  return name
+}
+
+/** Whether something listens on `port` of this machine. */
+const listens = (port: number) => Effect.callback<boolean>((resume) => {
+  const socket = connect(port, "localhost")
+  const answer = (used: boolean) => {
+    socket.destroy()
+    resume(Effect.succeed(used))
+  }
+  socket.once("connect", () => answer(true))
+  socket.once("error", () => answer(false))
+})
 
 /** The worktrees on disk, each with the commit its changes are counted from. */
 export const openWorktrees = (root = process.cwd()) =>
@@ -38,13 +78,14 @@ export const openWorktrees = (root = process.cwd()) =>
     const tools = yield* makeTools
     const { git, files, exists } = tools
     const ids = yield* Effect.orElseSucceed(files.readDirectory(join(root, worktreesDir)), (): Array<string> => [])
+    const branches = ids.length === 0 ? new Map<string, string>() : yield* conversationBranches(tools, root)
     const found = yield* Effect.forEach(ids, (id) =>
       Effect.gen(function* () {
         const cwd = pathOf(root, id)
         if (!(yield* exists(join(cwd, ".git")))) return []
         // While it resolves a conflict, its files also hold the target's changes, which aren't its own.
         const merging = yield* git(cwd, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")
-        const base = merging.ok ? merging : yield* git(cwd, "merge-base", "HEAD", yield* targetOf(tools, root, id))
+        const base = merging.ok ? merging : yield* git(cwd, "merge-base", "HEAD", yield* targetOf(tools, root, branches.get(id) ?? branchOf(id)))
         return base.ok ? [{ id, cwd, base: base.out }] : []
       }))
     return found.flat()
@@ -73,6 +114,22 @@ const conflictsIn = Effect.fnUntraced(function* ({ git, files }: Tools, cwd: str
 /** How the reason ends when work is held back by a conflict, and only then. */
 export const resolveMarkers = " The conflict markers are in its worktree: resolve them, then git add and git commit."
 
+/** How the reason starts when only edits in the conversation's worktree were in the way. The server tries
+ * again by itself once they are gone. */
+export const inTheWay = "Its commander has uncommitted changes in the way"
+
+/** Where a conversation's worktree is, and what its agents must know of it. */
+export interface Home {
+  readonly cwd: string
+  readonly root: string
+  readonly branch: string
+  readonly target: string
+  /** The port that is this worktree's own. */
+  readonly port?: number | undefined
+  /** Where the project's DevTools answer on that port, if it has them. */
+  readonly devtools?: string | undefined
+}
+
 /** What became of a builder's finished work. */
 export interface Landed {
   readonly ok: boolean
@@ -85,7 +142,8 @@ export interface Landed {
 
 export interface WorktreesOptions {
   readonly root?: string
-  /** The commands that must pass before work is merged. */
+  /** The commands that must pass before work is merged. Only the first runs on what a builder merges into
+   * its conversation: the others run on the conversation as a whole. */
   readonly checks?: ReadonlyArray<ReadonlyArray<string>>
 }
 
@@ -95,10 +153,12 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     const { git, files, exists } = tools
     // One merge at a time: each is checked against the work merged before it.
     const merging = yield* Semaphore.make(1)
+    // The same for each conversation, by the thread that leads it, so that one never waits for another's checks.
+    const joining = new Map<string, Semaphore.Semaphore>()
     const path = (id: string) => pathOf(root, id)
     /** Builder `id`'s link to the dependencies, and the folder it leads to. Claude Code allows a
      * read through a link only when its rules match both. */
-    const modules = (id: string) => [path(id), root].map((dir) => join(dir, "node_modules"))
+    const modules = (id: string, lead?: string) => [path(id), ...(lead === undefined || lead === id ? [] : [path(lead)]), root].map((dir) => join(dir, "node_modules"))
     const clean = (cwd: string) => Effect.map(git(cwd, "status", "--porcelain"), ({ ok, out }) => ok && out === "")
 
     // Asked of git, since a merge resolved to the builder's own side leaves a clean status.
@@ -111,23 +171,55 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     // has none. Only `aim` changes it.
     const targets = new Map<string, string>()
 
-    /** Records that builder `id`'s work goes to the branch the main checkout is on. Git refuses while
-     * someone else writes its config, as when several builders start at once, so it tries again. */
-    const aim = Effect.fnUntraced(function* (id: string) {
-      const name = yield* currentBranch
-      yield* git(root, "config", `branch.${branchOf(id)}.target`, name).pipe(
-        Effect.flatMap((set) => (set.ok ? Effect.void : Effect.fail("Could not record where its work goes: " + said(set)))),
-        Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 60 }),
-      )
+    /** Git refuses while someone else writes its config, as when several builders start at once, so it
+     * tries again. */
+    const configure = (key: string, value: string) => git(root, "config", key, value).pipe(
+      Effect.flatMap((set) => (set.ok ? Effect.void : Effect.fail("Could not record where its work goes: " + said(set)))),
+      Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 60 }),
+    )
+    /** Records that builder `id`'s work goes to `branch`, or else to the one the main checkout is on. */
+    const aim = Effect.fnUntraced(function* (id: string, branch?: string) {
+      const name = branch ?? (yield* currentBranch)
+      yield* configure(`branch.${branchOf(id)}.target`, name)
       targets.set(id, name)
       return name
     })
     /** Where builder `id`'s work goes. A builder from before `aim` tried again can have no record. */
-    const aimed = (id: string) => Effect.flatMap(targetOf(tools, root, id), (name) => (name === "" ? aim(id) : Effect.succeed(name)))
+    const aimed = (id: string, branch?: string) => Effect.flatMap(targetOf(tools, root, branchOf(id)), (name) => (name === "" ? aim(id, branch) : Effect.succeed(name)))
+
+    // Two worktrees made at once may not get the same port.
+    const numbering = yield* Semaphore.make(1)
+    /** Gives `branch`'s worktree a port that nothing uses, and keeps it for as long as the folder is there. */
+    const number = (branch: string) => Effect.gen(function* () {
+      if ((yield* git(root, "config", `branch.${branch}.port`)).ok) return
+      const taken = new Set((yield* git(root, "config", "--get-regexp", "^branch\\..*\\.port$")).out.split("\n").map((line) => Number(line.split(" ")[1])))
+      for (let port = 5400; port < 6000; port++) {
+        if (taken.has(port) || (yield* listens(port))) continue
+        return yield* configure(`branch.${branch}.port`, String(port))
+      }
+    }).pipe(Semaphore.withPermit(numbering), Effect.ignore)
+
+    /** Gives the new worktree `cwd` what git doesn't copy from the checkout `source`: a link to its packages, and
+     * its settings, the `.env` files that git ignores, beside any file that it tracks. */
+    const furnish = Effect.fnUntraced(function* (cwd: string, source: string, branch: string) {
+      const packages = join(source, "node_modules")
+      if (yield* exists(packages)) yield* Effect.ignore(files.symlink(packages, join(cwd, "node_modules")))
+      const tracked = (yield* git(source, "ls-files", "-z")).out.split("\0").filter(Boolean)
+      for (const dir of new Set([".", ...tracked.map((path) => dirname(path))])) {
+        const names = yield* Effect.orElseSucceed(files.readDirectory(join(source, dir)), (): Array<string> => [])
+        for (const name of names.filter((name) => name.startsWith(".env"))) {
+          const [from, to] = [join(source, dir, name), join(cwd, dir, name)]
+          if (!(yield* git(source, "check-ignore", "-q", "--", join(dir, name))).ok || (yield* exists(to))) continue
+          yield* files.copy(from, to).pipe(Effect.catch((error) => Effect.logWarning(`Could not copy ${from} to a worktree`, error.message)))
+        }
+      }
+      yield* number(branch)
+    })
 
     /** Makes builder `id`'s worktree, or brings the one it has up to date when nothing is in the way.
-     * A conflict is undone, unless `keepConflict` leaves it for the builder to resolve. */
-    const open = Effect.fn("Worktrees.open")(function* (id: string, keepConflict = false) {
+     * A conflict is undone, unless `keepConflict` leaves it for the builder to resolve. A builder of a
+     * conversation starts from the branch of that one, `into`. */
+    const open = Effect.fn("Worktrees.open")(function* (id: string, keepConflict = false, into?: { readonly lead: string; readonly branch: string }) {
       const cwd = path(id)
       const branch = branchOf(id)
       if (yield* exists(join(cwd, ".git"))) {
@@ -136,7 +228,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
           // It can have checked out another commit, to look at it or test it.
           // Its own branch is gone when it renamed that, and starts again from the same commit.
           if ((yield* git(cwd, "symbolic-ref", "--short", "HEAD")).out !== branch && !(yield* git(cwd, "switch", branch)).ok) yield* git(cwd, "switch", "-c", branch)
-          const target = yield* aimed(id)
+          const target = yield* aimed(id, into?.branch)
           const merged = yield* git(cwd, "merge", "--no-edit", target)
           const kept = !merged.ok && keepConflict && (yield* conflictsIn(tools, cwd, target)).length > 0
           if (!merged.ok && !kept) yield* git(cwd, "merge", "--abort")
@@ -147,9 +239,13 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       yield* git(root, "worktree", "prune")
       const known = (yield* git(root, "show-ref", "--verify", "--quiet", "refs/heads/" + branch)).ok
       // First, so that no worktree is left without it.
-      yield* known ? aimed(id) : aim(id)
-      const added = yield* git(root, "worktree", "add", ...(known ? [cwd, branch] : ["-b", branch, cwd]))
+      yield* known ? aimed(id, into?.branch) : aim(id, into?.branch)
+      const added = yield* git(root, "worktree", "add", ...(known ? [cwd, branch] : ["-b", branch, cwd, ...(into === undefined ? [] : ["--no-track", "refs/heads/" + into.branch])]))
       if (!added.ok) return yield* Effect.fail("Could not make a worktree: " + said(added))
+      if (into !== undefined) {
+        yield* furnish(cwd, path(into.lead), branch)
+        return cwd
+      }
       // The checks need the dependencies, which git doesn't copy.
       const [link, target] = modules(id) as [string, string]
       if (yield* exists(target)) yield* Effect.ignore(files.symlink(target, link))
@@ -160,7 +256,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     const unfinishedMerge = Effect.fn("Worktrees.unfinishedMerge")(function* (id: string) {
       const cwd = path(id)
       if (!(yield* midMerge(cwd))) return Option.none<string>()
-      const target = yield* targetOf(tools, root, id)
+      const target = yield* targetOf(tools, root, branchOf(id))
       const conflicts = yield* conflictsIn(tools, cwd, target)
       const found = conflicts.length > 0
         ? `, with conflicts in ${conflicts.join(", ")}. As part of your work, resolve the conflict markers, then git add and git commit.`
@@ -170,7 +266,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
 
     const target = (id: string) => Effect.suspend(() => {
       const known = targets.get(id)
-      return known !== undefined ? Effect.succeed(known) : Effect.tap(targetOf(tools, root, id), (name) => Effect.sync(() => {
+      return known !== undefined ? Effect.succeed(known) : Effect.tap(targetOf(tools, root, branchOf(id)), (name) => Effect.sync(() => {
         // `aim` may have recorded one while git answered.
         if (!targets.has(id)) targets.set(id, name)
       }))
@@ -211,6 +307,12 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     const conflicted = (target: string, files: ReadonlyArray<string>) =>
       held(`It conflicts with ${target} in ${files.join(", ")}.${resolveMarkers}`)
 
+    /** Moves the checkout at `cwd` on to `commit`, which contains what it is on. Git refuses instead of
+     * overwriting an edit there, and instead of leaving out a commit that arrived meanwhile, also from another
+     * copy of this app. An agent or a person can be running git there at the same moment. */
+    const advance = (cwd: string, commit: string) => git(cwd, "merge", "--ff-only", "--no-autostash", commit).pipe(
+      Effect.repeat({ schedule: Schedule.spaced("250 millis"), times: 20, while: ({ ok, err }) => !ok && /index\.lock|cannot lock ref/i.test(err) }))
+
     /** Merges builder `id`'s commits into the branch it started from, once they pass the checks
      * together with everything already there. The target is left alone unless all of it works.
      * Only waiting and the checks can be interrupted, so a merge is never cut in half: `restore`
@@ -222,6 +324,10 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         const found = yield* Effect.result(aimed(id))
         if (Result.isFailure(found)) return held(found.failure)
         const target = found.success
+        const lead = yield* conversationOf(tools, root, target)
+        // Where the target is checked out.
+        const home = lead === "" ? root : path(lead)
+        if (lead !== "" && !(yield* exists(join(home, ".git")))) return held(`The conversation it belongs to has no worktree any more. Its work stays on its branch, ${branchOf(id)}.`)
         // Another commit that it checked out isn't its work.
         const branch = yield* git(cwd, "symbolic-ref", "--short", "HEAD")
         if (branch.out !== branchOf(id)) {
@@ -246,7 +352,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
             return held(`${target} could not be merged into it: ${said(merged)}`)
           }
           const ran: Array<Check> = []
-          for (const check of checks) {
+          for (const check of lead === "" ? checks : checks.slice(0, 1)) {
             const failed = yield* restore(failure(check, cwd))
             const command = check.join(" ")
             if (Option.isSome(failed)) return { ...held(failed.value.reason), checks: [...ran, { command, ok: false, error: failed.value.error?.trim().slice(0, 500) }] }
@@ -255,20 +361,25 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
           // What was checked is what is merged, so a check may not leave edits behind.
           if (!(yield* clean(cwd))) return held("The checks changed files that git tracks. Commit those changes, or undo them.")
           const commit = (yield* git(cwd, "rev-parse", "HEAD")).out
-          const current = yield* git(root, "symbolic-ref", "--short", "HEAD")
-          if (current.out !== target) return held(`The main checkout is no longer on ${target}. Switch it back to merge this work.`)
-          const moved = yield* git(root, "merge", "--ff-only", commit)
+          const current = yield* git(home, "symbolic-ref", "--short", "HEAD")
+          if (current.out !== target) return held(`${lead === "" ? "The main checkout" : "The commander's worktree"} is no longer on ${target}. Switch it back to merge this work.`)
+          const moved = yield* lead === "" ? git(root, "merge", "--ff-only", commit) : advance(home, commit)
           if (moved.ok) return { ok: true, commit: commit.slice(0, 7) } satisfies Landed
           const behind = (yield* git(root, "merge-base", "--is-ancestor", target, commit)).ok
+          if (behind && lead !== "") return held(`${inTheWay}, so its work waits on its branch, ${branchOf(id)}. Once those are committed or undone and that turn is over, the server merges it: ${said(moved)}`)
           if (behind) return held(`The main checkout has uncommitted changes in the way: ${said(moved)}`)
         }
         return held(`${target} kept changing while the checks ran. Try again.`)
       })
-      return Effect.acquireUseRelease(
-        restore(Semaphore.take(merging, 1)),
-        () => attempt,
-        () => Semaphore.release(merging, 1),
-      )
+      return Effect.flatMap(Effect.flatMap(targetOf(tools, root, branchOf(id)), (target) => conversationOf(tools, root, target)), (lead) => {
+        const lock = lead === "" ? merging : joining.get(lead) ?? Semaphore.makeUnsafe(1)
+        if (lead !== "") joining.set(lead, lock)
+        return Effect.acquireUseRelease(
+          restore(Semaphore.take(lock, 1)),
+          () => attempt,
+          () => Semaphore.release(lock, 1),
+        )
+      })
     }
 
     /** Removes builder `id`'s worktree. Work that was never merged stays on its branch. */
@@ -284,10 +395,99 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         }
         yield* git(root, "worktree", "remove", "--force", cwd)
       }
-      const target = yield* targetOf(tools, root, id)
+      const target = yield* targetOf(tools, root, branchOf(id))
       if (target !== "" && (yield* git(root, "merge-base", "--is-ancestor", branch, target)).ok) yield* git(root, "branch", "-D", branch)
     }, Effect.uninterruptible)
 
-    return { path, modules, open, unfinishedMerge, land, remove, target, checks: checks.map((check) => check.join(" ")) }
+    /** Makes the worktree of the conversation that thread `id` leads, on a new branch named after `title`, and
+     * answers with that branch. Its name never changes, also when the thread gets another one. */
+    const begin = Effect.fn("Conversations.begin")(function* (id: string, title: string) {
+      const target = yield* Effect.mapError(currentBranch, () => "The main folder isn't on a branch, so there is nothing to start from. Switch it to one, then try again.")
+      yield* git(root, "worktree", "prune")
+      const cwd = path(id)
+      const slug = branchName(title)
+      // One word can also be a name that git knows, such as "head" or a commit.
+      const base = slug.includes("-") ? slug : [slug || "conversation", id.slice(0, 4)].join("-")
+      for (let nth = 1; nth <= 50; nth++) {
+        const branch = nth === 1 ? base : nth === 50 ? `${base}-${id}` : `${base}-${nth}`
+        const taken = (yield* git(root, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")).out.toLowerCase().split("\n")
+          .map((ref) => ref.replace(/^refs\/(heads|remotes\/[^/]+)\//, ""))
+        // Git keeps no branch beside others that are in a folder of its name.
+        const clashes = (names: ReadonlyArray<string>) => names.some((name) => name === branch || name.startsWith(branch + "/"))
+        if (clashes(taken)) continue
+        const added = yield* git(root, "worktree", "add", "--no-track", "-b", branch, cwd, "refs/heads/" + target)
+        // Another copy of the app can have taken the name since.
+        if (!added.ok && (yield* git(root, "show-ref", "--verify", "--quiet", "refs/heads/" + branch)).ok) continue
+        if (!added.ok) return yield* Effect.fail("Could not make a worktree: " + said(added))
+        yield* configure(`branch.${branch}.target`, target)
+        yield* configure(`branch.${branch}.thread`, id)
+        yield* furnish(cwd, root, branch)
+        return branch
+      }
+      return yield* Effect.fail("Could not find a free name for a branch.")
+    }, Effect.uninterruptible)
+
+    const contains = (cwd: string, commit: string, branch: string) => Effect.map(git(cwd, "merge-base", "--is-ancestor", commit, branch), ({ ok }) => ok)
+    const targetFor = (branch: string) => Effect.flatMap(targetOf(tools, root, branch), (name) => name === "" ? Effect.orElseSucceed(currentBranch, () => "") : Effect.succeed(name))
+
+    /** Makes the worktree of a conversation again if it is gone, in the same place. For its commander's turn it
+     * also goes on from the newest target when all of its own work is in there. Edits stay as they are. */
+    const reopen = Effect.fn("Conversations.reopen")(function* (id: string, branch: string, turn: boolean) {
+      const cwd = path(id)
+      const ref = "refs/heads/" + branch
+      const target = yield* targetFor(branch)
+      if (!(yield* exists(join(cwd, ".git")))) {
+        yield* git(root, "worktree", "prune")
+        const known = (yield* git(root, "show-ref", "--verify", "--quiet", ref)).ok
+        const added = yield* git(root, "worktree", "add", ...(known ? [cwd, branch] : ["--no-track", "-b", branch, cwd, "refs/heads/" + target]))
+        if (!added.ok) return yield* Effect.fail("Could not make its worktree again: " + said(added))
+        // Git forgets these with the branch.
+        yield* configure(`branch.${branch}.target`, target)
+        yield* configure(`branch.${branch}.thread`, id)
+        yield* furnish(cwd, root, branch)
+      } else if (!turn) return cwd
+      if (yield* midMerge(cwd)) return cwd
+      if ((yield* git(cwd, "symbolic-ref", "--short", "HEAD")).out !== branch && (yield* clean(cwd))) {
+        // It looked at another commit. One that only its HEAD holds isn't left behind.
+        if (!(yield* git(root, "show-ref", "--verify", "--quiet", ref)).ok) yield* git(cwd, "switch", "-c", branch)
+        else if (yield* contains(cwd, "HEAD", ref)) yield* git(cwd, "switch", branch)
+      }
+      if ((yield* git(cwd, "symbolic-ref", "--short", "HEAD")).out === branch && (yield* contains(cwd, "HEAD", "refs/heads/" + target))) yield* advance(cwd, "refs/heads/" + target)
+      return cwd
+    }, Effect.uninterruptible)
+
+    /** What an agent of the conversation on `branch` must know of where it works: the worktree of thread `id`,
+     * which is on `own`. */
+    const home = Effect.fn("Conversations.home")(function* (id: string, branch: string, own = branch) {
+      const cwd = path(id)
+      const port = Number((yield* git(root, "config", `branch.${own}.port`)).out) || undefined
+      const servers = yield* Effect.orElseSucceed(files.readFileString(join(cwd, ".mcp.json")), () => "")
+      const devtools = port !== undefined && servers.includes("/__adeptus/mcp") ? `http://localhost:${port}/__adeptus/mcp` : undefined
+      return { cwd, root, branch, target: yield* targetFor(branch), port, devtools } satisfies Home
+    })
+
+    /** Removes the worktree of a conversation that is deleted. What isn't merged stays on its branch. */
+    const discard = Effect.fn("Conversations.discard")(function* (id: string, branch: string) {
+      const cwd = path(id)
+      if (yield* exists(join(cwd, ".git"))) {
+        if (!(yield* clean(cwd)) || (yield* midMerge(cwd))) {
+          yield* git(cwd, "add", "-A")
+          const saved = yield* git(cwd, "commit", "--no-verify", "-m", "Unfinished work of a deleted thread")
+          if (!saved.ok) return yield* Effect.logWarning(`Kept ${cwd}: its changes could not be saved.`, said(saved))
+        }
+        // A commit on no branch, or on another one, can't be found again once the folder is gone.
+        if (!(yield* contains(cwd, "HEAD", "refs/heads/" + branch)) && !(yield* git(cwd, "branch", `${branch}-${id.slice(0, 8)}`, "HEAD")).ok)
+          return yield* Effect.logWarning(`Kept ${cwd}: its commit is on no branch.`)
+        yield* git(root, "worktree", "remove", "--force", cwd)
+      }
+      const target = yield* targetOf(tools, root, branch)
+      if (target !== "" && (yield* contains(root, "refs/heads/" + branch, "refs/heads/" + target))) yield* git(root, "branch", "-D", branch)
+    }, Effect.uninterruptible)
+
+    const conversations = { begin, reopen, home, discard }
+    return { path, modules, open, unfinishedMerge, land, remove, target, checks: checks.map((check) => check.join(" ")), conversations }
   })
-export type Worktrees = Effect.Success<ReturnType<typeof makeWorktrees>>
+type Made = Effect.Success<ReturnType<typeof makeWorktrees>>
+export type Conversations = Made["conversations"]
+/** Without `conversations`, every thread that a person starts works in the main checkout. */
+export type Worktrees = Omit<Made, "conversations"> & { readonly conversations?: Conversations }

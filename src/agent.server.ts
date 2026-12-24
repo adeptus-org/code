@@ -1,6 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { Effect } from "effect"
 import type { Mode } from "./threads"
+import type { Home } from "./worktree.server"
 
 /** Limit the trace kept for any one tool input or result. */
 export const clip = (text: string) => text.length > 20_000 ? text.slice(0, 20_000) + "\n… cut short" : text
@@ -104,17 +105,44 @@ const askInstructions =
   "Decide yourself what they didn't reserve for themselves, and don't use ask_user for optional follow-ups or offers of more work."
 
 /** Told to a thread that can have helpers. Without it, agents do everything themselves, however large. */
-const leadInstructions = [
+const leadInstructions = (home?: Home) => [
   "You lead the work in this thread. The user says what they want, and you decide who does it: they don't have to ask for helpers. What they or the project's guidance files say about this comes first.",
   [
     "- Answer questions and make changes of a few lines yourself.",
     "- Give every larger change to a helper with create_thread, so that the user can still talk to you while it is built. Parts that change different files go to one helper each, at the same time. Parts that change the same files go to one helper, and so do a change, its tests and its docs.",
-    "- After a helper's change is merged, start another helper with tests_only to test it the way a user would. The helper that built it doesn't test it for you.",
+    home === undefined
+      ? "- After a helper's change is merged, start another helper with tests_only to test it the way a user would. The helper that built it doesn't test it for you."
+      : "- After a helper's change is in your branch, start another helper with tests_only to test it the way a user would. It works in your worktree, so don't change files while it tests. The helper that built it doesn't test it for you.",
     "- Send what the test finds to the helper that built it, then have the same tester check the fix. When the same change fails its test three times, ask the user.",
     "- The work is done once its test passes. Then tell the user what changed, and what nobody could test.",
   ].join("\n"),
 ].join("\n\n")
 
-/** What an agent is told besides its prompt, by the tools its turn has. */
-export const standingInstructions = ({ has }: ReturnType<typeof toolsFor>) =>
-  askInstructions + (has.includes("create_thread") ? "\n\n" + leadInstructions : "")
+/** Told to each thread of a conversation with a branch of its own. */
+const homeInstructions = ({ has }: ReturnType<typeof toolsFor>, { cwd, root, branch, target, port, devtools }: Home) => {
+  const helper = has.includes("goal_done")
+  return [
+    helper
+      ? `This conversation has a branch of its own, ${branch}, made from ${target}. You work in the git worktree ${cwd}.`
+      : `This conversation works in a git worktree of its own, ${cwd}, on the branch ${branch}, made from ${target}. The user's own checkout of ${target} is the main folder, ${root}. Leave that folder alone.`,
+    [
+      ...(helper ? [] : [
+        "- Commit what you change with git add and git commit before your turn ends. Uncommitted changes keep the conversation from being merged.",
+        `- What a helper commits is merged into your branch, not into ${target}, after a type check. It can't overwrite edits that you haven't committed, so it waits for those.`,
+        `- When your turn is over and no helper works, the server brings ${target} into your branch and runs all of the checks there. You are told when they fail or when ${target} conflicts, and then you fix it here.`,
+        "- When those pass, the user can merge the whole conversation. Say what is ready, and don't say that it is merged.",
+      ]),
+      `- Only the user merges into ${target}. Never merge or commit in the main folder and never push ${target}: the server refuses that. When the user asks you to push ${target}, run a plain git push origin ${target} by itself, and they get to approve it.`,
+      ...(port === undefined ? [] : [
+        `- Port ${port} is this worktree's own. Start a dev server only there, such as with --port ${port} --strictPort, since the usual port belongs to the main folder. Start it as a command by itself, with nothing chained, piped or set in front, run it with your shell tool's own background option or session, never with nohup or &, and stop it before your turn ends.`,
+      ]),
+      ...(devtools === undefined ? [] : [`- The DevTools of your dev server answer at ${devtools}. The adeptus tools in your session belong to the main folder's server and don't show your changes.`]),
+      "- node_modules is a link to packages that others use too. Before you add, upgrade or remove a package, give the worktree its own copy. The server holds back such a command until then and says how.",
+    ].join("\n"),
+  ].join("\n")
+}
+
+/** What an agent is told besides its prompt, by the tools its turn has and the conversation it is in, if that
+ * has a branch of its own. */
+export const standingInstructions = (tools: ReturnType<typeof toolsFor>, home?: Home) =>
+  [askInstructions, ...(tools.has.includes("create_thread") ? [leadInstructions(home)] : []), ...(home === undefined ? [] : [homeInstructions(tools, home)])].join("\n\n")

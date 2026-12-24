@@ -7,7 +7,8 @@ import { Effect, Exit, Option, Schedule, Scope } from "effect"
 import { expect, it } from "@effect/vitest"
 import { live } from "./live.fake"
 import { makeTurns } from "./turns.server"
-import { branchOf, makeWorktrees, openWorktrees } from "./worktree.server"
+import type { ThreadSummary } from "./threads"
+import { branchName, branchOf, makeWorktrees, openWorktrees } from "./worktree.server"
 
 // Real git in a temporary repository. Its one check fails while a file named "broken" exists.
 const repository = Effect.acquireRelease(
@@ -598,3 +599,202 @@ live("stops the checks of a crew for good, also when one helper asked another", 
     expect(yield* received).toHaveLength(3)
     yield* two.shutdown
   }), 60_000)
+
+// ---------------------------------------------------------------- Conversations with a branch of their own
+
+const build = { mode: "build", model: "default", effort: "medium" } as const
+interface Called {
+  readonly token: string
+  readonly prompt: string
+  readonly cwd: string
+  readonly args: ReadonlyArray<string>
+}
+
+/** A server with the switch on, in a repository of its own. The stand-in agent runs each line of its prompt
+ * that starts with "SH ", where it works, and with "HOLD" it goes on until `release`. The checks write their
+ * names to `ran`, and fail while a file named "broken" exists. */
+const conversing = Effect.gen(function* () {
+  const { dir, git, write } = yield* repository
+  const kept = join(dir, ".adeptus-code")
+  const [calls, ran, gate] = [join(kept, "calls"), join(kept, "ran"), join(kept, "gate")]
+  yield* Effect.promise(async () => {
+    await mkdir(join(kept, "threads"), { recursive: true })
+    await writeFile(calls, "")
+    await writeFile(ran, "")
+  })
+  const script = `
+    const fs = require("node:fs"), { execSync } = require("node:child_process"), calls = ${JSON.stringify(calls)}
+    const token = JSON.parse(process.argv[process.argv.indexOf("--mcp-config") + 1]).mcpServers["adeptus-code"].headers.Authorization.slice(7)
+    const say = (line) => console.log(JSON.stringify(line))
+    let prompt = ""
+    process.stdin.on("data", (c) => (prompt += c)).on("end", () => {
+      say({ type: "system", subtype: "init", model: "m", session_id: "s" })
+      const last = prompt.slice(prompt.lastIndexOf("Current request:") + 1)
+      const results = last.includes("Results from the threads")
+      for (const [, command] of results ? [] : last.matchAll(/^SH (.*)$/gm)) execSync(command, { stdio: "pipe" })
+      fs.appendFileSync(calls, JSON.stringify({ token, prompt, cwd: process.cwd(), args: process.argv.slice(1) }) + "\\n")
+      const end = () => say({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 })
+      if (results || !last.includes("HOLD")) return end()
+      const timer = setInterval(() => { if (fs.existsSync(calls + token)) { clearInterval(timer); end() } }, 10)
+    })`
+  const named = (name: string) => [process.execPath, "-e", `const fs = require("node:fs"), end = () => {
+    fs.appendFileSync(${JSON.stringify(ran)}, ${JSON.stringify(name + "\n")})
+    if (fs.existsSync("broken")) { console.log("a.test.ts broke"); process.exit(1) }
+    process.exit(0)
+  }
+  if (!fs.existsSync(${JSON.stringify(gate)})) end()
+  else setInterval(() => { if (!fs.existsSync(${JSON.stringify(gate)})) end() }, 10)`]
+  const start = (branches = true) => Effect.gen(function* () {
+    const scope = yield* Scope.make()
+    const worktrees = yield* makeWorktrees({ root: dir, checks: [named("types"), named("tests")] })
+    const turns = yield* Scope.provide(makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir: join(kept, "threads"), messages: true, worktrees, branches }), scope)
+    yield* turns.resume
+    return { turns, worktrees, shutdown: Scope.close(scope, Exit.void) }
+  })
+  const received = Effect.promise(async () => (await readFile(calls, "utf8")).split("\n").filter(Boolean).map((line): Called => JSON.parse(line)))
+  const call = (part: string) => received.pipe(Effect.map((all) => all.find(({ prompt }) => prompt.includes(part))),
+    Effect.delay("10 millis"), Effect.repeat({ until: (found) => found !== undefined }), Effect.timeout("30 seconds"), Effect.map((found) => found!))
+  const release = ({ token }: Called) => Effect.promise(() => writeFile(calls + token, ""))
+  const branchAt = (cwd: string) => git(cwd, "branch", "--show-current")
+  return { dir, git, write, start, received, call, release, branchAt, gate, ran: text(kept, "ran") }
+})
+type Turns = Effect.Success<ReturnType<typeof makeTurns>>
+/** A thread's summary, once `until` holds for it. */
+const reach = (turns: Turns, id: string, until: (thread: ThreadSummary) => boolean) =>
+  Effect.suspend(() => Option.getOrThrow(turns.get(id))).pipe(Effect.delay("10 millis"), Effect.repeat({ until }), Effect.timeout("30 seconds"))
+const rests = ({ state }: ThreadSummary) => state !== "running"
+const commits = (file: string, text = file) => `SH echo ${text} > ${file} && git add -A && git commit -qm "${file}"`
+
+it("names a branch after a conversation's first line", () => {
+  expect(branchName("Ship the settings page\nand more")).toBe("ship-the-settings-page")
+  expect(branchName("  Añade un botón: “Café”, don't wait! ")).toBe("anade-un-boton-cafe-dont-wait")
+  expect(branchName("Move every one of the settings to a page that people can find")).toBe("move-every-one-of-the-settings-to-a-page")
+  expect(branchName("日本語")).toBe("")
+})
+
+live("gives a new conversation its own worktree before its first turn, and its builders merge into that branch", () =>
+  Effect.gen(function* () {
+    const { dir, git, start, call, release, branchAt, ran } = yield* conversing
+    yield* Effect.promise(async () => {
+      await writeFile(join(dir, ".gitignore"), "node_modules\n.adeptus-code/\n.env*\n")
+      await writeFile(join(dir, ".env"), "KEY=1\n")
+      await writeFile(join(dir, ".mcp.json"), `{"mcpServers":{"adeptus":{"type":"http","url":"http://localhost:5176/__adeptus/mcp"}}}`)
+    })
+    git(dir, "add", "-A")
+    git(dir, "commit", "-qm", "settings")
+    const first = git(dir, "rev-parse", "main")
+    const { turns, worktrees } = yield* start()
+    // Also in Plan mode, since it can't move later.
+    const planned = yield* turns.start("Fix it", { ...build, mode: "plan" })
+    const plan = yield* call("Fix it")
+    expect(plan.cwd).toBe(git(worktrees.path(planned), "rev-parse", "--show-toplevel"))
+    expect(branchAt(plan.cwd)).toBe("fix-it")
+    // A name is taken once.
+    const lead = yield* turns.start("Fix it\nHOLD", build)
+    const leading = yield* call("HOLD")
+    expect(branchAt(leading.cwd)).toBe("fix-it-2")
+    expect(git(leading.cwd, "status", "--porcelain")).toBe("")
+    expect(yield* text(leading.cwd, ".env")).toBe("KEY=1\n")
+    expect(existsSync(join(leading.cwd, "node_modules"))).toBe(true)
+    // Each has a port of its own, and is told so.
+    const ports = ["fix-it", "fix-it-2"].map((branch) => git(dir, "config", `branch.${branch}.port`))
+    expect(new Set(ports).size).toBe(2)
+    const told = leading.args[leading.args.indexOf("--append-system-prompt") + 1]!
+    expect(told).toContain(`on the branch fix-it-2, made from main`)
+    expect(told).toContain(`http://localhost:${ports[1]}/__adeptus/mcp`)
+    expect(leading.args.join(" ")).toContain("/api/mcp/conversation")
+    // A new name for the thread leaves the branch as it is.
+    yield* turns.rename(lead, "Something else")
+
+    const builder = yield* turns.create(leading.token, { title: "Builder", brief: commits("b.txt") })
+    const building = yield* call("b.txt")
+    expect(building.prompt).toContain("made from this conversation's branch, fix-it-2")
+    expect(yield* reach(turns, builder.id, rests)).toMatchObject({ worktree: { state: "merged", target: "fix-it-2" } })
+    expect(yield* text(leading.cwd, "b.txt")).toBe("b.txt\n")
+    // Only the type check ran, and main is as it was.
+    expect(yield* ran).toBe("types\n")
+    expect(git(dir, "rev-parse", "main")).toBe(first)
+    expect(existsSync(join(dir, "b.txt"))).toBe(false)
+
+    // One that only reads or tests is where the commander is. One that checks out another commit isn't.
+    yield* turns.create(leading.token, { title: "Tester", brief: "Look at it", testsOnly: true })
+    const looking = yield* call("Look at it")
+    expect(looking.cwd).toBe(leading.cwd)
+    expect(looking.prompt).toContain("You work in the worktree of your commander")
+    yield* turns.create(leading.token, { title: "Reader", brief: "Read it", mode: "plan" })
+    expect((yield* call("Read it")).cwd).toBe(leading.cwd)
+    const comparing = yield* turns.create(leading.token, { title: "Comparer", brief: "SH git checkout -q " + first + "\nCompare", testsOnly: true, ownCheckout: true })
+    expect((yield* call("Compare")).cwd).toMatch(new RegExp(comparing.id + "$"))
+    expect((yield* reach(turns, comparing.id, rests)).worktree).toBeUndefined()
+
+    // Deleted, its work that isn't on main stays on its branch.
+    yield* release(leading)
+    yield* reach(turns, lead, rests)
+    yield* turns.remove(lead)
+    expect(existsSync(leading.cwd)).toBe(false)
+    expect(git(dir, "show", "fix-it-2:b.txt")).toBe("b.txt")
+    yield* turns.remove(planned)
+    expect(git(dir, "branch", "--list", "fix-it")).toBe("")
+  }))
+
+live("never overwrites the commander's edits when a builder merges, and keeps the builder's work", () =>
+  Effect.gen(function* () {
+    const { git, start, call } = yield* conversing
+    const { turns } = yield* start()
+    yield* turns.start("Lead it\nSH echo mine > a.txt\nHOLD", build)
+    const leading = yield* call("Lead it")
+    // An edit in another file is no obstacle.
+    const other = yield* turns.create(leading.token, { title: "Other", brief: commits("b.txt") })
+    expect(yield* reach(turns, other.id, rests)).toMatchObject({ worktree: { state: "merged" } })
+    const same = yield* turns.create(leading.token, { title: "Same", brief: commits("a.txt", "theirs") })
+    expect(yield* reach(turns, same.id, rests)).toMatchObject({ worktree: { state: "held", detail: expect.stringContaining("uncommitted changes in the way") } })
+    expect(yield* text(leading.cwd, "a.txt")).toBe("mine\n")
+    expect(git(leading.cwd, "show", branchOf(same.id) + ":a.txt")).toBe("theirs")
+  }))
+
+live("leaves threads as they began, whatever the switch says later", () =>
+  Effect.gen(function* () {
+    const { dir, git, start, call, release } = yield* conversing
+    const before = yield* start(false)
+    const old = yield* before.turns.start("Old one", build)
+    expect((yield* call("Old one")).cwd).toBe(process.cwd())
+    yield* reach(before.turns, old, rests)
+    yield* before.shutdown
+
+    const on = yield* start(true)
+    yield* on.turns.reply(old, "Lead the old way\nHOLD", build)
+    const leading = yield* call("Lead the old way")
+    expect(leading.cwd).toBe(process.cwd())
+    expect(leading.args.join(" ")).not.toContain("/api/mcp/conversation")
+    const builder = yield* on.turns.create(leading.token, { title: "Builder", brief: commits("old.txt") })
+    expect((yield* call("old.txt")).prompt).toContain("runs the checks and moves the main branch")
+    expect(yield* reach(on.turns, builder.id, rests)).toMatchObject({ worktree: { state: "merged", target: "main" } })
+    expect(git(dir, "show", "main:old.txt")).toBe("old.txt")
+    yield* release(leading)
+    const fresh = yield* on.turns.start("New one", build)
+    const { cwd } = yield* call("New one")
+    expect(cwd).toContain(fresh)
+    yield* reach(on.turns, fresh, rests)
+    yield* on.shutdown
+
+    const off = yield* start(false)
+    yield* off.turns.reply(fresh, "Go on", build)
+    const again = yield* call("Go on")
+    expect(again.cwd).toBe(cwd)
+    expect(again.args.slice(-2)).toEqual(["--resume", "s"])
+    yield* off.shutdown
+  }))
+
+live("keeps an agent of a conversation from merging, committing or pushing main", () =>
+  Effect.gen(function* () {
+    const { dir, start, call } = yield* conversing
+    const { turns } = yield* start()
+    const lead = yield* turns.start("Lead it\nHOLD", build)
+    const { token, cwd } = yield* call("Lead it")
+    yield* turns.guard(token, "git commit -am done", cwd)
+    expect(yield* Effect.flip(turns.guard(token, `cd ${dir} && git commit -am done`, cwd))).toContain("only the user merges")
+    expect(yield* Effect.flip(turns.guard(token, "git merge lead-it", dir))).toContain("only the user merges")
+    // The user can ask for a push, so that waits for their approval.
+    expect(yield* Effect.flip(turns.guard(token, "git push origin main", cwd))).toContain("the request is now in their inbox")
+    expect(yield* Option.getOrThrow(turns.get(lead))).toMatchObject({ ask: { command: "git push origin main" } })
+  }))

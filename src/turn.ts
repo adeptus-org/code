@@ -47,6 +47,9 @@ export const TurnEvent = Schema.Union([
     // True when the turn runs in the thread's own worktree. A build turn there that ends well
     // isn't over until `landed` says what became of its work.
     worktree: Schema.optional(Schema.Boolean),
+    // On the first turn of a thread: the branch of the conversation that it leads or helps. The person merges
+    // that branch as a whole. Without one, the thread is from before conversations had a branch, and stays so.
+    conversation: Schema.optional(Schema.String),
     ...Choice,
     // Left out by logs written before turns recorded an effort: what they ran at isn't known.
     effort: Schema.optional(Effort),
