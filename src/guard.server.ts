@@ -477,6 +477,8 @@ export interface Around {
   readonly worktrees: string
   /** The branch that only the user merges into. */
   readonly target: string
+  /** The branch that is theirs. */
+  readonly branch: string
 }
 
 const real = (path: string) => {
@@ -486,6 +488,9 @@ const real = (path: string) => {
     return resolve(path)
   }
 }
+/** Whether these arguments of `git clean` have it only say what it would delete. What follows an `e` is a pattern. */
+const dry = (args: ReadonlyArray<string>) => args.some((word, index) =>
+  !/^(-[a-zA-Z]*e|--exclude)$/.test(args[index - 1] ?? "") && (word === "--dry-run" || /^-[a-df-zA-Z]*n/.test(word)))
 const isIn = (path: string, folder: string) => path === folder || path.startsWith(folder + sep)
 /** What makes a commit on the branch that is checked out, or moves it. */
 const moving = /^(commit|merge|pull|rebase|cherry-pick|revert|reset|am)$/
@@ -495,7 +500,7 @@ const installs = /^(i|install|add|ci|clean-install|update|up|upgrade|remove|rm|u
  * `asked` for it: nobody but the user merges into the main branch, commits in the main folder or pushes that
  * branch. Neither may it change packages that other worktrees use. Like `riskOf`, it reads the command, not
  * what that goes on to do. */
-export const mainRiskOf = (command: string, { cwd, own, root, worktrees, target }: Around): { readonly refused?: string; readonly asked?: string } => {
+export const mainRiskOf = (command: string, { cwd, own, root, worktrees, target, branch }: Around): { readonly refused?: string; readonly asked?: string } => {
   const [main, apart] = [real(root), real(worktrees)]
   let refused: string | undefined
   let asked: string | undefined
@@ -533,9 +538,30 @@ export const mainRiskOf = (command: string, { cwd, own, root, worktrees, target 
     const taken = /^(fetch|pull)$/.test(sub) && words.slice(1).some((ref) => ref.includes(":") && named(ref.split(":").at(-1)!))
     if (forced || taken || (sub === "update-ref" && (rest.includes("--stdin") || rest.some(named)))) refused ??= `This moves ${target}, and only the user merges into it.`
     // Its next commit would then be one on that branch, from whatever folder.
-    if ((sub === "symbolic-ref" && !/^(-d|--delete)$/.test(rest[0] ?? "") && words.length > 1 && named(words[1]!)) || (/^(switch|checkout)$/.test(sub) && words.length === 1 && named(words[0]!) && !rest.some((word) => /^(--detach|-d|--)$/.test(word))))
+    // A new branch, or one that it moves here first: `-C main`, `-Bmain`, `--force-create=main`.
+    const made = /^(switch|checkout|worktree)$/.test(sub) ? rest.flatMap((word, index) => {
+      const [, value] = /^(?:-[a-zA-Z]*?[cCbB]|--(?:force-)?create=?|--orphan=?)(.*)$/.exec(word) ?? []
+      return value === undefined ? [] : [value || (rest[index + 1] ?? "")]
+    }) : []
+    const placed = sub === "worktree" && words[0] === "add" && made.length === 0 && words[2] !== undefined && named(words[2]) && !rest.some((word) => /^(--detach|-d)$/.test(word))
+    if (made.some(named) || placed || (sub === "symbolic-ref" && !/^(-d|--delete)$/.test(rest[0] ?? "") && words.length > 1 && named(words[1]!)) || (/^(switch|checkout)$/.test(sub) && made.length === 0 && words.length === 1 && named(words[0]!) && !rest.some((word) => /^(--detach|-d|--)$/.test(word))))
       refused ??= `This has your next commit move ${target}, and only the user merges into it. Stay on your own branch.`
-    const undoes = sub === "restore" || (sub === "clean" && !rest.some((word) => /^(-[a-zA-Z]*n[a-zA-Z]*|--dry-run)$/.test(word))) || (sub === "stash" && !/^(list|show)$/.test(words[0] ?? "")) || (sub === "checkout" && rest.length > 0)
+    if (sub === "worktree" && words[0] === "remove") {
+      const folder = words[1] === undefined ? undefined : from(where, words[1])
+      const gone = folder === undefined ? undefined : real(folder)
+      if (gone === undefined || (isIn(gone, main) && !(isIn(gone, real(own)) && gone !== real(own)))) refused ??= "This removes the folder of another thread, with whatever is only there. The server removes such folders itself."
+    }
+    if (sub === "branch" && !rest.some((word) => /^(-[a-zA-Z]*r[a-zA-Z]*|--remotes)$/.test(word))) {
+      const has = (letters: RegExp, long: string) => rest.some((word) => letters.test(word) || word === long)
+      const force = has(/^-[a-zA-Z]*f/, "--force")
+      const removes = has(/^-[a-zA-Z]*D/, "") || (force && has(/^-[a-zA-Z]*d/, "--delete"))
+      const moves = has(/^-[a-zA-Z]*[MC]/, "") || (force && (has(/^-[a-zA-Z]*[mc]/, "--move") || has(/^$/, "--copy")))
+      const names = operands(rest, /^$/)
+      const hit = removes ? names : moves ? names.slice(-1) : force ? names.slice(0, 1) : []
+      if (hit.some((name) => name.replace(/^refs\/heads\//, "") !== branch))
+        refused ??= `This can lose the work on a branch that isn't yours. Yours is ${branch}. To delete one whose work is merged, use git branch -d.`
+    }
+    const undoes = /^(restore|rm|mv|read-tree|checkout-index)$/.test(sub) || (sub === "clean" && !dry(rest)) || (sub === "stash" && !/^(list|show)$/.test(words[0] ?? "")) || (sub === "checkout" && rest.length > 0)
     if (undoes && inMain) refused ??= `This can throw away edits of the user in the main folder. Work in your worktree, ${own}, instead.`
     if (!undoes && !moving.test(sub)) return
     if (inMain) refused ??= `This changes ${target} in the main folder, and only the user merges into it. Commit in your worktree, ${own}, instead.`
