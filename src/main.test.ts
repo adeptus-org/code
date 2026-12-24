@@ -1,5 +1,8 @@
 import { expect, it } from "@effect/vitest"
-import { changedBy, distance, firstOf, headlineOf, holdOf, mainView, mergeWords, unpushedWords } from "./main"
+import { tabsOf } from "./groups"
+import { changedBy, checkIn, checkNote, distance, firstOf, headlineOf, holdOf, mainView, mergeWords, standsOf, unpushedWords } from "./main"
+import { thread as plain } from "./threads.fake"
+import { unchecked } from "./threads"
 import type { Conversation, FileChange, HelperChanges, Piece, ThreadSummary } from "./threads"
 
 const conversation = (more: Partial<Conversation> = {}): Conversation => ({ branch: "a-branch", target: "main", state: "ready", head: "h", ahead: 6, behind: 1, tries: 0, merges: [], left: [], ...more })
@@ -33,6 +36,47 @@ it("says why a conversation can't be merged, or what the merge does", () => {
 
 it("names the helper that changed a file, or how many did", () => {
   expect([changedBy([]), changedBy(["Form"]), changedBy(["Form", "Tests"])]).toEqual(["", "Form", "2 helpers"])
+})
+
+it("marks a conversation that nobody works on, and never says that one is over which has work left", () => {
+  const over = { state: "merged", ahead: 0, loose: [], merges: [{ commit: "c", at: 1, on: true }] } as const
+  const mark = (more: Partial<Conversation>, lead: Partial<ThreadSummary> = {}, helper?: Partial<ThreadSummary>) => {
+    const threads = [{ ...plain, id: "lead", conversation: conversation(more), ...lead }, ...(helper ? [{ ...plain, id: "help", parent: "lead", ...helper }] : [])]
+    const stands = standsOf(tabsOf(threads.map((thread) => ({ thread })))[0]!, "trunk")
+    return stands && `${stands.mark}: ${stands.words}`
+  }
+  expect(mark({ state: "ready" })).toBe("waits: Ready to merge")
+  expect(mark(over)).toBe("done: On trunk")
+  expect(mark({ state: "unchanged", ahead: 0, loose: [] })).toBe("done: Done, without changes")
+  expect(mark({ state: "held", why: "It conflicts with main in a.ts. Resolve it." })).toBe("fault: Conflict with main in a.ts")
+  expect(mark({ state: "held", why: "It was stopped." }, { state: "stopped" })).toBe("stopped: Stopped")
+  expect(mark({ state: "ready" }, { state: "failed" })).toBe("fault: Its last turn failed")
+  // What is left of its work.
+  expect(mark({ ...over, loose: ["help"] })).toBe("fault: Not merged")
+  expect(mark({ ...over, ahead: 1 })).toBeUndefined()
+  // A reset took its merge away.
+  expect(mark({ ...over, merges: [...over.merges, { commit: "d", at: 2, on: false }] })).toBeUndefined()
+  // Git hasn't said enough.
+  expect(mark({ ...over, loose: undefined })).toBeUndefined()
+  expect(mark({ ...over, ahead: undefined })).toBeUndefined()
+  expect(mark({ ...over, merges: [{ commit: "c", at: 1 }] })).toBeUndefined()
+  expect(mark({ state: "held", why: unchecked })).toBeUndefined()
+  expect(mark({ state: "working" }, { state: "stopped" })).toBeUndefined()
+  // Somebody works or asks, or the person put it away.
+  expect(mark(over, { state: "running" })).toBeUndefined()
+  expect(mark(over, {}, { state: "running" })).toBeUndefined()
+  expect(mark({ state: "checking" })).toBeUndefined()
+  expect(mark({ state: "ready" }, { ask: { question: "Which?", recommended: "A", others: [] } })).toBeUndefined()
+  expect(mark({ state: "ready", away: true })).toBeUndefined()
+  expect(mark(over, { conversation: undefined })).toBeUndefined()
+})
+
+it("knows the server's own note about the checks, and nothing that only looks like it", () => {
+  const reason = "`npm test` failed:\n\nerror TS1: No."
+  expect(checkIn(checkNote(reason, 2))).toEqual({ reason, tries: 2 })
+  expect(checkIn("Look: " + checkNote(reason, 2))).toBeUndefined()
+  expect(checkIn(checkNote(reason, 2) + " What does this mean?")).toBeUndefined()
+  expect(checkIn("Go on")).toBeUndefined()
 })
 
 // ---------------------------------------------------------------- The view of main

@@ -1,6 +1,6 @@
 import { Match } from "effect"
-import { byHealth, heldReason, tabsOf } from "./groups"
-import type { Conversation, HelperChanges, MainBranch, ThreadSummary } from "./threads"
+import { byHealth, heldReason, tabsOf, type Crew } from "./groups"
+import { unchecked, type Conversation, type HelperChanges, type MainBranch, type ThreadSummary } from "./threads"
 
 // What the app says about a conversation with a branch of its own, and about the main branch.
 
@@ -45,6 +45,45 @@ export const mergeWords = ({ state, why, ahead, away }: Conversation, main: stri
 
 /** Whose change a file is, by the names of the helpers. The commander's own have none. */
 export const changedBy = (names: ReadonlyArray<string>) => names.length > 1 ? `${names.length} helpers` : names[0] ?? ""
+
+/** Where a conversation with a branch of its own stands once nobody works on it, for its tab and its title. */
+export interface Stands {
+  /** `done` is only for one with nothing left to merge. */
+  readonly mark: "fault" | "stopped" | "waits" | "done"
+  readonly words: string
+}
+/** None while somebody works or asks, for a conversation that was put away, and for as long as git hasn't said
+ * enough to be sure. A wrong mark would be worse than none. */
+export const standsOf = ({ lead: { thread }, helpers, need, group }: Crew<{ readonly thread: ThreadSummary }>, main: string): Stands | undefined => {
+  const { conversation, state } = thread
+  if (conversation === undefined || conversation.away || group === "working" || need === "question" || need === "approval") return undefined
+  if ([thread, ...helpers.map(({ thread }) => thread)].some(({ state }) => state === "running")) return undefined
+  const { ahead, why, merges, loose } = conversation
+  const over = conversation.state === "merged" || conversation.state === "unchanged"
+  if (conversation.state === "working" || conversation.state === "checking" || conversation.state === "merging" || ahead === undefined) return undefined
+  if (state === "failed") return { mark: "fault", words: "Its last turn failed" }
+  if (state === "stopped") return { mark: "stopped", words: "Stopped" }
+  if (conversation.state === "ready") return { mark: "waits", words: "Ready to merge" }
+  if (conversation.state === "held") return why === unchecked ? undefined : { mark: "fault", words: holdOf(why).why }
+  if (!over || loose === undefined) return undefined
+  if (loose.length > 0) return { mark: "fault", words: "Not merged" }
+  // Someone took a merge away, so what it brought is on no branch that the app knows.
+  if (ahead > 0 || merges.some(({ on }) => on !== true)) return undefined
+  return { mark: "done", words: merges.length > 0 ? `On ${main}` : "Done, without changes" }
+}
+
+/** How many times in a row the server tells a commander what keeps its conversation from being merged. */
+export const maxTries = 3
+/** What it tells it. */
+export const checkNote = (reason: string, tries: number) =>
+  `Note from the server, not from the user: this conversation can't be merged into the main branch yet (try ${tries} of ${maxTries}).\n\n${reason}\n\n` +
+  "Fix this in your worktree, or send it to the helper that built it, and commit what you change. " +
+  `The server checks again once your turn is over and no helper works. After ${maxTries} failed tries it waits for the user.`
+/** What a prompt with `text` says of the checks, if the server wrote it as `checkNote`. */
+export const checkIn = (text: string): { readonly reason: string; readonly tries: number } | undefined => {
+  const [, tries, reason] = /^Note from the server, not from the user: .*? \(try (\d+) of \d+\)\.\n\n([^]*?)\n\nFix this in your worktree/.exec(text) ?? []
+  return reason !== undefined && text === checkNote(reason, Number(tries)) ? { reason, tries: Number(tries) } : undefined
+}
 
 // ---------------------------------------------------------------- The view of main
 

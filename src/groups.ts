@@ -86,6 +86,10 @@ export const tabsOf = <R extends Row>(rows: ReadonlyArray<R>): ReadonlyArray<Cre
     .sort((a, b) => started(a) - started(b) || (a.lead.thread.id < b.lead.thread.id ? -1 : 1))
 }
 
+/** Whether a tab shows. The person can close it, and then it stays away until the conversation needs them. The one that
+ * is open always shows, also when another browser closed it. */
+export const isShown = <R extends Row>({ lead: { thread }, need }: Crew<R>, open: boolean) => !thread.closed || need !== undefined || open
+
 /** What a tab says, in short: what its crew needs from the person, or else the worst health in it while it
  * works, or else how many helpers work. */
 export const tabState = <R extends Row>({ need, group, helpers }: Crew<R>, healthOf: (thread: ThreadSummary) => Health | undefined): { readonly need?: Need; readonly words: string } => {

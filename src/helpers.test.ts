@@ -1080,3 +1080,46 @@ live("lists a thread that needs the person whatever its age, and a helper's comm
     expect((yield* restarted.list).slice(50).map(({ id }) => id)).toEqual(["held", "orphan"])
   }),
 )
+
+live("closes a tab without touching the thread, until it is opened, written to or needs the person", () =>
+  Effect.gen(function* () {
+    const { server, turn, finish } = yield* setup()
+    const turns = yield* server
+    const id = yield* turns.start("Ship the board", build)
+    const read = Effect.map(Option.getOrThrow(turns.get(id)), ({ closed, state, updated }) => ({ closed, state, updated }))
+    const lead = yield* turn("Ship the board")
+    const helper = yield* turns.create(lead.token, { title: "Build it", brief: "Write the code" })
+    // Somebody works on it, and goes on.
+    yield* turns.closeTabs([id, "gone"], "closed")
+    expect(yield* read).toMatchObject({ closed: true, state: "running" })
+    yield* turns.closeTabs([id], "back")
+    expect((yield* read).closed).toBeUndefined()
+    // A helper has no tab, and a thread without a branch of its own can't be said to be over.
+    yield* turns.closeTabs([helper.id, id], "over")
+    expect((yield* read).closed).toBeUndefined()
+
+    yield* turns.closeTabs([id], "closed")
+    yield* finish(lead, "Waiting for it")
+    yield* settled(turns, id, "done")
+    expect((yield* read).closed).toBe(true)
+    // Its helper's result isn't the person's word, but a question is for them.
+    yield* finish(yield* turn("Write the code"), "Built")
+    const woken = yield* turn(results)
+    expect((yield* read).closed).toBe(true)
+    yield* turns.ask(woken.token, { question: "Which one?", recommended: "A", others: ["B"] })
+    expect((yield* read).closed).toBeUndefined()
+    yield* turns.closeTabs([id], "closed")
+    yield* finish(woken, "All done")
+    yield* settled(turns, id, "done")
+    expect((yield* read).closed).toBe(true)
+    const { updated } = yield* read
+    yield* turns.closeTabs([id], "back")
+    yield* turns.closeTabs([id], "closed")
+    expect(yield* read).toEqual({ closed: true, state: "done", updated })
+    yield* turns.reply(id, "Go on", build)
+    expect((yield* read).closed).toBeUndefined()
+    yield* turns.closeTabs([id], "closed")
+    yield* finish(yield* turn("Go on"), "No", false)
+    yield* settled(turns, id, "failed")
+    expect((yield* read).closed).toBeUndefined()
+  }))
