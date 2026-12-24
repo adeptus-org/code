@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Eleven findings are open: items 1, 2, 3, 4, 6, 7, 8, 9, 10, 11 and 12. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twelve findings are open: items 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12 and 13. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -35,6 +35,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | The guides hide how a page links to another page of its own kind | Open, item 10. The app's workaround was a mistake and is gone |
 | A wrapped control goes on as the next one drawn at its place, and keeps the focus | Open, item 11 |
 | The guides don't say when a ref runs again, nor how to draw a running time | Open, item 12 |
+| A keyed component with `state` is always drawn again with its parent | Open, item 13 |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -284,6 +285,25 @@ const Elapsed = Page.component({ state: () => undefined as number | undefined },
 **Where:** `keepTime` and `SpentLine` in `src/app.ts`. It isn't a workaround.
 
 **Suggested change:** say in section 4 of the core skill when a ref runs again, and add this example to the interactions skill, with the server's `now` and what to do while the page is hidden.
+
+## 13. A keyed component with `state` is always drawn again with its parent
+
+Unlike items 3 to 11, this one was found in this app and read in the source of `@adeptus/core` 0.7.1, not reproduced in an app of its own.
+
+**What the agent did:** the bar of tabs (`TopBar` in `src/app.ts`) draws 80 keyed `ThreadTab`s. To know when one navigation is on its way, it followed `RouterStatus.navigation`.
+
+**What was expected:** a tab whose props didn't change is left alone when the bar is drawn again. `Kept.d.ts` says so: "the root each keyed component drew (while its props and what it follows are the very same values)".
+
+**What happened:** every navigation drew all 80 tabs, with their hover cards, three more times: at `pending`, at `committing` and at `Idle`. Switching tabs went from 53 to 91 ms (median, dev server). Two things cause it:
+
+- `component` in `renderer/template/Component.js` asks `KeptDrawing` only when the component has no `state` (`if (plain(draw))`). One with `state` always gives a new boundary. Any row with a control from `@adeptus/ui` has state.
+- It also doesn't ask while the DevTools inspect (`value !== void 0`), so in development nothing is kept and a slow list looks slower than in production.
+
+**Reproduction:** a parent that follows a ref and draws a keyed child with equal props. Count the child's draws while the ref changes. By the source, without `state` in the child's spec it should stay at 1 in a production build, and with `state: () => false` go up each time.
+
+**In the app:** no workaround, the bar follows less. `follows` gets the props, so it picks `router.navigation` only while New thread is open, and otherwise a ref that never changes (`still` in the `Tabs` service).
+
+**Suggested change:** keep a keyed component with `state` too, while its props, what it follows and its cell are the same. Until then, say in `shared-state.md` that a parent's followed ref draws every child with `state` again, that `RouterStatus.navigation` changes three times on each navigation, and that `follows` can choose its refs by the props.
 
 ## What worked
 

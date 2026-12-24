@@ -1,6 +1,6 @@
 import { Context, Effect, Layer, Match, Option, Queue, Schema, Stream, SubscriptionRef } from "effect"
 import { FormAction, Route, type QueryContext } from "@adeptus/core"
-import { App, Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
+import { App, Form, NavigationStatus, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
 import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
@@ -3050,6 +3050,8 @@ class Tabs extends Context.Service<Tabs, {
   readonly held: SubscriptionRef.SubscriptionRef<string | undefined>
   /** The widths of the tabs since New thread's was closed with the pointer, until it leaves the bar. */
   readonly kept: SubscriptionRef.SubscriptionRef<Kept | undefined>
+  /** No navigation, for a bar that has no use for the real one: following that draws every tab three more times on each. */
+  readonly still: SubscriptionRef.SubscriptionRef<NavigationStatus>
 }>()("harness/Tabs") {
   static readonly layer = Layer.effect(Tabs, Effect.gen(function* () {
     const reports = yield* SubscriptionRef.make<Readonly<Record<string, string>>>({})
@@ -3059,6 +3061,7 @@ class Tabs extends Context.Service<Tabs, {
     return {
       held: yield* SubscriptionRef.make<string | undefined>(undefined),
       kept: yield* SubscriptionRef.make<Kept | undefined>(undefined),
+      still: yield* SubscriptionRef.make<NavigationStatus>({ _tag: "Idle" }),
       reports,
       edges,
       measure: (strip) => Effect.flatMap(SubscriptionRef.get(edges), (was) => {
@@ -3217,7 +3220,8 @@ const ThreadTab = Page.component(
         host: { class: "tab-host" },
         link: { class: "tab-link", href, ...(!stop && { tabindex: "-1" }), ...(current && { "aria-current": "page" as const }), on: {
           pointerenter: () => Effect.suspend(() => { pointed = undefined; return read() }), focus: read,
-          pointermove: () => Effect.suspend(() => { pointed = thread.id; return ui.state.value === "waits" ? ui.state.set("open") : Effect.void }),
+          // Safari sends one after a scroll too, from a pointer that didn't move.
+          pointermove: ({ movementX, movementY }: PointerEvent) => Effect.suspend(() => { if (movementX === 0 && movementY === 0) return Effect.void; pointed = thread.id; return ui.state.value === "waits" ? ui.state.set("open") : Effect.void }),
         } },
         words: [
           glyph(ui, { model: thread.model, state: works ? "running" : "done" }),
@@ -3244,7 +3248,7 @@ const stepTabs = (event: KeyboardEvent) => Effect.sync(() => {
 /** The top of the window in the layout without a sidebar: a tab for each conversation, and on a narrow window
  * which of the two parts shows. `fresh` while New thread is open, which then has the last tab. */
 const TopBar = Page.component(
-  { uses: { feed: LiveFeed, tabs: Tabs, nav: Navigator, router: RouterStatus }, follows: ({ feed, tabs, router }) => ({ live: feed.pulses, edges: tabs.edges, held: tabs.held, kept: tabs.kept, started: router.form(start), going: router.navigation }) },
+  { uses: { feed: LiveFeed, tabs: Tabs, nav: Navigator, router: RouterStatus }, follows: ({ feed, tabs, router }, { fresh }: { readonly fresh: boolean }) => ({ live: feed.pulses, edges: tabs.edges, held: tabs.held, kept: tabs.kept, started: router.form(start), going: fresh ? router.navigation : tabs.still }) },
   ({ threads, newHref, plans, parts, shown, ...props }: Pick<ThreadsProps, "threads" | "newHref"> & {
     /** The page that connects the plans, and whether it is open. */
     readonly plans: { readonly href: string; readonly current: boolean }

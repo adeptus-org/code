@@ -56,8 +56,9 @@
     nav[data-after="needs"] > .tab-strip { --gone-on: 44px; --on: 70px; }
     /* The first page starts with the open tab in sight, or without one the newest, before any script. A browser that can't do that holds
      * the tab at the right edge until the script has scrolled to it, in the same place: these count from
-     * inside the strip's padding. */
-    .tab[data-open], .tab-strip:not(:has([data-open])) > :last-child { scroll-initial-target: nearest; }
+     * inside the strip's padding. Afterwards it is off: until someone scrolls the strip, Chrome would scroll again to each tab
+     * that opens, also to one in sight. */
+    nav:not([data-measured]) :is(.tab[data-open], .tab-strip:not(:has([data-open])) > :last-child) { scroll-initial-target: nearest; }
     @supports not (scroll-initial-target: nearest) {
       nav:not([data-measured]) .tab[data-open] { position: sticky; right: 60px; }
       nav:not([data-measured]) .tab[data-open]:last-child { right: 0; }
