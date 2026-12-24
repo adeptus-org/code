@@ -101,8 +101,9 @@ it.effect("shows a deletion the feed announced once, whichever of its reads fail
     yield* Effect.acquireRelease(Effect.sync(() => vi.stubGlobal("EventSource", Source)), () => Effect.sync(() => vi.unstubAllGlobals()))
     const removed = new Set<string>()
     let offline: ReadonlyArray<string> = []
+    /** Those that tell of a deletion. The conversations come with their thread. */
     const reads: string[] = []
-    const services = fakeThreads(removed, thread, (path) => (reads.push(path), offline.includes(path)))
+    const services = fakeThreads(removed, thread, (path) => (path !== "/_data/log" && reads.push(path), offline.includes(path)))
     // The browser's own cache, which keeps what it reads.
     const router = yield* Testing.router(app, { services: Layer.merge(services, Store.ports(Cache.memory)) })
     const feed = yield* Layer.build(LiveFeed.layer.pipe(Layer.provide(services))).pipe(

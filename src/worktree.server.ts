@@ -1066,7 +1066,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       const cwd = path(id)
       const target = yield* targetFor(id, branch)
       const main = (yield* commitOf(root, "refs/heads/" + target)) ?? ""
-      const merged = yield* bring(cwd, main, "--no-autostash", "-m", `Merge branch '${target}' into ${branch}`)
+      const merged = yield* bring(cwd, main, "--no-autostash", "-m", `Merge branch '${target}'`)
       const head = (yield* commitOf(cwd, "HEAD")) ?? ""
       const failed = (reason: string, ran?: ReadonlyArray<Check>) => ({ ok: false, head, main, reason, ...(ran && { checks: ran }) })
       if (!merged.ok) {
@@ -1090,9 +1090,14 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     })
 
     /** Makes the commit that puts a conversation on the target, without moving that: its files are exactly those
-     * of `head`, which was checked and has all of `main`. */
-    const prepare = Effect.fn("Conversations.prepare")(function* (branch: string, title: string, { head, main }: Pick<Checked, "head" | "main">) {
-      const made = yield* git(root, "commit-tree", head + "^{tree}", "-p", main, "-p", head, "-m", title, "-m", `Merge branch '${branch}'`)
+     * of `head`, which was checked and has all of `main`. Without the `name` that the person gave it, its title is
+     * that of its first own commit. Main's history can be public, so it never has their message, nor the branch,
+     * which is named after that. */
+    const prepare = Effect.fn("Conversations.prepare")(function* (name: string | undefined, { head, main }: Pick<Checked, "head" | "main">) {
+      const own = yield* git(root, "log", "--no-merges", "--topo-order", "--reverse", "--format=%s", `${main}..${head}`)
+      if (!own.ok) return yield* Effect.fail("Git could not read its commits: " + said(own))
+      const title = name || own.out.split("\n")[0] || "Merge a conversation"
+      const made = yield* git(root, "commit-tree", head + "^{tree}", "-p", main, "-p", head, "-m", title)
       if (!made.ok) return yield* Effect.fail("Git could not make the merge commit: " + said(made))
       return yield* describe(main, made.out)
     }, Effect.uninterruptible)
@@ -1135,12 +1140,12 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     /** Merges what was checked into the target, as one commit, unless it is there already or the target has `moved`
      * since. All of it in one go, so that no other copy of the app can do the same meanwhile. `begin` records the
      * commit before the target gets it. */
-    const deliver = Effect.fn("Conversations.deliver")(function* <E, R>(target: string, branch: string, title: string, { head, main }: Pick<Checked, "head" | "main">, begin: (made: Merged) => Effect.Effect<void, E, R>) {
+    const deliver = Effect.fn("Conversations.deliver")(function* <E, R>(target: string, name: string | undefined, { head, main }: Pick<Checked, "head" | "main">, begin: (made: Merged) => Effect.Effect<void, E, R>) {
       return yield* alone(root, Effect.gen(function* (): Effect.fn.Return<Delivered, E, R> {
         const there = yield* already(target, [head])
         if (there !== undefined) return there
         if ((yield* commitOf(root, "refs/heads/" + target)) !== main) return { ok: false, moved: true }
-        const made = yield* Effect.result(prepare(branch, title, { head, main }))
+        const made = yield* Effect.result(prepare(name, { head, main }))
         if (Result.isFailure(made)) return { ok: false, reason: made.failure }
         yield* begin(made.success)
         return { ...(yield* enterMain(target, made.success.commit)), made: made.success }

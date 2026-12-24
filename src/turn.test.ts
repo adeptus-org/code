@@ -2,7 +2,7 @@ import { Effect, Schema, SubscriptionRef } from "effect"
 import { TestClock } from "effect/testing"
 import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
-import { Turn, TurnEvent } from "./turn"
+import { Turn, TurnEvent, unread } from "./turn"
 
 it("leaves out the effort of a prompt logged before turns recorded one", () => {
   const decode = Schema.decodeUnknownSync(TurnEvent)
@@ -24,8 +24,9 @@ it.effect("resumes after a refused reconnect without counting the failure as a l
       }
     }
     yield* Effect.acquireRelease(Effect.sync(() => vi.stubGlobal("EventSource", Source)), () => Effect.sync(() => vi.unstubAllGlobals()))
-    const turn = yield* Turn
-    yield* turn.watch("a", 1)
+    const { of, watch } = yield* Turn
+    yield* watch("a", 1)
+    const turn = of(unread("a"))
     yield* TestClock.adjust(0)
     const first = opened[0]!
     first.emit({ _tag: "prompt", text: "Hello", mode: "plan", model: "default", effort: "medium" })
@@ -44,7 +45,7 @@ it.effect("resumes after a refused reconnect without counting the failure as a l
     yield* TestClock.adjust(0)
     expect(yield* SubscriptionRef.get(turn.reply)).toEqual(["one two"])
     expect(yield* SubscriptionRef.get(turn.status)).toMatchObject({ _tag: "Done" })
-    yield* turn.watch("a", 2)
+    yield* watch("a", 2)
     yield* TestClock.adjust(0)
     expect(opened[2]!.url).toBe("/api/turns/a/events?after=5")
   }).pipe(Effect.provide(Turn.layer)),
@@ -63,8 +64,9 @@ it.effect("reads on where it was when a running turn's stream died without being
       }
     }
     yield* Effect.acquireRelease(Effect.sync(() => vi.stubGlobal("EventSource", Source)), () => Effect.sync(() => vi.unstubAllGlobals()))
-    const turn = yield* Turn
-    yield* turn.watch("a", 1)
+    const { of, watch } = yield* Turn
+    yield* watch("a", 1)
+    const turn = of(unread("a"))
     yield* TestClock.adjust(0)
     opened[0]!.emit({ _tag: "prompt", text: "Hello", mode: "plan", model: "default", effort: "medium" })
     const words = ["one", " two", " three", " four", " five", " six", " seven", " eight"]
@@ -91,7 +93,7 @@ it.effect("reads on where it was when a running turn's stream died without being
 
 it.effect("moves only short inter-tool narration into the next step", () =>
   Effect.gen(function* () {
-    const turn = yield* Turn
+    const turn = (yield* Turn).of(unread("a"))
     const events: TurnEvent[] = []
     for (const [id, text] of ["Intro", "Look here", "x".repeat(80), "Final"].entries()) {
       events.push({ _tag: "text-start" }, { _tag: "text", text })
@@ -105,7 +107,7 @@ it.effect("moves only short inter-tool narration into the next step", () =>
 
 it.effect("displays only the increase in Claude cost for the resumed session", () =>
   Effect.gen(function* () {
-    const turn = yield* Turn
+    const turn = (yield* Turn).of(unread("a"))
     for (const [session, cost, expected] of [["a", 0.28, 0.28], ["b", 0.09, 0.09], ["a", 0.29, 0.01]] as const) {
       yield* turn.apply({ at: 0, event: { _tag: "prompt", text: "Hi", mode: "plan", model: "opus", effort: "medium" } })
       yield* turn.apply({ at: 1, event: { _tag: "start", provider: "claude", session, model: "opus" } })
@@ -118,7 +120,7 @@ it.effect("displays only the increase in Claude cost for the resumed session", (
 
 it.effect("draws a turn from its events", () =>
   Effect.gen(function* () {
-    const turn = yield* Turn
+    const turn = (yield* Turn).of(unread("a"))
     const events: Array<TurnEvent> = [
       { _tag: "prompt", text: "Read it", mode: "build", model: "sonnet", effort: "high" },
       { _tag: "start", provider: "claude", model: "claude-opus-5-5", session: "s" },

@@ -22,7 +22,7 @@ import { sameStep } from "./plan"
 import { agentHeader, exchangesOf, namedIn, readPrompt, withOwnWords, type Due, type Message, type Notice, type Result } from "./prompt"
 import { WorkingTree } from "./tree.server"
 import { doingNow } from "./step"
-import { alive, aliveEvery, backgroundCommands, feeds, pulsesWire, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
+import { alive, aliveEvery, backgroundCommands, feeds, pulsesWire, readOn, tags, terminal, unread, wire, type Choice, type Entry, type TurnEvent } from "./turn"
 import { defaultEffort, Jobs, lesserMode, Limits, pinnedModel, providerOf, type Ask, type Conversation, type ConversationMerge, type CrewView, type HelperName, type InLine, type Limit, type Model, type OpenThread, type Passed, type PlanStates, type PlanStep, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
 import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Into, type Survey, type Worktrees } from "./worktree.server"
 
@@ -154,8 +154,10 @@ const asideOf = (entries: ReadonlyArray<Entry>) => {
   return found?.event._tag === "aside" ? { at: (entries[index]?.began ?? 0) + found.at * 1000, commit: found.event.commit } : undefined
 }
 
+/** The name that a thread was given, if it was. */
+const givenOf = (entries: ReadonlyArray<Entry>) => entries.flatMap(({ event }) => (event._tag === "title" ? [event.text] : [])).at(-1)
 const titleOf = (entries: ReadonlyArray<Entry>) =>
-  entries.flatMap(({ event }) => (event._tag === "title" ? [event.text] : [])).at(-1) ?? promptsOf(entries)[0]?.text ?? ""
+  givenOf(entries) ?? promptsOf(entries)[0]?.text ?? ""
 const nameOf = (entries: ReadonlyArray<Entry>) => titleOf(entries).split("\n")[0]!.trim()
 
 /** What the person wrote while the thread worked and it hasn't read yet, oldest first. */
@@ -1954,7 +1956,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         }
         if (!merge) break
         const { head, main } = checked
-        const arrived = yield* conversations.deliver(now.target, branch, nameOf(entries), checked, (made) => append(id, run, { _tag: "merge", state: "started", head, main, ...made }))
+        const arrived = yield* conversations.deliver(now.target, givenOf(entries), checked, (made) => append(id, run, { _tag: "merge", state: "started", head, main, ...made }))
         if (arrived.ok) yield* append(id, run, { _tag: "merge", state: "done", head, main, ...arrived.made! })
         else if (!arrived.moved || tries === 2) yield* refuse(arrived.reason ?? `${now.target} kept changing while the checks ran. Try again.`, checked)
         if (arrived.ok || !arrived.moved) break
@@ -2356,6 +2358,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
     })
 
     const find = (id: string) => Option.fromUndefinedOr(runs.get(id))
+
+    /** What thread `id`'s log comes to so far, as `read` would have sent it by now. */
+    const soFar = (id: string) =>
+      Option.map(find(id), (run) => Effect.map(Effect.orDie(current(run)), (log) =>
+        // Its last result waits until the thread is free, as in `read`.
+        log.entries.slice(0, log.over || stateOf(log) === "running" ? undefined : Math.max(0, log.entries.findLastIndex(terminal))).reduce(readOn, unread(id))))
 
     /** Turn `id`'s log after the first `after` entries, numbered from 1, ending with its last entry. */
     const read = (id: string, after: number) =>
@@ -3254,7 +3262,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         Effect.andThen(watchHelpers), Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, verdict, reopenGoal, stopHelper, setAside, changeModel, limits: limitsNow, ask, guard, guardEdit, answer, retry, merge, putAway, closeTabs, setJob, saveJob, keepCrew, keepUsual, usualJobs, refresh, others, list, older, merges, get, pulses, acts, open, crew, touch: changed, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, soFar, stop, rename, remove, send, forward, message, setPlan, report, goalDone, verdict, reopenGoal, stopHelper, setAside, changeModel, limits: limitsNow, ask, guard, guardEdit, answer, retry, merge, putAway, closeTabs, setJob, saveJob, keepCrew, keepUsual, usualJobs, refresh, others, list, older, merges, get, pulses, acts, open, crew, touch: changed, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not

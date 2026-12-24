@@ -913,6 +913,8 @@ live("keeps threads on disk, and ends a turn the server was running when it stop
     expect(Math.abs(kept - hourAgo.getTime())).toBeLessThan(2)
     const log = yield* Stream.runCollect(Option.getOrThrow(turns.read(ended, 0)))
     expect(log.map(({ entry }) => entry.event._tag)).toEqual(["prompt", "start", "done"])
+    // A page loads what that log comes to.
+    expect(yield* Option.getOrThrow(turns.soFar(ended))).toMatchObject({ seen: 3, ended: 1, status: { _tag: "Done" } })
     // A follow-up resumes the same Claude session after the restart.
     yield* turns.reply(ended, "Again", plan)
     yield* Stream.runDrain(Option.getOrThrow(turns.read(ended, 3)))

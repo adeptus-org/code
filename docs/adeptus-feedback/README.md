@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Fifteen findings are open: items 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 and 16. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Seventeen findings are open: items 1, 2, 3, 4 and 6 to 18. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -39,7 +39,9 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | An app can't say where the DevTools launcher stands | Open, item 14 |
 | Code can't run a form action without a form in the page | Open, item 15, with a workaround |
 | `invalidate` ends the load that runs, so a busy feed keeps a page from ever refreshing | Open, item 16, with a workaround |
-| A `Switch` can't send the form around it | Open, item 17, with a workaround |
+| `provides` can't start a service from the loaded data | Open, item 17 |
+| A query made from one with `staleTime: 0` is loaded without end | Open, item 18 |
+| A `Switch` can't send the form around it | Open, item 19, with a workaround |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -355,7 +357,54 @@ Handling the feed's messages one at a time doesn't help, because `invalidate` do
 
 **Suggested change:** an option for refreshes behind the screen, such as `invalidate(args, { during: "finish" })`: a load that runs is finished and drawn, and one more follows if the entry was expired meanwhile. Replacing it is still right for a person's own write. If that isn't wanted, an `invalidate` that can be awaited until the screen has read again would do. `live-events.md` should say what happens when messages come faster than a load. A time limit for refreshes behind the screen, with a longer one after each try, would take care of requests that hang.
 
-## 17. A `Switch` can't send the form around it
+## 17. `provides` can't start a service from the loaded data
+
+**What the app needs:** a thread's page loads the log so far, and a service from `provides` reads on from there with an EventSource. The components follow the service.
+
+**Expected:** a way to start the service from what the page loaded, on the server, at hydration and after a navigation, before the first drawing.
+
+**What happens (0.7.1):** a level's Layer is built before its data loads, so the factory receives only `params`. A loader can use the service, but hydration skips the loader, so what it put there is missing in the browser. A `Page.ref` runs after the first drawing, which then shows an empty service. The guide on live events starts from nothing too, so its page grows after it opens.
+
+**Reproduction:**
+
+```ts
+class Feed extends Context.Service<Feed, { readonly lines: SubscriptionRef.SubscriptionRef<ReadonlyArray<string>> }>()("Feed") {}
+const page = Page.define({
+  path: "/feeds/:id",
+  params: { id: Schema.String },
+  query: ({ params }) => Route.query(LinesSoFar, params),
+  // There is no `data` here.
+  provides: ({ params }) => Layer.effect(Feed, Effect.map(SubscriptionRef.make<ReadonlyArray<string>>([]), (lines) => ({ lines }))),
+  view: (page, ui) => Lines(ui, {}),
+})
+```
+
+**What the app does instead:** each component gets the loaded log as a prop, and its `follows` asks the service for the state of that log, which makes it on the first call (`of` in `src/turn.ts`). It works in all three cases, but a function that should only pick refs also makes them, and every component has to pass the log along.
+
+**Suggested change:** a `live: ({ data, params }) => Layer` that is built once the data is there, before the view is drawn, also at hydration. Or show this pattern in `live-events.md`: load what there is, then stream from its cursor.
+
+## 18. A query made from one with `staleTime: 0` is loaded without end
+
+**Expected:** `staleTime: 0` means that each visit loads the data again, also when the page's query reads it with `get`.
+
+**What happened (0.7.1):** a query is only as fresh as what it reads, so the page's query is old as soon as it is made. After a link within the open page, the router loads both again and again, about every 100 ms, until the page is left. Nothing warns of it, and no guide says that a time passes on from the inner query.
+
+**Reproduction:** seen in this app and its tests, not yet in a small app of its own.
+
+```ts
+const Log = Query.define("Log", { args: { id: Schema.String }, staleTime: 0, success: Schema.String, fetch: readLog })
+const Opened = Query.define("Opened", {
+  args: { id: Schema.String }, staleTime: "5 seconds", whenStale: "wait", success: Schema.String,
+  fetch: (args) => Log.get(args),
+})
+// A page with Route.query(Opened, { id }): open it, wait a second, and follow a link that changes only its search.
+```
+
+**What the app does instead:** `Log` in `src/turn.ts` has one second. "loads a conversation only for a visit or a change" in `src/opened.test.ts` fails with 0.
+
+**Suggested change:** don't load an entry on screen again only because it was old when it was made, or warn about it in development. The guides should say that a query is never fresher than what it reads.
+
+## 19. A `Switch` can't send the form around it
 
 Found with `@adeptus/ui` 0.7.1.
 
