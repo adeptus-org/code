@@ -118,8 +118,9 @@ const byPath = (files: ReadonlyArray<FileChange>) => [...files].sort((a, b) => a
 
 /** Keeps what each builder has changed since it left the main branch, committed or not. Pages
  * show what was read last and never wait for it: a machine busy with builders would time them out.
- * Only a builder whose own files or starting commit changed is read again. */
-const followBuilders = Effect.gen(function* () {
+ * Only a builder whose own files or starting commit changed is read again. One that has none left can have
+ * merged them, so `readMerges` first makes that known: its helper never seems to have changed nothing. */
+const followBuilders = Effect.fnUntraced(function* (readMerges: Effect.Effect<void>) {
   const tree = yield* WorkingTree
   const known = new Map<string, { readonly from: string; readonly files: ReadonlyArray<FileChange> }>()
   let read = false
@@ -134,6 +135,7 @@ const followBuilders = Effect.gen(function* () {
         // Its worktree can be removed while it is read.
         Effect.catchCause(() => Effect.succeed([])),
       )
+      if (files.length === 0 && known.get(id)?.files.length) yield* readMerges
       known.set(id, { from, files })
       yield* tree.touch
     }
@@ -167,7 +169,7 @@ const followMerges = Effect.gen(function* () {
     }
   })
   yield* turns.changes.pipe(Stream.buffer({ capacity: 1, strategy: "sliding" }), Stream.runForEach(() => refresh), Effect.forkScoped)
-  return { known, read: () => read }
+  return { known, read: () => read, refresh: Effect.provideContext(refresh, yield* Effect.context<Effect.Services<typeof refresh>>()) }
 })
 
 /** Has the server ask git again about each conversation with a branch of its own when commits or its files
@@ -194,9 +196,9 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
   const turns = yield* Turns
   const tree = yield* WorkingTree
   const accounts = yield* Accounts
-  const builders = yield* followBuilders
   yield* followConversations
   const merges = yield* followMerges
+  const builders = yield* followBuilders(merges.refresh)
   // What isn't merged yet comes first: that is what a helper does now.
   const helpers = () => [...new Set([...builders.known.keys(), ...merges.known.keys()])].map((thread): HelperChanges => {
     const files = builders.known.get(thread)?.files ?? []

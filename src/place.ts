@@ -12,6 +12,8 @@ export const Anchor = Schema.Struct({
   offset: Schema.Number,
   /** How high the block was. */
   height: Schema.Number,
+  /** What was unfolded in the turn, such as its steps. The offset counts that, so it is unfolded again. */
+  open: Schema.optional(Schema.Array(Schema.String)),
 })
 export type Anchor = typeof Anchor.Type
 

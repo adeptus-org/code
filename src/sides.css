@@ -21,53 +21,103 @@
 @media (min-width: 761px) and (scripting: enabled) {
   .app[data-layout="sides"] {
     --left: 440px;
-    grid-template: "bar bar" 50px "main changes" minmax(0, 1fr) / minmax(0, 1fr) auto;
+    /* The page's corner under the first tab. */
+    --corner: var(--outer);
+    grid-template: "bar bar" 46px "main changes" minmax(0, 1fr) / minmax(0, 1fr) auto;
 
-    /* ---- The top bar */
-    .bar-top { display: flex; grid-area: bar; align-items: center; gap: 4px; min-width: 0; padding: 0 50px 0 16px; }
-    .bar-top > .mark { flex: none; width: 16px; height: 16px; margin-right: 8px; border-radius: 5px; background: var(--accent); }
-    .bar-top > nav { position: relative; display: flex; min-width: 0; }
-    /* Room for the focus rings, which a strip that scrolls would cut. */
-    .tab-strip { display: flex; gap: 4px; min-width: 0; margin: -4px; padding: 4px; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline: 64px; scrollbar-width: none; list-style: none; }
+    /* ---- The top bar. The open tab and the page are one surface: they share a background, and one line goes around both. */
+    .bar-top { display: flex; grid-area: bar; align-items: center; gap: 4px; min-width: 0; padding: 8px 48px 0 8px; }
+    .bar-top > nav:not(.part-switch) { position: relative; z-index: 1; display: flex; align-self: flex-end; min-width: 0; }
+    /* A strip that scrolls cuts what is outside it. So it reaches 10px past its tabs, for the curves at the open one's feet,
+     * and 1px over the page, where the open tab covers the page's line. Where more tabs follow, a mask fades it out: the
+     * page's line shows again as the tab over it goes. Nothing shows up to `--gone-back` and `--gone-on` from each side, and
+     * everything from `--back` and `--on`. */
+    .tab-strip {
+      --tr: 10px;
+      --gone-back: 0px;
+      --back: 0px;
+      --gone-on: 0px;
+      --on: 0px;
+      display: flex;
+      min-width: 0;
+      margin: 0 calc(-1 * var(--tr)) -1px;
+      padding: 0 calc(var(--tr) + var(--kept, 0px)) 0 var(--tr);
+      overflow: auto hidden;
+      overscroll-behavior-x: contain;
+      scroll-padding-inline: 70px;
+      scrollbar-width: none;
+      list-style: none;
+    }
+    nav:is([data-before], [data-after]) > .tab-strip { mask: linear-gradient(to right, transparent var(--gone-back), black var(--back), black calc(100% - var(--on)), transparent calc(100% - var(--gone-on))); }
+    nav[data-before] > .tab-strip { --gone-back: 10px; --back: 42px; }
+    nav[data-after] > .tab-strip { --gone-on: 10px; --on: 42px; }
+    /* Under a button at the edge nothing shows. */
+    nav[data-before="needs"] > .tab-strip { --gone-back: 44px; --back: 70px; }
+    nav[data-after="needs"] > .tab-strip { --gone-on: 44px; --on: 70px; }
     /* The first page starts with the open tab in sight, or without one the newest, before any script. A browser that can't do that holds
      * the tab at the right edge until the script has scrolled to it, in the same place: these count from
-     * inside the strip's padding. */
-    .tab:has([aria-current="page"]), .tab-strip:not(:has([aria-current="page"])) > :last-child { scroll-initial-target: nearest; }
+     * inside the strip's padding. Afterwards it is off: until someone scrolls the strip, Chrome would scroll again to each tab
+     * that opens, also to one in sight. It puts the tab near the left edge, so for the second it would cut the first, though both fit. */
+    nav:not([data-measured]) :is(.tab[data-open]:nth-child(n + 3), .tab-strip:not(:has([data-open])) > :last-child) { scroll-initial-target: nearest; }
     @supports not (scroll-initial-target: nearest) {
-      nav:not([data-measured]) .tab:has([aria-current="page"]) { position: sticky; z-index: 1; right: 60px; }
-      nav:not([data-measured]) .tab:has([aria-current="page"]):last-child { right: 0; }
+      nav:not([data-measured]) .tab[data-open] { position: sticky; right: 60px; }
+      nav:not([data-measured]) .tab[data-open]:last-child { right: 0; }
     }
-    /* Where more tabs follow, the strip fades into the bar. */
-    .bar-top > nav[data-before]::before, .bar-top > nav[data-after]::after { content: ""; position: absolute; z-index: 1; inset-block: -4px; width: 32px; pointer-events: none; }
-    .bar-top > nav[data-before]::before { left: -4px; background: linear-gradient(to right, var(--sunken), transparent); }
-    .bar-top > nav[data-after]::after { right: -4px; background: linear-gradient(to left, var(--sunken), transparent); }
-    .bar-top > nav[data-before="needs"]::before { width: 64px; background: linear-gradient(to right, var(--sunken) 60%, transparent); }
-    .bar-top > nav[data-after="needs"]::after { width: 64px; background: linear-gradient(to left, var(--sunken) 60%, transparent); }
-    .tab-edge { position: absolute; z-index: 2; top: 5px; display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 36px; height: 24px; padding: 0 6px; border: 0; border-radius: 8px; color: var(--accent-text); background: var(--accent-soft); font: 600 11px/16px var(--sans); cursor: pointer; }
+    .tab-edge { position: absolute; z-index: 2; top: 7px; display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 36px; height: 24px; padding: 0 6px; border: 0; border-radius: 8px; color: var(--accent-text); background: var(--accent-soft); font: 600 11px/16px var(--sans); cursor: pointer; }
     .tab-edge[data-side="left"] { left: 0; }
     .tab-edge[data-side="right"] { right: 0; }
-    /* Tabs share what room there is, down to where a name still says something. */
-    .tab { position: relative; flex: 0 1 auto; min-width: 124px; max-width: 280px; }
-    .tab[data-state="words"] { min-width: 188px; }
-    .tab[data-state="need"] { min-width: 146px; }
-    .tab[data-short] { flex-shrink: 0; min-width: 72px; }
-    .tab-link { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px 0 10px; border-radius: var(--inner); color: var(--text2); font-weight: 500; text-decoration: none; }
+
+    /* With many tabs they all get narrower, the open one the least. */
+    .tab { position: relative; flex: 0 1 auto; min-width: 72px; max-width: 280px; height: 38px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--tr) var(--tr) 0 0; }
+    .tab[data-state="need"] { min-width: 112px; }
+    .tab[data-open] { z-index: 1; flex-shrink: 0.3; min-width: 120px; border-color: var(--line); background: var(--bg); }
+    /* The curves at its feet. With whole pixels in the gradient they would have steps. */
+    .tab[data-open]::before, .tab[data-open]::after {
+      content: "";
+      position: absolute;
+      bottom: 0;
+      width: var(--tr);
+      height: var(--tr);
+      background: radial-gradient(circle at var(--x) 0, transparent calc(var(--tr) - 1.2px), var(--line) calc(var(--tr) - 0.8px) calc(var(--tr) - 0.2px), var(--bg) calc(var(--tr) + 0.2px));
+      pointer-events: none;
+    }
+    .tab[data-open]::before { --x: 0%; right: 100%; }
+    .tab[data-open]::after { --x: 100%; left: 100%; }
+    /* The first tab lines up with the page, whose corner is square under it while the strip is at its start. */
+    .tab[data-open]:first-child::before { content: none; }
+    > .bar-top:has(> nav:not([data-before]) > .tab-strip > .tab[data-open]:first-child) ~ * { --corner: 0px; }
+
+    /* Between two resting tabs is a line, but not beside the one under the pointer or with the focus. `:where` lets that one's own rule win. */
+    .tab:not([data-open]) + :where(.tab:not([data-open]))::after { content: ""; position: absolute; top: 11px; left: -1px; width: 1px; height: 16px; background: var(--line); }
+    .tab:is(:hover, :has(:focus-visible)):not([data-open])::after, .tab:is(:hover, :has(:focus-visible)) + .tab:not([data-open])::after { content: none; }
+
+    .tab-link { position: relative; isolation: isolate; display: flex; align-items: center; gap: 0 8px; height: 37px; padding: 0 12px 1px; color: var(--text2); font-weight: 500; text-decoration: none; }
+    .tab-link::before { content: ""; position: absolute; z-index: -1; inset: 4px 2px 5px; border-radius: 8px; }
+    .tab-link:focus-visible { outline: none; }
+    .tab-link:focus-visible::before { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .tab:is(:hover, :has(:focus-visible)):not([data-open]) .tab-link::before { background: var(--raised); }
+    .tab:is([data-open], [data-state="need"], :hover, :has(:focus-visible)) .tab-link { color: var(--text); }
     .tab-link > .octicon { flex: none; color: var(--text3); }
-    .tab-link .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .tab-link small { flex: none; color: var(--text3); font-size: 11px; font-weight: 400; line-height: 16px; }
-    .tab-link:has(.tile) { padding-right: 8px; color: var(--text); }
-    .tab-link[aria-current] { color: var(--text); background: var(--plain); }
-    /* The open tab is filled, and the one under the pointer only has an edge. */
-    .tab:hover > .tab-host > .tab-link:not([aria-current]) { color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
-    /* New thread's button lies over the tab's end, where the name fades, so the tab keeps its width under the pointer. */
-    .tab-link:not(:has(small, .tile)) .title { flex: 1 1 auto; }
-    .tab-close { position: absolute; top: 5px; right: 5px; min-width: 24px; height: 24px; border-radius: 6px; background: var(--plain); opacity: 0; pointer-events: none; }
+    /* A name that doesn't fit fades over its last 14px. When it fits, only the padding does. */
+    .tab-link .title { min-width: 0; margin-right: -10px; padding-right: 14px; overflow: hidden; white-space: nowrap; mask: linear-gradient(to left, transparent, black 14px); }
+    .tab-link > :is(small, .tile) { flex: none; margin-left: 7px; }
+    /* The state goes to a second line, out of sight, where it would leave less than 48px for the name. */
+    .tab-link:has(> small) { flex-wrap: wrap; align-content: flex-start; padding-left: 36px; overflow: hidden; }
+    .tab-link:has(> small) > * { height: 36px; line-height: 35px; }
+    /* Out of the row, or the name could go there too. */
+    .tab-link:has(> small) > :first-child { position: absolute; top: 10px; left: 12px; height: 16px; }
+    .tab-link:has(> small) > .title { flex: 1 1 48px; max-width: max-content; }
+    .tab-link small { color: var(--text3); font-size: 11px; font-weight: 400; }
+    /* New thread's name always shows whole. */
+    .tab.tab-fresh { flex-shrink: 0; }
+    .tab-link:has(+ .tab-close) { padding-right: 34px; }
+    .tab-close { position: absolute; top: 8px; right: 8px; min-width: 20px; height: 20px; border-radius: 6px; }
+    .tab-close::after { content: ""; position: absolute; inset: -4px; }
     .tab > .tab-close:hover { color: var(--text); background: var(--sunken); }
-    .tab:is(:hover, :has(:focus-visible)) > .tab-close { opacity: 1; pointer-events: auto; }
-    .tab:is(:hover, :has(:focus-visible)):has(> .tab-close) .title { mask: linear-gradient(to left, transparent 18px, black 30px); }
+
     .bar-top > :is(.tab-new, .plans-link) { flex: none; }
     .plans-link[aria-current] { color: var(--text); background: var(--plain); }
-    .tab-card { display: grid; gap: 10px; width: 340px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 66px); padding: 14px 16px; overflow-y: auto; color: var(--text2); overflow-wrap: anywhere; }
+    .tab-card { display: grid; gap: 10px; width: 340px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 62px); padding: 14px 16px; overflow-y: auto; color: var(--text2); overflow-wrap: anywhere; }
     .tab-card strong { display: block; color: var(--text); font-weight: 600; }
     .tab-card p { margin-top: 2px; }
     .tab-card .preview { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
@@ -75,10 +125,10 @@
     .tab-card > .tab-name { margin-bottom: -6px; color: var(--text3); }
     .bar-top > .part-switch { display: none; flex: none; }
     .part-switch .picker .tile { margin-block: -2px; }
-    > .search-host { grid-area: bar; align-self: center; margin: 0 14px 0 0; }
+    > .search-host { grid-area: bar; align-self: center; margin: 8px 16px 0 0; }
 
     /* ---- One surface, two parts */
-    > [data-router-outlet] { margin: 0 8px 8px; }
+    > [data-router-outlet] { margin: 0 8px 8px; border-top-left-radius: var(--corner); }
     .panes > [data-pane="main"] { border-right: 1px solid var(--line); }
     .panes:has(> :is(.crew-part, [data-pane="side"])) > [data-pane="main"] { flex: 0 0 var(--left); }
     .panes > [data-pane="side"] { border-left: 0; }
@@ -94,7 +144,7 @@
 
     /* The shell draws the changes, so the page before them is the left part alone. */
     &:has(> .changes) { grid-template-columns: calc(var(--left) + 8px) minmax(0, 1fr); }
-    &:has(> .changes) > [data-router-outlet] { margin-right: 0; border-right: 0; border-radius: var(--outer) 0 0 var(--outer); }
+    &:has(> .changes) > [data-router-outlet] { margin-right: 0; border-right: 0; border-radius: var(--corner) 0 0 var(--outer); }
     &:has(> .changes) .panes > [data-pane="main"] { flex: 1 1 0; border-right: 0; }
     /* Also beside a second thread, where the layout with the sidebar has no room for them. */
     &[data-layout]:has(> .changes) > .changes { display: flex; width: auto; margin: 0 8px 8px 0; }
@@ -146,13 +196,9 @@
   }
 }
 
-/* Nothing hovers over a touch screen, so New thread's tab always has its button. */
-@media (min-width: 761px) and (hover: none) and (scripting: enabled) {
-  .app[data-layout="sides"] {
-    .tab-close { opacity: 1; pointer-events: auto; }
-    .tab:has(> .tab-close) > .tab-link { padding-right: 32px; }
-    .tab:has(> .tab-close) .title { mask: none !important; }
-  }
+/* What a finger can hit is higher than the bar has room for, so it looks lower than it is. */
+@media (min-width: 761px) and (pointer: coarse) and (scripting: enabled) {
+  .app[data-layout="sides"] .bar-top > .plans-link, .app[data-layout="sides"] .bar-top > .part-switch > a { border-block: 6px solid transparent; border-radius: 21px; background-clip: padding-box; }
 }
 
 /* No room for both: one part at a time. */
@@ -162,9 +208,9 @@
     &[data-layout][data-part="left"] > .changes, &[data-part="left"] .panes > :is(.crew-part, [data-pane="side"]), &[data-part="left"] > .changes-toggle { display: none; }
     &:has(> .changes) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "bar" "main"; }
     &[data-part="left"] .panes > [data-pane="main"] { flex: 1 1 0; border: 0; }
-    &[data-part="left"] > [data-router-outlet] { margin-right: 8px; border-right: 1px solid var(--line); border-radius: var(--outer); }
+    &[data-part="left"] > [data-router-outlet] { margin-right: 8px; border-right: 1px solid var(--line); border-radius: var(--corner) var(--outer) var(--outer); }
     &[data-part="right"] .panes > [data-pane="main"] { display: none; }
     &[data-part="right"]:has(> .changes) > [data-router-outlet] { display: none; }
-    &[data-layout][data-part="right"]:has(> .changes) > .changes { grid-area: main; margin: 0 8px 8px; border-left: 1px solid var(--line); border-radius: var(--outer); }
+    &[data-layout][data-part="right"]:has(> .changes) > .changes { grid-area: main; margin: 0 8px 8px; border-left: 1px solid var(--line); border-radius: var(--corner) var(--outer) var(--outer); }
   }
 }

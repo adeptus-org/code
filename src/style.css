@@ -247,7 +247,7 @@ summary.group:hover { color: var(--text2); }
   .app:has(.panes[data-split]) > .changes, .panes[data-split] > .crew-panel { display: none; }
 }
 @media (min-width: 1181px) {
-  .app:has(> .changes):not(:has(.panes[data-split])) > [data-router-outlet] { margin-right: 0; border-right: 0; border-radius: var(--outer) 0 0 var(--outer); }
+  .app:has(> .changes):not(:has(.panes[data-split])) > [data-router-outlet] { margin-right: 0; border-right: 0; border-radius: var(--corner, var(--outer)) 0 0 var(--outer); }
   .app:has(> .changes):not(:has(.panes[data-split])) > .changes-toggle { margin-right: 10px; }
 }
 
@@ -342,6 +342,12 @@ summary.group:hover { color: var(--text2); }
 }
 .conversation > * { flex: none; }
 .history, .exchange { display: flex; flex-direction: column; gap: 14px; }
+/* Until its log has come, a conversation has only its newest question, which would jump away. One whose log
+   takes too long shows that. */
+@media (scripting: enabled) {
+  .conversation[data-turns]:not([data-turns="1"][data-state="running"]):has(> .history:empty):has(> .agent-message > .turn-tools[data-status="Connecting"]) { animation: arriving 1s step-end; }
+}
+@keyframes arriving { from { opacity: 0; } }
 .history:empty { display: none; }
 
 .user-message {
