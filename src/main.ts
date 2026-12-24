@@ -11,6 +11,8 @@ const list = (names: ReadonlyArray<string>) => names.length < 2 ? names.join("")
 
 /** Why nothing more is known of a conversation for a moment, between its last turn and its checks. */
 export const unchecked = "It hasn't been checked yet."
+/** Whether it only waits for a job of the crew, such as a test, that nobody has done yet. Nothing failed then. */
+export const awaitsJob = ({ state, why, needs }: Conversation) => state === "held" && needs !== undefined && why === needs && !/^Its (test|review) failed/.test(needs)
 /** Whose work isn't in the conversation, and the branches that have it, if that is why it is held back. */
 const leftOutOf = (why = "") => {
   const [, whose, on] = /^The work of (.+) isn't in this conversation\. It is on (.+?)\. Ask for it here/.exec(why) ?? []
@@ -18,7 +20,7 @@ const leftOutOf = (why = "") => {
 }
 /** Why a conversation isn't ready, in a few words. `line` is what a failed check said. */
 export const holdOf = (why = "It isn't ready"): { readonly why: string; readonly line?: string | undefined } => {
-  const verdict = /^((?:Its|Not) [^.]+)\. ([^]*?) ?To go on without it, turn off /.exec(why)
+  const verdict = /^((?:Its|Not) [^.]+|.+? hasn't done its part yet)\. ([^]*?) ?To go on without it, turn off /.exec(why)
   if (verdict) return { why: verdict[1]!, line: verdict[2] || undefined }
   // A path has dots of its own, so the sentence ends where one is followed by a space.
   const conflict = /^It conflicts with (\S+) in (.*?)\.(?:\s|$)/.exec(why)
@@ -118,7 +120,7 @@ export const standsOf = ({ lead: { thread }, helpers, need, group }: Crew<{ read
   if (state === "failed") return { mark: "fault", words: "Its last turn failed" }
   if (state === "stopped") return { mark: "stopped", words: "Stopped" }
   if (conversation.state === "ready") return { mark: "waits", words: "Ready to merge" }
-  if (conversation.state === "held") return why === unchecked ? undefined : { mark: "fault", words: holdOf(why).why }
+  if (conversation.state === "held") return why === unchecked ? undefined : { mark: awaitsJob(conversation) ? "waits" : "fault", words: holdOf(why).why }
   if (!over || loose === undefined) return undefined
   if (loose.length > 0) return { mark: "fault", words: "Not merged" }
   const newest = merges.at(-1)
@@ -296,6 +298,7 @@ export const mainView = ({ threads, builders, main, now, own = false, healthOf =
       Match.when(() => thread.state === "failed", () => row("fault", "Its last turn failed", thread.failure ?? "", "pick")),
       // Its turn is over, and its checks, or the turn that hears why they failed, are about to start.
       Match.when({ state: "working" }, () => row("works", "Working", "", undefined)),
+      Match.when(() => conversation !== undefined && awaitsJob(conversation), () => row("ready", hold.why, hold.line ?? when("Since", conversation?.checkedAt ?? thread.updated, now, ""), "pick")),
       Match.orElse(() => row("fault", hold.why, hold.line ?? when("Since", conversation?.checkedAt ?? thread.updated, now, ""), "pick")),
     )
     if (conversation?.away) away.push(found)

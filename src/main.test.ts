@@ -83,6 +83,11 @@ it("marks a conversation that nobody works on, and never says that one is over w
   expect(mark(over)).toBe("done: On trunk")
   expect(mark({ state: "unchanged", ahead: 0, loose: [] })).toBe("done: Done, without changes")
   expect(mark({ state: "held", why: "It conflicts with main in a.ts. Resolve it." })).toBe("fault: Conflict with main in a.ts")
+  // Nothing failed while a job of the crew has still to come.
+  const needs = (why: string) => mark({ state: "held", why, needs: why })
+  expect(needs("Not tested yet. To go on without it, turn off Tester in Crew.")).toBe("waits: Not tested yet")
+  expect(needs("Release 2.0 notes hasn't done its part yet. To go on without it, turn off Release 2.0 notes in Crew.")).toBe("waits: Release 2.0 notes hasn't done its part yet")
+  expect(needs("Its test failed. It overlaps. To go on without it, turn off Tester in Crew.")).toBe("fault: Its test failed")
   expect(mark({ state: "held", why: "It was stopped." }, { state: "stopped" })).toBe("stopped: Stopped")
   expect(mark({ state: "ready" }, { state: "failed" })).toBe("fault: Its last turn failed")
   // What is left of its work.
