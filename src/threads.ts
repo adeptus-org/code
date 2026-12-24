@@ -86,6 +86,8 @@ export const Conversation = Schema.Struct({
   removed: Schema.optional(Schema.Number),
   /** How many times in a row it wasn't ready. After three, the server waits for the person. */
   tries: Schema.Number,
+  /** When it was last checked. */
+  checkedAt: Schema.optional(Schema.Number),
   /** The checks that ran when it failed. */
   checks: Schema.optional(Schema.Array(Check)),
   /** Oldest first. */
@@ -416,9 +418,19 @@ export type FileChange = typeof FileChange.Type
 export const Versions = Schema.Struct({ threads: Schema.Number, tree: Schema.Number, accounts: Schema.Number, places: Schema.Number })
 export type Versions = typeof Versions.Type
 
+/** A merge of a helper's work, with its commit in short. `on` is whether the main branch has it now, which only
+ * git knows: a reset can take it away. */
+export const Piece = Schema.Struct({ commit: Schema.String, at: Schema.optional(Schema.Number), on: Schema.Boolean, added: Schema.Number, removed: Schema.Number })
+export type Piece = typeof Piece.Type
+
 export const HelperChanges = Schema.Struct({
   thread: Schema.String,
   files: Schema.Array(FileChange),
+  /** For a conversation with a branch of its own, which helpers changed each of its files, by path. A file that
+   * only its commander changed has none. */
+  by: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  /** What a helper merged, oldest first: into the main branch, or into its conversation's. */
+  pieces: Schema.optional(Schema.Array(Piece)),
   /** Set when `files` are merged: the newest commit they were merged as. Their lines aren't here, since
    * there can be many. `Merged` reads them. */
   merged: Schema.optional(Schema.String),
@@ -434,6 +446,17 @@ export class Merged extends Query.Service<Merged>()("harness/Merged", {
   success: Schema.Array(FileChange),
   error: Query.TransportError,
 }) {}
+
+/** The branch that work goes to. */
+export const MainBranch = Schema.Struct({
+  name: Schema.String,
+  /** Whether git has said where every conversation stands, which takes a moment after the server starts. */
+  read: Schema.Boolean,
+  /** What its remote doesn't have, as of the last fetch or push: how many of the app's merges, and how many
+   * commits in all. Missing without a remote. */
+  unpushed: Schema.optional(Schema.Struct({ merges: Schema.Number, commits: Schema.Number })),
+})
+export type MainBranch = typeof MainBranch.Type
 
 /** The repository the server runs in: its branch, its threads, newest first, and the working
  * tree's changes against HEAD, untracked files included. The shell reads it all at once, so the
@@ -457,6 +480,8 @@ export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
     builders: Schema.Array(HelperChanges),
     /** Whether the server has read all of those, which takes a moment after it starts. */
     read: Schema.Boolean,
+    /** The main branch, for the view of what is on it. */
+    main: Schema.optional(MainBranch),
   }),
   error: Query.TransportError,
 }) {}

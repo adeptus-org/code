@@ -99,7 +99,7 @@ export const mergeRanges = Effect.fnUntraced(function* (made: ReadonlyArray<{ re
   }))
 })
 
-/** The worktrees on disk, each with the commit its changes are counted from. */
+/** The worktrees on disk, each with the commit its changes are counted from, and whether it is a conversation's. */
 export const openWorktrees = (root = process.cwd()) =>
   Effect.gen(function* () {
     const tools = yield* makeTools
@@ -113,8 +113,8 @@ export const openWorktrees = (root = process.cwd()) =>
         // While it resolves a conflict, its files also hold the target's changes, which aren't its own.
         const merging = yield* git(cwd, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")
         const base = merging.ok ? merging : yield* git(cwd, "merge-base", "HEAD", yield* targetOf(tools, root, branches.get(id) ?? branchOf(id)))
-        return base.ok ? [{ id, cwd, base: base.out }] : []
-      }))
+        return base.ok ? [{ id, cwd, base: base.out, leads: branches.has(id) }] : []
+      }), { concurrency: 8 })
     return found.flat()
   })
 

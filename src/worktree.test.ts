@@ -1091,7 +1091,7 @@ live("says where each thread of a conversation works, and what its helpers merge
     const leading = yield* Option.getOrThrow(turns.get(lead))
     expect(leading.apart).toBe(true)
     expect(leading.shares).toBeUndefined()
-    expect(yield* turns.merges).toEqual([{ thread: builder.id, target: "lead-it", made: [{ commit: git(cwd, "rev-parse", "--short=7", "HEAD"), base }] }])
+    expect(yield* turns.merges).toEqual([{ thread: builder.id, target: "lead-it", made: [{ commit: git(cwd, "rev-parse", "--short=7", "HEAD"), base, at: expect.any(Number) }] }])
   }))
 
 live("removes the folder of a conversation long after its merge, and makes it again for a new message", () =>

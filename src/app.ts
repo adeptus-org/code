@@ -3,6 +3,7 @@ import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, NavigationStatus, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
+import { changedBy, distance, mergeWords } from "./main"
 import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, nothingOpen, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
@@ -16,6 +17,7 @@ import {
   defaultEffort,
   defaultOpus,
   branchIn,
+  type Conversation,
   Effort,
   merge,
   mergedEndpoint,
@@ -1140,24 +1142,36 @@ interface ChangesProps {
   readonly shared: ReadonlyArray<FileChange>
   readonly checkout: Place
   readonly intent: Intent<"commit">
+  readonly merge: Intent<"merge">
 }
-/** Whose changes the panel shows. A helper has its own. A commander has those of its helpers, above what is
+/** Whose changes the panel shows. A helper has its own, unless it works in its commander's folder. A conversation
+ * with a branch of its own has all that is on it. Any other commander has those of its helpers, above what is
  * uncommitted in the main checkout, and any other thread only that. `unread` is while the server still has
  * to read them, as after it starts. */
 export type ShownChanges =
   | { readonly of: "helper"; readonly thread: ThreadSummary; readonly changes: HelperChanges | undefined; readonly unread: boolean }
   | { readonly of: "crew"; readonly helpers: ReadonlyArray<{ readonly thread: ThreadSummary; readonly changes: HelperChanges }>; readonly unread: boolean }
+  | { readonly of: "conversation"; readonly thread: ThreadSummary; readonly conversation: Conversation; readonly files: ReadonlyArray<FileChange>; readonly unread: boolean
+      /** Its helpers that changed each file, by path. */
+      readonly by: Readonly<Record<string, ReadonlyArray<ThreadSummary>>>; readonly helpers: ReadonlyArray<ThreadSummary> }
+  | { readonly of: "shares"; readonly thread: ThreadSummary; readonly lead: ThreadSummary | undefined }
   | { readonly of: "checkout" }
 /** Picks what Changes shows for the thread `id`. Of a commander's helpers it lists only those that changed
  * something, first the ones whose work isn't merged. */
 export const changesOf = (id: string | undefined, { threads, builders, read }: { readonly threads: ReadonlyArray<ThreadSummary>; readonly builders: ReadonlyArray<HelperChanges>; readonly read: boolean }): ShownChanges => {
   const thread = threads.find((thread) => thread.id === id)
   const by = new Map(builders.map((changes) => [changes.thread, changes]))
+  const helpers = id === undefined ? [] : threads.filter(({ parent }) => parent === id)
+  if (thread?.conversation) {
+    const changes = by.get(thread.id)
+    return { of: "conversation", thread, conversation: thread.conversation, helpers, files: changes?.files ?? [], unread: !read && !changes?.files.length,
+      by: Object.fromEntries(Object.entries(changes?.by ?? {}).map(([path, ids]) => [path, ids.flatMap((id) => threads.find((thread) => thread.id === id) ?? [])])) }
+  }
+  if (thread?.shares !== undefined) return { of: "shares", thread, lead: threads.find(({ id }) => id === thread.shares) }
   if (thread?.apart) {
     const changes = by.get(thread.id)
     return { of: "helper", thread, changes, unread: !read && !changes?.files.length }
   }
-  const helpers = id === undefined ? [] : threads.filter(({ parent }) => parent === id)
   if (helpers.length === 0) return { of: "checkout" }
   const changed = helpers.flatMap((thread) => {
     const changes = by.get(thread.id)
@@ -1169,7 +1183,7 @@ export const changesOf = (id: string | undefined, { threads, builders, read }: {
 /** The files that the count on the Changes button stands for. Those of the main checkout belong to no thread,
  * so they never count. */
 export const countedIn = (shown: ShownChanges): ReadonlyArray<FileChange> =>
-  shown.of === "helper" ? shown.changes?.files ?? [] : shown.of === "crew" ? shown.helpers.flatMap(({ changes }) => changes.files) : []
+  shown.of === "helper" ? shown.changes?.files ?? [] : shown.of === "conversation" ? shown.files : shown.of === "crew" ? shown.helpers.flatMap(({ changes }) => changes.files) : []
 /** What stands above the uncommitted files of the main checkout. */
 export const sharedWords = (count: number, checkout: Place) =>
   `${count === 0 ? "No uncommitted files" : plural(count, "uncommitted file")} ${checkout.branch === undefined ? "in the main checkout, detached" + (checkout.commit ? " at " + checkout.commit : "") : "on " + checkout.branch}, shared by all threads here`
@@ -2701,9 +2715,63 @@ const helperChanges = (ui: Page.TemplateUI, { thread, changes: { files, merged }
     ui.el("small", {}, ui.el("span", { "data-tone": tone }, words), files.length ? ", " + fileCount(files) : "", merged && words !== "Merged" ? " merged earlier" : "")))
 }
 
+/** The diff that a press on a file opens below the list can be out of sight. */
+const showDiff = Page.ref<HTMLElement, { readonly path: string; readonly asked: boolean }>()((diff, { asked }) => Effect.sync(() => {
+  if (asked) diff.scrollIntoView({ block: "nearest" })
+}))
+
+/** Asks the server to merge the conversation into the main branch, and says what became of it. */
+const MergeForm = Page.component(
+  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(merge) }) },
+  ({ id, thread, conversation: { state, head, refused }, intent, text, words }: { readonly id: string; readonly thread: string; readonly conversation: Conversation; readonly intent: Intent<"merge">; readonly text: string; readonly words?: string }, _services, ui, { run }) => {
+    // Every row with a conversation follows the same form, which one of them sent.
+    const own = run._tag !== "Idle" && run.input.thread === thread
+    const busy = state === "merging" || (own && run._tag === "Pending")
+    const said = own && run._tag === "Refused" ? run.error : own && run._tag === "Failed" ? run.message : refused ?? ""
+    return ui.el("form", { method: "post", class: "merge" },
+      ui.el("input", { type: "hidden", name: "thread", value: thread }), ui.el("input", { type: "hidden", name: "head", value: head ?? "" }),
+      // Off, it can still be focused, which tells why.
+      Button(ui, { id, submit: true, text: busy ? "Merging" : text, busy: busy || state !== "ready" || head === undefined, attrs: { ...intent, ...(words !== undefined && { "aria-describedby": id + "-why" }) } }),
+      ...(words === undefined ? [] : [ui.el("p", { id: id + "-why", class: "merge-why" }, words)]),
+      notice(ui, busy ? "" : said))
+  },
+)
+
+/** All that a conversation changed, on its branch and not committed yet, against the main branch. One file at a
+ * time shows its diff, below the list. */
+const BranchChanges = Page.component(
+  { state: () => undefined as string | undefined },
+  ({ at, intent, shown: { thread, conversation, files, by, helpers, unread } }: { readonly at: PanelPlace; readonly shown: Extract<ShownChanges, { readonly of: "conversation" }>; readonly intent: Intent<"merge"> }, _services, ui) => {
+    const main = conversation.target ?? "main"
+    const chosen = ui.state.value
+    const file = files.find(({ path }) => path === chosen) ?? files[0]
+    const namesOf = (path: string) => (by[path] ?? []).map(({ title }) => titleOf(title))
+    const byOf = (path: string) => {
+      const names = namesOf(path)
+      return names.length === 0 ? [] : [ui.el("small", { class: "by", title: names.join(", ") }, changedBy(names))]
+    }
+    const left = conversation.left.map((id) => titleOf(helpers.find((helper) => helper.id === id)?.title ?? "a deleted helper"))
+    return ui.el("div", { class: "branch-changes" },
+      ui.el("div", { class: "branch-head" }, icon(ui, "gitBranch"), ui.el("span", { class: "branch-name", title: conversation.branch }, conversation.branch), ui.el("span", { class: "distance" }, distance(conversation, main))),
+      MergeForm(ui, { id: at + "-merge", thread: thread.id, conversation, intent, text: "Merge into " + main, words: unread ? "Reading its changes…" : mergeWords(conversation, main, { files: files.length, crewed: helpers.length > 0, left }) }),
+      ...(file === undefined ? [] : [
+        ui.el("ul", { class: "files", "aria-label": "Changed files" }, ...files.map(({ path, added, removed, created, deleted }) => ui.el("li", { key: path }, Press(ui, {
+          id: at + "-branch-file-" + path.replace(/[^\w-]/g, "_"),
+          attrs: { class: "file branch-file", title: path + (created ? ", new" : deleted ? ", deleted" : ""), "aria-pressed": String(path === file.path), on: { click: () => ui.state.set(path) } },
+          content: [ui.el("span", { class: "path" }, path), ...byOf(path), ui.el("span", { class: "counts" }, ...counted(ui, added, removed), ...(created || deleted ? [unseen(ui, created ? "New file" : "Deleted file")] : []))],
+        })))),
+        ui.el("section", { class: "file-diff", "aria-label": "Diff of " + file.path, ref: showDiff({ path: file.path, asked: chosen === file.path }) },
+          ui.el("header", {}, ui.el("span", { class: "path", title: file.path }, file.path), ...byOf(file.path), ui.el("span", { class: "counts" }, ...counted(ui, file.added, file.removed))),
+          ui.el("div", { class: "lines" },
+            ...file.lines.map(({ sign, code }, index) => ui.el("div", { key: index, class: "line", "data-sign": sign }, ui.el("span", { class: "sign" }, sign === "@" || sign === " " ? "" : sign === "-" ? "−" : sign), ui.el("span", {}, code))),
+            ...(file.lines.length ? [] : [ui.el("p", {}, "No lines to show.")]), ...(file.cut ? [ui.el("p", {}, "The rest is too long to show.")] : []))),
+      ]))
+  },
+)
+
 type PanelNode = Page.TemplateNode<RouterStatus | LiveFeed, LiveFeed | Room>
 /** The panel's body, and what stands below it. */
-const changesPanel = (ui: Page.TemplateUI, at: PanelPlace, { shown, shared, checkout, intent, phone }: ChangesProps & { readonly phone?: boolean }): ReadonlyArray<PanelNode> => {
+const changesPanel = (ui: Page.TemplateUI, at: PanelPlace, { shown, shared, checkout, intent, merge, phone }: ChangesProps & { readonly phone?: boolean }): ReadonlyArray<PanelNode> => {
   const body = (...content: ReadonlyArray<PanelNode>): PanelNode => ui.el("div", { class: "panel-body", key: shown.of }, ...content)
   const Commit = at === "panel" ? PanelCommit : DrawerCommit
   return Match.value(shown).pipe(
@@ -2718,6 +2786,9 @@ const changesPanel = (ui: Page.TemplateUI, at: PanelPlace, { shown, shared, chec
         worktree ? mergeStatus(ui, worktree) : ui.el("div", { class: "commit" }, notice(ui, "It only tests. Nothing it changes in its worktree is merged.", { tone: "note", class: "merge-said" })),
       ]
     }),
+    Match.when({ of: "conversation" }, (shown) => [body(BranchChanges(ui, { key: shown.thread.id, at, shown, intent: merge }))]),
+    Match.when({ of: "shares" }, ({ lead }) => [body(ui.el("p", { key: "shares" }, "It works in its commander's folder and changed nothing of its own. ",
+      ...(lead ? [ui.el("a", { href: threadHref(lead.id, { panel: "changes" }) }, "Changes of the conversation")] : [])))]),
     Match.when({ of: "crew" }, ({ helpers, unread }) => [
       body(
         helpers.length ? ui.el("ul", { class: "changed-by", "aria-label": "Helpers that changed files" }, ...helpers.map((helper) => helperChanges(ui, helper)))
@@ -4391,7 +4462,7 @@ export const shell = App.layout({
     // Without a sidebar, the thread on the right is the one whose changes the right part shows.
     const side = sides ? page.url.searchParams.get("with") ?? undefined : undefined
     const of = side ?? open
-    const changes: ChangesProps = { shown: changesOf(of, { ...page.data, threads: every }), shared: page.data.files, checkout: page.data.checkout, intent: page.intent("commit") }
+    const changes: ChangesProps = { shown: changesOf(of, { ...page.data, threads: every }), shared: page.data.files, checkout: page.data.checkout, intent: page.intent("commit"), merge: page.intent("merge") }
     const files = countedIn(changes.shown)
     const counts = changeCount(ui, files)
     const asked = page.search.panel === "changes"

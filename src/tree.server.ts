@@ -13,6 +13,9 @@ const worktreeState = /^\.git\/worktrees\/([^/]+)\/(index|HEAD)$/
 /** A path in a builder's worktree: the builder, and the path inside it. */
 const inWorktree = new RegExp(`^${worktreesDir}/([^/]+)/(.+)$`)
 
+/** What changes when a branch moves here or, after a fetch or a push, on a remote. */
+const refState = /^\.git\/(config|packed-refs|refs\/(heads|remotes)\/.*)$/
+
 /** What changes when a checkout is made, removed, or goes to another branch or commit. */
 const headState = /^\.git\/(HEAD|refs\/heads\/.*|worktrees\/[^/]+(\/HEAD)?)$/
 
@@ -85,12 +88,13 @@ export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: 
       Effect.gen(function* () {
         const paths = [...pending]
         pending.clear()
+        let moved = paths.some((path) => refState.test(path))
         if (paths.some((path) => headState.test(path))) {
           const now = yield* readPlaces(run, cwd)
-          const same = JSON.stringify([...now]) === JSON.stringify([...places])
+          if (JSON.stringify([...now]) !== JSON.stringify([...places])) moved = true
           places = now
-          if (!same) yield* SubscriptionRef.update(placed, (n) => n + 1)
         }
+        if (moved) yield* SubscriptionRef.update(placed, (n) => n + 1)
         const found = yield* checkoutsOf(run, cwd, paths)
         for (const checkout of found) edits.set(checkout, edited(checkout) + 1)
         if (found.has("")) yield* touch
@@ -150,7 +154,7 @@ export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: 
       changes: SubscriptionRef.changes(version) satisfies Stream.Stream<number>,
       /** Where a checkout is: "" for the main one, or a builder's by its ID, if it has one. */
       place: (checkout: string) => places.get(checkout),
-      /** How often a checkout came, went, or changed its branch. */
+      /** How often a checkout came, went, or changed its branch, or a branch moved here or on a remote. */
       placed: SubscriptionRef.get(placed),
       /** The count now, then each time that happens. */
       moves: SubscriptionRef.changes(placed) satisfies Stream.Stream<number>,

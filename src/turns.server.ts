@@ -209,12 +209,16 @@ const landedNote = (entries: ReadonlyArray<Entry>) => {
   return `\n\nIts work was NOT merged. ${landed.reason ?? ""}\nTo have it fixed, send it back with send_message.`
 }
 
+/** A merge of a helper, as its log keeps it. */
+export type Made = { readonly commit: string; readonly base: string | undefined; readonly at?: number }
+
 /** How often a conversation may turn out not to be ready before the server waits for the person. */
 const maxTries = 3
 /** What the log of the thread that leads a conversation says of its way to the main branch. */
 const mergingOf = (entries: ReadonlyArray<Entry>) => {
   let began = 0
   let checked: Extract<TurnEvent, { _tag: "checked" }> | undefined
+  let checkedAt: number | undefined
   // Whether its commander has had a turn since the checks failed.
   let told = true
   let tries = 0
@@ -237,6 +241,7 @@ const mergingOf = (entries: ReadonlyArray<Entry>) => {
     }),
     Match.tag("checked", (now) => {
       checked = now
+      checkedAt = began + at * 1000
       told = now.ok
       tries = now.ok ? 0 : tries + 1
       if (!now.ok) pending = undefined
@@ -252,7 +257,7 @@ const mergingOf = (entries: ReadonlyArray<Entry>) => {
     Match.tag("away", (now) => { away = now.away }),
     Match.orElse(() => undefined),
   )
-  return { checked, told, tries, pending, refused, away, over, merges }
+  return { checked, checkedAt, told, tries, pending, refused, away, over, merges }
 }
 
 /** A commander's newest plan and report. */
@@ -1312,7 +1317,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const { entries } = log
       const branch = conversationIn(entries)
       if (leadOf(entries, id) !== id || branch === undefined) return undefined
-      const { checked, tries, pending, refused, away, over, merges } = mergingOf(entries)
+      const { checked, checkedAt, tries, pending, refused, away, over, merges } = mergingOf(entries)
       const { facts } = run
       const crew = yield* crewState(id, run)
       const nothing = facts === undefined ? over : facts.ahead === 0 && facts.clean
@@ -1337,7 +1342,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       )
       return {
         branch, target: facts?.target, state: now, why, refused, head: facts?.head, ahead: facts?.ahead, behind: facts?.behind, added: facts?.added, removed: facts?.removed,
-        tries, checks: now === "held" && checked?.ok === false ? checked.checks : undefined,
+        tries, checkedAt, checks: now === "held" && checked?.ok === false ? checked.checks : undefined,
         merges: merges.map((merge) => ({ ...merge, on: facts?.landed.includes(merge.commit) })), left: facts?.left ?? [], away: away || undefined,
       } satisfies Conversation
     })
@@ -1654,7 +1659,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
 
     /** What each helper has merged, oldest first, and into which branch. */
     const merges = Effect.map(Effect.suspend(() => Effect.forEach([...runs], ([thread, run]) => readable(Effect.gen(function* () {
-      const made = (yield* current(run)).entries.flatMap(({ event }) => event._tag === "landed" && event.ok && event.commit !== undefined ? [{ commit: event.commit, base: event.base }] : [])
+      let since: number | undefined
+      const made = (yield* current(run)).entries.flatMap(({ at, began, event }): Array<Made> => {
+        since = began ?? since
+        return event._tag === "landed" && event.ok && event.commit !== undefined ? [{ commit: event.commit, base: event.base, ...(since !== undefined && { at: since + at * 1000 }) }] : []
+      })
       return made.length === 0 ? [] : [{ thread, target: yield* worktrees?.target(thread) ?? Effect.succeed(""), made }]
     })))), (read) => read.flat(2))
 
