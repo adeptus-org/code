@@ -2,7 +2,9 @@
 // `cases` adds long titles, a crew of one and of ten, a long command and work that was held back. `many` adds 72 older ones, for 80 conversations. `empty` has no threads. `main` has the conversations of the
 // boards about the main branch, each with real commits and a remote that doesn't have today's, and `main40` has 40 of them: use these two with `branches`. With `branches`, each new
 // conversation gets its own worktree and branch, as with ADEPTUS_CODE_BRANCHES=1, and npm test passes at once. A Claude
-// thread told to "commit notes.txt" commits that file, and one told to "give work" has a helper do so. It copies this
+// thread told to "commit notes.txt" commits that file, and one told to "give work" has a helper do so. Told to "line up", it
+// starts two builders and a tester, each of which takes 20 seconds, with "line up a failure" the first one never passes the
+// type check, and "set aside" takes that one's work out. It copies this
 // checkout to a temporary folder and runs a dev server there, so your threads, files and Git history
 // are never touched. Write "Ask me" to a Claude thread and it asks you a question. Edits in `src` here are copied over as you make them. Stand-ins take the place
 // of Claude Code and Codex, so threads really run, merge and answer, without using a plan.
@@ -451,7 +453,9 @@ async function standIn(provider, args, ids) {
     const hello = await ask({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fixture", version: "1" } } })
     await hello.text()
     const answer = await ask({ id: 2, method: "tools/call", params: { name, arguments: input } }, hello.headers.get("mcp-session-id"))
-    use("mcp__adeptus-code__" + name, input, await answer.text())
+    const said = await answer.text()
+    use("mcp__adeptus-code__" + name, input, said)
+    return said
   }
   const send = (thread, text) => callTool("send_message", { thread, text, needs_reply: false })
   out({ type: "system", subtype: "init", model: args[args.indexOf("--model") + 1], session_id: crypto.randomUUID() })
@@ -463,6 +467,33 @@ async function standIn(provider, args, ids) {
     return finish()
   }
   const asked = prompt.slice(prompt.lastIndexOf("\n\n") + 1)
+  // The first builder of "line up a failure" is asked to mend what it did, and doesn't.
+  if (prompt.includes("Note from the server: your work isn't finished yet")) {
+    await pause(3000)
+    say("I don't know how to fix that.")
+    return finish()
+  }
+  if (/\bset aside\b/i.test(asked)) {
+    const threads = await callTool("list_threads", {})
+    const [, stuck] = /([0-9a-f-]{36})\W+title\W+Fail the check/.exec(threads) ?? []
+    if (stuck) await callTool("set_aside", { thread: stuck })
+    say(stuck ? "I set that work aside." : "Nobody is stuck.")
+    return finish()
+  }
+  if (/\bline up\b/i.test(asked)) {
+    const failure = /failure/i.test(asked)
+    await callTool("set_plan", { steps: [failure ? "Fail the check" : "Write one.txt", "Write two.txt", "Test both files"].map((title) => ({ title, based_on: [] })) })
+    const start = (title, brief, job, step) => callTool("create_thread", { title, brief, goals: [title], files: [], job, step })
+    await (failure ? start("Fail the check", "Please commit src/broken.ts", "builder", 1) : start("Write one.txt", "Then take 20 seconds. Please commit one.txt", "builder", 1))
+    await start("Test both files", "Read them, and take 20 seconds", "tester", 3)
+    await start("Write two.txt", "Then take 20 seconds. Please commit two.txt", "builder", 2)
+    say("Three helpers are in line.")
+    return finish()
+  }
+  if (prompt.includes("Results from the threads") && /"(?:Write (?:one|two)\.txt|Test both files|Fail the check)" \(thread/.test(prompt)) {
+    say("I have their results.")
+    return finish()
+  }
   if (prompt.includes('"Commit helper.txt" (thread')) {
     say("The helper is done.")
     return finish()
@@ -471,6 +502,9 @@ async function standIn(provider, args, ids) {
   if (file) {
     const { execFileSync } = await import("node:child_process")
     const { appendFileSync } = await import("node:fs")
+    const [, seconds = 0] = /take (\d+) seconds/.exec(prompt) ?? []
+    use("Read", { file_path: "src/app.ts" }, "1\tcontents")
+    await pause(seconds * 1000)
     appendFileSync(file, file + "\n")
     execFileSync("git", ["add", file])
     execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "Add " + file])
