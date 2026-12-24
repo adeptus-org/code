@@ -1002,19 +1002,23 @@ interface ThreadsProps {
   readonly threads: ReadonlyArray<{ readonly thread: ThreadSummary; readonly href: string; readonly details: string; readonly beside?: string; readonly files?: ReadonlyArray<FileChange> }>
 }
 
-/** Moves the focus of an element that goes away to the one that `find` names for it. */
+/** Moves the focus of an element that goes away to the one that `find` names for it. Make it once, outside a view: a new one at each
+ * redraw forgets what had the focus. */
 const followFocus = (find: (list: HTMLElement, last: Element) => HTMLElement | null) => Page.ref<HTMLElement>()((list, _, signal) => Effect.acquireRelease(Effect.sync(() => {
   let last: Element | undefined
   list.addEventListener("focusin", ({ target }) => { last = target instanceof Element ? target : undefined }, { signal })
-  // A browser can blur a row as it is removed, which isn't leaving it.
-  list.addEventListener("focusout", () => queueMicrotask(() => { if (last?.isConnected && !list.contains(document.activeElement)) last = undefined }), { signal })
+  // A browser blurs what is removed or folded away, which isn't leaving it.
+  list.addEventListener("focusout", () => queueMicrotask(() => { if (last?.checkVisibility() && !list.contains(document.activeElement)) last = undefined }), { signal })
   const changed = new MutationObserver(() => {
-    if (last === undefined || last.isConnected || document.activeElement !== document.body) return
+    // It falls to the page, or to the drawer around the list.
+    if (last === undefined || last.isConnected || !document.activeElement?.contains(list)) return
     find(list, last)?.focus({ preventScroll: true })
   })
   changed.observe(list, { childList: true, subtree: true })
   return changed
 }), (changed) => Effect.sync(() => changed.disconnect())).pipe(Effect.asVoid))
+/** From a form that is done to what it did. */
+const keepSaid = followFocus((part) => part.querySelector<HTMLElement>(".notice"))
 /** From a row such as what a helper does now to the newest row of the same thread. */
 const keepRow = followFocus((list, last) =>
   list.querySelector<HTMLElement>(`li[data-by="${CSS.escape(last.closest("li")?.dataset.by ?? "")}"] > a`) ?? list.querySelector<HTMLElement>("li > a"))
@@ -1865,7 +1869,8 @@ const blocksIn = (conversation: HTMLElement, turn: number): ReadonlyArray<Block>
   const { top } = conversation.getBoundingClientRect()
   return turnParts(conversation, turn).flatMap((part) => [...(part.matches(turnBlocks) ? [part] : []), ...part.querySelectorAll(turnBlocks)]).map((block) => {
     const at = block.getBoundingClientRect()
-    return { top: at.top - top, height: at.height, shown: block.getClientRects().length > 0 }
+    // What is folded away can still have a box.
+    return { top: at.top - top, height: at.height, shown: block.checkVisibility() }
   })
 }
 
@@ -2656,7 +2661,7 @@ const SharedFiles = Page.component(
   { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(commit) }) },
   ({ at, files, checkout, intent, phone }: { readonly at: PanelPlace; readonly files: ReadonlyArray<FileChange>; readonly checkout: Place; readonly intent: Intent<"commit">; readonly phone?: boolean | undefined }, _services, ui, { run }) => {
     const Commit = at === "panel" ? PanelCommit : DrawerCommit
-    return ui.el("div", { class: "shared", ref: followFocus((part) => part.querySelector<HTMLElement>(".notice"))() },
+    return ui.el("div", { class: "shared", ref: keepSaid() },
       files.length ? disclosure(ui, { key: "files", look: "row", words: [ui.el("span", {}, sharedWords(files.length, checkout))], open: run._tag !== "Idle" && run._tag !== "Succeeded" },
         fileList(ui, at, files), Commit(ui, { intent, checkout, files: files.length, phone }))
       : run._tag === "Succeeded" ? ui.el("p", { key: "said", class: "notice", role: "status", "data-tone": "ok", tabindex: "-1" }, committed(run.result, checkout)) : "")

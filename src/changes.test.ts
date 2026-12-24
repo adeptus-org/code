@@ -38,8 +38,8 @@ it("adds up what several merges changed in one file", () => {
 
 it.effect("draws whose changes they are, and where each thread works", () =>
   Effect.gen(function* () {
-    const read = (path: string, layout: "sidebar" | "sides" = "sidebar", current = thread) => Effect.gen(function* () {
-      const server = yield* Testing.server(app, { ...options, services: fakeThreads(new Set(), current, () => false, { layout, threads, builders }) })
+    const read = (path: string, layout: "sidebar" | "sides" = "sidebar", current = thread, changed = builders) => Effect.gen(function* () {
+      const server = yield* Testing.server(app, { ...options, services: fakeThreads(new Set(), current, () => false, { layout, threads, builders: changed }) })
       return yield* Effect.flatMap(server.fetch(path), (response) => Effect.promise(() => response.text()))
     })
     const panel = (html: string) => /<aside[^>]*class="changes".*?<\/aside>/s.exec(html)![0]
@@ -51,6 +51,12 @@ it.effect("draws whose changes they are, and where each thread works", () =>
     expect(own).toContain("Diff of src/b.ts")
     expect(own).toContain("Merged as abc1234.")
     expect(own).not.toMatch(/Not read yet|value="commit"|shared by/)
+    // The form counts one file without "All".
+    expect(lead).toMatch(/<small[^>]*>1 file<\/small>/)
+    // A merge that git forgot isn't a helper without changes.
+    const forgotten = panel(yield* read("/t/m1?panel=changes", "sidebar", merged, [{ thread: "m1", files: [], lost: true }]))
+    expect(forgotten).toContain("Git no longer knows what this merge changed.")
+    expect(forgotten).not.toContain("No changes")
     for (const layout of ["sidebar", "sides"] as const) {
       expect(yield* read("/t/a1", layout)).toMatch(/class="place" title="\/demo".*?>main<\/span><span>Main checkout</s)
       expect(yield* read("/t/m1?manage=rename", layout, merged)).toMatch(/class="place" title="\/demo\/w\/m1".*?>builder\/m1<\/span><span>Own worktree</s)
