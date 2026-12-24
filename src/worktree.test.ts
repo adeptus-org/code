@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { appendFile, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
@@ -189,6 +189,81 @@ live("removes a worktree, and keeps the branch only when it has work that was no
     expect(git(dir, "show", branchOf(unfinished) + ":c.txt")).toBe("c")
     // The link went, not what it points to.
     expect(existsSync(join(dir, "node_modules"))).toBe(true)
+  }))
+
+live("never overwrites a file that git ignores, in the main folder or in a worktree", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    yield* Effect.promise(() => write(dir, ".gitignore", "node_modules\n.adeptus-code/\nsettings.local\nlogs/\ncache/\n"))
+    const trees = yield* makeWorktrees({ root: dir, checks: [] })
+    const [one, two, three] = ["11111111-one", "22222222-two", "33333333-three"]
+    const [mine, theirs] = [yield* trees.open(one), yield* trees.open(two)]
+    const branch = yield* trees.conversations.begin(three, "Ship it now")
+    const ours = trees.path(three)
+    const put = (cwd: string, text: string) => Effect.promise(async () => {
+      await mkdir(join(cwd, "cache"), { recursive: true })
+      await writeFile(join(cwd, "settings.local"), text)
+      await writeFile(join(cwd, "cache/n"), text)
+    })
+    const kept = (cwd: string) => ["settings.local", "cache/n"].map((name) => readFileSync(join(cwd, name), "utf8"))
+    for (const cwd of [dir, theirs, ours]) yield* put(cwd, "my own")
+
+    // One adds the file by force, and takes the folder out of the ignored ones.
+    yield* put(mine, "from one")
+    yield* Effect.promise(async () => {
+      await writeFile(join(mine, ".gitignore"), "node_modules\n.adeptus-code/\nsettings.local\nlogs/\n")
+      for (const [cwd, name] of [[mine, "one"], [theirs, "two"]] as const) {
+        await mkdir(join(cwd, "logs"))
+        await writeFile(join(cwd, "logs", name), name)
+      }
+    })
+    git(mine, "add", "-f", ".gitignore", "settings.local", "logs", "cache")
+    git(mine, "commit", "-qm", "track them")
+    const first = git(dir, "rev-parse", "main")
+    expect(yield* land(trees, one)).toMatchObject({ ok: false, reason: expect.stringMatching(/in the way.*settings\.local/s) })
+    expect(yield* trees.conversations.arrive("main", git(mine, "rev-parse", "HEAD"))).toMatchObject({ ok: false, reason: expect.stringContaining("settings.local") })
+    expect(git(dir, "rev-parse", "main")).toBe(first)
+    expect(kept(dir)).toEqual(["my own", "my own"])
+
+    // Main has them now, and the two others have work of their own, so theirs is no mere move.
+    yield* Effect.promise(() => rm(join(dir, "settings.local")))
+    yield* Effect.promise(() => rm(join(dir, "cache"), { recursive: true }))
+    expect(yield* land(trees, one)).toMatchObject({ ok: true, commit: expect.any(String) })
+    yield* trees.conversations.reopen(three, branch, true)
+    expect(kept(ours)).toEqual(["my own", "my own"])
+    yield* Effect.promise(() => write(theirs, "b.txt", "b\n"))
+    yield* Effect.promise(() => write(ours, "c.txt", "c\n"))
+    yield* trees.open(two, true)
+    expect(yield* land(trees, two)).toMatchObject({ ok: false, reason: expect.stringContaining("overwrite cache/, settings.local there") })
+    const checked = yield* Effect.uninterruptibleMask((restore) => trees.conversations.check(three, branch, restore))
+    expect(checked).toMatchObject({ ok: false, reason: expect.stringContaining("overwrite cache/, settings.local there") })
+    for (const cwd of [theirs, ours]) {
+      expect(kept(cwd)).toEqual(["my own", "my own"])
+      expect(git(cwd, "status", "--porcelain")).toBe("")
+    }
+    // An ignored file beside what comes in is no obstacle.
+    yield* Effect.promise(async () => {
+      await rm(join(theirs, "settings.local"))
+      await rm(join(theirs, "cache"), { recursive: true })
+    })
+    expect(yield* land(trees, two)).toMatchObject({ ok: true, commit: expect.any(String) })
+    expect(yield* text(theirs, "logs/two")).toBe("two")
+  }))
+
+live("keeps the commits of a deleted helper that is on no branch", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    const trees = yield* makeWorktrees({ root: dir, checks: [] })
+    const [committed, edited, looked] = ["11111111-one", "22222222-two", "33333333-three"]
+    for (const id of [committed, edited, looked]) git(yield* trees.open(id), "checkout", "-q", "--detach")
+    yield* Effect.promise(() => write(trees.path(committed), "one.txt", "1\n"))
+    yield* Effect.promise(() => writeFile(join(trees.path(edited), "two.txt"), "2\n"))
+    for (const id of [committed, edited, looked]) yield* trees.remove(id)
+    expect(yield* openWorktrees(dir)).toEqual([])
+    // One that only looked at a commit leaves nothing behind.
+    expect(git(dir, "branch", "--format=%(refname:short)").split("\n")).toEqual(["builder/11111111-detached", "builder/22222222-detached", "main"])
+    expect(git(dir, "show", "builder/11111111-detached:one.txt")).toBe("1")
+    expect(git(dir, "show", "builder/22222222-detached:two.txt")).toBe("2")
   }))
 
 live("keeps a conflict only when asked to, and says which merge is unfinished", () =>
