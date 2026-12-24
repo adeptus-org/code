@@ -27,8 +27,9 @@ export const paneOf = (page: Drawn, name: string) => find(page, (node) => node.a
 export const run = (node: Drawn, element: object, signal: AbortSignal) =>
   Option.getOrThrow(node.ref).run(element as HTMLElement, {} as never, signal) as Effect.Effect<unknown, never, Turn | SideTurn>
 
-/** Answers how to read a page again, as after any thread started or stopped, and draw it over what was there. */
-export const drawing = (services: ReturnType<typeof fakeThreads>) =>
+/** Answers how to read a page again, as after any thread started or stopped, and draw it over what was there.
+ * `shown` is the class of the element that it answers with. */
+export const drawing = (services: ReturnType<typeof fakeThreads>, shown = "panes") =>
   Effect.gen(function* () {
     let views: Array<() => TemplateRoot<unknown, unknown>> = []
     const server = yield* Testing.server(app, {
@@ -50,6 +51,6 @@ export const drawing = (services: ReturnType<typeof fakeThreads>) =>
         yield* Effect.flatMap(server.fetch(path), (response) => Effect.promise(() => response.text()))
         const writing = { render: Option.none(), prefix: "", cache: Option.none() }
         return views.map((view) => Result.getOrThrow(describe(view(), writing, last && before(last))).node)
-          .find((node) => node.attributes.class === "panes")!
+          .find((node) => node.attributes.class === shown)!
       })
   })
