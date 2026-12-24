@@ -679,6 +679,8 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 @media (prefers-reduced-motion: no-preference) { .voice-dot { animation: voice-dot 1.6s ease-in-out infinite; } }
 @keyframes voice-dot { 50% { opacity: 0.3; } }
 .controls .voice-button { margin-left: 4px; }
+/* Stop keeps its place, so nothing moves under a pointer. It stands above the text meanwhile. */
+.composer:has(.voice-cancel) .stop { visibility: hidden; }
 .voice-button[data-on], .voice-button[data-on]:hover { color: var(--accent-text); background: var(--accent-soft); }
 .voice-button[aria-disabled="true"] { opacity: 0.55; cursor: default; }
 
@@ -791,6 +793,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
   .composer textarea { min-height: 48px; padding: 14px 18px 10px; line-height: 24px; }
   .controls { padding-top: 0; }
   .controls .voice-button { margin-left: 0; }
+  .controls .stop + .voice-button { margin-left: 8px; }
   .about { padding-top: 14px; }
   .about .helper-chip { height: 24px; }
   .about .helper-chip a { position: relative; }

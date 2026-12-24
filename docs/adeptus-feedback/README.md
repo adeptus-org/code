@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twelve findings are open: items 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12 and 13. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Thirteen findings are open: items 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13 and 14. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -36,6 +36,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | A wrapped control goes on as the next one drawn at its place, and keeps the focus | Open, item 11 |
 | The guides don't say when a ref runs again, nor how to draw a running time | Open, item 12 |
 | A keyed component with `state` is always drawn again with its parent | Open, item 13 |
+| An app can't say where the DevTools launcher stands | Open, item 14 |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -304,6 +305,20 @@ Unlike items 3 to 11, this one was found in this app and read in the source of `
 **In the app:** no workaround, the bar follows less. `follows` gets the props, so it picks `router.navigation` only while New thread is open, and otherwise a ref that never changes (`still` in the `Tabs` service).
 
 **Suggested change:** keep a keyed component with `state` too, while its props, what it follows and its cell are the same. Until then, say in `shared-state.md` that a parent's followed ref draws every child with `state` again, that `RouterStatus.navigation` changes three times on each navigation, and that `follows` can choose its refs by the props.
+
+## 14. An app can't say where the DevTools launcher stands
+
+Found with `@adeptus/devtools` 0.7.1.
+
+**What was expected:** a setting in `adeptus({ devtools: … })` for the corner where the closed launcher starts, since an app knows which of its corners has controls.
+
+**What happened:** it always starts at the bottom right, where a chat app has its message box. At 390 px it covers the microphone, the last button there, and with two threads side by side at 1440 px the one on the right. The README says to drag it, or to focus it and press an arrow key. That works and is remembered, but only for that browser and address. Every new port, fresh profile and headless browser starts at the bottom right again, so each tester and agent finds the button covered, in screenshots too.
+
+**Reproduction:** in a new starter with `adeptus({ devtools: true })`, put a button at the bottom right with `position: fixed; right: 16px; bottom: 16px`. Open it in a new browser profile and click the button: the launcher gets the click. Neither the `devtools` option of the Vite plugin nor `PanelOptions` has a corner.
+
+**In the app:** no workaround.
+
+**Suggested change:** a `corner` in `PanelOptions` and in the plugin's `devtools` option, used until someone moves the launcher. The names that it already has would do, such as `"bottom-right"`.
 
 ## What worked
 

@@ -26,6 +26,7 @@ export type Phase =
   | { readonly _tag: "Writing"; readonly full: boolean }
   /** `again` when the recording is kept, to try once more. */
   | { readonly _tag: "Failed"; readonly reason: string; readonly again: boolean }
+const records = ({ _tag }: Phase) => _tag === "Asking" || _tag === "Recording"
 const quiet = (said = ""): Phase => ({ _tag: "Quiet", said })
 const failed = (reason: string, again = false): Phase => ({ _tag: "Failed", reason, again })
 const lost = failed("The page was reloaded before your words were written down, so that recording is gone. Record it again.")
@@ -253,7 +254,6 @@ const makeDictation = Effect.gen(function* () {
   const finish = (box: string) => Effect.suspend(() => current?.job.box === box ? Effect.asVoid(Deferred.succeed(current.finish, undefined)) : Effect.void)
   /** Its box went out of sight. The microphone goes off, and what was said until then waits there. */
   const leave = (box: string) => Effect.flatMap(phaseOf(box), ({ _tag }) => _tag === "Asking" ? cancel(box) : finish(box))
-  const records = ({ _tag }: Phase) => _tag === "Asking" || _tag === "Recording"
   const watch = (job: Job | undefined) => Effect.gen(function* () {
     // Another tab or program in front hides nothing here: someone may look something up while speaking.
     while (job && jobs.get(job.box) === job) {
@@ -385,6 +385,14 @@ export const VoiceButton = Page.component(
   },
 )
 
+/** Stops the turn from above the message box while that one records: beside the button that ends the
+ * recording, it would be pressed for it. */
+export const StopWhileRecording = Page.component(
+  { uses: { voice: Dictation }, follows: ({ voice }) => ({ boxes: voice.boxes }) },
+  ({ id, box, attrs }: { readonly id: string; readonly box: string; readonly attrs: Parameters<typeof Button>[1]["attrs"] }, _, ui, { boxes }) =>
+    records(boxes[box] ?? quiet()) ? Button(ui, { id, submit: true, look: "text", class: "stop", text: "Stop turn", attrs }) : ui.el("span", { hidden: true }),
+)
+
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
 
 /** How the recording of a message box is doing, below its text. It takes no room without one. `linked`
@@ -403,7 +411,7 @@ export const VoiceBar = Page.component(
       // The notice below says it.
       Failed: () => "",
     })
-    const cancel = Button(ui, { key: "cancel", id: id + "-cancel", look: "text", text: "Cancel", ...((phase._tag === "Asking" || phase._tag === "Recording") && { class: "voice-cancel" }), attrs: { "aria-label": "Cancel recording", on: { click: () => voice.cancel(box) } } })
+    const cancel = Button(ui, { key: "cancel", id: id + "-cancel", look: "text", text: "Cancel", ...(records(phase) && { class: "voice-cancel" }), attrs: { "aria-label": "Cancel recording", on: { click: () => voice.cancel(box) } } })
     return ui.el("div", { class: "voice", ref: holdBox({ box }) },
       unseen(ui, says, true),
       ...Match.valueTags(phase, {
