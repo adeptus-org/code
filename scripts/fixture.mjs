@@ -341,11 +341,11 @@ if (onMain) {
       for (const state of ["asked", "started", "done"]) more(at, { _tag: "merge", state, ...entry, ...(state === "done" && { added: sum(1), removed: sum(2), ...(n === 405 && { packages: true }) }) })
       git(root, "worktree", "remove", "--force", cwd)
     }
-    // Three times, after which the server waits for the person.
+    // Three times, after which the server waits for the person. The first is as older logs have it, only with its text.
     if (conflict) {
       const failed = { _tag: "checked", ok: false, head, main, reason: `It conflicts with main in ${conflict}. The conflict markers are in its worktree: resolve them, then git add and git commit.` }
       more(end + 1, failed)
-      for (const more of [2, 1]) turns.push(turn(since(to, days) + more / 10, `Note from the server, not from the user: this conversation can't be merged into the main branch yet (try ${3 - more} of 3).\n\n${failed.reason}\n\nFix this in your worktree, or send it to the helper that built it, and commit what you change. The server checks again once your turn is over and no helper works. After 3 failed tries it waits for the user.`, opus, [...say(1, "I couldn't resolve it."), ...done(2), [3, failed]], { forwarded: true, check: true }))
+      for (const more of [2, 1]) turns.push(turn(since(to, days) + more / 10, `Note from the server, not from the user: this conversation can't be merged into the main branch yet (try ${3 - more} of 3).\n\n${failed.reason}\n\nFix this in your worktree, or send it to the helper that built it, and commit what you change. The server checks again once your turn is over and no helper works. After 3 failed tries it waits for the user.`, opus, [...say(1, "I couldn't resolve it."), ...done(2), [3, failed]], { forwarded: true, ...(more === 1 && { unready: { reason: failed.reason, tries: 2 } }) }))
     }
     write(thread, title, ...turns)
   }

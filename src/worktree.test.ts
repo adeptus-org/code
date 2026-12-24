@@ -1128,6 +1128,7 @@ live("tells the commander of a conflict or a failed check, and holds it back aft
     expect(yield* text(leading.cwd, "a.txt")).toContain("<<<<<<<")
     yield* Effect.sleep("300 millis")
     expect((yield* received).filter(({ prompt }) => prompt.includes("can't be merged into the main branch yet")).map(({ prompt }) => /try (\d) of 3/.exec(prompt)?.[1])).toEqual(["1", "2"])
+    expect((yield* Option.getOrThrow(turns.open(id))).asked).toMatchObject({ _tag: "Unready", tries: 2, reason: expect.stringContaining("a.txt") })
     expect(git(dir, "log", "-1", "--format=%s", "main")).toBe("write a.txt")
     expect(yield* Effect.flip(press(turns, id))).toContain("isn't ready")
 

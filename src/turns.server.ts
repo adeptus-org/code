@@ -29,7 +29,7 @@ interface Log {
 }
 type Prompt = Extract<TurnEvent, { _tag: "prompt" }>
 /** What a turn is asked, and by whom. */
-interface Request extends Pick<Prompt, "about" | "check" | "conversation" | "decision" | "forwarded" | "from" | "notices" | "parent" | "queued" | "results" | "stops" | "worktree"> {
+interface Request extends Pick<Prompt, "about" | "conversation" | "decision" | "forwarded" | "from" | "notices" | "parent" | "queued" | "results" | "stops" | "unready" | "worktree"> {
   readonly prompt: string
   readonly choice: Choice
   /** How many messages between threads led here: 0 when a person asked. */
@@ -843,7 +843,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const choice = ownChoice(entries)
       // A plan can't fix it, and after three tries the person decides.
       if (told || checked?.reason === undefined || tries >= maxTries || choice.mode === "plan") return Option.none<Request>()
-      return Option.some<Request>({ prompt: checkNote(checked.reason, tries), choice, hops: run.hops ?? 0, forwarded: true, check: true })
+      return Option.some<Request>({ prompt: checkNote(checked.reason, tries), choice, hops: run.hops ?? 0, forwarded: true, unready: { reason: checked.reason, tries } })
     })
 
     /** What agents owe thread `id`: which helpers to leave alone, then results, then why it can't be merged yet, then answers that don't
@@ -917,7 +917,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** Write the prompt before acknowledging a start. The returned work owns the CLI, not the request. */
     const prepare = Effect.fn("Turns.prepare")(function* (id: string, run: Run, request: Request) {
       const { readers } = run
-      const { prompt, choice, hops, senders, forwarded = false, from, parent, results, notices, stops, decision, approved, queued, about, check } = request
+      const { prompt, choice, hops, senders, forwarded = false, from, parent, results, notices, stops, decision, approved, queued, about, unready } = request
       const log = yield* run.log
       const provider = providerOf(choice.model)
       const { entries: before } = yield* SubscriptionRef.get(log)
@@ -931,7 +931,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const place = home !== undefined ? id : leader
       const cwd = home?.path(id) ?? (into && worktrees?.path(leader)) ?? process.cwd()
       const began = yield* Clock.currentTimeMillis
-      const asked: Entry = { at: 0, began, event: { _tag: "prompt", text: prompt, forwarded, from, parent, results, notices, stops, decision, queued, about, worktree: home && true, conversation: request.conversation, check, ...choice } }
+      const asked: Entry = { at: 0, began, event: { _tag: "prompt", text: prompt, forwarded, from, parent, results, notices, stops, decision, queued, about, worktree: home && true, conversation: request.conversation, unready, ...choice } }
       yield* record(log, () => asked, (entry) => save(id, entry), false)
       // The wait for background commands has a limit of its own, so it counts as attended.
       const attended = Stream.zipLatestWith(SubscriptionRef.changes(readers), SubscriptionRef.changes(log),
@@ -986,7 +986,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           const merged = merges.findLast(({ at }) => at >= began)
           return [
             ...(merged === undefined ? [] : [`Note from the server: the user merged this conversation into the main branch, as ${merged.commit.slice(0, 7)}. Your worktree goes on from the newest main branch.`]),
-            ...(told || check || checked?.reason === undefined ? [] : [checkNote(checked.reason, tries)]),
+            ...(told || unready || checked?.reason === undefined ? [] : [checkNote(checked.reason, tries)]),
           ]
         }
         // Only the lead is sent a merge's outcome, so a builder hears why its own was held back here.

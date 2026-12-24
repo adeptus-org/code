@@ -29,6 +29,17 @@ it("never takes someone's own words for a message from another thread", () => {
   expect(readPrompt({ text: pasted, forwarded: true, from: [{ thread: b, turn: 2, at: 5, text: pasted }] })).toEqual({ _tag: "Notes", notes: [{ thread: b, turn: 2, at: 5, text: pasted }] })
 })
 
+it("knows why a conversation can't be merged yet, also from a log that only has the text", () => {
+  const reason = "`npm test` failed:\n\nerror TS1: No."
+  expect(readPrompt({ text: "Whatever the server writes now", forwarded: true, unready: { reason, tries: 1 } })).toEqual({ _tag: "Unready", reason, tries: 1 })
+  // Written out, not taken from `checkNote`: these logs don't change with it.
+  const text = `Note from the server, not from the user: this conversation can't be merged into the main branch yet (try 2 of 3).\n\n${reason}\n\nFix this in your worktree, or send it to the helper that built it, and commit what you change. The server checks again once your turn is over and no helper works. After 3 failed tries it waits for the user.`
+  expect(readPrompt({ text, forwarded: true })).toEqual({ _tag: "Unready", reason, tries: 2 })
+  // A person who pastes it, or asks about it, wrote words.
+  expect(readPrompt({ text, forwarded: false })).toEqual({ _tag: "Words", text })
+  for (const words of ["Look: " + text, text + " What does this mean?"]) expect(readPrompt({ text: words, forwarded: true })).toEqual({ _tag: "Words", text: words })
+})
+
 it("pairs a message with the one that its turn sent back", () => {
   const from = (thread: string, turn: number, at: number, text: string) => ({ thread, turn, at, text })
   const logs: Record<string, ReadonlyArray<{ parent?: string; from?: ReadonlyArray<ReturnType<typeof from>> }>> = {

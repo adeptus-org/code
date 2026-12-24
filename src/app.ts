@@ -3,7 +3,7 @@ import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, NavigationStatus, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, isShown, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
-import { type Above, changedBy, checkIn, clock, distance, firstOf, holdOf, type Arrival, mainView, maxTries, mergeWords, type Stands, standsOf, unpushedWords } from "./main"
+import { type Above, changedBy, clock, distance, firstOf, holdOf, type Arrival, mainView, maxTries, mergeWords, type Stands, standsOf, unpushedWords } from "./main"
 import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, nothingOpen, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
@@ -1530,10 +1530,8 @@ const NewestMerges = Page.component(
  * which another thread's agent may have asked for. */
 const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { starts, began, ...known }: Known & { readonly starts: boolean; readonly began: number | undefined }) =>
   Match.valueTags(asked, {
-    Words: (words) => {
-      const check = checkIn(words.text)
-      return check ? drawCheck(ui, check) : drawWords(ui, words, known.crewed)
-    },
+    Words: (words) => drawWords(ui, words, known.crewed),
+    Unready: (unready) => drawCheck(ui, unready),
     Decision: ({ command, approved, text }) => ui.el("div", { class: "user-message" }, approved ? "Approved" : text, ui.el("code", {}, command)),
     Results: ({ results }) => drawResults(ui, results, known),
     Notices: ({ notices }) => drawNotices(ui, notices, known.others),

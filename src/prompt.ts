@@ -52,6 +52,10 @@ export type Notice = typeof Notice.Type
 export const Stopped = Schema.Struct({ thread: Schema.String, at: Schema.Number })
 export type Stopped = typeof Stopped.Type
 
+/** Why a conversation can't be merged yet, and how many times in a row its commander was told so. */
+export const Unready = Schema.Struct({ reason: Schema.String, tries: Schema.Number })
+export type Unready = typeof Unready.Type
+
 /** A message as an older log gives it: the sender's name or ID, whichever its text had. */
 const Note = Schema.Struct({
   thread: Schema.optional(Schema.String),
@@ -75,6 +79,7 @@ export const Asked = Schema.Union([
   Schema.TaggedStruct("Notices", { notices: Schema.Array(Notice) }),
   Schema.TaggedStruct("Stops", { stops: Schema.Array(Stopped) }),
   Schema.TaggedStruct("Decision", Decision.fields),
+  Schema.TaggedStruct("Unready", Unready.fields),
 ])
 export type Asked = typeof Asked.Type
 
@@ -83,6 +88,14 @@ export type Asked = typeof Asked.Type
 const fromAgents = new RegExp(`^${agentHeader.replace(".", "\\.")}(?<thread>[\\w-]+)\\n(?:If asked to reply, use send_message|Do this in your own thread\\.)[^\\n]*\\n\\n`, "gm")
 const fromNamedAgents = /^A message from the agent of the thread "(?<name>.+)" \(id (?<thread>[\w-]+)\), sent with the send_message tool[^\n]*\n\n/gm
 const fromBeside = /^A message from the thread "(.+)", which is open beside this one:\n\n/
+
+// What the server wrote before a prompt recorded `unready`. This is the text of those logs, not the one that
+// `checkNote` writes now, so it stays as it is when that changes.
+const fromChecks = /^Note from the server, not from the user: this conversation can't be merged into the main branch yet \(try (\d+) of \d+\)\.\n\n([^]*)\n\nFix this in your worktree, or send it to the helper that built it, and commit what you change\. The server checks again once your turn is over and no helper works\. After \d+ failed tries it waits for the user\.$/
+const legacyUnready = (text: string): Unready | undefined => {
+  const [, tries, reason] = fromChecks.exec(text) ?? []
+  return reason === undefined ? undefined : { reason, tries: Number(tries) }
+}
 
 const legacyNotes = (text: string): ReadonlyArray<Note> => {
   for (const header of [fromAgents, fromNamedAgents]) {
@@ -96,7 +109,7 @@ const legacyNotes = (text: string): ReadonlyArray<Note> => {
 }
 
 /** Reads a prompt from a thread's log. */
-export const readPrompt = ({ text, forwarded, from, results, notices, stops, decision, about }: {
+export const readPrompt = ({ text, forwarded, from, results, notices, stops, decision, unready, about }: {
   readonly text: string
   readonly forwarded?: boolean | undefined
   readonly from?: ReadonlyArray<Message> | undefined
@@ -104,13 +117,16 @@ export const readPrompt = ({ text, forwarded, from, results, notices, stops, dec
   readonly notices?: ReadonlyArray<Notice> | undefined
   readonly stops?: ReadonlyArray<Stopped> | undefined
   readonly decision?: typeof Decision.Type | undefined
+  readonly unready?: Unready | undefined
   readonly about?: string | undefined
 }): Asked => {
   if (decision) return { _tag: "Decision", ...decision }
   if (results?.length) return { _tag: "Results", results }
   if (notices?.length) return { _tag: "Notices", notices }
   if (stops?.length) return { _tag: "Stops", stops }
-  // A person can paste one of these headers. Only the server's own prompts are messages.
+  // A person can paste one of these texts. Only the server's own prompts are messages.
+  const failed = unready ?? (forwarded === true ? legacyUnready(text) : undefined)
+  if (failed) return { _tag: "Unready", ...failed }
   const notes = from ?? (forwarded === false ? [] : legacyNotes(text))
   return notes.length ? { _tag: "Notes", notes: notes.map(({ thread, turn, at, text, name, yours, asks, answers, missed }: Note) => ({ thread, turn, at, text, name, yours, asks, answers, missed })) } : { _tag: "Words", text, about }
 }

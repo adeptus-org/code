@@ -81,11 +81,6 @@ export const checkNote = (reason: string, tries: number) =>
   `Note from the server, not from the user: this conversation can't be merged into the main branch yet (try ${tries} of ${maxTries}).\n\n${reason}\n\n` +
   "Fix this in your worktree, or send it to the helper that built it, and commit what you change. " +
   `The server checks again once your turn is over and no helper works. After ${maxTries} failed tries it waits for the user.`
-/** What a prompt with `text` says of the checks, if the server wrote it as `checkNote`. */
-export const checkIn = (text: string): { readonly reason: string; readonly tries: number } | undefined => {
-  const [, tries, reason] = /^Note from the server, not from the user: .*? \(try (\d+) of \d+\)\.\n\n([^]*?)\n\nFix this in your worktree/.exec(text) ?? []
-  return reason !== undefined && text === checkNote(reason, Number(tries)) ? { reason, tries: Number(tries) } : undefined
-}
 
 // ---------------------------------------------------------------- The view of main
 

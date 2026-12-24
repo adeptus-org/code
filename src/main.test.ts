@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { tabsOf } from "./groups"
-import { changedBy, checkIn, checkNote, distance, firstOf, headlineOf, holdOf, mainView, mergeWords, standsOf, unchecked, unpushedWords } from "./main"
+import { changedBy, distance, firstOf, headlineOf, holdOf, mainView, mergeWords, standsOf, unchecked, unpushedWords } from "./main"
 import { thread as plain } from "./threads.fake"
 import type { Conversation, FileChange, HelperChanges, Piece, ThreadSummary } from "./threads"
 
@@ -68,14 +68,6 @@ it("marks a conversation that nobody works on, and never says that one is over w
   expect(mark({ state: "ready" }, { ask: { question: "Which?", recommended: "A", others: [] } })).toBeUndefined()
   expect(mark({ state: "ready", away: true })).toBeUndefined()
   expect(mark(over, { conversation: undefined })).toBeUndefined()
-})
-
-it("knows the server's own note about the checks, and nothing that only looks like it", () => {
-  const reason = "`npm test` failed:\n\nerror TS1: No."
-  expect(checkIn(checkNote(reason, 2))).toEqual({ reason, tries: 2 })
-  expect(checkIn("Look: " + checkNote(reason, 2))).toBeUndefined()
-  expect(checkIn(checkNote(reason, 2) + " What does this mean?")).toBeUndefined()
-  expect(checkIn("Go on")).toBeUndefined()
 })
 
 // ---------------------------------------------------------------- The view of main

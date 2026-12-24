@@ -291,7 +291,7 @@ The second version settled some of these. Their numbers stay, because commits an
 149. **The title of a conversation** has the check or the ring with its words. "Done, without changes" shows too, which the boards don't have. A cross or a square doesn't: the thread below says why. A phone shows neither.
 150. **The card "Merged into main"** stands below the turn it came after and stays there when the conversation goes on. Each helper since the merge before has a row. Without helpers its head has the lines. Until git has told them, a row has none, and never "No changes". It also says when the merge isn't on main any more, and when to run `npm install`.
 151. **A helper of a conversation with a branch says "Finished"** in Now, History, its own thread, its results and its changes. The merge is a row of the commander in History, "Merged into main", with a check on its line, which the board doesn't draw. A helper of an older thread did merge into main, so it still says "Merged".
-152. **What the server tells a commander about the checks** is a card as its other messages are: why, a line of the failure, and "Try 1 of 3". The app knows it by its exact text, so older logs have it too.
+152. **What the server tells a commander about the checks** is a card as its other messages are: why, a line of the failure, and "Try 1 of 3". The prompt records the reason and the try. Logs from before that are known by the old text, so they have the card too.
 
 ## History's lines, after the first test
 
