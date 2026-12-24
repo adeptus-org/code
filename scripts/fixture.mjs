@@ -6,7 +6,8 @@
 // starts two builders and a tester, each of which takes 20 seconds, with "line up a failure" the first one never passes the
 // type check, and "set aside" takes that one's work out. Once a builder is done, "test it" and "review it" have it tested or
 // reviewed with a pass, "fail the test" with a fail, and "test it silently" without either. "Keep failing" fails it three times
-// in a row. A Codex thread told to "edit beside" has a helper work and then edits a file itself, which is refused. It copies this
+// in a row. 'Have "Design check" done' starts a helper for a job of your own of that name, which repeats the words it got for it: one that reads passes, and one
+// that changes code commits a file. A Codex thread told to "edit beside" has a helper work and then edits a file itself, which is refused. It copies this
 // checkout to a temporary folder and runs a dev server there, so your threads, files and Git history
 // are never touched. Write "Ask me" to a Claude thread and it asks you a question. Edits in `src` here are copied over as you make them. Stand-ins take the place
 // of Claude Code and Codex, so threads really run, merge and answer, without using a plan.
@@ -489,6 +490,7 @@ async function standIn(provider, args, ids) {
     return finish()
   }
   const asked = prompt.slice(prompt.lastIndexOf("\n\n") + 1)
+  const own = /<users_own_words>\n([^]*?)\n<\/users_own_words>/.exec(prompt)?.[1]
   // A tester or a reviewer, which says what its brief asks for.
   if (prompt.includes("call verdict once")) {
     const [, seconds = 3] = /take (\d+) seconds/.exec(prompt) ?? []
@@ -496,7 +498,19 @@ async function standIn(provider, args, ids) {
     await pause(seconds * 1000)
     const [fails, keeps, silent] = [/\bfail\b/i, /\bkeep failing\b/i, /\bsilently\b/i].map((word) => word.test(prompt.slice(prompt.lastIndexOf("name that in your reply."))))
     if (!silent) await callTool("verdict", { pass: !fails && !keeps, text: fails || keeps ? "The title overlaps the buttons on a phone" : "Tried it at both widths, and all of it works" })
-    say(keeps ? "It keeps failing." : fails ? "The title overlaps the buttons." : "I went through all of it.")
+    say(keeps ? "It keeps failing." : fails ? "The title overlaps the buttons." : "I went through all of it." + (own ? " My job, in your words:\n\n" + own : ""))
+    return finish()
+  }
+  const [, wanted] = /\bhave "([^"]+)" done\b/i.exec(asked) ?? []
+  if (wanted && !prompt.includes("Note from the server, not from the user")) {
+    // The commander's instructions list each job as "id" (Name).
+    const job = args.join("\n").split("\n").map((line) => /^ *- "([^"]+)" \((.*?)\): /.exec(line)).find((found) => found?.[2].toLowerCase() === wanted.toLowerCase())?.[1]
+    const said = job ? await callTool("create_thread", { title: "Do " + wanted.toLowerCase(), brief: "Take 5 seconds. Please commit own.txt", goals: ["It is done"], files: [], job }) : "isError: true"
+    say(/isError\W+true|Too early|was not started/.test(said) ? "It can't start now." : "It is on its way.")
+    return finish()
+  }
+  if (/"Do [^"]+" \(thread/.test(prompt)) {
+    say("I have its result.")
     return finish()
   }
   const starts = [["tester", /\btest it\b|\bfail the test\b|\bkeep failing\b/i], ["reviewer", /\breview it\b/i]].find(([, words]) => words.test(asked))
@@ -565,7 +579,7 @@ async function standIn(provider, args, ids) {
     appendFileSync(file, file + "\n")
     execFileSync("git", ["add", file])
     execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "Add " + file])
-    say("Committed " + file + " in " + process.cwd() + ".")
+    say("Committed " + file + " in " + process.cwd() + "." + (own ? " My job, in your words:\n\n" + own : ""))
     return finish()
   }
   if (/\bgive work\b/i.test(asked)) {

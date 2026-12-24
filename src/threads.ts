@@ -168,6 +168,19 @@ export const setJob = FormAction.define({
   success: Schema.Void,
   error: Schema.String,
 })
+/** Adds a job of the person's own to the crew of the conversation that `thread` leads, or changes `job` there. Helpers that
+ * were started for it go on as they began. What is wrong comes back by its field, or in `form`. It answers with the thread
+ * whose page was open. */
+export const saveJob = FormAction.define({
+  input: Schema.Struct({
+    thread: Schema.String, job: Schema.optional(Schema.String), name: Schema.String, does: Schema.String, may: May, starts: Starts,
+    model: Schema.Union([Schema.Literal("commander"), Model]), effort: Schema.optional(Effort),
+  }),
+  success: Schema.String,
+  error: Schema.Struct({ name: Schema.optional(Schema.String), does: Schema.optional(Schema.String), form: Schema.optional(Schema.String) }),
+})
+/** Deletes a job of the person's own from that crew. What waits for it goes on without it. */
+export const dropJob = FormAction.define({ input: Schema.Struct({ thread: Schema.String, job: Schema.String }), success: Schema.String, error: Schema.String })
 /** Makes the crew of the conversation that `thread` leads the usual one, which new conversations start with. */
 export const keepCrew = FormAction.define({ input: Schema.Struct({ thread: Schema.String }), success: Schema.Void, error: Schema.String })
 /** Makes `crew`, the jobs as JSON, the usual one before there is a conversation that has it. */

@@ -1,5 +1,5 @@
 import type { toolsFor } from "./agent.server"
-import { builtInJobs, crewLimit } from "./crew"
+import { builtInJobs, crewLimit, isOwn } from "./crew"
 import type { Jobs } from "./threads"
 import type { Home } from "./worktree.server"
 
@@ -12,6 +12,9 @@ const askInstructions =
   "Whenever you need their answer before you can go on, call the ask_user tool of the adeptus-code server, also when they told you to ask them. " +
   "A question that is only in your reply doesn't reach the inbox. " +
   "Decide yourself what they didn't reserve for themselves, and don't use ask_user for optional follow-ups or offers of more work."
+
+/** What the person wrote for a job of their own, word for word, so that it can't pass for the server's or a commander's. */
+export const ownWords = (does: string) => `<users_own_words>\n${does}\n</users_own_words>`
 
 /** A crew's jobs that are on, for its commander: what each does, when to start it and on what it runs. */
 export const jobLines = (jobs: Jobs, home: boolean) => {
@@ -27,7 +30,7 @@ export const jobLines = (jobs: Jobs, home: boolean) => {
   return [
     ...(on.length === 0 ? ["- The user has turned off every job, so you have no helpers. create_thread refuses all of them."] : [
       "- The user has set which jobs you may start a helper for. Name one of these as `job` in create_thread:",
-      ...on.map(({ id, name, does, runs, may, starts: when }) => `  - "${id}" (${name}): ${does} ${may === "read" ? home ? "It reads and runs. You hear which files it changed, and the server undoes nothing. " : "It reads and runs, and nothing it changes is kept. " : ""}${starts[when]} ` +
+      ...on.map(({ id, name, does, runs, may, starts: when }) => `  - "${id}" (${name}): ${isOwn(id) ? `The user made this job. Its helper gets their words for it, so don't repeat them in the brief:\n${ownWords(does)}\n    ` : does + " "}${may === "read" ? home ? "It reads and runs. You hear which files it changed, and the server undoes nothing. " : "It reads and runs, and nothing it changes is kept. " : isOwn(id) ? "It changes code, and takes its turn as a builder does. " : ""}${starts[when]} ` +
         (runs ? `The user set its model: ${runs.model} at ${runs.effort} effort. Don't name another.` : "You may name its model and effort. Without them it gets yours.")),
     ]),
     ...(off.length === 0 ? [] : [`- These jobs are off: ${off.map(({ name }) => name).join(", ")}. Don't have another helper do that work instead.`]),

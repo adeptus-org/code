@@ -1100,11 +1100,15 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .crew-jobs > header > small { flex: none; color: var(--text3); font-size: 11px; line-height: 16px; }
 .crew-jobs > .notice { padding-bottom: 16px; }
 .crew-jobs :is(ol, ul) { margin: 0; padding: 0; list-style: none; }
-.crew-jobs > ol { border-bottom: 1px solid var(--line); }
+.job-list > ol { border-bottom: 1px solid var(--line); }
 .job { display: grid; grid-template-columns: 20px minmax(0, 1fr) 208px 34px; align-items: center; column-gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }
 .job-mark { align-self: start; padding-top: 2px; }
 .job-words { min-width: 0; color: var(--text2); overflow-wrap: anywhere; }
-.job-words h3 { margin: 0 0 1px; color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.5; }
+.job-words h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 1px; color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.5; }
+.job-words h3 > a { min-width: 0; overflow: hidden; border-radius: 5px; color: inherit; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+.job-words h3 > a:hover { text-decoration: underline; }
+:is(.job-words h3, .job-add) > small { flex: none; color: var(--text3); font-size: 11px; font-weight: 400; line-height: 16px; }
+.job-words > .own { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .job[data-off] .job-words { color: var(--text3); }
 .job[data-off] h3 { color: var(--text2); }
 .job form { margin: 0; }
@@ -1133,6 +1137,24 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .efforts > div { display: flex; gap: 2px; }
 .job .efforts .choice { flex: 1 1 auto; justify-content: center; width: auto; min-height: 28px; padding: 4px 5px; color: var(--text2); font-weight: 500; }
 .job .efforts .choice:has(input:checked) { color: var(--text); background: var(--line); }
+.job-form { grid-template-columns: 20px minmax(0, 1fr); align-items: start; padding: 16px 0 18px; }
+.job-form > .job-mark { padding-top: 26px; }
+.job-form > form { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.job-form .text-input.boxed { padding-inline: 12px; background: var(--raised); }
+.job-form input.text-input { height: 34px; }
+.job-top { display: grid; grid-template-columns: minmax(0, 1fr) 208px; gap: 14px; }
+.job-picks { display: flex; flex-wrap: wrap; gap: 14px 32px; }
+.one-of { display: flex; flex-wrap: wrap; gap: 2px; width: fit-content; padding: 3px; border-radius: 9px; background: var(--sunken); }
+.one-of > .choice { width: auto; min-height: 26px; padding: 3px 10px; border-radius: 6px; color: var(--text2); font-weight: 500; }
+.one-of > .choice:hover { color: var(--text); }
+.one-of > .choice:has(input:checked) { color: var(--text); background: var(--raised); box-shadow: 0 0 0 1px var(--line); }
+.job-note { color: var(--text3); font-size: 11px; line-height: 16px; }
+.job-form .notice:empty { margin-top: -14px; }
+.job-ends { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 2px; }
+.button.job-delete { color: var(--fault); }
+.job-add { display: flex; align-items: center; gap: 8px; min-width: 0; padding-top: 10px; }
+.job-add > .picker { flex: none; margin-left: -4px; }
+.job-add > small { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .job-helpers { display: flex; flex-wrap: wrap; grid-column: 2 / -1; gap: 6px 16px; min-width: 0; padding-top: 9px !important; font-size: 11px; line-height: 16px; }
 .job-helpers > li { min-width: 0; max-width: 100%; }
 .job-helpers a { display: flex; align-items: center; border-radius: 5px; color: var(--text); text-decoration: none; }
@@ -1148,9 +1170,12 @@ button.goals:hover { color: var(--text); background: var(--raised); }
   .job { grid-template-columns: 20px minmax(0, 1fr) 34px; }
   .job > .job-runs { grid-row: 2; grid-column: 2 / -1; max-width: 296px; margin-top: 9px; }
   .job .choices > .menu { right: auto; left: 0; }
+  .job-form { grid-template-columns: 20px minmax(0, 1fr); }
+  .job-top { grid-template-columns: minmax(0, 1fr); }
 }
 @media (pointer: coarse) {
-  .job .choices > summary { height: 44px; }
+  .job .choices > summary, .job-form input.text-input { height: 44px; }
+  .one-of > .choice { min-height: 44px; }
   .job .menu .choice { min-height: 44px; }
   .job-helpers a { min-height: 32px; }
 }

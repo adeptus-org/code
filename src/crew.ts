@@ -59,15 +59,51 @@ export const sameJobs = (a: Jobs, b: Jobs) => {
   return told(a) === told(b)
 }
 
+/** Whether a job is the person's own. Only the switch and the model of the others can be changed. */
+export const isOwn = (id: string) => !builtInJobs.some((job) => job.id === id)
+
+/** What a person writes and picks for a job of their own. */
+export type JobWords = Pick<Job, "name" | "does" | "may" | "starts">
+/** How long they may be. A name has to fit in a row, and what a job does goes into each prompt of the commander. */
+export const jobLimits = { name: 40, does: 2000 } as const
+/** A name is one line. What a job does stays as it was typed, but for the room around it: a form sends its line ends in another way. */
+export const tidyWords = <W extends Pick<JobWords, "name" | "does">>(words: W): W =>
+  ({ ...words, name: words.name.trim().replace(/\s+/g, " "), does: words.does.replace(/\r\n?/g, "\n").trim() })
+const sameName = (name: string) => name.normalize("NFKC").toLowerCase()
+/** What is wrong with them, by the field, for job `id` of `jobs` or for a new one. */
+export const issuesOf = (jobs: Jobs, id: string | undefined, words: Pick<JobWords, "name" | "does">): { readonly name?: string; readonly does?: string } => {
+  const { name, does } = tidyWords(words)
+  const other = ["Commander", ...jobs.filter((job) => job.id !== id).map(({ name }) => name)].find((other) => sameName(other) === sameName(name))
+  const wrong = name === "" ? "Give the job a name." : name.length > jobLimits.name ? `Use ${jobLimits.name} characters or fewer. It has ${name.length}.`
+    : other !== undefined ? `This crew already has a job called ${other}.` : undefined
+  const missing = does === "" ? "Say what the job does. Its helper gets this word for word." : does.length > jobLimits.does ? `Use ${jobLimits.does} characters or fewer. It has ${does.length}.` : undefined
+  return { ...(wrong && { name: wrong }), ...(missing && { does: missing }) }
+}
+/** The ID of a new job, which its commander names it by. No two are the same, so what a helper of a job that was deleted
+ * found never counts for another one of that name. */
+export const newJobId = (name: string) => {
+  const slug = name.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "").replace(/[^a-z0-9]+/g, "-").slice(0, 24).replace(/^-|-$/g, "")
+  return `${slug || "job"}-${Math.random().toString(36).slice(2, 8).padEnd(6, "0")}`
+}
+
 /** What a person changes of a job. What is left out stays. The model "commander" lets the commander decide. */
 export interface JobChange {
+  /** What a job of their own is. It adds one that the crew doesn't have. */
+  readonly words?: JobWords | undefined
+  /** Whether they deleted it, which only a job of their own can be. */
+  readonly gone?: boolean | undefined
   readonly on?: boolean | undefined
   readonly model?: Model | "commander" | undefined
   readonly effort?: Effort | undefined
 }
-/** `jobs` with the change to job `id`, or why that can't be. */
-export const changeJob = (jobs: Jobs, id: string, { on, model, effort }: JobChange): { readonly jobs: Jobs } | { readonly refused: string } => {
-  const job = jobs.find((job) => job.id === id)
+/** `jobs` with the change to job `id`, or why that can't be, by the field that is wrong if one is. */
+export const changeJob = (jobs: Jobs, id: string, { words, gone, on, model, effort }: JobChange): { readonly jobs: Jobs } | { readonly refused: string; readonly issues?: ReturnType<typeof issuesOf> } => {
+  if ((words || gone) && !isOwn(id)) return { refused: "This job belongs to every crew. Only its model can be changed, and whether it is on." }
+  if (gone) return { jobs: jobs.filter((job) => job.id !== id) }
+  const issues = words ? issuesOf(jobs, id, words) : {}
+  if (issues.name || issues.does) return { refused: [issues.name, issues.does].filter(Boolean).join(" "), issues }
+  const known = jobs.find((job) => job.id === id)
+  const job: Job | undefined = words ? { ...known, id, on: known?.on ?? true, ...tidyWords({ name: words.name, does: words.does, may: words.may, starts: words.starts }) } : known
   if (job === undefined) return { refused: "This crew has no such job any more. Reload the page." }
   if (model === "commander" && !mayDecide(id)) return { refused: `The ${job.name} always runs on the model that is set here. Pick one.` }
   if (model === undefined && effort !== undefined && job.runs === undefined) return { refused: "Pick a model first. Until then the commander decides the effort too." }
@@ -76,7 +112,7 @@ export const changeJob = (jobs: Jobs, id: string, { on, model, effort }: JobChan
     : model !== undefined ? pinned({ model, effort: effort ?? before?.effort ?? defaultEffort })
     : before && { ...before, effort: effort ?? before.effort }
   const changed: Job = { ...rest, on: on ?? job.on, ...(runs && { runs }) }
-  return { jobs: jobs.map((job) => job.id === id ? changed : job) }
+  return { jobs: known ? jobs.map((job) => job.id === id ? changed : job) : [...jobs, changed] }
 }
 
 /** What a person changed of the usual crew before there is a conversation, by the ID of each job. */

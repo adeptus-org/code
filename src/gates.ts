@@ -63,7 +63,7 @@ export interface Crewed {
   readonly busy: boolean
   /** Whether the person stopped it, and hasn't written since. */
   readonly barred: boolean
-  readonly works: ReadonlyArray<{ readonly to: string; readonly at: number }>
+  readonly works: ReadonlyArray<{ readonly from: string; readonly to: string; readonly at: number }>
   readonly looks: ReadonlyArray<Look>
 }
 
@@ -83,7 +83,7 @@ export interface Gates {
   readonly building: boolean
   /** Whether any helper is. */
   readonly busy: boolean
-  /** The newest commit of the builders, if they have work that isn't on the main branch. */
+  /** The newest commit of the builders, if they have work that isn't on the main branch, or of what changed code after them. */
   readonly work?: string | undefined
   readonly builders: ReadonlyArray<Gate>
   readonly merge: ReadonlyArray<Gate>
@@ -95,10 +95,15 @@ const builds = ({ job }: Crewed) => job.may === "change" && job.starts === "comm
 
 /** Where the jobs that are on stand. Of the time before `since`, when the conversation was last merged, nothing counts.
  * `written` is when the person last wrote. `still` says whether the branch has nothing new since a commit but the main
- * branch, and `reviews` whether the jobs before the merge count at all: not in a conversation from before there were any of these. */
-export const gatesOf = (jobs: Jobs, crew: ReadonlyArray<Crewed>, { since, written, reviews, still }: { readonly since: number; readonly written: number; readonly reviews: boolean; readonly still: (commit: string) => boolean }): Gates => {
+ * branch, `settled` whether it has nothing new but that and the work of jobs that change code before the merge, and `reviews` whether the jobs before the merge count at all: not in a conversation from before there were any of these.
+ *
+ * A job that changes code does its part once for the work of the others: what such jobs commit doesn't call for it again.
+ * They go before the jobs that only read, which look at that too. So neither starts a round that never ends. */
+export const gatesOf = (jobs: Jobs, crew: ReadonlyArray<Crewed>, { since, written, reviews, still, settled }: { readonly since: number; readonly written: number; readonly reviews: boolean; readonly still: (commit: string) => boolean; readonly settled: (commit: string) => boolean }): Gates => {
   const builders = crew.filter(builds).map((helper) => ({ helper, work: helper.works.filter(({ at }) => at > since).at(-1) }))
   const newest = builders.flatMap(({ work }) => work ?? []).sort((a, b) => a.at - b.at).at(-1)
+  // What the jobs after them changed comes on top of that.
+  const later = newest && [newest, ...crew.filter(({ job }) => job.may === "change" && job.starts === "builders").flatMap(({ works }) => works)].sort((a, b) => a.at - b.at).at(-1)!
   const looksAt = (id: string) => crew.filter(({ job }) => job.id === id).flatMap(({ looks }) => looks).filter(({ ended }) => ended > since).sort((a, b) => a.ended - b.ended)
   const gate = (job: Job, counts: (look: Look) => boolean): Gate => {
     const looks = looksAt(job.id)
@@ -119,9 +124,9 @@ export const gatesOf = (jobs: Jobs, crew: ReadonlyArray<Crewed>, { since, writte
   const after = on("builders")
   const passed = (at: number) => after.every(({ id }) => looksAt(id).some((look) => look.outcome === "pass" && look.at >= at))
   return {
-    building: crew.some((helper) => builds(helper) && helper.busy), busy: crew.some(({ busy }) => busy), work: newest?.to,
-    builders: newest === undefined ? [] : after.map((job) => gate(job, ({ at }) => at >= newest.at)),
-    merge: !reviews ? [] : on("merge").map((job) => gate(job, ({ head }) => still(head))),
+    building: crew.some((helper) => builds(helper) && helper.busy), busy: crew.some(({ busy }) => busy), work: later?.to,
+    builders: newest === undefined ? [] : after.map((job) => gate(job, ({ at }) => at >= (job.may === "read" ? later! : newest).at)),
+    merge: !reviews ? [] : on("merge").map((job) => gate(job, ({ head }) => job.may === "read" ? still(head) : settled(head))),
     untested: new Set(builders.flatMap(({ helper, work }) => work === undefined || passed(work.at) ? [] : [helper.id])),
   }
 }
@@ -131,6 +136,8 @@ export const sentence = (text = "") => text.trim() === "" || /[.!?…]$/.test(te
 
 export const unmetIn = (gates: ReadonlyArray<Gate>) => gates.find(({ state }) => state !== "passed")
 
+/** Whether the helper of a job was started before the person changed what the job is. That one goes on as it began. */
+const outdated = ({ job, helper }: Gate) => helper !== undefined && (helper.job.may !== job.may || (helper.job.does !== undefined && helper.job.does !== job.does))
 const look = ({ job }: Gate) => job.starts === "merge" ? { done: "reviewed", noun: "review" } : { done: "tested", noun: "test" }
 /** Why a conversation can't be merged before a job has passed. The first sentence says it in short. */
 export const gateWords = (gate: Gate) => {
@@ -147,7 +154,7 @@ export const dueNote = (gates: ReadonlyArray<Gate>) => {
   const before = gates[0]?.job.starts === "merge"
   return (before ? "All of the work is in and passes the server's checks. " : "All the builders are done. ") +
     `Before ${before ? "the user can merge this conversation" : "their work counts as done"}, ${gates.length === 1 ? "this job has" : "these jobs have"} to pass:\n` +
-    gates.map(({ job, helper }) => `- ${job.name}: ` + (helper
+    gates.map((gate) => ({ ...gate, helper: outdated(gate) ? undefined : gate.helper })).map(({ job, helper }) => `- ${job.name}: ` + (helper
       ? `send_message to "${helper.name}" (thread ${helper.id}), which did it before. Have it look only at what changed since.`
       : `create_thread with job "${job.id}".`)).join("\n") +
     "\nKeep the brief as small as the change. " + (before ? "" : "If a builder has more to do first, give it that instead: you are told again after it. ") + "The server says this once."

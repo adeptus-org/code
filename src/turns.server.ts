@@ -5,7 +5,7 @@ import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, H
 import { Accounts } from "./accounts.server"
 import { clip, toolsFor } from "./agent.server"
 import { claudeBrowser } from "./browser.server"
-import { builtInJobs, changeJob, completeJobs, crewLimit, jobOf, onlyReads, sameJobs, type JobChange } from "./crew"
+import { builtInJobs, changeJob, completeJobs, crewLimit, isOwn, jobOf, newJobId, onlyReads, sameJobs, type JobChange, type JobWords } from "./crew"
 import { eventsOf } from "./events"
 import { fixable, requestsOf, troubleOf } from "./groups"
 import { claudeGuard, guardEnv, mainRiskOf, movesFiles, real, riskOf } from "./guard.server"
@@ -16,7 +16,7 @@ import { continuation } from "./history.server"
 import { actsOf, briefOf, circlesIn, actionsOf, goalsOf, limitIn, pulseOf, strayedIn, troublesIn } from "./health"
 import { checkNote, maxTries, unchecked } from "./main"
 import { lastSentence, previewLine } from "./markdown"
-import { jobLines, standingInstructions } from "./instructions.server"
+import { jobLines, ownWords, standingInstructions } from "./instructions.server"
 import { sameStep } from "./plan"
 import { agentHeader, exchangesOf, namedIn, readPrompt, type Due, type Message, type Notice, type Result } from "./prompt"
 import { WorkingTree } from "./tree.server"
@@ -182,7 +182,7 @@ const askOf = (entries: ReadonlyArray<Entry>): Ask | undefined => {
   const answered = promptsOf(entries.slice(index + 1)).some(({ forwarded, queued, about }) => !forwarded && about === undefined && !(queued && before.has(queued)))
   // Stopping a helper takes back what it asked.
   const withdrawn = parentOf(entries) !== undefined && entries.slice(index + 1).some(({ event }) => event._tag === "halted" && event.by !== "commander")
-  const off = event?._tag === "ask" && event.job !== undefined && entries.slice(index + 1).some((later) => later.event._tag === "crew" && later.event.jobs.some(({ id, on }) => id === event.job && !on))
+  const off = event?._tag === "ask" && event.job !== undefined && entries.slice(index + 1).some((later) => later.event._tag === "crew" && !later.event.jobs.some(({ id, on }) => id === event.job && on))
   return event?._tag === "ask" && !answered && !withdrawn && !off ? { question: event.question, recommended: event.recommended, others: event.others, command: event.command } : undefined
 }
 const askedAtOf = (entries: ReadonlyArray<Entry>) => {
@@ -831,13 +831,24 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       return { run, entries: (yield* current(run)).entries }
     })
     /** Changes job `id` in the crew of the conversation that `thread` leads. Helpers at work go on as they are. */
-    const setJob: (thread: string, id: string, change: JobChange) => Effect.Effect<void, string> = Effect.fn("Turns.setJob")(function* (thread: string, id: string, change: JobChange) {
-      const { run, entries } = yield* crewLead(thread)
+    const setJob = (thread: string, id: string, change: JobChange) => Effect.mapError(applyJob(thread, id, change), ({ refused }) => refused)
+    /** Adds a job of the person's own to that crew, or changes `id`. What is wrong comes by its field, or in `form`. */
+    const saveJob = (thread: string, id: string | undefined, { words, ...runs }: JobChange & { readonly words: JobWords }) => Effect.gen(function* () {
+      const refused = (form: string) => ({ form })
+      if (id !== undefined) {
+        const { entries } = yield* Effect.mapError(crewLead(thread), refused)
+        if (!(yield* jobsOf(entries)).some((job) => job.id === id)) return yield* Effect.fail(refused("This crew has no such job any more. Copy your text, then add it as a new one."))
+      }
+      yield* Effect.mapError(applyJob(thread, id ?? newJobId(words.name), { words, ...runs }), ({ refused, issues }) => issues ?? { form: refused })
+    })
+    interface Refusal { readonly refused: string; readonly issues?: { readonly name?: string; readonly does?: string } }
+    const applyJob: (thread: string, id: string, change: JobChange) => Effect.Effect<void, Refusal> = Effect.fn("Turns.setJob")(function* (thread: string, id: string, change: JobChange) {
+      const { run, entries } = yield* Effect.mapError(crewLead(thread), (refused): Refusal => ({ refused }))
       const before = yield* jobsOf(entries)
       const after = changeJob(before, id, change)
-      if ("refused" in after) return yield* Effect.fail(after.refused)
+      if ("refused" in after) return yield* Effect.fail<Refusal>(after)
       if (sameJobs(before, after.jobs)) return
-      yield* quietly(thread, run, { at: 0, event: { _tag: "crew", jobs: after.jobs } })
+      yield* Effect.mapError(quietly(thread, run, { at: 0, event: { _tag: "crew", jobs: after.jobs } }), (refused): Refusal => ({ refused }))
       // What waited for a job that is off now goes on, and one that is on now can be next.
       const decided = undecided(thread)
       yield* Effect.forkIn(Effect.ensuring(Effect.andThen(wake(thread), consider(thread)), decided), scope)
@@ -951,13 +962,26 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const before = new Set(jobs.flatMap(({ id, on, starts }) => on && starts === "merge" ? [id] : []))
       const heads = new Set([...crew.filter(({ job }) => before.has(job.id)).flatMap(({ looks }) => looks.map(({ head }) => head)), ...told.flatMap(({ moment, work }) => moment === "merge" ? [work] : [])])
       const still = new Set<string>()
-      if (before.size > 0 && facts?.head !== undefined) for (const head of heads) if (yield* isStill(run, head, facts)) still.add(head)
+      const settled = new Set<string>()
+      if (before.size > 0 && facts?.head !== undefined) {
+        for (const head of heads) if (yield* isStill(run, head, facts)) still.add(head)
+        // From the newest commit back over what the jobs that change code before the merge did.
+        let open = crew.flatMap(({ job, works }) => job.may === "change" && job.starts === "merge" ? works : [])
+        for (const head of still) settled.add(head)
+        for (let now = [facts.head]; now.length > 0;) {
+          const before: Array<string> = []
+          for (const range of open) for (const head of now) if (yield* isStill(run, range.to, { ...facts, head })) { before.push(range.from); break }
+          open = open.filter(({ from }) => !before.includes(from))
+          for (const from of before) for (const head of heads) if (!settled.has(head) && (yield* isStill(run, head, { ...facts, head: from }))) settled.add(head)
+          now = before
+        }
+      }
       const gates = gatesOf(jobs, crew, {
-        since: mergingOf(entries).merges.at(-1)?.at ?? 0, written, still: (commit) => still.has(commit),
+        since: mergingOf(entries).merges.at(-1)?.at ?? 0, written, still: (commit) => still.has(commit), settled: (commit) => settled.has(commit),
         reviews: promptsOf(entries)[0]?.gated === true || crew.some(({ job }) => job.starts !== undefined),
       })
       const isDue = ({ job, state, fails, helper }: Gate) => state === "missing" && fails < maxFails && helper?.barred !== true
-        && told.reduce((sum, due) => sum + (due.moment === job.starts && due.jobs.some(({ id }) => id === job.id) && (due.moment === "merge" ? still.has(due.work) : due.work === gates.work) ? due.weight : 0), 0) < 2
+        && told.reduce((sum, due) => sum + (due.moment === job.starts && due.jobs.some(({ id }) => id === job.id) && (due.moment === "merge" ? (job.may === "read" ? still : settled).has(due.work) : due.work === gates.work) ? due.weight : 0), 0) < 2
       return { ...gates, isDue }
     })
     /** What the commander `run` is to be told to start now that its builders are done. */
@@ -1487,7 +1511,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         const { may, starts = may === "read" ? "builders" : "commander" } = jobOf(brief)
         const moment = ["commander", "builders", "merge"].indexOf(starts)
         const again = moment === 0 && may === "change" && entries.some(({ event }) => event._tag === "begun")
-        return [{ ...helper, order: [helper.id === stuck?.id ? 0 : again ? 1 : 2, moment, step < 0 ? steps.length : step, index] }]
+        // Of those after the builders, what changes code comes first, so that the others look at that too.
+        return [{ ...helper, order: [helper.id === stuck?.id ? 0 : again ? 1 : 2, moment, moment > 0 && may === "read" ? 1 : 0, step < 0 ? steps.length : step, index] }]
       }).sort((a, b) => a.order.map((part, index) => part - b.order[index]!).find((difference) => difference !== 0) ?? 0)
       const next = works !== undefined || (stuck !== undefined && waiting[0]?.id !== stuck.id) ? undefined : waiting[0]
       const beside = crew.filter(({ id, log }) => id !== works?.id && stateOf(log) === "running" && !isWaiting(log.entries))
@@ -2695,7 +2720,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
           " Don't give the work to a helper of another job instead: do it yourself, or leave it out and say so.")
       }
       yield* refuseGate(run, entries, job.id)
-      const testsOnly = job.may === "read"
+      const [testsOnly, own] = [job.may === "read", isOwn(job.id)]
       // Plan mode has no browser and no dev server, which a test needs.
       const how = testsOnly ? "build" : mode ?? asked.mode
       const conversation = conversationIn(entries)
@@ -2716,13 +2741,14 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const runsNote = ` It runs on ${pinnedModel(runsOn.model)} at ${runsOn.effort} effort` +
         (job.runs ? `, which the user set for the job ${job.name}${otherwise ? ". That wins over what you named" : ""}.` : ".")
       yield* begin(id, child, {
-        prompt: jobPrompt(from, brief, worktree, { goals, files, testsOnly, plans: how === "plan", does: ` Your job is ${job.name}: ${job.does}` }, conversation),
+        prompt: jobPrompt(from, own ? `What the user wrote for this job, word for word:\n${ownWords(job.does)}\n\nWhat your commander wants this time:\n${brief}` : brief, worktree, { goals, files, testsOnly, plans: how === "plan",
+          does: ` Your job is ${job.name}` + (own ? ", which the user made themselves. Their own words for it are below, then the brief of your commander. Where the two differ, the user's words count." : `: ${job.does}`) }, conversation),
         worktree,
         conversation,
         choice: { ...runsOn, mode: how },
         hops: run.hops ?? 0,
         forwarded: true,
-        from: [{ thread: from, turn: promptsOf(entries).length, at: yield* stamp, text: brief, step: step === undefined ? undefined : plan[step - 1]!.title, goals, files, job: { id: job.id, name: job.name, may: job.may, starts: job.starts } }],
+        from: [{ thread: from, turn: promptsOf(entries).length, at: yield* stamp, text: brief, step: step === undefined ? undefined : plan[step - 1]!.title, goals, files, job: { id: job.id, name: job.name, may: job.may, starts: job.starts, ...(own && { does: job.does }) } }],
         parent: from,
       })
       return { id, note: (lines ? yield* startNote(from, id) : jobSent) + runsNote + (worktree ? " It started from the last commit, so it can't see uncommitted edits."
@@ -3042,7 +3068,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         Effect.andThen(watchHelpers), Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, verdict, reopenGoal, stopHelper, setAside, ask, guard, guardEdit, answer, retry, merge, putAway, closeTabs, setJob, keepCrew, keepUsual, usualJobs, refresh, others, list, older, merges, get, pulses, acts, open, crew, touch: changed, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, verdict, reopenGoal, stopHelper, setAside, ask, guard, guardEdit, answer, retry, merge, putAway, closeTabs, setJob, saveJob, keepCrew, keepUsual, usualJobs, refresh, others, list, older, merges, get, pulses, acts, open, crew, touch: changed, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not

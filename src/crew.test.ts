@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { toolsFor } from "./agent.server"
-import { aboutJob, alsoOf, builtInJobs, changeJob, completeJobs, isAway, sameJobs, withChanges } from "./crew"
+import { aboutJob, alsoOf, builtInJobs, changeJob, completeJobs, isAway, issuesOf, jobLimits, newJobId, sameJobs, withChanges } from "./crew"
 import { standingInstructions } from "./instructions.server"
 import type { Jobs } from "./threads"
 
@@ -68,6 +68,25 @@ it("tells a commander which jobs are on, and what to do without a builder or a t
   const none = told(turned("builder", "tester", "reviewer"))
   expect(none).toContain("turned off every job")
   expect(none).not.toContain("start one tester")
+})
+
+it("adds, changes and deletes a job of the person's own, and only that", () => {
+  const words = { name: "Design check", does: "Compare it.", may: "read", starts: "merge" } as const
+  const added = withChanges(builtInJobs, { "own-1": { words, model: "sonnet", effort: "high", on: false } })
+  expect(added.at(-1)).toEqual({ id: "own-1", ...words, on: false, runs: { model: "sonnet", effort: "high" } })
+  const saved = completeJobs(added)
+  expect(sameJobs(saved, added)).toBe(true)
+  // A change of its words keeps its switch and its model.
+  expect(withChanges(saved, { "own-1": { words: { ...words, name: "DESIGN check" } } }).at(-1)).toMatchObject({ name: "DESIGN check", on: false, runs: { model: "sonnet" } })
+  expect(withChanges(saved, { "own-1": { words, gone: true } })).toEqual(builtInJobs)
+  expect(changeJob(saved, "tester", { gone: true })).toHaveProperty("refused")
+  expect(changeJob(saved, "tester", { words })).toHaveProperty("refused")
+  expect(issuesOf(saved, undefined, { name: " design  CHECK", does: "x" })).toEqual({ name: "This crew already has a job called Design check." })
+  expect(issuesOf(saved, "own-1", words)).toEqual({})
+  expect(issuesOf(saved, undefined, { name: "commander", does: "x" }).name).toContain("Commander")
+  expect(issuesOf(saved, undefined, { name: "a".repeat(jobLimits.name + 1), does: "x".repeat(jobLimits.does + 1) })).toEqual({ name: expect.stringContaining("It has 41."), does: expect.stringContaining("It has 2001.") })
+  expect([newJobId("Übersicht & Läufe"), newJobId("日本")]).toEqual([expect.stringMatching(/^ubersicht-laufe-\w{6}$/), expect.stringMatching(/^job-\w{6}$/)])
+  expect(told(added.map((job) => ({ ...job, on: true })))).toContain("<users_own_words>\nCompare it.\n</users_own_words>")
 })
 
 it("puts what a person changed over the usual crew, also when that is another one by then", () => {

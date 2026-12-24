@@ -8,7 +8,7 @@ import { App, Page } from "@adeptus/core/web"
 import { builtInJobs } from "./crew"
 import { app, missingContent, newThread, Posted, stop, stopBeside, threadPage } from "./app"
 import { checkout, fakeThreads, thread } from "./threads.fake"
-import { keepCrew, keepJobs, setJob, Thread, Workspace, type CrewEvent, type Jobs, type Pulse, type ThreadSummary } from "./threads"
+import { dropJob, keepCrew, keepJobs, saveJob, setJob, Thread, Workspace, type CrewEvent, type Jobs, type Pulse, type ThreadSummary } from "./threads"
 import { WorkingTree } from "./tree.server"
 import actions from "./turn.actions.server"
 import { Turns } from "./turns.server"
@@ -304,6 +304,40 @@ it.effect("has a Crew tab without a sidebar, where a form sets each job and none
     expect(alone.html).toContain("The commander works alone until it starts somebody.")
     expect(alone.html).not.toContain("Keep for new conversations")
     expect((yield* opened(crewed, { list: jobs, usual: false }, "sidebar")).html).not.toContain("Who works on this")
+  }),
+)
+
+it.effect("opens the form of a job by its address, and keeps what was typed after a refusal, without JavaScript", () =>
+  Effect.gen(function* () {
+    const own = { id: "own-1", name: "Design check", does: "Compare\nit.", on: true, may: "read" as const, starts: "merge" as const }
+    const changed: Array<unknown> = []
+    const actions = [
+      ServerActions.bind(threadPage, "saveJob", saveJob, ({ input }) => input.name === "Tester" ? Effect.fail({ name: "Taken." }) : Effect.sync(() => { changed.push(input); return "a1" }),
+        { redirect: (id: string) => `/t/${id}?panel=crew`, fields: ["thread", "job", "name", "does", "may", "starts", "model", "effort"] }),
+      ServerActions.bind(threadPage, "dropJob", dropJob, ({ input }) => Effect.sync(() => { changed.push(input); return "a1" }), { redirect: (id: string) => `/t/${id}?panel=crew`, fields: ["thread", "job"] }),
+    ]
+    const read = Thread.toLayer(() => Effect.succeed({ layout: "sides" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, jobs: { list: [...builtInJobs, own], usual: false }, crew: null, ...thread, place: checkout, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
+    const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(new Set(), thread, () => false, { layout: "sides", threads: [thread] }), read), actions })
+    const at = (path: string) => Effect.flatMap(server.fetch(path), (response) => Effect.promise(() => response.text()))
+    const list = yield* at("/t/a1?panel=crew")
+    expect(list).toMatch(/href="[^"]*job=own-1"[^>]*>Design check</)
+    expect(list).toMatch(/href="[^"]*job=new"/)
+    expect(list).not.toContain("Add to this crew")
+    expect(list).not.toMatch(/href="[^"]*job=tester"/)
+    expect(yield* at("/t/a1?panel=crew&job=new")).toContain("Add to this crew")
+    expect(yield* at("/t/a1?panel=crew&job=tester")).not.toContain('name="does"')
+    const form = yield* at("/t/a1?panel=crew&job=own-1")
+    expect(form).toMatch(/name="does"[^>]*>Compare\nit\.</)
+    expect(form).toContain("Delete")
+    const sent = { thread: "a1", name: "Tester", does: "Mine <b>", may: "change", starts: "builders", model: "commander" }
+    const refused = yield* server.submit("/t/a1?panel=crew&job=new", "saveJob", sent)
+    expect(refused.status).toBe(422)
+    const again = yield* Effect.promise(() => refused.text())
+    expect(again).toContain("Taken.")
+    expect(again).toMatch(/name="does"[^>]*>Mine &lt;b/)
+    expect((yield* server.submit("/t/a1?panel=crew&job=new", "saveJob", { ...sent, name: "Mine" })).status).toBe(303)
+    expect((yield* server.submit("/t/a1?panel=crew&job=own-1", "dropJob", { thread: "a1", job: "own-1" })).status).toBe(303)
+    expect(changed).toEqual([{ ...sent, name: "Mine" }, { thread: "a1", job: "own-1" }])
   }),
 )
 

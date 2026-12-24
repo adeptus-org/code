@@ -28,7 +28,7 @@ export const Message = Schema.Struct({
    * of it is merged. Logs from before there were jobs have `testsOnly` for that. */
   step: Schema.optional(Schema.String),
   /** `starts` is when the job starts. Without it, the helper is from before the server saw to tests and reviews. */
-  job: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String, may: May, starts: Schema.optional(Starts) })),
+  job: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String, may: May, starts: Schema.optional(Starts), does: Schema.optional(Schema.String) })),
   testsOnly: Schema.optional(Schema.Boolean),
   goals: Schema.optional(Schema.Array(Schema.String)),
   files: Schema.optional(Schema.Array(Schema.String)),
