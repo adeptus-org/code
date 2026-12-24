@@ -11,7 +11,7 @@ export const crewLimit = 3
  * and its model. */
 export const builtInJobs: Jobs = [
   { id: "builder", name: "Builder", does: "Makes a change, with its tests and its docs, and commits it.", on: true, may: "change", starts: "commander" },
-  { id: "tester", name: "Tester", does: "Tests what was changed the way a user would, and reports what is wrong with the steps to see it.", on: true, runs: { model: "sonnet", effort: "medium" }, may: "read", starts: "builder" },
+  { id: "tester", name: "Tester", does: "Tests what was changed the way a user would, and reports what is wrong with the steps to see it.", on: true, runs: { model: "sonnet", effort: "medium" }, may: "read", starts: "builders" },
   { id: "reviewer", name: "Reviewer", does: "Reads all that was changed, and reports mistakes, risks and what could be simpler.", on: false, may: "read", starts: "merge" },
 ]
 /** Whether the commander may pick the model of a job when the person hasn't. A tester always has one that is set. */

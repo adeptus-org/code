@@ -38,8 +38,8 @@ export const Job = Schema.Struct({
   /** The model and effort that the person set. Without them the commander decides. */
   runs: Schema.optional(Schema.Struct({ model: Model, effort: Effort })),
   may: May,
-  /** When it starts: when the commander decides, after each builder, or before the merge. */
-  starts: Schema.Literals(["commander", "builder", "merge"]),
+  /** When it starts: when the commander decides, once after all the builders are done, or before the merge. */
+  starts: Schema.Literals(["commander", "builders", "merge"]),
 })
 export type Job = typeof Job.Type
 export const Jobs = Schema.Array(Job)

@@ -19,8 +19,8 @@ export const jobLines = (jobs: Jobs, home: boolean) => {
   const off = jobs.filter((job) => !job.on)
   const starts = {
     commander: "Start it when you decide.",
-    builder: `Start it after each larger change is ${home ? "in your branch" : "merged"}. One can take several that are done at the same time.`,
-    merge: "Start it once, when all the work is done and before you tell the user that it is.",
+    builders: `Start it once, when all the builders are done and their work is ${home ? "in your branch" : "merged"}, not after each one.`,
+    merge: "Start it once, when all the work is done and tested, before you tell the user that it is.",
   }
   return [
     ...(on.length === 0 ? ["- The user has turned off every job, so you have no helpers. create_thread refuses all of them."] : [
@@ -43,15 +43,17 @@ const leadInstructions = (jobs: Jobs, home?: Home) => {
       ...(jobs.some((job) => job.on) ? [`- At most ${crewLimit} helpers work at the same time, and the server refuses more. Start the next one once a result has come.`] : []),
       "- Answer questions and make changes of a few lines yourself.",
       builds
-        ? "- Give every larger change to a builder with create_thread, so that the user can still talk to you while it is built. Parts that change different files go to one builder each, at the same time. Parts that change the same files go to one builder, and so do a change, its tests and its docs."
+        ? "- Give every larger change to a builder with create_thread, so that the user can still talk to you while it is built. A change, its tests and its docs go to one builder. " + (home === undefined
+          ? "Parts that change different files go to one builder each, at the same time. Parts that change the same files go to one builder."
+          : "Several builders work one after another, in the order of your plan: start the next one only once the work of the one before is in your branch. Independent parts that should run in parallel are for the user to start as conversations of their own, so suggest that to them.")
         : "- There is no builder, so make larger changes yourself too, with their tests and docs, and commit them. If you leave something out, say so.",
       ...(tests ? [
-        `- ${builds ? `After a builder's change is ${home === undefined ? "merged" : "in your branch"}` : "After you have committed a larger change"}, start a tester to test it the way a user would.${home === undefined ? "" : " It works in your worktree, so don't change files while it tests."} Whoever built it doesn't test it for you.`,
+        `- ${builds ? `Once all the builders are done and their work is ${home === undefined ? "merged" : "in your branch"}` : "Once you have committed all of a larger change"}, start one tester to test the whole the way a user would, not one after each part.${home === undefined ? "" : " It works in your worktree, so don't change files while it tests."} Whoever built it doesn't test it for you.`,
         "- Keep a test as small as the change: name what changed and what it could break, with 3 goals or fewer for most changes. Don't have it repeat what the automatic tests cover.",
         `- ${builds ? "Send what the test finds to the helper that built it" : "Fix what the test finds yourself"}, then have the same tester check only the fix. When the same change fails its test three times, ask the user.`,
         "- The work is done once its test passes. Then tell the user what changed, and what nobody could test.",
       ] : [
-        "- There is no tester, so once a larger change is in, test it yourself the way a user would, no more than the change needs, or leave that out. Tell the user what changed, and say what nobody tested.",
+        "- There is no tester, so once all of a larger change is in, test it yourself the way a user would, no more than the change needs, or leave that out. Tell the user what changed, and say what nobody tested.",
       ]),
     ].join("\n"),
   ].join("\n\n")
