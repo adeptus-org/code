@@ -1,0 +1,44 @@
+import { expect, it } from "@effect/vitest"
+import { toolsFor } from "./agent.server"
+import { builtInJobs, changeJob, completeJobs, sameJobs } from "./crew"
+import { standingInstructions } from "./instructions.server"
+import type { Jobs } from "./threads"
+
+const told = (jobs: Jobs) => standingInstructions(toolsFor("build", false), undefined, jobs)
+const turned = (...off: ReadonlyArray<string>) => builtInJobs.map((job) => ({ ...job, on: !off.includes(job.id) }))
+
+it("keeps what a person set of the built-in jobs, and always has a model for the tester", () => {
+  const [builder, tester] = builtInJobs
+  const own = { id: "mine", name: "Mine", does: "Something else.", on: true, may: "read", starts: "merge" } as const
+  const { runs: _, ...bare } = tester!
+  const jobs = completeJobs([own, { ...bare, on: false, may: "change" }, { ...builder!, name: "Old name", runs: { model: "opus", effort: "low" } }])
+  expect(jobs.map(({ id }) => id)).toEqual(["builder", "tester", "reviewer", "mine"])
+  expect(jobs[0]).toMatchObject({ name: "Builder", runs: { model: "claude-opus-5-6", effort: "low" } })
+  expect(jobs[1]).toEqual({ ...tester, on: false })
+  expect(completeJobs([])).toEqual(builtInJobs)
+})
+
+it("changes only what is given of a job", () => {
+  const set = changeJob(builtInJobs, "tester", { model: "gpt-6.2-sol" })
+  const jobs = "jobs" in set ? set.jobs : []
+  expect(jobs[1]).toMatchObject({ on: true, runs: { model: "gpt-6.2-sol", effort: "medium" } })
+  expect(sameJobs(jobs, builtInJobs)).toBe(false)
+  const back = changeJob(jobs, "tester", { model: "sonnet" })
+  expect("jobs" in back && sameJobs(back.jobs, builtInJobs)).toBe(true)
+  expect(changeJob(builtInJobs, "gone", { on: true })).toHaveProperty("refused")
+})
+
+it("tells a commander which jobs are on, and what to do without a builder or a tester", () => {
+  const usual = told(builtInJobs)
+  expect(usual).toContain('"builder" (Builder)')
+  expect(usual).toContain("The user set its model: sonnet at medium effort.")
+  expect(usual).toContain("These jobs are off: Reviewer.")
+  expect(usual).toContain("Keep a test as small as the change")
+  expect(told(turned("builder"))).toContain("There is no builder, so make larger changes yourself too")
+  expect(told(turned("builder"))).toContain("Fix what the test finds yourself")
+  expect(told(turned("tester"))).toContain("There is no tester")
+  expect(told(turned())).toContain('"reviewer" (Reviewer)')
+  const none = told(turned("builder", "tester", "reviewer"))
+  expect(none).toContain("turned off every job")
+  expect(none).not.toContain("start a tester")
+})

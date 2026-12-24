@@ -1,25 +1,27 @@
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { Cache, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Layer, Match, Option, Schedule, Schema, Scope, Semaphore, Stream, SubscriptionRef, type PlatformError } from "effect"
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { Accounts } from "./accounts.server"
-import { clip, standingInstructions, toolsFor } from "./agent.server"
+import { clip, toolsFor } from "./agent.server"
 import { claudeBrowser } from "./browser.server"
+import { builtInJobs, changeJob, completeJobs, crewLimit, jobOf, onlyReads, sameJobs, type JobChange } from "./crew"
 import { eventsOf } from "./events"
 import { fixable, requestsOf, troubleOf } from "./groups"
 import { claudeGuard, guardEnv, mainRiskOf, riskOf } from "./guard.server"
-import { choiceArgs, claudeCommand, claudeTurn, readArgs } from "./claude.server"
+import { choiceArgs, claudeCommand, claudeTurn, noEditArgs, readArgs } from "./claude.server"
 import { codexTurn } from "./codex.server"
 import { continuation } from "./history.server"
 import { actsOf, briefOf, circlesIn, actionsOf, goalsOf, limitIn, pulseOf, strayedIn, troublesIn } from "./health"
 import { checkNote, maxTries, unchecked } from "./main"
 import { lastSentence, previewLine } from "./markdown"
+import { jobLines, standingInstructions } from "./instructions.server"
 import { sameStep } from "./plan"
 import { agentHeader, exchangesOf, namedIn, readPrompt, type Message, type Notice, type Result } from "./prompt"
 import { WorkingTree } from "./tree.server"
 import { doingNow } from "./step"
 import { alive, aliveEvery, backgroundCommands, feeds, pulsesWire, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
-import { defaultEffort, lesserMode, providerOf, testerChoice, type Ask, type Conversation, type ConversationMerge, type CrewView, type HelperName, type OpenThread, type Passed, type PlanStep, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
+import { defaultEffort, Jobs, lesserMode, pinnedModel, providerOf, type Ask, type Conversation, type ConversationMerge, type CrewView, type HelperName, type OpenThread, type Passed, type PlanStep, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
 import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Into, type Survey, type Worktrees } from "./worktree.server"
 
 interface Log {
@@ -153,7 +155,7 @@ const askedAtOf = (entries: ReadonlyArray<Entry>) => {
 }
 
 /** The newest entry of a turn, past any rename and what became of its work. */
-const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed" && event._tag !== "queued" && event._tag !== "passed" && event._tag !== "goal" && event._tag !== "halted" && event._tag !== "spent" && event._tag !== "checked" && event._tag !== "merge" && event._tag !== "away" && event._tag !== "closed")
+const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed" && event._tag !== "queued" && event._tag !== "passed" && event._tag !== "goal" && event._tag !== "halted" && event._tag !== "spent" && event._tag !== "checked" && event._tag !== "merge" && event._tag !== "away" && event._tag !== "closed" && event._tag !== "crew")
 
 /** What a thread's agent worked and used over all its turns, as `ThreadSummary` tells it. */
 const effortOf = (entries: ReadonlyArray<Entry>): Pick<ThreadSummary, "worked" | "workingSince" | "tokens" | "cached"> => {
@@ -219,7 +221,7 @@ const mergedOf = (entries: ReadonlyArray<Entry>) => {
 const unlanded = (entries: ReadonlyArray<Entry>, brief = briefOf(entries)) => {
   const asked = promptsOf(entries).at(-1)
   const last = lastTurnEntry(entries)?.event
-  return asked?.worktree === true && asked.mode !== "plan" && !brief?.testsOnly && last?._tag === "done" && last.ok && landedOf(entries) === undefined
+  return asked?.worktree === true && asked.mode !== "plan" && !onlyReads(brief) && last?._tag === "done" && last.ok && landedOf(entries) === undefined
 }
 const landedNote = (entries: ReadonlyArray<Entry>) => {
   const landed = landedOf(entries)
@@ -311,6 +313,19 @@ const reportOf = (entries: ReadonlyArray<Entry>) => {
   return event?._tag === "report" && began !== undefined ? { text: event.text, at: began + entries[index]!.at * 1000 } : undefined
 }
 
+/** The jobs of the conversation that a commander's log tells of, if it does. Those from before there were jobs don't. */
+const jobsIn = (entries: ReadonlyArray<Entry>) => {
+  const event = entries.findLast(({ event }) => event._tag === "crew")?.event
+  return event?._tag === "crew" ? completeJobs(event.jobs) : undefined
+}
+/** The jobs that `provider`'s session of a commander was last told of. None if it has no session, and
+ * undefined jobs if its log doesn't say. */
+const toldJobs = (entries: ReadonlyArray<Entry>, provider: "claude" | "codex") => {
+  const began = entries.findLastIndex(({ event }) => event._tag === "start" && event.provider === provider)
+  if (began < 0) return Option.none<Jobs | undefined>()
+  return Option.some(jobsIn(entries.slice(0, entries.findLastIndex(({ event }, index) => index < began && event._tag === "prompt"))))
+}
+
 /** What a thread asked others and still waits for, oldest first. Only an answer to that question, or
  * word that none comes, ends the wait: a turn since then can be about something else. So does a Stop by
  * the person. */
@@ -390,7 +405,7 @@ const stateOf = (log: Parameters<typeof turnState>[0]): ThreadState => {
 
 /** Where the work in the thread's worktree stands, if it has one, and what became of it. */
 const workOf = ({ entries }: Log, state: ThreadState): { readonly state: Worktree["state"]; readonly landed: ReturnType<typeof landedOf> } | undefined => {
-  if (!promptsOf(entries)[0]?.worktree || briefOf(entries)?.testsOnly) return undefined
+  if (!promptsOf(entries)[0]?.worktree || onlyReads(briefOf(entries))) return undefined
   const newest = state === "running" ? landedOf(entries) : standingOf(entries)
   // A turn that committed nothing, such as an answer to a question, leaves earlier work merged.
   const landed = newest?.ok && !newest.commit ? mergedOf(entries) ?? newest : newest
@@ -463,6 +478,8 @@ export interface TurnsOptions {
   /** The directory that keeps each thread's log as `<id>.jsonl`, one entry per line, so threads
    * survive a restart. Without one, threads live only in memory. */
   readonly dir?: string
+  /** The file that keeps the usual crew, which new conversations start with. Without one, it lives only in memory. */
+  readonly crewFile?: string
   /** Gives each turn's CLI the tools to message other threads, served at `/api/mcp`. */
   readonly messages?: boolean
   /** Gives each builder that another thread creates its own worktree. Without them, every thread
@@ -489,7 +506,7 @@ const maxHops = 3
 /** Where the messaging tools are, for a thread whose conversation has a branch of its own, or for another. */
 export const messagingPath = (branched: boolean) => branched ? "/api/mcp/conversation" : "/api/mcp"
 /** The CLI flags that connect a turn to the messaging tools, as the thread holding `token`. */
-const messagingArgs = (origin: string, token: string, tools: ReturnType<typeof toolsFor>, home?: Home): ReadonlyArray<string> => [
+const messagingArgs = (origin: string, token: string, tools: ReturnType<typeof toolsFor>, home?: Home, jobs?: Jobs): ReadonlyArray<string> => [
   "--mcp-config",
   JSON.stringify({ mcpServers: { "adeptus-code": { type: "http", url: origin + messagingPath(home !== undefined), headers: { Authorization: "Bearer " + token } } } }),
   "--allowedTools",
@@ -497,8 +514,12 @@ const messagingArgs = (origin: string, token: string, tools: ReturnType<typeof t
   "--disallowedTools",
   tools.lacks.map((name) => "mcp__adeptus-code__" + name).join(","),
   "--append-system-prompt",
-  standingInstructions(tools, home),
+  standingInstructions(tools, home, jobs),
 ]
+
+/** The file of the usual crew. */
+const UsualCrew = Schema.fromJsonString(Schema.Struct({ jobs: Jobs }))
+const decodeUsual = Schema.decodeUnknownOption(UsualCrew)
 
 const fileName = /^([\w-]+)\.jsonl$/
 /** All of `turning`. It is no limit on turns: each takes one, and there are more than can ever run. */
@@ -516,7 +537,7 @@ const inTurn = "It waits until another conversation is merged."
 /** Where the process keeps, for each threads directory, how to retire the services that own it. */
 const ownersKey = Symbol.for("adeptus-code/turns-owners")
 
-export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messages = false, worktrees, branches = false, keepFor = "7 days", browsers }: TurnsOptions = {}) =>
+export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFile, messages = false, worktrees, branches = false, keepFor = "7 days", browsers }: TurnsOptions = {}) =>
   Effect.gen(function* () {
     const files = yield* FileSystem.FileSystem
     // Owns every turn. Closing it, on release or when new services take over, stops them.
@@ -554,6 +575,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     // One request for the user at a time, so two that an agent sends together can't both find the
     // inbox free, which would hide the first.
     const asking = yield* Semaphore.make(1)
+    // One helper starts at a time, so that two asked for together can't both be the last that may.
+    const hiring = yield* Semaphore.make(1)
+    // One change of a crew at a time, since each starts from the one before.
+    const crewing = yield* Semaphore.make(1)
     // Counts every start and end, so a reader of the thread list knows when to read it again.
     const version = yield* SubscriptionRef.make(0)
     const changed = SubscriptionRef.update(version, (n) => n + 1)
@@ -684,6 +709,58 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       yield* changed
       return askOf(entries) !== undefined
     }, Semaphore.withPermit(asking))
+
+    let keptJobs = builtInJobs
+    /** The crew that new conversations start with. It is read each time, so an edit by hand counts at once. */
+    const usualJobs: Effect.Effect<Jobs> = crewFile === undefined ? Effect.sync(() => keptJobs) : files.readFileString(crewFile).pipe(
+      Effect.map((text) => Option.map(decodeUsual(text), ({ jobs }) => completeJobs(jobs))),
+      Effect.flatMap(Option.match({ onNone: () => Effect.as(Effect.logWarning(`${crewFile} can't be read as a crew, so the built-in one counts.`), builtInJobs), onSome: Effect.succeed })),
+      // Nobody has kept one yet.
+      Effect.orElseSucceed(() => builtInJobs),
+    )
+    const keepJobs = (jobs: Jobs) => crewFile === undefined ? Effect.sync(() => { keptJobs = jobs }) :
+      // Written whole before it takes the place of the old one.
+      files.makeDirectory(dirname(crewFile), { recursive: true }).pipe(
+        Effect.andThen(files.writeFileString(crewFile + ".part", JSON.stringify({ jobs }, null, 2) + "\n")),
+        Effect.andThen(files.rename(crewFile + ".part", crewFile)),
+        Effect.tapError((error) => Effect.logWarning("Could not save " + crewFile, error.message)),
+        Effect.mapError(() => "The usual crew could not be saved. The server's log says why."),
+        Effect.uninterruptible,
+      )
+    /** The jobs of the conversation whose commander has `entries`. */
+    const jobsOf = (entries: ReadonlyArray<Entry>) => Effect.suspend(() => {
+      const own = jobsIn(entries)
+      return own === undefined ? usualJobs : Effect.succeed(own)
+    })
+    /** The commander `thread` and its log, for a person who changes its crew. */
+    const crewLead = Effect.fnUntraced(function* (thread: string) {
+      const run = runs.get(thread)
+      if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
+      if (yield* helps(thread)) return yield* Effect.fail("A helper has no crew of its own. Change its commander's.")
+      return { run, entries: (yield* current(run)).entries }
+    })
+    /** Changes job `id` in the crew of the conversation that `thread` leads. Helpers at work go on as they are. */
+    const setJob = Effect.fn("Turns.setJob")(function* (thread: string, id: string, change: JobChange) {
+      const { run, entries } = yield* crewLead(thread)
+      const before = yield* jobsOf(entries)
+      const after = changeJob(before, id, change)
+      if ("refused" in after) return yield* Effect.fail(after.refused)
+      if (sameJobs(before, after.jobs)) return
+      yield* quietly(thread, run, { at: 0, event: { _tag: "crew", jobs: after.jobs } })
+    }, Semaphore.withPermit(crewing))
+    /** Has new conversations start with the crew of the one that `thread` leads. */
+    const keepCrew = Effect.fn("Turns.keepCrew")(function* (thread: string) {
+      yield* keepJobs(yield* jobsOf((yield* crewLead(thread)).entries))
+      yield* changed
+    }, Semaphore.withPermit(crewing))
+    /** The crew of thread `id`, for a helper that it starts. One from before there were jobs gets the usual one now. */
+    const settleCrew = Effect.fnUntraced(function* (id: string, run: Run) {
+      const own = jobsIn((yield* current(run)).entries)
+      if (own !== undefined) return own
+      const jobs = yield* usualJobs
+      yield* quietly(id, run, { at: 0, event: { _tag: "crew", jobs } })
+      return jobs
+    }, Semaphore.withPermit(crewing))
 
     /** The threads `entries`' agent created that are still here. */
     const childrenOf = (entries: ReadonlyArray<Entry>) =>
@@ -997,6 +1074,17 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const lead = promptsOf(before)[0]?.parent ?? parent
       const helper = lead !== undefined && runs.has(lead)
       const origin = yield* ServerOrigin
+      const tools = toolsFor(choice.mode, helper)
+      const hires = messages && tools.has.includes("create_thread")
+      const jobs = hires ? yield* jobsOf(before) : undefined
+      // Codex keeps the instructions that its session began with. Claude gets new ones with each turn, but can go by
+      // what it did before.
+      const crewNote = jobs === undefined ? [] : Option.match(toldJobs(before, provider), {
+        onNone: () => [],
+        onSome: (told) => (told === undefined ? provider === "claude" : sameJobs(told, jobs)) ? [] : ["Note from the server: these are the jobs of your crew now. They replace what you were told of them before.\n" + jobLines(jobs, branch !== undefined)],
+      })
+      /** Whether this is a helper that only reads and runs. On its first turn only the request has its brief. */
+      const reads = helper && onlyReads(promptsOf(before).length > 0 ? briefOf(before) : from?.[0])
       // Those that still wait for an answer to what an earlier turn read.
       const waiting = (yield* Effect.forEach(askersOf(before), (asker) => readable(Effect.map(questionTo(asker, id), (at) => at === undefined ? [] : [asker])))).flat(2)
       // Pages can be changed through a browser, so a plan has none.
@@ -1005,15 +1093,15 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         Match.when("codex", () => {
           // Past the last hop, only a question that was let through still gets its answer.
           const replyTo = hops === 0 ? undefined : [...new Set([...waiting, ...(hops < maxHops ? senders ?? [] : (senders ?? []).filter((sender) => from?.some(({ thread, asks }) => asks && thread === sender)))])]
-          return codexTurn(input, choice, session, messages ? { url: origin + messagingPath(around !== undefined), token, helper, replyTo, home: around, env: guardEnv(origin, token) } : undefined, command, grace, cwd, browser)
+          return codexTurn(input, choice, session, messages ? { url: origin + messagingPath(around !== undefined), token, helper, jobs, replyTo, home: around, env: guardEnv(origin, token) } : undefined, command, grace, cwd, browser)
         }),
         Match.when("claude", () => {
-          const tools = messages ? [...messagingArgs(origin, token, toolsFor(choice.mode, helper), around), ...claudeGuard] : []
+          const toolArgs = messages ? [...messagingArgs(origin, token, tools, around, jobs), ...claudeGuard] : []
           // A worktree's dependencies, with the guides AGENTS.md points to, are outside its folder.
           // So are the browser's screenshots.
-          const reads = [...(into ? worktrees?.modules(place, leader) ?? [] : home?.modules(id) ?? []), ...(browser === undefined ? [] : [browser])]
+          const folders = [...(into ? worktrees?.modules(place, leader) ?? [] : home?.modules(id) ?? []), ...(browser === undefined ? [] : [browser])]
           const resume = Option.match(session, { onNone: () => [], onSome: (id) => ["--resume", id] })
-          return claudeTurn(input, cwd, [...(command ?? claudeCommand), ...choiceArgs(choice), ...(reads.length ? readArgs(reads) : []), ...tools, ...(browser === undefined ? [] : claudeBrowser(browser)), ...resume], grace, undefined, messages ? guardEnv(origin, token) : {})
+          return claudeTurn(input, cwd, [...(command ?? claudeCommand), ...choiceArgs(choice), ...(folders.length ? readArgs(folders) : []), ...toolArgs, ...(reads ? noEditArgs : []), ...(browser === undefined ? [] : claudeBrowser(browser)), ...resume], grace, undefined, messages ? guardEnv(origin, token) : {})
         }),
         Match.exhaustive,
       )
@@ -1042,7 +1130,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           return reason === undefined ? [] : [`${note}${reason.replace(resolveMarkers, "")} This turn only plans, so leave that for a build turn.`]
         }
         // It tests the code as it is, so a conflict with what it committed itself isn't its to resolve.
-        if (briefOf(before)?.testsOnly) {
+        if (onlyReads(briefOf(before))) {
           yield* home.open(id, false, into)
           return []
         }
@@ -1061,7 +1149,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const work = Effect.matchEffect(opened, {
         onFailure: (reason) => append(id, run, { _tag: "failed", reason }),
         onSuccess: (notes) => Effect.flatMap(into ? worktrees!.conversations!.home(place, into, home && branchOf(id)) : Effect.succeed(undefined), (around) =>
-          Stream.runForEach(streamOf(continuation(before, provider, [...notes, ...named, prompt].join("\n\n")), around), (event) => event._tag === "ask" ? Effect.ignore(putQuestion(id, run, event)) : append(id, run, event))),
+          Stream.runForEach(streamOf(continuation(before, provider, [...notes, ...crewNote, ...named, prompt].join("\n\n")), around), (event) => event._tag === "ask" ? Effect.ignore(putQuestion(id, run, event)) : append(id, run, event))),
       })
       return Effect.suspend(() => {
         tokens.set(token, id)
@@ -1206,7 +1294,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const { entries } = yield* current(run)
       const { stale } = run
       const seen = survey?.of.get(id)
-      const testers = new Set((yield* childrenOf(entries)).flatMap(({ id, log }) => promptsOf(log.entries)[0]?.worktree && !briefOf(log.entries)?.testsOnly ? [] : [id]))
+      const testers = new Set((yield* childrenOf(entries)).flatMap(({ id, log }) => promptsOf(log.entries)[0]?.worktree && !onlyReads(briefOf(log.entries)) ? [] : [id]))
       // A deleted helper can have left work on its branch.
       const builders = entries.flatMap(({ event }) => event._tag === "child" && !testers.has(event.thread) ? [event.thread] : [])
       const merges = mergingOf(entries).merges.map(({ commit }) => commit)
@@ -1617,13 +1705,16 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       } satisfies Run as Run
     })
 
-    /** Starts a thread with its first turn, and answers with its ID. */
-    const start = Effect.fn("Turns.start")(function* (prompt: string, choice: Choice) {
+    /** Starts a thread with its first turn, and answers with its ID. `jobs` is its crew, if that isn't the usual one. */
+    const start = Effect.fn("Turns.start")(function* (prompt: string, choice: Choice, jobs?: Jobs) {
       const id = crypto.randomUUID()
       const run = yield* fresh([])
+      if (retired) return yield* Effect.fail("The server restarted. Reload the page and try again.")
       // Before its first turn, since it can't move later: Claude Code finds a session only from the folder it
       // began in. A restart between the two leaves a folder without work in it.
       const conversation = branches && worktrees?.conversations ? yield* worktrees.conversations.begin(id, prompt) : undefined
+      // Its own from here on, whatever becomes of the usual one.
+      if (messages) yield* append(id, run, { _tag: "crew", jobs: jobs === undefined ? yield* usualJobs : completeJobs(jobs) })
       yield* begin(id, run, { prompt, choice, hops: 0, conversation })
       return id
     }, Effect.uninterruptible)
@@ -1845,6 +1936,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
             tokens: effort.tokens, cached: effort.cached,
           },
           goals: goalsOf(log.entries),
+          job: parent === undefined ? undefined : { id: jobOf(briefOf(log.entries)).id, name: jobOf(briefOf(log.entries)).name },
           step: briefOf(log.entries)?.step,
           helpers: (yield* working(id, log.entries)).length,
           ask,
@@ -1949,11 +2041,14 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       })
       const others = yield* Effect.forEach([...named].flatMap((other) => Option.toArray(get(other))), readable)
       const asked = new Map([[id, prompts]])
+      const leader = (yield* helps(id)) ? runs.get(parentOf(entries)!) : run
+      const jobs = yield* jobsOf(leader === undefined ? entries : (yield* current(leader)).entries)
       for (const { id: other } of others.flat()) for (const { entries } of yield* readable(current(runs.get(other)!))) asked.set(other, promptsOf(entries))
       return {
         ...(yield* summary(id, run)), asked: readPrompt(prompts.at(-1) ?? { text: "" }), others: others.flat(),
         exchanges: exchangesOf(id, (thread) => asked.get(thread) ?? [], entries.flatMap(({ event }) => event._tag === "asked" ? [event] : [])),
         asking: requestsOf(helpers.flat()),
+        jobs: { list: jobs, usual: sameJobs(jobs, yield* usualJobs) },
         crewed, passed, queued: queuedOf(entries).map(({ id, text, about }) => ({ id, text, about })),
       }
     }))
@@ -1982,8 +2077,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       }))
     })
 
-    const jobPrompt = (from: string, text: string, worktree = false, { goals = [], files = [], testsOnly = false }: Pick<Message, "goals" | "files" | "testsOnly"> = {}, conversation?: string) =>
-      `${agentHeader}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message.` +
+    const jobPrompt = (from: string, text: string, worktree = false, { goals = [], files = [], testsOnly = false, does = "" }: Pick<Message, "goals" | "files"> & { readonly testsOnly?: boolean; readonly does?: string } = {}, conversation?: string) =>
+      `${agentHeader}${from}\nDo this in your own thread. Your final reply returns to the sender when your turn ends, so don't also send it with send_message.` + does +
       (conversation !== undefined
         ? (worktree && !testsOnly
           ? ` You work in your own git worktree, on your own branch, made from this conversation's branch, ${conversation}. Commit your work with git add and git commit before your turn ends. The server then merges it into ${conversation} after a type check, so don't merge or push yourself. Only the user merges the conversation into the main branch.`
@@ -2013,6 +2108,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const [all, newest] = [read(prompts), read(prompts.slice(-1))]
       const open = waitsOf((yield* current(asker)).entries).filter(({ thread, at }) => thread === from && all.has(at) && !answered.has(at))
       return (open.find(({ at }) => newest.has(at)) ?? open[0])?.at
+    })
+
+    /** Refuses to start one more helper of the thread with `entries` while as many work as may. */
+    const refuseFull = Effect.fnUntraced(function* (entries: ReadonlyArray<Entry>, then: string) {
+      const busy = (yield* childrenOf(entries)).filter(({ log }) => stateOf(log) === "running")
+      if (busy.length >= crewLimit) return yield* Effect.fail(`${busy.length} helpers of this crew are at work, and at most ${crewLimit} may be: ${busy.map(({ log }) => `"${nameOf(log.entries)}"`).join(", ")}. ${then}`)
     })
 
     /** Refuses a message from agent `from` that would start a stopped helper again. Only its commander can
@@ -2062,7 +2163,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           "agent",
           () =>
             job
-              ? jobPrompt(from, text, promptsOf(before)[0]?.worktree, { testsOnly: briefOf(before)?.testsOnly }, conversationIn(before))
+              ? jobPrompt(from, text, promptsOf(before)[0]?.worktree, { testsOnly: onlyReads(briefOf(before)) }, conversationIn(before))
               : `${agentHeader}${from}\n${asks ? "The sender can't go on without your answer. Send it with send_message, with thread set to the sender ID: your reply alone doesn't reach it."
                 : answers !== undefined ? "This answers what you asked. Go on with your work." + (owes ? " The sender still waits for your answer to its own question: send it with send_message, with thread set to the sender ID." : "")
                 : "If asked to reply, use send_message with thread set to the sender ID."}\n\n${text}`,
@@ -2085,10 +2186,15 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         yield* changed
         return "Queued for the next turn. Stop or server restart cancels queued messages." + (asks ? " " + thenWait : "")
       }
+      // It would start. An answer may, or the helper that asked would wait for ever.
+      const lead = by === "agent" && answers === undefined && (yield* helps(to)) ? runs.get(receiver.parent!) : undefined
+      if (lead) yield* refuseFull((yield* current(lead)).entries, job
+        ? "So this was not sent. Send it again once one of their results has come: end your turn when you have nothing else to do."
+        : "So this was not sent, since it would start another. Go on without it, and say in your final reply what stays open.")
       const id = yield* follow(to, prompt, { mode, model: receiver.model, effort: receiver.effort ?? defaultEffort }, { hops, forwarded: true, from: [message], parent, senders: job || answers !== undefined ? [] : [from] })
       yield* Effect.andThen(pass, yours ? changed : Effect.void)
       return by === "person" ? id : job ? jobSent : asks ? "Sent. " + thenWait : "Sent. The thread answers it in a turn of its own."
-    })
+    }, Semaphore.withPermit(hiring))
 
     /** The thread whose running turn holds `token`. */
     const caller = (token: string) =>
@@ -2102,10 +2208,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       return yield* send(yield* caller(token), to, text, "agent", needsReply)
     })
 
-    /** Creates a thread for the agent of a running turn, holding `token`, and gives it `brief`. */
+    /** Creates a thread for the agent of a running turn, holding `token`, and gives it `brief`. What the person set for
+     * its job wins over what the agent names. */
     const create = Effect.fn("Turns.create")(function* (
       token: string,
-      { title, brief, step, goals, files, testsOnly, ownCheckout = false, model, mode, effort }: { readonly title: string; readonly brief: string; readonly step?: number; readonly ownCheckout?: boolean | undefined } & Pick<Message, "goals" | "files" | "testsOnly"> & Partial<Choice>,
+      { title, brief, job: jobId, step, goals, files, ownCheckout = false, model, mode, effort }: { readonly title: string; readonly brief: string; /** The job's id. */ readonly job: string; readonly step?: number; readonly ownCheckout?: boolean | undefined } & Pick<Message, "goals" | "files"> & Partial<Choice>,
     ) {
       const from = yield* caller(token)
       const run = runs.get(from)!
@@ -2116,30 +2223,45 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const plan = planOf(entries)
       if (step !== undefined && plan[step - 1] === undefined)
         return yield* Effect.fail(plan.length ? `Your plan has steps 1 to ${plan.length}, not ${step}. Name one of those, or set the plan again with set_plan.` : "You have no plan yet, so there is no step to name. Call set_plan first, or leave step out.")
+      const jobs = yield* settleCrew(from, run)
+      const job = jobs.find(({ id }) => id === jobId)
+      if (!job?.on) {
+        const on = jobs.filter(({ on }) => on)
+        return yield* Effect.fail((job ? `The user has turned off the job "${job.id}" in this crew.` : `This crew has no job "${jobId}".`) +
+          (on.length ? ` Those that are on: ${on.map(({ id, name }) => `"${id}" (${name})`).join(", ")}.` : " No job is on.") +
+          " Don't give the work to a helper of another job instead: do it yourself, or leave it out and say so.")
+      }
+      yield* refuseFull(entries, "So this one was not started. Start it once one of their results has come: end your turn when you have nothing else to do.")
+      const testsOnly = job.may === "read"
+      // Plan mode has no browser and no dev server, which a test needs.
+      const how = testsOnly ? "build" : mode ?? asked.mode
       const id = crypto.randomUUID()
       // Only builders need one: a thread that just reads works from the main checkout.
       const conversation = conversationIn(entries)
       // In a conversation with a branch of its own, a test needs one only to check out another commit.
-      const worktree = worktrees !== undefined && mode !== "plan" && (conversation === undefined || !testsOnly || ownCheckout)
+      const worktree = worktrees !== undefined && how !== "plan" && (conversation === undefined || !testsOnly || ownCheckout)
       if (worktree) yield* worktrees.open(id, false, conversation === undefined ? undefined : { lead: from, branch: conversation })
       // The parent's note comes first: a restart between the two finds no thread, not a lost one.
       yield* append(from, run, { _tag: "child", thread: id })
       const child = yield* fresh([])
       yield* append(id, child, { _tag: "title", text: title })
-      const usual = testsOnly ? testerChoice(asked.model) : asked
+      const runsOn = job.runs ?? { model: model ?? asked.model, effort: effort ?? asked.effort ?? defaultEffort }
+      const otherwise = job.runs && ((model !== undefined && pinnedModel(model) !== pinnedModel(job.runs.model)) || (effort !== undefined && effort !== job.runs.effort))
+      const runsNote = ` It runs on ${pinnedModel(runsOn.model)} at ${runsOn.effort} effort` +
+        (job.runs ? `, which the user set for the job ${job.name}${otherwise ? ". That wins over what you named" : ""}.` : ".")
       yield* begin(id, child, {
-        prompt: jobPrompt(from, brief, worktree, { goals, files, testsOnly }, conversation),
+        prompt: jobPrompt(from, brief, worktree, { goals, files, testsOnly, does: ` Your job is ${job.name}: ${job.does}` }, conversation),
         worktree,
         conversation,
-        choice: { model: model ?? usual.model, mode: mode ?? asked.mode, effort: effort ?? usual.effort ?? defaultEffort },
+        choice: { ...runsOn, mode: how },
         hops: run.hops ?? 0,
         forwarded: true,
-        from: [{ thread: from, turn: promptsOf(entries).length, at: yield* stamp, text: brief, step: step === undefined ? undefined : plan[step - 1]!.title, goals, files, ...(testsOnly && { testsOnly }) }],
+        from: [{ thread: from, turn: promptsOf(entries).length, at: yield* stamp, text: brief, step: step === undefined ? undefined : plan[step - 1]!.title, goals, files, job: { id: job.id, name: job.name, may: job.may } }],
         parent: from,
       })
-      return { id, note: worktree ? jobSent + (conversation === undefined ? " It started from the last commit, so it can't see uncommitted edits." : " It started from the last commit of your branch, so it can't see uncommitted edits.")
-        : conversation === undefined ? jobSent : jobSent + " It works in your worktree, so leave the files there alone until then." }
-    })
+      return { id, note: jobSent + runsNote + (worktree ? (conversation === undefined ? " It started from the last commit, so it can't see uncommitted edits." : " It started from the last commit of your branch, so it can't see uncommitted edits.")
+        : conversation === undefined ? "" : " It works in your worktree, so leave the files there alone until then.") }
+    }, Semaphore.withPermit(hiring))
 
     /** The running turn that holds `token`, if its thread may have helpers. */
     const commander = Effect.fnUntraced(function* (token: string) {
@@ -2372,7 +2494,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         Effect.andThen(watchHelpers), Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, reopenGoal, stopHelper, ask, guard, answer, retry, merge, putAway, closeTabs, refresh, others, list, older, merges, get, pulses, acts, open, crew, touch: changed, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, reopenGoal, stopHelper, ask, guard, answer, retry, merge, putAway, closeTabs, setJob, keepCrew, usualJobs, refresh, others, list, older, merges, get, pulses, acts, open, crew, touch: changed, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not
@@ -2383,7 +2505,7 @@ delete process.env.ADEPTUS_CODE_THREADS
 /** The turns this server is running or has run, built once for the server in `appLayer`. */
 export class Turns extends Context.Service<Turns, Effect.Success<ReturnType<typeof makeTurns>>>()("harness/Turns") {
   // Threads are kept in the repository they work on, which .gitignore leaves out.
-  static readonly layer = (branches: boolean) => Layer.effect(Turns, Effect.flatMap(makeWorktrees(), (worktrees) => makeTurns({ dir: threadsDir, messages: true, worktrees, branches, browsers: join(process.cwd(), ".adeptus-code", "browser") })))
+  static readonly layer = (branches: boolean) => Layer.effect(Turns, Effect.flatMap(makeWorktrees(), (worktrees) => makeTurns({ dir: threadsDir, crewFile: join(dirname(threadsDir), "crew.json"), messages: true, worktrees, branches, browsers: join(process.cwd(), ".adeptus-code", "browser") })))
 }
 
 const cursor = Schema.decodeUnknownOption(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))

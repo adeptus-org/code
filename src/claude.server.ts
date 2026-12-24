@@ -208,6 +208,10 @@ export const choiceArgs = ({ mode, model, effort }: Choice): ReadonlyArray<strin
   "--effort", effort,
 ]
 
+/** The CLI flags that take away the tools which edit files, for a turn that only reads and runs. It can still run
+ * commands, which its browser and a dev server need, so this alone doesn't keep it from changing a file. */
+export const noEditArgs: ReadonlyArray<string> = ["--disallowedTools", "Edit,Write,NotebookEdit"]
+
 /** The CLI flags that let a turn read, but not edit, everything in `folders`, given as absolute
  * paths. In a rule, "//" starts an absolute path; a single "/" is relative to the settings. */
 export const readArgs = (folders: ReadonlyArray<string>): ReadonlyArray<string> => [

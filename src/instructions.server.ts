@@ -1,0 +1,87 @@
+import type { toolsFor } from "./agent.server"
+import { builtInJobs, crewLimit } from "./crew"
+import type { Jobs } from "./threads"
+import type { Home } from "./worktree.server"
+
+// What an agent is told besides its prompt. It is made for each turn, so it follows the crew as it is then.
+
+/** Told to every agent that has the workspace's tools. Without it, most of them put a question only
+ * in their reply, where nothing tells the user that the thread waits. */
+const askInstructions =
+  "You work in Adeptus Code. The user is often away from this thread and sees what needs them in their inbox. " +
+  "Whenever you need their answer before you can go on, call the ask_user tool of the adeptus-code server, also when they told you to ask them. " +
+  "A question that is only in your reply doesn't reach the inbox. " +
+  "Decide yourself what they didn't reserve for themselves, and don't use ask_user for optional follow-ups or offers of more work."
+
+/** A crew's jobs that are on, for its commander: what each does, when to start it and on what it runs. */
+export const jobLines = (jobs: Jobs, home: boolean) => {
+  const on = jobs.filter((job) => job.on)
+  const off = jobs.filter((job) => !job.on)
+  const starts = {
+    commander: "Start it when you decide.",
+    builder: `Start it after each larger change is ${home ? "in your branch" : "merged"}. One can take several that are done at the same time.`,
+    merge: "Start it once, when all the work is done and before you tell the user that it is.",
+  }
+  return [
+    ...(on.length === 0 ? ["- The user has turned off every job, so you have no helpers. create_thread refuses all of them."] : [
+      "- The user has set which jobs you may start a helper for. Name one of these as `job` in create_thread:",
+      ...on.map(({ id, name, does, runs, may, starts: when }) => `  - "${id}" (${name}): ${does} ${may === "read" ? "It reads and runs, and nothing it changes is kept. " : ""}${starts[when]} ` +
+        (runs ? `The user set its model: ${runs.model} at ${runs.effort} effort. Don't name another.` : "You may name its model and effort. Without them it gets yours.")),
+    ]),
+    ...(off.length === 0 ? [] : [`- These jobs are off: ${off.map(({ name }) => name).join(", ")}. Don't have another helper do that work instead.`]),
+  ].join("\n")
+}
+
+/** Told to a thread that can have helpers. Without it, agents do everything themselves, however large. */
+const leadInstructions = (jobs: Jobs, home?: Home) => {
+  const isOn = (id: string) => jobs.some((job) => job.id === id && job.on)
+  const [builds, tests] = [isOn("builder"), isOn("tester")]
+  return [
+    "You lead the work in this thread. The user says what they want, and you decide who does it: they don't have to ask for helpers. What they or the project's guidance files say about this comes first, but which jobs are on is set by the user in the crew.",
+    [
+      jobLines(jobs, home !== undefined),
+      ...(jobs.some((job) => job.on) ? [`- At most ${crewLimit} helpers work at the same time, and the server refuses more. Start the next one once a result has come.`] : []),
+      "- Answer questions and make changes of a few lines yourself.",
+      builds
+        ? "- Give every larger change to a builder with create_thread, so that the user can still talk to you while it is built. Parts that change different files go to one builder each, at the same time. Parts that change the same files go to one builder, and so do a change, its tests and its docs."
+        : "- There is no builder, so make larger changes yourself too, with their tests and docs, and commit them. If you leave something out, say so.",
+      ...(tests ? [
+        `- ${builds ? `After a builder's change is ${home === undefined ? "merged" : "in your branch"}` : "After you have committed a larger change"}, start a tester to test it the way a user would.${home === undefined ? "" : " It works in your worktree, so don't change files while it tests."} Whoever built it doesn't test it for you.`,
+        "- Keep a test as small as the change: name what changed and what it could break, with 3 goals or fewer for most changes. Don't have it repeat what the automatic tests cover.",
+        `- ${builds ? "Send what the test finds to the helper that built it" : "Fix what the test finds yourself"}, then have the same tester check only the fix. When the same change fails its test three times, ask the user.`,
+        "- The work is done once its test passes. Then tell the user what changed, and what nobody could test.",
+      ] : [
+        "- There is no tester, so once a larger change is in, test it yourself the way a user would, no more than the change needs, or leave that out. Tell the user what changed, and say what nobody tested.",
+      ]),
+    ].join("\n"),
+  ].join("\n\n")
+}
+
+/** Told to each thread of a conversation with a branch of its own. */
+const homeInstructions = ({ has }: ReturnType<typeof toolsFor>, { cwd, root, branch, target, port, devtools }: Home) => {
+  const helper = has.includes("goal_done")
+  return [
+    helper
+      ? `This conversation has a branch of its own, ${branch}, made from ${target}. You work in the git worktree ${cwd}.`
+      : `This conversation works in a git worktree of its own, ${cwd}, on the branch ${branch}, made from ${target}. The user's own checkout of ${target} is the main folder, ${root}. Leave that folder alone.`,
+    [
+      ...(helper ? [] : [
+        "- Commit what you change with git add and git commit before your turn ends. Uncommitted changes keep the conversation from being merged.",
+        `- What a helper commits is merged into your branch, not into ${target}, after a type check. It can't overwrite edits that you haven't committed, so it waits for those.`,
+        `- When your turn is over and no helper works, the server brings ${target} into your branch and runs all of the checks there. You are told when they fail or when ${target} conflicts, and then you fix it here.`,
+        "- When those pass, the user can merge the whole conversation. Say what is ready, and don't say that it is merged.",
+      ]),
+      `- Only the user merges into ${target}. Never merge or commit in the main folder and never push ${target}: the server refuses that. When the user asks you to push ${target}, run a plain git push origin ${target} by itself, and they get to approve it.`,
+      ...(port === undefined ? [] : [
+        `- Port ${port} is this worktree's own. Start a dev server only there, such as with --port ${port} --strictPort, since the usual port belongs to the main folder. Start it as a command by itself, with nothing chained, piped or set in front, run it with your shell tool's own background option or session, never with nohup or &, and stop it before your turn ends.`,
+      ]),
+      ...(devtools === undefined ? [] : [`- The DevTools of your dev server answer at ${devtools}. The adeptus tools in your session belong to the main folder's server and don't show your changes.`]),
+      "- node_modules is a link to packages that others use too. Before you add, upgrade or remove a package, give the worktree its own copy. The server holds back such a command until then and says how.",
+    ].join("\n"),
+  ].join("\n")
+}
+
+/** What an agent is told besides its prompt, by the tools its turn has, the conversation it is in, if that
+ * has a branch of its own, and the jobs of its crew. */
+export const standingInstructions = (tools: ReturnType<typeof toolsFor>, home?: Home, jobs = builtInJobs) =>
+  [askInstructions, ...(tools.has.includes("create_thread") ? [leadInstructions(jobs, home)] : []), ...(home === undefined ? [] : [homeInstructions(tools, home)])].join("\n\n")

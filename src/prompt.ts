@@ -6,6 +6,9 @@ import { Schema } from "effect"
 /** Starts a message from one agent to another. The sender's ID follows on its own line. */
 export const agentHeader = "Message from another agent. Sender ID:\n"
 
+/** What a helper may do: read files and run commands, or also change code. */
+export const May = Schema.Literals(["read", "change"])
+
 /** What one thread wrote to another, and from which turn of the sender, counted from 1. */
 export const Message = Schema.Struct({
   thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String,
@@ -18,8 +21,10 @@ export const Message = Schema.Struct({
   /** The server wrote this: no answer came, and `text` says why. */
   missed: Schema.optional(Schema.Boolean),
   /** For a helper's first message, its job: the commander's step that it does, by its title, what it
-   * has to reach, the files it may change, and whether it only tests, so nothing of it is merged. */
+   * has to reach and the files it may change. `job` is what it was started for, by its name then: with "read" nothing
+   * of it is merged. Logs from before there were jobs have `testsOnly` for that. */
   step: Schema.optional(Schema.String),
+  job: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String, may: May })),
   testsOnly: Schema.optional(Schema.Boolean),
   goals: Schema.optional(Schema.Array(Schema.String)),
   files: Schema.optional(Schema.Array(Schema.String)),

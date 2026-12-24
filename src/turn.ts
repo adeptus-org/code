@@ -2,7 +2,7 @@ import { Cause, Clock, Context, Deferred, Effect, Fiber, FiberHandle, Layer, Mat
 import { Loads, Store } from "@adeptus/core/advanced"
 import type { RefreshStatus } from "@adeptus/core/web"
 import { Decision, Message, Notice, readPrompt, Result, Stopped, Unready, type Asked } from "./prompt"
-import { Actions, Ask, Check, defaultEffort, Effort, Merged, Mode, Model, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type FileChange, type Versions } from "./threads"
+import { Actions, Ask, Check, defaultEffort, Effort, Jobs, Merged, Mode, Model, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type FileChange, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -121,6 +121,8 @@ export const TurnEvent = Schema.Union([
   // by their numbers from 1.
   Schema.TaggedStruct("plan", { steps: Schema.Array(PlanStep) }),
   Schema.TaggedStruct("report", { text: Schema.String }),
+  // The jobs of the conversation's crew, each time they are set: all of them, as they are from then on.
+  Schema.TaggedStruct("crew", { jobs: Jobs }),
   // A helper marked goal `goal`, counted from 1, as done, or its commander undid that.
   Schema.TaggedStruct("goal", { goal: Schema.Number, done: Schema.Boolean }),
   // The agent asked `thread` something, and can't go on without the answer. `at` is that message's time.
@@ -135,7 +137,7 @@ export const TurnEvent = Schema.Union([
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -421,6 +423,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       case "merge":
       case "away":
       case "closed":
+      case "crew":
         return Effect.void
     }
   }

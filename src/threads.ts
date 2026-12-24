@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { FormAction, Query } from "@adeptus/core"
-import { Asked, Exchange } from "./prompt"
+import { Asked, Exchange, May } from "./prompt"
 
 // The reads behind the thread screen. The server answers them in `threads.server.ts`; the
 // browser reaches the same answers through each endpoint.
@@ -26,10 +26,24 @@ export const pinnedModel = (model: Model): Model => model === "default" || model
 export const Effort = Schema.Literals(["low", "medium", "high", "xhigh", "max"])
 export type Effort = typeof Effort.Type
 export const defaultEffort = "medium" as const
-/** What a helper that only tests runs on when its commander, which asks with `model`, names nothing else.
- * Following steps and reporting them doesn't need Opus. */
-export const testerChoice = (model: Model): { readonly model: Model; readonly effort: Effort } =>
-  ({ model: pinnedModel(model) === defaultOpus ? "sonnet" : model, effort: "medium" })
+
+/** A job that a helper can be started for. `crew.ts` has the ones that every crew has. */
+export const Job = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  /** What it does, which its commander and the helper are told. */
+  does: Schema.String,
+  /** The commander can't start a helper for a job that is off. */
+  on: Schema.Boolean,
+  /** The model and effort that the person set. Without them the commander decides. */
+  runs: Schema.optional(Schema.Struct({ model: Model, effort: Effort })),
+  may: May,
+  /** When it starts: when the commander decides, after each builder, or before the merge. */
+  starts: Schema.Literals(["commander", "builder", "merge"]),
+})
+export type Job = typeof Job.Type
+export const Jobs = Schema.Array(Job)
+export type Jobs = typeof Jobs.Type
 
 /** A command that must pass before a builder's work is merged. `ok` once it ran, with the first
  * line of its output that names an error if it failed. */
@@ -138,6 +152,18 @@ export const closeTabs = FormAction.define({
   success: Schema.Void,
   error: Schema.String,
 })
+/** Changes one job in the crew of the conversation that `thread` leads, for the helpers that start from then on. Fields
+ * that are left out stay as they are. The model "commander" lets the commander decide, which a tester's can't. */
+export const setJob = FormAction.define({
+  input: Schema.Struct({
+    thread: Schema.String, job: Schema.String, on: Schema.optional(Schema.Literals(["on", "off"])),
+    model: Schema.optional(Schema.Union([Schema.Literal("commander"), Model])), effort: Schema.optional(Effort),
+  }),
+  success: Schema.Void,
+  error: Schema.String,
+})
+/** Makes the crew of the conversation that `thread` leads the usual one, which new conversations start with. */
+export const keepCrew = FormAction.define({ input: Schema.Struct({ thread: Schema.String }), success: Schema.Void, error: Schema.String })
 /** The checkout where a thread works. */
 export const Place = Schema.Struct({
   path: Schema.String,
@@ -269,6 +295,8 @@ export const ThreadSummary = Schema.Struct({
   parent: Schema.optional(Schema.String),
   /** How many threads are working for this one now. It continues when they finish. */
   helpers: Schema.optional(Schema.Number),
+  /** What a helper was started for. */
+  job: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String })),
   /** Only a thread that another one started has these. `step` is the title of the commander's step it
    * does. Neither is known for a helper from before there were plans. */
   pulse: Schema.optional(Pulse),
@@ -361,6 +389,9 @@ export const OpenThread = Schema.Struct({
   asking: Schema.Array(ThreadSummary),
   crewed: Schema.Array(HelperName),
   passed: Schema.Array(Passed),
+  /** The jobs of its conversation's crew, which a helper shares with its commander. `usual` is whether new
+   * conversations start with the same. */
+  jobs: Schema.optional(Schema.Struct({ list: Jobs, usual: Schema.Boolean })),
   /** What the person wrote while it worked, which it hasn't read yet. */
   queued: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String) })),
 })
@@ -497,6 +528,8 @@ export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
     checkout: Place,
     /** How each plan was when its agent was last asked. One that hasn't answered yet is missing. */
     plans: Schema.Struct({ claude: Schema.optional(Account.fields.state), codex: Schema.optional(Account.fields.state) }),
+    /** The usual crew, which a new conversation starts with. */
+    usualJobs: Schema.optional(Jobs),
     threads: Schema.Array(ThreadSummary),
     /** The threads that `threads` leaves out, only in the layout without a sidebar, where each has a tab.
      * They have no more than that needs: their prompts are empty, and nothing tells how they are doing. */

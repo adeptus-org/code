@@ -1,6 +1,7 @@
 import { Effect, Layer, Option, Schema } from "effect"
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { crewLimit } from "./crew"
 import { guardPath } from "./guard.server"
 import { Effort, Mode, Model } from "./threads"
 import { messagingPath, ServerOrigin, Turns } from "./turns.server"
@@ -16,7 +17,8 @@ const SendMessage = Tool.make("send_message", {
     "A busy thread queues the message. Do not resend a queued message. " +
     "Agents can pass at most 3 messages between threads before the user has to send the next one. " +
     "A message to a thread you created is another job for it: it doesn't count, and the result comes back to you. " +
-    "Such a thread reads it only when its turn ends, so call stop_helper first if it can't wait.",
+    "Such a thread reads it only when its turn ends, so call stop_helper first if it can't wait. " +
+    `One that is at rest can't start while ${crewLimit} other helpers of its crew work: then this is refused, unless it answers a question.`,
   parameters: Schema.Struct({
     thread: Schema.String.annotate({ description: "The id of the thread to message, from list_threads." }),
     text: Schema.String.check(Schema.isNonEmpty()).annotate({ description: "The message, written for the other agent." }),
@@ -31,20 +33,21 @@ const SendMessage = Tool.make("send_message", {
 
 const ownCheckout = {
   own_checkout: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "true for a tests_only job that has to check out another commit, such as to compare with an older one. It then gets a git worktree of its own, from the last commit of your branch. Leave it out otherwise.",
+    description: "true for a job that only reads and runs and has to check out another commit, such as to compare with an older one. It then gets a git worktree of its own, from the last commit of your branch. Leave it out otherwise.",
   }),
 }
 /** The tool, as it works for a thread in the main checkout, or for one whose conversation has a branch of its own. */
 const createThread = (branched: boolean) => Tool.make("create_thread", {
   description:
-    "Create a thread of this Adeptus Code workspace and give it a job, such as planning, building or checking one thing. " +
+    "Create a thread of this Adeptus Code workspace and give it one of the jobs of your crew, such as building or testing one thing. " +
     "It works on its own while you do, with a separate context. Its final reply comes back to you as your next prompt. " +
     (branched
       ? "In build mode it gets its own git worktree, made from the last commit of your branch: it can't see uncommitted edits, so commit what it needs first. " +
         "What it commits is merged into your branch when its turn ends, if the type check passes. Otherwise its result says why not. Nothing reaches the main branch: only the user merges the conversation there. " +
-        "In plan mode, or with tests_only, it works in your worktree and sees your files as they are, so leave those alone meanwhile. "
+        "In plan mode, or for a job that only reads and runs, such as tester, it works in your worktree and sees your files as they are, so leave those alone meanwhile. "
       : "In build mode it gets its own git worktree, made from the last commit: it can't see uncommitted edits, so commit what it needs first. " +
-        "What it commits is merged into the main checkout when its turn ends, if the checks pass. Otherwise its result says why not. With tests_only nothing is merged. ") +
+        "What it commits is merged into the main checkout when its turn ends, if the checks pass. Otherwise its result says why not. For a job that only reads and runs, such as tester, nothing is merged. ") +
+    `At most ${crewLimit} of your helpers work at the same time. ` +
     "To give the same thread more work, such as a failed check to fix, use send_message with its id. " +
     "Before you start more than one, write the plan with set_plan.",
   parameters: Schema.Struct({
@@ -58,14 +61,12 @@ const createThread = (branched: boolean) => Tool.make("create_thread", {
     files: Schema.Array(Schema.String).annotate({
       description: "The files and folders it may change, from the repository's root, such as [\"src/theme.ts\", \"docs\"]. You are told when it changes another. Leave the list empty when you can't know them.",
     }),
-    tests_only: Schema.Boolean.annotate({ description: branched
-      ? "true for a job that only tests or reviews: nothing it changes is wanted. false for a job whose changes you want."
-      : "true for a job that only tests or reviews: nothing it changes is ever merged, so it can check out any commit to test it. false for a job whose changes you want." }),
+    job: Schema.String.check(Schema.isNonEmpty()).annotate({ description: "The job it is started for, by its id, such as \"builder\" or \"tester\". Your instructions list those that the user has turned on. Any other is refused." }),
     ...(branched ? ownCheckout : {} as typeof ownCheckout),
     step: Schema.optionalKey(Schema.Number).annotate({ description: "The number of the step in your plan that it does." }),
-    model: Schema.optionalKey(Model).annotate({ description: "The model to use: claude-opus-5-6, sonnet and haiku are Claude, the gpt- models are Codex. Leave it out to use yours, or sonnet instead of Opus with tests_only." }),
-    effort: Schema.optionalKey(Effort).annotate({ description: "How hard the thread thinks, from low to max. Codex runs max as xhigh. Leave it out to use yours, or medium with tests_only." }),
-    mode: Schema.optionalKey(Mode.pick(["plan", "build"])).annotate({ description: "plan only reads; build can also edit files and run commands. Leave it out to use yours." }),
+    model: Schema.optionalKey(Model).annotate({ description: "The model to use: claude-opus-5-6, sonnet and haiku are Claude, the gpt- models are Codex. One that the user set for the job wins over this. Leave it out to use that one, or else yours." }),
+    effort: Schema.optionalKey(Effort).annotate({ description: "How hard the thread thinks, from low to max. Codex runs max as xhigh. One that the user set for the job wins over this. Leave it out to use that one, or else yours." }),
+    mode: Schema.optionalKey(Mode.pick(["plan", "build"])).annotate({ description: "plan only reads; build can also edit files and run commands. Leave it out to use yours. A job that only reads and runs is always in build, without the tools that edit files." }),
   }),
   success: Schema.Struct({ id: Schema.String, note: Schema.String }),
   failure: Schema.String,
@@ -183,11 +184,11 @@ const handlers = (tools: Messaging) => tools.toLayer(
           const turns = yield* Turns
           return yield* turns.message(token, thread, text, needs_reply).pipe(Effect.provideService(ServerOrigin, origin))
         }),
-      create_thread: ({ tests_only: testsOnly, own_checkout: ownCheckout, ...job }) =>
+      create_thread: ({ own_checkout: ownCheckout, ...helper }) =>
         Effect.gen(function* () {
           const { token, origin } = yield* calling
           const turns = yield* Turns
-          return yield* turns.create(token, { ...job, testsOnly, ownCheckout }).pipe(Effect.provideService(ServerOrigin, origin))
+          return yield* turns.create(token, { ...helper, ownCheckout }).pipe(Effect.provideService(ServerOrigin, origin))
         }),
       set_plan: ({ steps }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.setPlan(token, steps))),
       report: ({ text }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.report(token, text))),

@@ -338,7 +338,7 @@ const reads = Layer.unwrap(Effect.gen(function* () {
     const all = [...listed, ...rest ?? []]
     const whole = (thread: ThreadSummary) => thread.conversation ? { ...thread, conversation: wholeOf(thread.conversation, all.filter(({ parent }) => parent === thread.id)) } : thread
     const [threads, older] = [listed.map(whole), rest?.map(whole)]
-    return { ...repository, layout: picked, versions, ...gitState, checkout: placeOf(tree, "", false), plans: yield* accounts.known, builders: helpers(), read: builders.read() && merges.read(), main: mainOf([...threads, ...older ?? []]), threads, ...(older && { older }) }
+    return { ...repository, layout: picked, versions, ...gitState, checkout: placeOf(tree, "", false), plans: yield* accounts.known, builders: helpers(), read: builders.read() && merges.read(), main: mainOf([...threads, ...older ?? []]), usualJobs: yield* turns.usualJobs, threads, ...(older && { older }) }
   })),
   Thread.toLayer(({ id, with: other }) =>
     Effect.gen(function* () {

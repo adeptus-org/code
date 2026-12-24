@@ -3,12 +3,12 @@ import { ServerActions } from "@adeptus/core/server"
 import { app, connectPage, inboxPage, newThread, answer, remove, rename, reply, replyBeside, retry, sendBack, sendBeside, shell, stop, stopBeside, threadPage } from "./app"
 import { Accounts } from "./accounts.server"
 import { WorkingTree } from "./tree.server"
-import { CommitRefused } from "./threads"
+import { CommitRefused, type Jobs } from "./threads"
 import type { Choice } from "./turn"
 import { Turns } from "./turns.server"
 
-const start = ({ input: { prompt, ...choice } }: { readonly input: { readonly prompt: string } & Choice }) =>
-  Effect.flatMap(Turns, (turns) => turns.start(prompt, choice))
+const start = ({ input: { prompt, crew, ...choice } }: { readonly input: { readonly prompt: string; readonly crew?: Jobs | undefined } & Choice }) =>
+  Effect.flatMap(Turns, (turns) => turns.start(prompt, choice, crew))
 // After a turn starts, the browser moves to its thread's page, with or without JavaScript.
 const toThread = { start: { redirect: (id: string) => app.href(threadPage, { id }) } }
 
@@ -59,11 +59,15 @@ export default [
     merge: ({ input }) => Effect.flatMap(Turns, (turns) => turns.merge(input.thread, input.head)),
     putAway: ({ input }) => Effect.flatMap(Turns, (turns) => turns.putAway(input.thread, input.to === "away")),
     closeTabs: ({ input }) => Effect.flatMap(Turns, (turns) => turns.closeTabs(input.threads.split(" "), input.to)),
+    setJob: ({ input: { thread, job, on, ...runs } }) => Effect.flatMap(Turns, (turns) => turns.setJob(thread, job, { ...runs, on: on === undefined ? undefined : on === "on" })),
+    keepCrew: ({ input }) => Effect.flatMap(Turns, (turns) => turns.keepCrew(input.thread)),
   }, {
     // Without JavaScript a refusal draws the page again; this keeps the message typed.
     commit: { fields: ["message"] },
     // These say which conversation a refusal is about.
     merge: { fields: ["thread", "head"] },
     putAway: { fields: ["thread", "to"] },
+    setJob: { fields: ["thread", "job"] },
+    keepCrew: { fields: ["thread"] },
   }),
 ] as const

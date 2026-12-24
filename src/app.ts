@@ -32,6 +32,9 @@ import {
   Provider,
   providerOf,
   putAway,
+  setJob,
+  keepCrew,
+  Jobs,
   Thread,
   threadEndpoint,
   Workspace,
@@ -77,8 +80,9 @@ const focusHere = { tabindex: "-1", "data-router-focus": "" }
 const TurnInput = Schema.Struct({ prompt: Schema.Trim.check(Schema.isNonEmpty({ message: "Write a prompt." })), ...Choice })
 
 /** Starts a turn on the server. The prompt travels in the POST body, never in a URL, and the
- * framework refuses submissions from other sites. It answers with the new turn's ID. */
-export const start = FormAction.define({ input: TurnInput, success: Schema.String, error: Schema.String })
+ * framework refuses submissions from other sites. It answers with the new turn's ID.
+ * `crew` has the jobs of the new conversation as JSON. Without it, it starts with the usual ones. */
+export const start = FormAction.define({ input: Schema.Struct({ ...TurnInput.fields, crew: Schema.optional(Schema.fromJsonString(Jobs)) }), success: Schema.String, error: Schema.String })
 
 /** A follow-up, and the helper that it is about: the thread is that one's commander. */
 const FollowUp = Schema.Struct({ ...TurnInput.fields, about: Schema.optional(Schema.String) })
@@ -4889,7 +4893,7 @@ export const shell = App.layout({
     ? { links: ["Regular", "Medium"].map((weight) => ({ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: `/fonts/allo/Allo-${weight}.woff2` })) } : {},
   provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Tabs.layer, Dictation.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
-  actions: { commit, merge, putAway, closeTabs },
+  actions: { commit, merge, putAway, closeTabs, setJob, keepCrew },
   pages: [newThread, connectPage, inboxPage, mainPage, threadPage],
   view: (page, ui) => {
     const every = everyThread(page.data)

@@ -1,4 +1,5 @@
 import { Match } from "effect"
+import { onlyReads } from "./crew"
 import { heldReason } from "./groups"
 import { briefOf, comparable } from "./health"
 import { lastSentence } from "./markdown"
@@ -53,7 +54,7 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
       Match.tag("prompt", (prompt) => {
         began = start
         again = fell
-        lands = prompt.worktree === true && prompt.mode === "build" && !briefOf(entries)?.testsOnly
+        lands = prompt.worktree === true && prompt.mode === "build" && !onlyReads(briefOf(entries))
         text = ""
         acted = false
         halted = false
