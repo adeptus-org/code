@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Eighteen findings are open: items 1, 2, 3, 4 and 6 to 19. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twenty findings are open: items 1, 2, 3, 4 and 6 to 21. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -42,6 +42,8 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | `provides` can't start a service from the loaded data | Open, item 17 |
 | A query can't be drawn stale on its open page and waited for on the way back to it | Open, item 18, with a workaround |
 | Nothing public says that the server's page isn't taken over yet | Open, item 19, with a workaround |
+| A link shows no sign while a guard waits | Open, item 20, avoided |
+| A load has no time limit, and a click joins one that was left | Open, item 21, with a workaround |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -391,7 +393,7 @@ const page = Page.define({
 
 **Reproduction:** a page whose query has `staleTime: "5 seconds"`. Open it, go to another page, let its data change on the server, wait 6 seconds and go Back.
 
-**Where the workaround is:** `catchUp` in `src/app.ts`. The page's guard loads a kept entry again with `Query.get` before the router reads it, unless the page is open. It needs `Store` from `@adeptus/core/advanced` to see whether there is an entry.
+**Where the workaround is:** `loadAgain` in `src/app.ts`. Unless the page is open, its guard gives the kept entry a lifetime of zero with `store.adopt(key, data, { lifetime: Store.spent })`, so the router loads it as on a first visit. It needs `Store` from `@adeptus/core/advanced`.
 
 **Suggested change:** a `whenStale` that can tell the two apart, such as `"wait-on-arrival"`: wait when the navigation shows a new screen, and draw when it keeps the one that is there.
 
@@ -406,6 +408,36 @@ const page = Page.define({
 **Where the workaround is:** the `arriving` animation in `src/style.css`, which hides the conversation for at most 1 s while that mark is there.
 
 **Suggested change:** document the attribute, or set one on `<html>`, such as `data-router-hydrating`, until the first screen is adopted.
+
+## 20. A link shows no sign while a guard waits
+
+**Expected:** a link that was followed gets `data-navigation="pending"` and `RouterStatus.navigation` says `Pending` however the navigation spends its time.
+
+**What happens (0.7.1):** the router runs the guards first (`openBranch`), and marks the navigation as pending only when it begins to load (`waited` in `Arrivals.js`). While a guard waits, for a session or a permission, say, nothing on the page tells that the click worked. The guides don't mention it.
+
+**Reproduction:**
+
+```ts
+const slow = Page.define({ path: "/slow", guard: () => Effect.sleep("3 seconds"), view: (_, ui) => ui.el("p", {}, "Here") })
+```
+
+Follow a link to it: the link isn't marked during the 3 seconds.
+
+**What the app does instead:** its guards don't wait for the thread. The query does, see item 18.
+
+**Suggested change:** mark the navigation as pending before the guards, with the same short delay. At least say in `navigation.md` that a guard's wait isn't shown.
+
+## 21. A load has no time limit, and a click joins one that was left
+
+**Expected:** a load can say how long it may take. A link that is followed again after the reader went elsewhere asks the server again.
+
+**What happens (0.7.1):** a request that never answers keeps the navigation waiting for good. Loads are shared by key, and one that nobody waits for goes on for 5 s, which `ABANDONED_LOAD_GRACE` sets. Whoever comes back within that time joins it and keeps it going, also when the server has long been back. A time limit inside `fetch` isn't enough: the queries that it reads with `get` have the same 5 s, so the next try joins the dead request.
+
+**Reproduction:** a page whose query's request hangs once. Follow a link to it, follow another link, and within 5 s the first one again. The page never opens, though a new request would be answered.
+
+**Where the workaround is:** `endLeft`, `inTime` and `endLeftLoads` in `src/turn.ts`. Each read has a limit, and then its load is ended with `Loads.inFlight(key)` and `abandon`. The same happens to a page's load when `RouterStatus.navigation` moves on to another address.
+
+**Suggested change:** a `timeout` for a query and for a page's load, which fails with a typed error and ends the request. And let a navigation that the reader started join a load that was left only while it is younger than, say, a second, or let a query set the grace.
 
 ## What worked
 

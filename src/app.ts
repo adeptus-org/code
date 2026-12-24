@@ -2131,11 +2131,13 @@ export const trackPaneFocus = (element: HTMLElement, turn: TurnReader, signal: A
   }), { signal })
 }
 
-const watch = Page.ref<HTMLElement, { readonly pane: Pane; readonly id: string; readonly turns: number }>()(
-  (element, { pane, id, turns }, _, signal) => Effect.gen(function* () {
+const watch = Page.ref<HTMLElement, { readonly pane: Pane; readonly id: string; readonly turns: number; readonly late?: boolean | undefined }>()(
+  (element, { pane, id, turns, late }, _, signal) => Effect.gen(function* () {
     const turn = yield* turnIn(pane)
     trackPaneFocus(element, turn, signal)
     yield* turn.watch(id, turns)
+    // The page opened without what the server has by now.
+    if (late) yield* Effect.flatMap(LiveFeed, ({ readThreads }) => readThreads)
   }),
 )
 
@@ -4596,6 +4598,23 @@ const missingPane = (ui: Page.TemplateUI, id: string, close?: string) =>
     MissingNotice(ui, { key: id, pane: close === undefined ? "main" : "side", id }),
   )
 
+const notLoaded = "Could not load this thread"
+/** Loads the page again. It is a link to it, which shows that it loads as any other does. */
+const LoadAgain = Page.component(
+  { uses: { router: RouterStatus }, follows: ({ router }) => ({ page: router.page }) },
+  (_: {}, _services, ui, { page }) => buttonLink(ui, { look: "main", href: page.href, text: "Try again" }),
+)
+/** A thread that the server didn't send: the whole page, or one of two panes. */
+const failedPane = (ui: Page.TemplateUI, close?: string) =>
+  ui.el(
+    "section",
+    close === undefined ? { class: "thread", "data-pane": "main", "aria-label": "Thread" } : sideAttrs,
+    close === undefined ? toolbar(ui, {}, ui.el("h1", focusHere, notLoaded)) : sideHead(ui, { title: notLoaded, close }),
+    ui.el("div", { class: "not-loaded", role: "status" },
+      ui.el("p", {}, "The server didn't answer in time, or sent an error."),
+      LoadAgain(ui, {})),
+  )
+
 /** The panel open beside the page. The shell draws the changes, and a thread's page its crew. The crew
  * view, `now` or `history`, takes the conversation's place, or is a sheet on a phone. `map` was its address before. `thread` is
  * the left part of the layout without a sidebar, where a narrow window has room for one. */
@@ -4623,21 +4642,23 @@ const besideLead = ({ params, search, url }: { readonly params: { readonly id: s
   return yield* Route.redirect(`/t/${encodeURIComponent(lead)}?${next}${url.hash}`)
 })
 
-// ADEPTUS-WORKAROUND: a query is always or never drawn stale, and this one only may be while its page is open.
-/** Waits for what came since a thread was last open here. The router draws what it kept of a page at once and loads
- * it again behind that, which would show the end of a conversation and then move it. A page that is open already is
- * drawn from what it has, and so is one that can't be loaded now. */
-const catchUp = ({ params: { id }, search: { with: side } }: { readonly params: { readonly id: string }; readonly search: { readonly with?: string | undefined } }) => Effect.gen(function* () {
+// ADEPTUS-WORKAROUND: a query is always or never drawn stale, and this one only may be while its page is open. A guard
+// can't wait for it instead: the link isn't marked as pending before the guards are done.
+/** Makes the router load a thread that was open here before as if for the first time. It would draw what it kept of the
+ * page at once and load it again behind that, which would show the end of a conversation and then move it. A page that
+ * is open already is drawn from what it has. */
+const loadAgain = ({ params: { id }, search: { with: side } }: { readonly params: { readonly id: string }; readonly search: { readonly with?: string | undefined } }) => Effect.gen(function* () {
   const { isOpen } = yield* Logs
   if (isOpen(id) && (side === undefined || side === id || isOpen(side))) return
   const key = Opened.keyOf({ id, with: side })
   const store = yield* Store.fromPorts
-  if (key !== null && Option.isSome(store.peek(key))) yield* Effect.ignore(Opened.get({ id, with: side }))
+  const kept = key === null ? Option.none() : store.peek(key)
+  if (key !== null && Option.isSome(kept)) yield* store.adopt(key, kept.value.data, { lifetime: Store.spent })
 })
 
 export const threadPage = Page.define({
   path: "/t/:id",
-  guard: (page) => Effect.flatMap(besideLead(page), (away) => Effect.as(catchUp(page), away)),
+  guard: (page) => Effect.flatMap(besideLead(page), (away) => Effect.as(loadAgain(page), away)),
   params: { id: Schema.String },
   // The step whose inspector is open, so it can be shared and Back closes it.
   // `manage` opens the rename or delete dialog from a link, so they work without JavaScript.
@@ -4670,11 +4691,11 @@ export const threadPage = Page.define({
     remove: action({ ...remove }),
   }),
   head: (page) => Match.valueTags(page, {
-    Ready: ({ data }) => ({ title: data.id === null ? "Thread not found · Adeptus Code" : (data.state === "running" ? "● " : "") + titleOf(data.title) + " · Adeptus Code" }),
-    Failed: () => ({}),
+    Ready: ({ data }) => ({ title: data.id === null ? (data.failed ? notLoaded : "Thread not found") + " · Adeptus Code" : (data.state === "running" ? "● " : "") + titleOf(data.title) + " · Adeptus Code" }),
+    Failed: () => ({ title: notLoaded + " · Adeptus Code" }),
   }),
   screens: {
-    error: (_, ui) => ui.el("div", { class: "thread fresh" }, ui.el("h1", focusHere, "Could not load this thread. Try again.")),
+    error: (_, ui) => ui.el("div", { class: "panes" }, failedPane(ui)),
   },
   view: (page, ui) => {
     // The thread beside stays open through this page's own links.
@@ -4707,9 +4728,9 @@ export const threadPage = Page.define({
     const links = (pane: Pane): StepLinks => ({ pane, href: (step) => page.hrefSelf({ search: { ...keep, step } }), open: page.search.step })
     const dock = { answer: page.intent("answer"), retry: page.intent("retry"), about, address }
     const part = !sides || crew === null || side !== undefined || panel === "changes" ? undefined : view ?? "now"
-    const main = page.data.id === null ? missingPane(ui, page.params.id) : ui.el(
+    const main = page.data.failed === "main" ? failedPane(ui) : page.data.id === null ? missingPane(ui, page.params.id) : ui.el(
       "section",
-      { class: "thread", key: "main", "data-pane": "main", "aria-label": sides && leads ? "Commander" : "Thread", ref: watch({ pane: "main", id: page.params.id, turns: page.data.turns }) },
+      { class: "thread", key: "main", "data-pane": "main", "aria-label": sides && leads ? "Commander" : "Thread", ref: watch({ pane: "main", id: page.params.id, turns: page.data.turns, late: page.data.late }) },
       toolbar(ui, {},
         ui.el("div", { class: "thread-title" },
         ...(crew && !leads ? leadLink(ui, crew.lead, threadHref(crew.lead.id)) : []),
@@ -4782,7 +4803,7 @@ export const threadPage = Page.define({
             // A window that gets as narrow as a phone goes on with the part that showed.
             PaneTabs(ui, { key: `tabs:${side}${panel === "thread" ? ":thread" : ""}`, ...(sides && panel !== "thread" && { first: "side" as const }) }),
             main,
-            page.data.beside === null
+            page.data.failed === "side" ? failedPane(ui, alone) : page.data.beside === null
               ? missingPane(ui, side, alone)
               : SidePane(ui, {
                   providers: page.data.providers,
@@ -4819,7 +4840,7 @@ const rememberCrews = Page.ref<HTMLElement>()((_, __, signal) => Effect.andThen(
 
 // Starts the layout's change feed once the shell is in the browser.
 const followServer = Page.ref<HTMLElement, Versions>()((_, versions) =>
-  Effect.flatMap(Effect.all([LiveFeed, RouterStatus]), ([feed, { refresh }]) => feed.watch(versions, refresh)))
+  Effect.flatMap(Effect.all([LiveFeed, RouterStatus]), ([feed, { refresh, navigation }]) => Effect.andThen(feed.watch(versions, refresh), feed.endLeft(navigation))))
 
 /** Fits the app to the part of the screen left over by the browser's bars and the phone's keyboard,
  * so the composer stays at its bottom and the page behind it has nothing to scroll. */

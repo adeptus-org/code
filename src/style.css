@@ -636,6 +636,8 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
   .app[data-layout="sidebar"] .start > .composer-area { flex: none; }
 }
 
+.not-loaded { display: grid; flex: 1; place-content: safe center; justify-items: center; gap: 16px; padding: 24px; color: var(--text2); text-align: center; }
+
 .composer-area {
   width: min(760px, 100%);
   margin-inline: auto;
