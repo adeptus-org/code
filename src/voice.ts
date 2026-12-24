@@ -363,11 +363,13 @@ export const tellPlan = Page.ref<HTMLElement, { readonly state: Account["state"]
 
 const holdBox = Page.ref<HTMLElement, { readonly box: string }>()((bar, { box }) => Effect.flatMap(Dictation, ({ hold }) => hold(box, bar.closest<HTMLElement>(".composer")!)))
 
-/** The microphone beside Send. The page has none until it knows that this browser can record. */
+/** The microphone beside Send, once the page knows that this browser can record. */
 export const VoiceButton = Page.component(
   { uses: { voice: Dictation }, follows: ({ voice }) => ({ able: voice.able, boxes: voice.boxes }) },
   ({ id, box }: { readonly id: string; readonly box: string }, { voice }, ui, { able, boxes }) => {
-    if (able !== "yes") return ui.el("span", { hidden: true })
+    // Its place is free from the first paint, so nothing beside it moves once the page knows, and stays free if
+    // there is none after all.
+    if (able !== "yes") return ui.el("span", { class: "icon-button voice-button js-only", "aria-hidden": "true" })
     const phase = boxes[box] ?? quiet()
     const { _tag } = phase
     const waits = _tag === "Failed" && phase.again
