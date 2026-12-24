@@ -3,7 +3,7 @@ import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, NavigationStatus, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, isShown, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
-import { type Above, againText, canCheckAgain, changedBy, checksAgain, clock, distance, firstOf, holdOf, type Arrival, mainView, maxTries, mergeWords, queues, type Stands, standsOf, unpushedWords } from "./main"
+import { type Above, againText, canCheckAgain, changedBy, checksAgain, clock, distance, firstOf, holdOf, type Arrival, mainView, maxTries, mergeWords, type Places, placed, queues, type Stands, standsOf, unpushedWords } from "./main"
 import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, nothingOpen, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
@@ -3526,13 +3526,14 @@ const OwnRow = Page.component(
 )
 
 const MainScreen = Page.component(
-  { uses: { feed: LiveFeed, status: RouterStatus }, follows: ({ feed, status }) => ({ live: feed.pulses, run: status.form(putAway) }) },
+  { uses: { feed: LiveFeed, status: RouterStatus }, follows: ({ feed, status }) => ({ live: feed.pulses, run: status.form(putAway) }), state: () => undefined as Places | undefined },
   ({ data, threads, commit, merge, away }: { readonly data: Effect.Success<ReturnType<typeof Workspace.get>>; readonly threads: ReadonlyArray<ThreadSummary>; readonly commit: Intent<"commit">; readonly merge: Intent<"merge">; readonly away: Intent<"putAway"> }, _services, ui, { live, run }) => {
     const main = data.main?.name ?? "main"
     if (!data.main?.read) return ui.el("div", { class: "main-view" }, ui.el("h1", focusHere, `Reading what is on ${main}…`))
     const view = mainView({ threads, builders: data.builders, main, now: Date.now(), own: data.files.length > 0, healthOf: (thread) => newest(thread, live)?.health.word })
-    const group = (title: string, rows: ReadonlyArray<Above>, name: string) => rows.length === 0 ? [] : [ui.el("section", { key: name, class: "main-group", "data-group": name, "aria-labelledby": "main-" + name },
-      ui.el("h2", { id: "main-" + name }, title, " ", ui.el("small", {}, String(rows.length))),
+    const { waiting, going } = placed(view, ui.state.value, threads, main)
+    const group = (title: string, count: number, rows: ReadonlyArray<Above>, name: string) => rows.length === 0 ? [] : [ui.el("section", { key: name, class: "main-group", "data-group": name, "aria-labelledby": "main-" + name },
+      ui.el("h2", { id: "main-" + name }, title, " ", ui.el("small", {}, String(count))),
       ui.el("ul", {}, ...rows.map((row) => AboveRow(ui, { key: row.thread.id, row, merge, putAway: away }))))]
     const landedRows = (rows: ReadonlyArray<Arrival>) => ui.el("ul", {}, ...rows.map((row) => landedRow(ui, row)))
     const unpushed = unpushedWords(data.main)
@@ -3541,8 +3542,13 @@ const MainScreen = Page.component(
       notice(ui, refusalOf(run)),
       ...(data.layout === "sidebar" && data.threads.length >= 50 ? [ui.el("p", { class: "main-note" }, "This layout knows only the newest 50 threads. Older ones aren't counted.")] : []),
       ...(threads.length > 0 && threads.every(({ conversation }) => conversation === undefined) ? [ui.el("p", { class: "main-note" }, "No conversation has a branch of its own. They work in the main folder, so this lists only what their helpers still have to merge.")] : []),
-      ...group(`Not on ${main}, and waiting for you`, view.waiting, "waiting"),
-      ...group("On its way", view.going, "going"),
+      ui.el("div", { on: {
+        pointerenter: () => ui.state.update((places) => places ?? { waiting, going }),
+        // A finger leaves with every tap, and comes back for the next one.
+        pointerleave: ({ pointerType }) => pointerType === "touch" ? Effect.void : ui.state.set(undefined),
+      } },
+        ...group(`Not on ${main}, and waiting for you`, view.waiting.length, waiting, "waiting"),
+        ...group("On its way", view.going.length, going, "going")),
       OwnRow(ui, { key: "own", files: data.files, checkout: data.checkout, intent: commit }),
       ui.el("div", { class: "main-line" }, ui.el("span", { class: "main-name" }, icon(ui, "gitBranch", { size: 14 }), main), ui.el("span", { class: "rule" }), ...(unpushed ? [ui.el("span", { class: "unpushed", title: "As of the last fetch or push" }, unpushed)] : [])),
       ...(view.today.length === 0 ? [] : [ui.el("section", { key: "today", class: "main-group", "aria-labelledby": "main-today" },

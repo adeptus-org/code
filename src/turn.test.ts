@@ -50,6 +50,45 @@ it.effect("resumes after a refused reconnect without counting the failure as a l
   }).pipe(Effect.provide(Turn.layer)),
 )
 
+it.effect("reads on where it was when a running turn's stream died without being closed, however often", () =>
+  Effect.gen(function* () {
+    const opened: Source[] = []
+    class Source extends EventTarget {
+      static readonly CLOSED = 2
+      readyState = 1
+      constructor(readonly url: string) { super(); opened.push(this) }
+      close() { this.readyState = Source.CLOSED }
+      emit(event: TurnEvent) {
+        this.dispatchEvent(new MessageEvent(event._tag, { data: JSON.stringify({ at: 0, event }) }))
+      }
+    }
+    yield* Effect.acquireRelease(Effect.sync(() => vi.stubGlobal("EventSource", Source)), () => Effect.sync(() => vi.unstubAllGlobals()))
+    const turn = yield* Turn
+    yield* turn.watch("a", 1)
+    yield* TestClock.adjust(0)
+    opened[0]!.emit({ _tag: "prompt", text: "Hello", mode: "plan", model: "default", effort: "medium" })
+    const words = ["one", " two", " three", " four", " five", " six", " seven", " eight"]
+    for (const [index, text] of words.entries()) {
+      const source = opened[index]!
+      expect(source.url).toBe("/api/turns/a/events" + (index === 0 ? "" : "?after=" + (index + 1)))
+      source.dispatchEvent(new MessageEvent("alive", { data: "yes" }))
+      source.emit({ _tag: "text", text })
+      yield* TestClock.adjust("34 seconds")
+      expect(opened).toHaveLength(index + 1)
+      yield* TestClock.adjust("2 seconds")
+      expect(opened).toHaveLength(index + 2)
+      // Nothing of the old connection counts any more.
+      source.emit({ _tag: "text", text: "again" })
+    }
+    opened.at(-1)!.emit({ _tag: "done", ok: true, ms: 100 })
+    yield* TestClock.adjust(0)
+    expect(yield* SubscriptionRef.get(turn.reply)).toEqual([words.join("")])
+    expect(yield* SubscriptionRef.get(turn.status)).toMatchObject({ _tag: "Done" })
+    yield* TestClock.adjust("5 minutes")
+    expect(opened).toHaveLength(words.length + 1)
+  }).pipe(Effect.provide(Turn.layer)),
+)
+
 it.effect("moves only short inter-tool narration into the next step", () =>
   Effect.gen(function* () {
     const turn = yield* Turn

@@ -141,7 +141,7 @@ type Lines = { readonly added: number; readonly removed: number }
 /** A conversation whose changes aren't on the main branch. */
 export interface Above {
   readonly thread: ThreadSummary
-  readonly mark: "ready" | "works" | "fault" | "stopped" | "question" | "approval"
+  readonly mark: "ready" | "works" | "fault" | "stopped" | "question" | "approval" | "done"
   /** How far it is. */
   readonly about: string
   /** Where it stands, and why. */
@@ -247,7 +247,7 @@ export const mainView = ({ threads, builders, main, now, own = false, healthOf =
       if (last) landed.push({ thread, words: `On ${main}, in ${plural(merged.length, "piece")}`, ...sum(merged), commit: last.commit, at: last.at ?? thread.updated ?? 0 })
     }
 
-    // Git has said all it can by now. What it couldn't say of one mustn't pass for "on main".
+    // Git is still read for it. It mustn't pass for "on main" meanwhile.
     const unknown = conversation !== undefined && conversation.ahead === undefined && !works && conversation.state === "working"
     // Its files are read a moment after a merge, and until then they are those from before it.
     const over = conversation?.state === "merged" || conversation?.state === "unchanged"
@@ -281,7 +281,6 @@ export const mainView = ({ threads, builders, main, now, own = false, healthOf =
         const busy = helpers.filter(({ state }) => state === "running")
         return row("works", "Working", ill ? `${firstLine(ill.title)} ${unwell[healthOf(ill)!]}` : busy.length === 1 ? `${firstLine(busy[0]!.title)} works on it` : busy.length ? `${plural(busy.length, "helper")} work on it` : "", undefined)
       }),
-      Match.when(() => unknown, () => row("fault", "Git couldn't say where it is", "Its branch may be gone", "pick")),
       Match.when(() => conversation === undefined || over, () => {
         const [first] = left
         const held = left.length === 1 && first?.worktree?.state === "held" ? holdOf(first.worktree.detail).why : undefined
@@ -289,6 +288,8 @@ export const mainView = ({ threads, builders, main, now, own = false, healthOf =
       }),
       Match.when(() => thread.state === "stopped", () => row("stopped", "Stopped", when("Since", thread.stopped?.at ?? thread.updated, now, ""), "pick")),
       Match.when(() => thread.state === "failed", () => row("fault", "Its last turn failed", thread.failure ?? "", "pick")),
+      // Its turn is over, and its checks, or the turn that hears why they failed, are about to start.
+      Match.when({ state: "working" }, () => row("works", "Working", "", undefined)),
       Match.orElse(() => row("fault", hold.why, hold.line ?? when("Since", conversation?.checkedAt ?? thread.updated, now, ""), "pick")),
     )
     if (conversation?.away) away.push(found)
@@ -310,6 +311,29 @@ export const mainView = ({ threads, builders, main, now, own = false, healthOf =
       name: ago === 1 ? "Yesterday" : ago > week ? "Earlier" : dayName(rows[0]!.at, now),
       words: plural(new Set(rows.map(({ thread }) => thread.id)).size, "conversation"), rows })),
   }
+}
+
+/** The rows that aren't on the main branch, as they stood when the pointer came to them. */
+export type Places = Pick<MainView, "waiting" | "going">
+/** Keeps every row in its place while the pointer is over them, so that a press can't hit another one than the person
+ * saw there. What a row says still changes. One that left says where it went, and new ones come last. */
+export const placed = (view: MainView, places: Places | undefined, threads: ReadonlyArray<ThreadSummary>, main: string): Places => {
+  if (places === undefined) return view
+  const rows = new Map([...view.waiting, ...view.going].map((row) => [row.thread.id, row]))
+  const known = new Map(threads.map((thread) => [thread.id, thread]))
+  const stay = (group: ReadonlyArray<Above>) => group.map((was): Above => {
+    const { id } = was.thread
+    const now = rows.get(id)
+    rows.delete(id)
+    if (now) return now
+    const thread = known.get(id)
+    const state = thread === undefined ? "Deleted" : thread.conversation?.away ? "Put away" : thread.conversation?.state === "unchanged" ? "Done, without changes" : `On ${main}`
+    return { ...was, thread: thread ?? was.thread, mark: "done", state, why: "", fault: false, action: undefined, again: false, asks: undefined, awayable: false }
+  })
+  const waiting = stay(places.waiting), going = stay(places.going)
+  const fresh = [...rows.values()].sort((a, b) => (a.thread.created ?? 0) - (b.thread.created ?? 0))
+  return going.length > 0 ? { waiting, going: [...going, ...fresh] }
+    : { waiting: [...waiting, ...fresh.filter(({ action }) => action !== undefined)], going: fresh.filter(({ action }) => action === undefined) }
 }
 
 /** The first of some names, and how many more there are. */

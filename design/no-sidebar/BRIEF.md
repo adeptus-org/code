@@ -16,13 +16,14 @@ Each is in `boards/` as HTML and in `screens/` as an image.
 | NoSideHelper | A helper opens in the crew's place, and the commander stays |
 | NoSideAway | In another project, when the first one needs the person |
 | NoSideHistory | The History tab. Its rules are in `design/redesign/SPEC.md`, "History's lines" |
+| NoSideTabs | The tabs by themselves, and every state they can have. Its rules are in `TABS.md` |
 | NoSideHistoryYours, NoSideHistoryYoursDark | History with a real thread, only the right part |
 
 To compare: `design/redesign/screens/NextPulse.png` is the same crew with the sidebar.
 
 ## How it works
 
-**Top bar, 50px.** The app's mark, one tab per project, a plus to open a project, and search on the right. A tab has the commander's icon, the project's name and one short state in `text3`: the worst health in the crew ("1 in circles"), or else how many helpers work ("3 helpers"). When the project needs the person, the tile that the sidebar uses takes the state's place. The open tab is on `raised`.
+**Top bar, 46px.** The tabs, a plus to open another one, and search on the right. The open tab and the page below it are one surface, see `TABS.md`. A resting tab has the commander's icon, its name and one short state in `text3`: the worst health in the crew ("1 in circles"), or else how many helpers work ("3 helpers"). When it needs the person, the tile that the sidebar uses takes the state's place. These boards show a tab per project. Felipe has since decided on a tab per thread.
 
 **A tab's card.** Pointing at the tab of another project, or focusing it, shows what it asks, the whole command if there is one, and the commander's report. It has no buttons. The person approves inside the project.
 

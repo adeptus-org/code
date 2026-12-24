@@ -1215,7 +1215,7 @@ button.branch-file[aria-pressed="true"] { background: var(--raised); }
 .own-files[open] > summary .button { visibility: hidden; }
 
 .main-line { display: flex; align-items: center; gap: 12px; margin: 26px 0 14px; }
-.main-group + .main-line, .main-own + .main-line { margin-top: 26px; }
+.main-own + .main-line { margin-top: 26px; }
 .main-name { display: flex; flex: none; align-items: center; gap: 7px; height: 28px; max-width: 60%; padding: 0 12px 0 10px; overflow: hidden; border-radius: 14px; color: var(--bg); background: var(--accent); font-weight: 600; white-space: nowrap; }
 .main-line > .rule { flex: 1; height: 2px; border-radius: 1px; background: var(--accent); }
 .unpushed { flex: none; color: var(--text2); font-size: 11px; line-height: 16px; }

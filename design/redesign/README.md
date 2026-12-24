@@ -15,3 +15,4 @@ A copy of the design canvas, for building from. **The canvas is the source of tr
 | `fonts/`, `reference/` | Allo and JetBrains Mono, and the source of the thread icon |
 | `PROMPT.md` | The first brief for building the design |
 | `PLAN.md` | How the design lands in the app. Written by the agent that builds it, not part of the copy |
+| `*.dc.html`, `canvas.json`, `README-2026-12-20.md` | The first handoff, from December 20. Kept for its history: `SPEC.md` and `boards/` replaced it, so don't build from it |

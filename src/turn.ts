@@ -173,23 +173,65 @@ const terminal = (entry: Entry) => entry.event._tag === "done" || entry.event._t
 
 // EventSource resumes a dropped connection itself, but stops permanently on an HTTP error.
 const backoff = Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("15 seconds")])
-const connect = (path: string, closed: () => void) => Effect.acquireRelease(
-  Effect.sync(() => {
-    const source = new EventSource(path)
-    source.onerror = () => {
-      if (source.readyState === EventSource.CLOSED) closed()
+/** The event by which the server says on each stream that it is there, first at once. It has no ID, so a browser that
+ * connects again still asks for what follows the last real event. An older page doesn't listen for it. */
+export const alive = "alive"
+/** How often it says so, in milliseconds. */
+export const aliveEvery = 15_000
+/** For how long nothing may be heard: two signs can be missed, and the page be busy for a while. */
+const silence = 2 * aliveEvery + 5000
+
+/** Opens a stream of the server for as long as the scope lasts. `closed` hears once that it is over: the browser gave
+ * it up, or it died without being closed. */
+const connect = (path: string, closed: (why: "closed" | "silent") => void) => Effect.gen(function* () {
+  const clock = yield* Clock.Clock
+  const now = () => clock.currentTimeMillisUnsafe()
+  const source = yield* Effect.acquireRelease(Effect.sync(() => new EventSource(path)), (source) => Effect.sync(() => source.close()))
+  const news = yield* Queue.sliding<"sign" | "look">(1)
+  let tried = now()
+  /** When this connection gave its last sign. An older server gives none, so nothing tells whether it is there. */
+  let heard: number | undefined
+  const since = () => source.readyState === 0 ? tried : heard
+  const silentFor = (millis: number) => now() - (since() ?? now()) >= millis
+  source.onerror = () => {
+    if (source.readyState === EventSource.CLOSED) return closed("closed")
+    // The browser connects again by itself.
+    tried = now()
+    heard = undefined
+    Queue.offerUnsafe(news, "sign")
+  }
+  source.addEventListener(alive, () => {
+    heard = now()
+    Queue.offerUnsafe(news, "sign")
+  })
+  // Timers stand still while a phone sleeps, so the page looks when it is back. One sign too few is enough then.
+  const look = () => { if (globalThis.document?.visibilityState !== "hidden") Queue.offerUnsafe(news, "look") }
+  yield* Effect.acquireRelease(Effect.sync(() => {
+    const left = new AbortController()
+    globalThis.document?.addEventListener("visibilitychange", look, { signal: left.signal })
+    globalThis.window?.addEventListener("online", look, { signal: left.signal })
+    return left
+  }), (left) => Effect.sync(() => left.abort()))
+  yield* Effect.gen(function* () {
+    while (true) {
+      const from = since()
+      const next = yield* from === undefined ? Effect.asSome(Queue.take(news)) : Effect.timeoutOption(Queue.take(news), Math.max(0, from + silence - now()))
+      const most = Option.contains(next, "look") ? aliveEvery + 5000 : silence
+      if (!silentFor(most)) continue
+      // A page that was busy or asleep first hears what came meanwhile.
+      yield* Effect.sleep("1 second")
+      if (silentFor(most)) return closed("silent")
     }
-    return source
-  }),
-  (source) => Effect.sync(() => source.close()),
-)
+  }).pipe(Effect.forkScoped)
+  return source
+})
 
 /** Thread `id`'s log after its first `after` entries, until `turns` more turns have ended. */
 const entries = (id: string, turns: number, after: number) =>
   Stream.callback<Entry, string>(
     Effect.fnUntraced(function* (queue) {
       const fail = (reason: string) => Queue.failCauseUnsafe(queue, Cause.fail(reason))
-      const source = yield* connect(eventsPath(id, after), () => fail("closed"))
+      const source = yield* connect(eventsPath(id, after), fail)
       let ended = 0
       const receive = (message: Event) => {
         const entry = message instanceof MessageEvent ? decode(message.data) : Option.none()
@@ -395,6 +437,8 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
   const resume = (id: string, turns: number) => FiberHandle.run(reading,
     Ref.get(position).pipe(
       Effect.flatMap(({ seen, ended }) => Stream.runForEach(entries(id, turns - ended, seen), read)),
+      // However often: the network can be away for long, and each try has its time.
+      Effect.retry({ while: (reason) => reason === "silent" }),
       Effect.retry({ schedule: backoff, times: 5, while: (reason) => reason === "closed" }),
       Effect.catch((reason) => SubscriptionRef.set(status, {
         _tag: "Failed", reason: reason === "closed" ? "Could not reconnect to this turn. Reload to try again." : reason,
@@ -488,15 +532,18 @@ const retryRefreshes = (refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>,
       ), { discard: true })),
   )
 
-/** How long a load may keep the next one waiting. One that hangs is then replaced. */
-const patience = "10 seconds"
+/** How long a load may take before it is taken to hang and is started again, in milliseconds: first, and at most. */
+const patience = { first: 10_000, most: 120_000 }
 
 // ADEPTUS-WORKAROUND: invalidate ends the load that already runs and starts another. While changes come faster than a
 // load takes, none ever finishes, and the page shows none of them.
-/** Answers how to ask for `query` again, which `invalidate` does. What is asked for during a load is loaded once more
- * after it, so each load is finished and the last change is always read. */
+/** Answers how to `ask` for `query` again, which `invalidate` does. What is asked for during a load is loaded once more
+ * after it, so each load is finished and the last change is always read. One that hangs is started again, also when
+ * nothing else changes. Each try may take twice as long as the one before, so a slow server gets to answer. After an
+ * outage, `renew` asks without waiting for what still runs from before: that load won't be answered any more. */
 const paced = Effect.fnUntraced(function* <R>(query: { readonly definition: { readonly name: string } }, invalidate: Effect.Effect<void, never, R>) {
   const asked = yield* Queue.sliding<void>(1)
+  const renewed = yield* Queue.sliding<void>(1)
   const loads = yield* Loads.Loads
   const expired = yield* (yield* Store.fromPorts).expirations
   const ended = (key: Store.DataKey): Effect.Effect<void> => Effect.flatMap(loads.current().inFlight(key), Option.match({
@@ -506,8 +553,32 @@ const paced = Effect.fnUntraced(function* <R>(query: { readonly definition: { re
   // What was loaded again since the last time, whoever asked for it.
   const settled = Effect.flatMap(PubSub.takeUpTo(expired, Infinity), (batches) =>
     Effect.forEach(new Set(batches.flatMap(({ keys }) => keys).filter((key) => key.includes(query.definition.name + ":"))), (key) => ended(Store.DataKey.make(key)), { discard: true }))
-  yield* Queue.take(asked).pipe(Effect.andThen(Effect.timeoutOption(settled, patience)), Effect.andThen(invalidate), Effect.forever, Effect.forkScoped)
-  return Effect.asVoid(Queue.offer(asked, undefined))
+  let limit = patience.first
+  /** Waits for the loads that run, and tells whether they ended in time. */
+  const ending = (start: Effect.Effect<void>) => Effect.suspend(() => start.pipe(Effect.andThen(settled), Effect.timeoutOption(limit),
+    Effect.map((done) => Option.isSome(done) ? "ended" as const : "late" as const), Effect.raceFirst(Effect.as(Queue.take(renewed), "renewed" as const))))
+  const load = Effect.gen(function* () {
+    while (true) {
+      yield* Queue.clear(asked)
+      yield* Queue.clear(renewed)
+      yield* invalidate
+      const began = yield* Clock.currentTimeMillis
+      // The router starts the load a moment after invalidate returns.
+      const end = yield* ending(Effect.sleep("50 millis"))
+      if (end === "late") limit = Math.min(limit * 2, patience.most)
+      if (end === "ended") {
+        // A server that needed longer gets as long the next time.
+        if ((yield* Clock.currentTimeMillis) - began < patience.first) limit = patience.first
+        return
+      }
+    }
+  })
+  yield* Queue.take(asked).pipe(Effect.andThen(ending(Effect.void)), Effect.andThen(load), Effect.forever, Effect.forkScoped)
+  const ask = Effect.asVoid(Queue.offer(asked, undefined))
+  return { ask, renew: Effect.suspend(() => {
+    limit = patience.first
+    return Effect.andThen(Queue.offer(renewed, undefined), ask)
+  }) }
 })
 
 interface ReadActs {
@@ -550,8 +621,8 @@ export class LiveFeed extends Context.Service<LiveFeed, {
       const started = yield* Deferred.make<readonly [Versions, SubscriptionRef.SubscriptionRef<RefreshStatus>]>()
       const pulses = yield* SubscriptionRef.make<Pulses>({})
       const lost = yield* SubscriptionRef.make<number | undefined>(undefined)
-      const readWorkspace = yield* paced(Workspace, Effect.ignore(Workspace.invalidate({})))
-      const readThreads = yield* paced(Thread, Effect.asVoid(Thread.invalidateAll))
+      const { ask: readWorkspace, renew: renewWorkspace } = yield* paced(Workspace, Effect.ignore(Workspace.invalidate({})))
+      const { ask: readThreads, renew: renewThreads } = yield* paced(Thread, Effect.asVoid(Thread.invalidateAll))
       const refreshThreads = Effect.andThen(readWorkspace, readThreads)
       yield* Deferred.await(started).pipe(
         Effect.flatMap(([versions, refresh]) => Effect.all([
@@ -561,7 +632,8 @@ export class LiveFeed extends Context.Service<LiveFeed, {
           // another tab, or by the thread beside, changes its count, and its pane reads it live.
           Stream.runForEach(serverChanges(versions), (feed) =>
             Match.value(feed).pipe(
-              Match.when("threads", () => refreshThreads),
+              // The first count after an outage comes before "back".
+              Match.when("threads", () => Effect.flatMap(SubscriptionRef.get(lost), (since) => since === undefined ? refreshThreads : Effect.andThen(renewWorkspace, renewThreads))),
               Match.when("tree", () => readWorkspace),
               // New thread shows which plan is missing.
               Match.when("accounts", () => Effect.andThen(Effect.ignore(Plans.invalidate({})), readWorkspace)),
