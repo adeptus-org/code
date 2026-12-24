@@ -158,7 +158,7 @@ export const ThreadSummary = Schema.Struct({
   began: Schema.optional(Schema.Number),
   updated: Schema.optional(Schema.Number),
   /** Milliseconds its agent worked, over all turns, up to `workingSince` if that is set. An agent works
-   * from when its CLI starts until it has answered, tools included. Waiting for a free slot, for
+   * from when its CLI starts until it has answered, tools included. Waiting for a commit, for
    * background commands it left running, and for the merge and its checks is not work. A turn that ended
    * counts the longer of what its log and its agent say, so the total never goes back at its end. */
   worked: Schema.optional(Schema.Number),

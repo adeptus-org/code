@@ -199,22 +199,21 @@ live("stops the helpers with the thread that asked, whether it is working or wai
     const turns = yield* server
     const id = yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
-    // Three jobs run at once; the fourth waits for a slot, and a person still gets one.
-    const helpers = yield* Effect.forEach([1, 2, 3, 4], (n) => turns.create(lead.token, { title: "Job " + n, brief: "Do job " + n }))
-    yield* Effect.forEach([1, 2, 3], (n) => turn("Do job " + n))
+    // All of them run at once, beside the lead and what else the person starts.
+    const jobs = [1, 2, 3, 4, 5, 6]
+    const helpers = yield* Effect.forEach(jobs, (n) => turns.create(lead.token, { title: "Job " + n, brief: "Do job " + n }))
+    yield* Effect.forEach(jobs, (n) => turn("Do job " + n))
     yield* finish(lead, "Waiting")
     yield* settled(turns, id, "done")
-    // Until its CLI has exited, the lead still holds the slot this person gets.
-    yield* Stream.runDrain(Option.getOrThrow(turns.read(id, 0)))
     yield* turns.start("Someone else's question", build)
     yield* turn("Someone else's question")
-    expect((yield* received).filter(({ prompt }) => prompt.includes("Do job 4"))).toEqual([])
+    expect(yield* Effect.forEach(helpers, (helper) => state(turns, helper.id))).toEqual(jobs.map(() => "running"))
 
     yield* turns.stop(id)
-    expect(yield* Effect.forEach(helpers, (helper) => state(turns, helper.id))).toEqual(["stopped", "stopped", "stopped", "stopped"])
+    expect(yield* Effect.forEach(helpers, (helper) => state(turns, helper.id))).toEqual(jobs.map(() => "stopped"))
     yield* Effect.sleep("200 millis")
-    // The person ended this work, so nothing wakes the lead and the waiting job never starts.
-    expect((yield* received).filter(({ prompt }) => prompt.includes(results) || prompt.includes("Do job 4"))).toEqual([])
+    // The person ended this work, so nothing wakes the lead.
+    expect((yield* received).filter(({ prompt }) => prompt.includes(results))).toEqual([])
 
     // A result that was ready when the lead itself was stopped waits for the person's next turn.
     yield* turns.reply(id, "Try again", build)
@@ -290,28 +289,18 @@ live("delivers after a restart what was still owed, and not what was already act
     yield* four.shutdown
   }))
 
-live("limits who can create threads and how much work they give out before a person writes", () =>
+live("limits who can create threads", () =>
   Effect.gen(function* () {
-    const { server, turn, finish } = yield* setup()
+    const { server, turn } = yield* setup()
     const turns = yield* server
     const job = { title: "Job", brief: "Do a job" }
     yield* turns.start("Only plan", { ...build, mode: "plan" })
     expect(yield* Effect.flip(turns.create((yield* turn("Only plan")).token, job))).toContain("Plan mode")
 
-    const id = yield* turns.start("Lead", build)
+    yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
-    const helper = yield* turns.create(lead.token, job)
+    yield* turns.create(lead.token, job)
     expect(yield* Effect.flip(turns.create((yield* turn("Do a job")).token, job))).toContain("can't create its own")
-    for (let n = 2; n <= 12; n++) yield* turns.create(lead.token, job)
-    expect(yield* Effect.flip(turns.create(lead.token, job))).toContain("given out 12 jobs")
-    expect(yield* Effect.flip(turns.message(lead.token, helper.id, "More"))).toContain("given out 12 jobs")
-
-    // A person's next message allows more.
-    yield* turns.stop(id)
-    yield* turns.reply(id, "Go on", build)
-    const next = yield* turn("Go on")
-    yield* turns.create(next.token, { title: "After", brief: "Do one more" })
-    yield* finish(next, "Fine")
   }))
 
 live("keeps what a person writes to a busy thread, and has its commander pass on what is about a helper", () =>
@@ -921,24 +910,6 @@ live("starts nothing after a Stop, whatever was about to end, and still delivers
     yield* finish(yield* turn("the user stopped"), "Noted")
     expect((yield* turn("The label is in")).prompt).toContain(results)
     expect(yield* state(turns, form.id)).toBe("stopped")
-  }), 60_000)
-
-live("frees a thread whose sender left while it waited for a turn to end", () =>
-  Effect.gen(function* () {
-    const { server, turn, finish } = yield* setup()
-    const turns = yield* server
-    const id = yield* turns.start("Mine", build)
-    yield* finish(yield* turn("Mine"), "Done")
-    yield* settled(turns, id, "done")
-    for (let n = 1; n <= 4; n++) yield* turns.start("Other " + n, build)
-
-    const left = yield* Effect.forkChild(turns.reply(id, "Lost", build))
-    yield* Effect.sleep("200 millis")
-    yield* Fiber.interrupt(left)
-
-    yield* finish(yield* turn("Other 1"), "Done")
-    yield* turns.reply(id, "Again", build)
-    yield* turn("Again")
   }), 60_000)
 
 live("answers each of several changes at once from what it left behind, and keeps them all in one order", () =>

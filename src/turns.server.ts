@@ -51,7 +51,7 @@ interface Run {
   hops?: number
   /** A command the user approved for the newest turn, until it runs. */
   approved?: string
-  /** Exists only while this thread owns a turn slot. Stop and shutdown cancel pending work. */
+  /** Exists only while this thread takes messages into its turns. Stop and shutdown cancel pending work. */
   inbox?: Array<{ prompt: string; message: Message; hops: number; mode: Choice["mode"]; parent?: string }>
   /** What it hasn't read yet, while its commander stops it to have it read that at once. */
   unread?: Run["inbox"]
@@ -382,9 +382,6 @@ export const ServerOrigin = Context.Reference<string>("harness/ServerOrigin", { 
 /** How many messages agents may pass between threads before a person has to step in, so two
  * agents can't keep each other busy for ever. */
 const maxHops = 3
-/** How many jobs an agent may give the threads it creates before a person writes to it again.
- * Results come back without spending a hop, so this is what bounds that loop. */
-const maxJobs = 12
 
 /** The CLI flags that connect a turn to the messaging tools, as the thread holding `token`. */
 const messagingArgs = (origin: string, token: string, tools: ReturnType<typeof toolsFor>): ReadonlyArray<string> => [
@@ -399,10 +396,8 @@ const messagingArgs = (origin: string, token: string, tools: ReturnType<typeof t
 ]
 
 const fileName = /^([\w-]+)\.jsonl$/
-/** How many turns may run at once, each in its own thread. */
-const parallel = 4
-/** How many of those may be jobs for another thread. The rest stay free for a person. */
-const parallelJobs = parallel - 1
+/** All of `turning`. It is no limit on turns: each takes one, and there are more than can ever run. */
+const everyTurn = Number.MAX_SAFE_INTEGER
 
 /** Where the process keeps, for each threads directory, how to retire the services that own it. */
 const ownersKey = Symbol.for("adeptus-code/turns-owners")
@@ -427,10 +422,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const found = limitIn(entries)
       if (found) limits.set(found.model, found.limit)
     }
-    // A few turns at once, one per thread, without letting more tabs spend the subscription
-    // many times over.
-    const slot = yield* Semaphore.make(parallel)
-    const jobs = yield* Semaphore.make(parallelJobs)
+    // Any number of threads run at once, one turn each. A commit takes all of this, so that no turn
+    // edits files beside it.
+    const turning = yield* Semaphore.make(everyTurn)
     // One wake at a time, so two results arriving together can't each leave it to the other.
     const waking = yield* Semaphore.make(1)
     // One request for the user at a time, so two that an agent sends together can't both find the
@@ -778,11 +772,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     }, loaded)
 
     /** Frees thread `id` once its turns have ended, then passes on what waited for that. */
-    const settle = Effect.fnUntraced(function* (id: string, run: Run, held: ReadonlyArray<Semaphore.Semaphore>) {
+    const settle = Effect.fnUntraced(function* (id: string, run: Run) {
       const unread = run.inbox
       run.inbox = undefined
       yield* SubscriptionRef.updateEffect(yield* run.log, (was) => Effect.as(unclaim(run), { ...was, over: true }))
-      yield* Effect.forEach(held, (lane) => Semaphore.release(lane, 1))
       yield* changed
       // The asking thread may be waiting for this result, and this one for a result that
       // arrived as it was ending.
@@ -803,7 +796,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       yield* SubscriptionRef.update(yield* run.log, (was) => ({ ...was, over: false }))
       run.fiber = yield* landing(id, run).pipe(
         Effect.onInterrupt(() => cutShort(id, run)),
-        Effect.ensuring(settle(id, run, [])),
+        Effect.ensuring(settle(id, run)),
         loaded,
         Effect.forkIn(scope, { startImmediately: true }),
       )
@@ -942,12 +935,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       }
     }
 
-    /** Runs `request` in the claimed thread `id`, then whatever arrived for it meanwhile. Unless
-     * the caller already `holds` a slot, the turn is recorded now and waits for one. */
-    const launch = Effect.fnUntraced(function* (id: string, run: Run, request: Request, holds: boolean) {
+    /** Runs `request` in the claimed thread `id`, then whatever arrived for it meanwhile. The
+     * turn is recorded now, and waits only while a commit is being made. */
+    const launch = Effect.fnUntraced(function* (id: string, run: Run, request: Request) {
       const inbox: NonNullable<Run["inbox"]> = []
       run.inbox = inbox
-      const held = holds ? [slot] : []
       const first = yield* prepare(id, run, request)
 
       const following = Effect.gen(function* () {
@@ -965,11 +957,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       })
 
       run.fiber = yield* Effect.gen(function* () {
-        for (const lane of holds ? [] : request.parent ? [jobs, slot] : [slot]) {
-          yield* Effect.uninterruptibleMask((restore) => Effect.andThen(restore(Semaphore.take(lane, 1)), Effect.sync(() => held.push(lane))))
-        }
         yield* first
-        // Drain in the same fiber and slot. Two agents can send at once without waiting on each other.
+        // Drain in the same fiber. Two agents can send at once without waiting on each other.
         while (true) {
           const next = yield* following
           if (Option.isNone(next)) return
@@ -981,9 +970,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           }))
         }
       }).pipe(
-        // Also ends a turn that was still waiting for its slot.
+        Semaphore.withPermit(turning),
+        // Also ends a turn that was still waiting for a commit.
         Effect.onInterrupt(() => cutShort(id, run)),
-        Effect.ensuring(settle(id, run, held)),
+        Effect.ensuring(settle(id, run)),
         loaded,
         // Started at once: a Stop that came before the first step would skip the cleanup above.
         Effect.forkIn(scope, { startImmediately: true }),
@@ -1013,23 +1003,14 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           onNone: () => Effect.void,
           onSome: () => claim(run).pipe(
             Effect.andThen(waiting),
-            Effect.flatMap(Option.match({ onNone: () => unclaim(run), onSome: (request) => launch(id, run, request, false) })),
+            Effect.flatMap(Option.match({ onNone: () => unclaim(run), onSome: (request) => launch(id, run, request) })),
           ),
         }))
       }).pipe(Effect.ignore, Semaphore.withPermit(waking))
 
-    const begin = Effect.fn("Turns.begin")(function* (id: string, run: Run, request: Request) {
-      // A person can leave the page while this waits for a slot, and only then. That frees the thread.
-      yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
-        yield* claim(run)
-        // A job waits its turn for a slot. A person is told instead, and can stop something.
-        if (!request.parent) {
-          const free = yield* restore(Semaphore.take(slot, 1).pipe(Effect.timeoutOption("2 seconds"))).pipe(Effect.onInterrupt(() => unclaim(run)))
-          if (Option.isNone(free)) return yield* Effect.all([unclaim(run), wake(id), Effect.fail(`${parallel} turns are running. Wait for one, or stop it.`)])
-        }
-        yield* launch(id, run, request, !request.parent)
-      }))
-    })
+    /** Once claimed, a thread always gets its turn, also when the person leaves the page. */
+    const begin = Effect.fn("Turns.begin")((id: string, run: Run, request: Request) =>
+      Effect.uninterruptible(Effect.andThen(claim(run), launch(id, run, request))))
 
     const fresh = Effect.fnUntraced(function* (entries: ReadonlyArray<Entry>) {
       return {
@@ -1099,7 +1080,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const entries = Stream.unwrap(Effect.map(log, SubscriptionRef.changes)).pipe(
           Stream.takeUntil((state) => state.over),
           // The CLI can still be flushing its session after reporting a result. Publish
-          // that result once the slot is closing or the next queued prompt is recorded.
+          // that result once the thread is free or the next queued prompt is recorded.
           Stream.filter(state => state.over || stateOf(state) === "running"),
           Stream.flatMap((state) => {
             const fresh = state.entries.slice(sent).map((entry, i) => ({ id: String(sent + i + 1), entry }))
@@ -1389,18 +1370,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       (files.length ? `\n\nChange only these files and folders: ${files.join(", ")}. If the job needs a change elsewhere, ask the sender first, with send_message and needs_reply.` : "")
     const jobSent = "The thread is working. Its result arrives as your next prompt, so end your turn when you have nothing else to do. Don't wait or poll."
 
-    /** Refuses thread `id` more work for its helpers once it has given `maxJobs` since a person wrote. */
-    const allowJob = Effect.fnUntraced(function* (id: string) {
-      const run = runs.get(id)
-      if (run === undefined) return
-      const { entries } = yield* current(run)
-      const since = entries.findLast(({ event }) => event._tag === "prompt" && !event.forwarded)?.began ?? 0
-      const given = (yield* childrenOf(entries)).flatMap(({ log }) =>
-        log.entries.filter(({ began = 0, event }) => event._tag === "prompt" && event.parent === id && !isAside(event, id) && began >= since))
-      if (given.length >= maxJobs)
-        return yield* Effect.fail(`This thread has given out ${maxJobs} jobs since the user last wrote. Report where the work stands and let them continue it.`)
-    })
-
     /** What `to` asked `from`, which has read it and hasn't answered. What its newest turn read comes first,
      * then the oldest. */
     const questionTo = Effect.fnUntraced(function* (to: string, from: string) {
@@ -1441,7 +1410,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       // More work for a thread the sender created. Its result comes back on its own.
       const job = by === "agent" && receiver.parent === from
       const sent = runs.get(from)?.hops ?? 0
-      if (job) yield* allowJob(from)
       const question = by === "agent" ? yield* questionTo(to, from) : undefined
       // A question back is no answer, so the first one stays open.
       const answers = needsReply ? undefined : question
@@ -1517,7 +1485,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const plan = planOf(entries)
       if (step !== undefined && plan[step - 1] === undefined)
         return yield* Effect.fail(plan.length ? `Your plan has steps 1 to ${plan.length}, not ${step}. Name one of those, or set the plan again with set_plan.` : "You have no plan yet, so there is no step to name. Call set_plan first, or leave step out.")
-      yield* allowJob(from)
       const id = crypto.randomUUID()
       // Only builders need one: a thread that just reads works from the main checkout.
       const worktree = worktrees !== undefined && mode !== "plan"
@@ -1725,16 +1692,17 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** The list's version now, then each time a turn starts or ends. */
     const changes = SubscriptionRef.changes(version)
 
-    /** Runs `work` while no turn runs, holding every turn slot so none starts meanwhile. A turn
+    /** Runs `work` while no turn runs. One that is asked for meanwhile starts after it. A turn
      * that just reported its result gets a moment for its CLI to exit, as a follow-up does.
      * Answers none when a turn is still running after that. */
     const whileIdle = <A, E, R>(work: Effect.Effect<A, E, R>) =>
-      Effect.flatMap(
-        Semaphore.take(slot, parallel).pipe(Effect.timeoutOption("2 seconds")),
-        Option.match({
-          onNone: () => Effect.succeed(Option.none<A>()),
-          onSome: () => work.pipe(Effect.map(Option.some), Effect.ensuring(Semaphore.release(slot, parallel))),
-        }),
+      Semaphore.takeScoped(turning, everyTurn).pipe(
+        Effect.timeoutOption("2 seconds"),
+        Effect.flatMap(Option.match({
+          onNone: () => Effect.succeedNone,
+          onSome: () => Effect.map(work, Option.some),
+        })),
+        Effect.scoped,
       )
 
     /** Delivers, once, the results that a previous run of the server still owed. It waits for the
