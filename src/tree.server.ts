@@ -99,7 +99,7 @@ export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: 
         for (const checkout of found) edits.set(checkout, edited(checkout) + 1)
         if (found.has("")) yield* touch
         // A branch that moved can also change what a builder's work is compared with.
-        if ([...found].some(Boolean) || paths.some((path) => path.startsWith(".git/refs/heads/")))
+        if ([...found].some(Boolean) || paths.some((path) => path.startsWith(".git/refs/heads/") || path === ".git/packed-refs"))
           yield* SubscriptionRef.update(builders, (n) => n + 1)
       }),
     )

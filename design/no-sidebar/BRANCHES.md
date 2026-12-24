@@ -39,10 +39,11 @@ Felipe approved this on December 23, 2026, as the answer to "Before you build it
 - Two copies of the app can serve one repository. A merge may not rely on a lock inside one process alone.
 - The branch that a conversation goes into is fixed when it begins, and kept in git's config by the thread's ID, not with the branch, which an agent can rename. A merge into any other branch is refused. If nothing says the target any more, nothing is merged.
 - A helper belongs to its conversation by that ID too. Another conversation can get the same branch name later, and never gets the work of the first one's helpers.
-- No merge overwrites a file that git ignores, in the main folder or in a worktree. It is refused, with the names of the files.
+- No merge overwrites a file that git ignores, in the main folder or in a worktree. It is refused, with the names of the files. A file with the same content isn't in the way.
 - The server notes each merge that it makes in a worktree until that is done. After a kill it undoes its own, and makes it again. One that an agent began stays the agent's.
 - Pressing Merge on a conversation that was held back runs the checks again, without a turn, as long as nothing there is uncommitted.
 - "Merged" and "unchanged" mean that it is over, so they are shown only when git has said so since the last turn, both branches are there, and no helper, also a deleted one, has work left on its branch.
+- With nothing of its own to merge but such work left, a conversation is held back, also after its merge, and says whose work it is and on which branch. That ends when the work gets in or the branch is deleted. The person can also put the conversation away.
 
 ## What the guard can't see
 

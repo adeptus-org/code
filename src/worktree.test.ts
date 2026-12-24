@@ -250,6 +250,28 @@ live("never overwrites a file that git ignores, in the main folder or in a workt
     expect(yield* text(theirs, "logs/two")).toBe("two")
   }))
 
+live("merges over an ignored file that is the same", () =>
+  Effect.gen(function* () {
+    const { dir, git, write } = yield* repository
+    yield* Effect.promise(() => write(dir, ".gitignore", "node_modules\n.adeptus-code/\n.env*\nlogs/\n"))
+    const trees = yield* makeWorktrees({ root: dir, checks: [] })
+    const [moves, merges] = ["11111111-one", "22222222-two"]
+    const names = [yield* trees.conversations.begin(moves, "Only looks on"), yield* trees.conversations.begin(merges, "Has its own")]
+    const put = (cwd: string, text: string) => Effect.promise(async () => {
+      await mkdir(join(cwd, "logs"), { recursive: true })
+      for (const name of [".env.example", "logs/first"]) await writeFile(join(cwd, name), text)
+    })
+    for (const cwd of [dir, trees.path(moves), trees.path(merges)]) yield* put(cwd, "KEY=\n")
+    git(dir, "add", "-f", ".env.example", "logs")
+    git(dir, "commit", "-qm", "track them")
+    yield* Effect.promise(() => write(trees.path(merges), "b.txt", "b\n"))
+    yield* trees.conversations.reopen(moves, names[0]!, true)
+    expect(git(trees.path(moves), "rev-parse", "HEAD")).toBe(git(dir, "rev-parse", "main"))
+    const checked = yield* Effect.uninterruptibleMask((restore) => trees.conversations.check(merges, names[1]!, restore))
+    expect(checked).toMatchObject({ ok: true })
+    expect(git(trees.path(merges), "status", "--porcelain")).toBe("")
+  }))
+
 live("keeps the commits of a deleted helper that is on no branch", () =>
   Effect.gen(function* () {
     const { dir, git, write } = yield* repository
@@ -1384,6 +1406,100 @@ live("never says that a conversation is over while that isn't sure", () =>
     const { conversation: lost } = yield* reach(turns, id, stands("held"))
     expect(lost?.why).toContain("main, isn't there any more")
     expect(yield* Effect.flip(press(turns, id))).toContain("main, isn't there any more")
+  }))
+
+live("says whose work a conversation leaves out, also after its merge, until that is settled", () =>
+  Effect.gen(function* () {
+    const { dir, git, start, call, release } = yield* conversing
+    const { turns } = yield* start()
+    const lead = Effect.fnUntraced(function* (name: string, own: string, brief: string) {
+      const id = yield* turns.start(`${name}\n${own}\nHOLD`, build)
+      const leading = yield* call(name)
+      const helper = yield* turns.create(leading.token, { title: "Builder of " + name, brief })
+      yield* reach(turns, helper.id, rests)
+      yield* release(leading)
+      return { id, helper: helper.id }
+    })
+    const strays = `${commits("h.txt")}\nSH git switch -q --detach\n${commits("h2.txt")}`
+    const waits = (name: string, on: string) => `The work of ${name} isn't in this conversation. It is on ${on}.`
+    let edits = 0
+    const again = Effect.suspend(() => turns.refresh(() => ++edits))
+
+    const one = yield* lead("Ship one", commits("k.txt"), strays)
+    expect((yield* reach(turns, one.id, stands("ready"))).conversation?.left).toEqual([one.helper])
+    const commit = yield* press(turns, one.id)
+    const why = waits(`"Builder of Ship one"`, branchOf(one.helper))
+    const { conversation: held } = yield* reach(turns, one.id, stands("held"))
+    expect(held).toMatchObject({ ahead: 0, left: [one.helper], why: expect.stringContaining(why), merges: [{ commit, on: true }] })
+    expect(yield* Effect.flip(press(turns, one.id))).toContain(why)
+    expect(git(dir, "rev-parse", "main")).toBe(commit)
+    // Deleted, it left two branches.
+    yield* turns.remove(one.helper)
+    yield* reach(turns, one.id, ({ conversation }) => conversation?.state === "held" && conversation.why?.includes("a deleted helper") === true)
+    yield* turns.putAway(one.id, true)
+    expect((yield* Option.getOrThrow(turns.get(one.id))).conversation).toMatchObject({ away: true, state: "held" })
+    yield* turns.putAway(one.id, false)
+    // By hand, with nothing else changed that the server is told of.
+    for (const name of git(dir, "branch", "--list", branchOf(one.helper) + "*", "--format=%(refname:short)").split("\n")) git(dir, "branch", "-qD", name)
+    yield* Effect.suspend(() => turns.refresh(() => edits))
+    yield* reach(turns, one.id, stands("merged"))
+
+    // One that never merged, whose helper committed only after it had left its branch.
+    const two = yield* lead("Ship two", "", `SH git switch -q --detach\n${commits("only.txt")}`)
+    const { conversation: never } = yield* reach(turns, two.id, stands("held"))
+    expect(never).toMatchObject({ ahead: 0, left: [two.helper], merges: [], why: expect.stringContaining(waits(`"Builder of Ship two"`, branchOf(two.helper))) })
+    // Its work gets in.
+    yield* turns.reply(two.id, `SH git merge -q ${git(join(dir, ".adeptus-code/worktrees", two.helper), "rev-parse", "HEAD")}\nTake it`, build)
+    expect((yield* reach(turns, two.id, stands("ready"))).conversation?.left).toEqual([])
+    yield* press(turns, two.id)
+    yield* reach(turns, two.id, stands("merged"))
+    yield* again
+    expect((yield* Option.getOrThrow(turns.get(two.id))).conversation?.state).toBe("merged")
+  }))
+
+live("records an older conversation by its thread when the server starts, before its branch is renamed", () =>
+  Effect.gen(function* () {
+    const { dir, git, start } = yield* conversing
+    const one = yield* start()
+    const id = yield* one.turns.start(`Ship it now\n${commits("a.txt", "mine")}`, build)
+    yield* reach(one.turns, id, stands("ready"))
+    yield* one.turns.putAway(id, true)
+    yield* one.shutdown
+    git(dir, "config", "--remove-section", "adeptus-code." + id)
+    const two = yield* start()
+    yield* Effect.sync(() => git(dir, "config", "--get-regexp", "^(adeptus-code|core\\.bare)")).pipe(Effect.delay("20 millis"), Effect.repeat({ until: (all) => all.includes(`adeptus-code.${id}.branch ship-it-now`) }), Effect.timeout("30 seconds"))
+    git(one.worktrees.path(id), "branch", "-m", "another")
+    expect(yield* two.worktrees.conversations.home(id, { lead: id, branch: "ship-it-now" })).toMatchObject({ target: "main" })
+    yield* two.shutdown
+  }))
+
+live("starts and merges also when a tag has the name of a branch", () =>
+  Effect.gen(function* () {
+    const { dir, git, write, start, call, release } = yield* conversing
+    git(dir, "tag", "main")
+    git(dir, "tag", "ship-it-now")
+    yield* Effect.promise(() => write(dir, "newer.txt", "newer\n"))
+    const { turns, worktrees } = yield* start()
+    const id = yield* turns.start(`Ship it now\n${commits("k.txt")}\nHOLD`, build)
+    const leading = yield* call("Ship it now")
+    const { branch } = (yield* Option.getOrThrow(turns.get(id))).conversation!
+    git(dir, "tag", branch, "main")
+    const helper = yield* turns.create(leading.token, { title: "Builder", brief: commits("h.txt") })
+    expect(yield* reach(turns, helper.id, rests)).toMatchObject({ worktree: { state: "merged" } })
+    yield* release(leading)
+    yield* reach(turns, id, stands("ready"))
+    yield* press(turns, id)
+    expect(git(dir, "ls-tree", "--name-only", "refs/heads/main").split("\n")).toEqual([".gitignore", "a.txt", "h.txt", "k.txt", "newer.txt"])
+
+    // The same for a builder of an old thread.
+    const old = "99999999-old"
+    const cwd = yield* worktrees.open(old)
+    yield* Effect.promise(() => write(dir, "main2.txt", "2\n"))
+    yield* Effect.promise(() => write(cwd, "old.txt", "old\n"))
+    expect(yield* land(worktrees, old)).toMatchObject({ ok: true, commit: expect.any(String) })
+    expect(git(cwd, "log", "-1", "--format=%s")).toBe(`Merge branch 'main' into ${branchOf(old)}`)
+    yield* worktrees.remove(old)
+    expect(git(dir, "branch", "--list", branchOf(old))).toBe("")
   }))
 
 live("never merges a leftover helper into another conversation with the same name", () =>
