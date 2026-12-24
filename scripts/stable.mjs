@@ -94,7 +94,8 @@ if (previous && running(previous)) {
   }
 }
 for (const name of readdirSync(home)) {
-  if (name !== "threads" && join(home, name) !== release) rmSync(join(home, name), { recursive: true, force: true })
+  // Beside the threads is the usual crew, which is the person's too.
+  if (name !== "threads" && name !== "crew.json" && join(home, name) !== release) rmSync(join(home, name), { recursive: true, force: true })
 }
 
 process.env[mark] = "1"

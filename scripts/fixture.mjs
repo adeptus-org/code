@@ -478,7 +478,7 @@ async function standIn(provider, args, ids) {
     return finish()
   }
   if (/\bgive work\b/i.test(asked)) {
-    await callTool("create_thread", { title: "Commit helper.txt", brief: "Please commit helper.txt", goals: ["helper.txt is committed"], files: ["helper.txt"], tests_only: false })
+    await callTool("create_thread", { title: "Commit helper.txt", brief: "Please commit helper.txt", goals: ["helper.txt is committed"], files: ["helper.txt"], job: "builder" })
     say("A helper is on it.")
     return finish()
   }
