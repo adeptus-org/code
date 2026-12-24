@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Fifteen findings are open: items 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 and 16. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Eighteen findings are open: items 1, 2, 3, 4 and 6 to 19. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -39,6 +39,9 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | An app can't say where the DevTools launcher stands | Open, item 14 |
 | Code can't run a form action without a form in the page | Open, item 15, with a workaround |
 | `invalidate` ends the load that runs, so a busy feed keeps a page from ever refreshing | Open, item 16, with a workaround |
+| `provides` can't start a service from the loaded data | Open, item 17 |
+| A query can't be drawn stale on its open page and waited for on the way back to it | Open, item 18, with a workaround |
+| Nothing public says that the server's page isn't taken over yet | Open, item 19, with a workaround |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -353,6 +356,56 @@ Handling the feed's messages one at a time doesn't help, because `invalidate` do
 **Workaround:** `paced` in `src/turn.ts`. It remembers in a sliding queue of one that something changed, waits for the loads of the keys in the store's `expirations` with `Loads.inFlight`, and only then invalidates. It takes `Loads` and `Store` from `@adeptus/core/advanced`, and finds a query's keys by its name in them. It also starts a load again that doesn't answer within 10 seconds, and gives each further try twice as long. Neither a query nor its endpoint has a time limit, so otherwise a request that hangs keeps the old data on screen until something else changes.
 
 **Suggested change:** an option for refreshes behind the screen, such as `invalidate(args, { during: "finish" })`: a load that runs is finished and drawn, and one more follows if the entry was expired meanwhile. Replacing it is still right for a person's own write. If that isn't wanted, an `invalidate` that can be awaited until the screen has read again would do. `live-events.md` should say what happens when messages come faster than a load. A time limit for refreshes behind the screen, with a longer one after each try, would take care of requests that hang.
+
+## 17. `provides` can't start a service from the loaded data
+
+**What the app needs:** a thread's page loads the log so far, and a service from `provides` reads on from there with an EventSource. The components follow the service.
+
+**Expected:** a way to start the service from what the page loaded, on the server, at hydration and after a navigation, before the first drawing.
+
+**What happens (0.7.1):** a level's Layer is built before its data loads, so the factory receives only `params`. A loader can use the service, but hydration skips the loader, so what it put there is missing in the browser. A `Page.ref` runs after the first drawing, which then shows an empty service. The guide on live events starts from nothing too, so its page grows after it opens.
+
+**Reproduction:**
+
+```ts
+class Feed extends Context.Service<Feed, { readonly lines: SubscriptionRef.SubscriptionRef<ReadonlyArray<string>> }>()("Feed") {}
+const page = Page.define({
+  path: "/feeds/:id",
+  params: { id: Schema.String },
+  query: ({ params }) => Route.query(LinesSoFar, params),
+  // There is no `data` here.
+  provides: ({ params }) => Layer.effect(Feed, Effect.map(SubscriptionRef.make<ReadonlyArray<string>>([]), (lines) => ({ lines }))),
+  view: (page, ui) => Lines(ui, {}),
+})
+```
+
+**What the app does instead:** each component gets the loaded log as a prop, and its `follows` asks the service for the state of that log, which makes it on the first call (`of` in `src/turn.ts`). It works in all three cases, but a function that should only pick refs also makes them, and every component has to pass the log along.
+
+**Suggested change:** a `live: ({ data, params }) => Layer` that is built once the data is there, before the view is drawn, also at hydration. Or show this pattern in `live-events.md`: load what there is, then stream from its cursor.
+
+## 18. A query can't be drawn stale on its open page and waited for on the way back to it
+
+**Expected:** a link within an open page, such as `?step=`, draws at once from what the page has. Coming back to the page later waits for its new data, so that a conversation doesn't open at an old end and then move.
+
+**What happens (0.7.1):** `whenStale` is one choice for both. With `"draw"`, coming back shows the old data and then changes it. With `"wait"`, every link within the page waits for the server too, and while the server is away it leads to the error screen instead of the open page.
+
+**Reproduction:** a page whose query has `staleTime: "5 seconds"`. Open it, go to another page, let its data change on the server, wait 6 seconds and go Back.
+
+**Where the workaround is:** `catchUp` in `src/app.ts`. The page's guard loads a kept entry again with `Query.get` before the router reads it, unless the page is open. It needs `Store` from `@adeptus/core/advanced` to see whether there is an entry.
+
+**Suggested change:** a `whenStale` that can tell the two apart, such as `"wait-on-arrival"`: wait when the navigation shows a new screen, and draw when it keeps the one that is there.
+
+## 19. Nothing public says that the server's page isn't taken over yet
+
+**Expected:** a way for a stylesheet to tell the server's HTML, before the app has taken it over, from the running app.
+
+**What happens (0.7.1):** a conversation opens at its end, which only a script can scroll to. The browser can paint the server's HTML before that, at the start. The only sign of it is `data-router-render` on the layout's root, which goes away at hydration. No guide mentions it, so it may change.
+
+**Reproduction:** a page that draws a long scrolling list on the server and a `Page.ref` that scrolls it to its end. Reload it: the start of the list flashes.
+
+**Where the workaround is:** the `arriving` animation in `src/style.css`, which hides the conversation for at most 1 s while that mark is there.
+
+**Suggested change:** document the attribute, or set one on `<html>`, such as `data-router-hydrating`, until the first screen is adopted.
 
 ## What worked
 

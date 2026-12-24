@@ -96,7 +96,8 @@ summary.group:hover { color: var(--text2); }
 .thread-link[data-need] { align-items: flex-start; min-height: 46px; padding-block: 6px; }
 .thread-link[data-need] .glyph { margin-top: 2px; }
 .thread-link > .tile { align-self: center; }
-.thread-link[data-navigation="pending"] { opacity: 0.6; }
+/* The page that a link leads to waits for its whole conversation. */
+a[data-navigation="pending"] { opacity: 0.6; cursor: progress; }
 .thread-link .words { flex: 1; min-width: 0; }
 .thread-link :is(.title, .why) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-link[data-strong] .title { font-weight: 500; }
@@ -342,10 +343,11 @@ summary.group:hover { color: var(--text2); }
 }
 .conversation > * { flex: none; }
 .history, .exchange { display: flex; flex-direction: column; gap: 14px; }
-/* Until its log has come, a conversation has only its newest question, which would jump away. One whose log
-   takes too long shows that. */
+/* ADEPTUS-WORKAROUND: nothing public says that the server's page isn't taken over yet, so this goes by an internal mark.
+   The server's page has the whole conversation, but only a script can scroll it to its place. Until the app takes the
+   page over and removes this mark, it isn't shown at its start, which would jump away. Without the app it shows after a moment. */
 @media (scripting: enabled) {
-  .conversation[data-turns]:not([data-turns="1"][data-state="running"]):has(> .history:empty):has(> .agent-message > .turn-tools[data-status="Connecting"]) { animation: arriving 1s step-end; }
+  [data-router-render] .conversation { animation: arriving 1s step-end; }
 }
 @keyframes arriving { from { opacity: 0; } }
 .history:empty { display: none; }

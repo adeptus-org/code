@@ -18,7 +18,7 @@ import { sameStep } from "./plan"
 import { agentHeader, exchangesOf, namedIn, readPrompt, type Message, type Notice, type Result } from "./prompt"
 import { WorkingTree } from "./tree.server"
 import { doingNow } from "./step"
-import { alive, aliveEvery, backgroundCommands, feeds, pulsesWire, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
+import { alive, aliveEvery, backgroundCommands, compact, feeds, pulsesWire, tags, terminal, wire, type Choice, type Entry, type TurnEvent } from "./turn"
 import { defaultEffort, lesserMode, providerOf, type Ask, type Conversation, type ConversationMerge, type CrewView, type HelperName, type OpenThread, type Passed, type PlanStep, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
 import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Into, type Survey, type Worktrees } from "./worktree.server"
 
@@ -1672,6 +1672,15 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
 
     const find = (id: string) => Option.fromUndefinedOr(runs.get(id))
 
+    /** Thread `id`'s log so far, after its first `after` entries, as `read` would have sent it by now. */
+    const soFar = (id: string, after: number) =>
+      Option.map(find(id), (run) => Effect.map(Effect.orDie(current(run)), (log) => {
+        // Its last result waits until the thread is free, as in `read`.
+        const seen = log.over || stateOf(log) === "running" ? log.entries.length : Math.max(0, log.entries.findLastIndex(terminal))
+        const from = after > seen ? 0 : after
+        return { after: from, seen, entries: compact(log.entries.slice(from, seen)) }
+      }))
+
     /** Turn `id`'s log after the first `after` entries, numbered from 1, ending with its last entry. */
     const read = (id: string, after: number) =>
       Option.map(find(id), ({ log, readers }) => {
@@ -2371,7 +2380,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         Effect.andThen(watchHelpers), Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, reopenGoal, stopHelper, ask, guard, answer, retry, merge, putAway, closeTabs, refresh, others, list, older, merges, get, pulses, acts, open, crew, touch: changed, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, soFar, stop, rename, remove, send, forward, message, setPlan, report, goalDone, reopenGoal, stopHelper, ask, guard, answer, retry, merge, putAway, closeTabs, refresh, others, list, older, merges, get, pulses, acts, open, crew, touch: changed, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not

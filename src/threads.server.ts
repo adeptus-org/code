@@ -1,3 +1,4 @@
+import { Log } from "./turn"
 import { basename, join } from "node:path"
 import { Cache, Effect, Exit, FileSystem, Layer, Option, Stream } from "effect"
 import { CurrentRequest } from "@adeptus/core/server"
@@ -363,6 +364,7 @@ const placeOf = (tree: WorkingTree["Service"], id: string, apart: boolean, branc
 export const threadServices = Layer.mergeAll(
   reads,
   Plans.toLayer(() => Effect.flatMap(Accounts, ({ read }) => Effect.all({ claude: read("claude"), codex: read("codex") }, { concurrency: 2 }))),
+  Log.toLayer(({ id, after }) => Effect.flatMap(Turns, ({ soFar }) => Option.getOrElse(soFar(id, after), () => Effect.succeed(null)))),
   Actions.toLayer(({ id }) => Effect.flatMap(Turns, ({ acts }) => acts(id))),
   Layer.unwrap(Effect.gen(function* () {
     const turns = yield* Turns
