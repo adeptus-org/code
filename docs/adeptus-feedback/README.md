@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Thirteen findings are open: items 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13 and 14. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Fifteen findings are open: items 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 and 16. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -38,6 +38,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | A keyed component with `state` is always drawn again with its parent | Open, item 13 |
 | An app can't say where the DevTools launcher stands | Open, item 14 |
 | Code can't run a form action without a form in the page | Open, item 15, with a workaround |
+| `invalidate` ends the load that runs, so a busy feed keeps a page from ever refreshing | Open, item 16, with a workaround |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -334,6 +335,24 @@ Found with `@adeptus/core` 0.7.1.
 **In the app:** `Tabs` in `src/app.ts` posts the same fields with `fetch`, one after the other, and then invalidates the query. It has to know the name of the field `intent`, that the answer is a redirect, and it gets no typed error.
 
 **Suggested change:** `Action.run(page, "closeTabs", input)`, an Effect with the action's `success` and `error`, whose lifetime is that of the scope it runs in.
+
+## 16. `invalidate` ends the load that runs, so a busy feed keeps a page from ever refreshing
+
+**Expected:** a layout query that a live feed refreshes, as item 2 and `live-events.md` describe, keeps up with the feed. While changes keep coming, the page is at most about two loads behind.
+
+**What happened (0.7.1):** `invalidate` returns once the entry is expired. The router then reads again behind the screen, and `Loads.acquire` replaces a load that began before that write, which aborts its request. While changes come faster than a load takes, no load finishes and the screen stays as it was until the feed is quiet. In this app, with a new thread every 0.5 s and loads of 700 ms, 95 of 96 loads were aborted and the inbox was up to 12.7 s behind.
+
+```ts
+// Board's fetch takes 700 ms, and a page shows it.
+yield* Effect.repeat(Board.invalidate({}), Schedule.spaced("500 millis"))
+// The page never shows a newer board. Each request is aborted after 500 ms.
+```
+
+Handling the feed's messages one at a time doesn't help, because `invalidate` doesn't wait for the read. `get` after it can wait for one query, but its caller has to know the arguments. After `invalidateAll` only the router knows which entries are on screen.
+
+**Workaround:** `paced` in `src/turn.ts`. It remembers in a sliding queue of one that something changed, waits for the loads of the keys in the store's `expirations` with `Loads.inFlight`, and only then invalidates. It takes `Loads` and `Store` from `@adeptus/core/advanced`, and finds a query's keys by its name in them.
+
+**Suggested change:** an option for refreshes behind the screen, such as `invalidate(args, { during: "finish" })`: a load that runs is finished and drawn, and one more follows if the entry was expired meanwhile. Replacing it is still right for a person's own write. If that isn't wanted, an `invalidate` that can be awaited until the screen has read again would do. `live-events.md` should say what happens when messages come faster than a load.
 
 ## What worked
 
