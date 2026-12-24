@@ -3154,11 +3154,11 @@ const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "lates
   }),
 )
 
-/** Remembers the last pair whose threads both exist, and tells when the page is left. */
-const keepPage = Page.ref<HTMLElement, { readonly id: string; readonly with: string | undefined; readonly pair: boolean }>()(
-  (_, { id, with: side, pair }) => Effect.flatMap(LiveFeed, ({ left }) => Effect.acquireRelease(Effect.sync(() => {
+/** Remembers the last pair whose threads both exist. */
+const rememberPair = Page.ref<HTMLElement, { readonly id: string; readonly with: string | undefined; readonly pair: boolean }>()(
+  (_, { id, with: side, pair }) => Effect.sync(() => {
     if (pair) saveStored(lastPair, JSON.stringify([id, side]))
-  }), () => left({ id, with: side }))),
+  }),
 )
 const pairHref = (main: string, side: string): string => app.href(threadPage, { id: main }, { search: { with: side } })
 const readPair = Page.ref<HTMLElement, { show: (href: string) => Effect.Effect<void> }>()((_, { show }) =>
@@ -4764,7 +4764,7 @@ export const threadPage = Page.define({
     return ui.el(
       "div",
       { class: "panes", ...(side === undefined ? {} : { "data-split": "" }), ...(helper && { "data-helper": "" }),
-        ref: keepPage({ id: page.params.id, with: page.search.with, pair: page.data.id !== null && page.data.beside !== null }) },
+        ref: rememberPair({ id: page.params.id, with: page.search.with, pair: page.data.id !== null && page.data.beside !== null }) },
       ...(side === undefined
         ? [main, ...(crew && part ? [ui.el("section", { class: "thread crew-part", key: "crew", "aria-label": "Crew" },
             toolbar(ui, { ref: takeFocus() }, crewTabs(ui, part, tabs)),

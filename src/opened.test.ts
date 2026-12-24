@@ -6,11 +6,11 @@ import { vi } from "vitest"
 import { Store } from "@adeptus/core/advanced"
 import * as Cache from "@adeptus/core/cache"
 import { Testing } from "@adeptus/core/testing"
+import type { RefreshStatus } from "@adeptus/core/web"
 import { app } from "./app"
 import { drawing, find, paneOf, textOf } from "./page.fake"
 import { fakeThreads } from "./threads.fake"
-import { Thread } from "./threads"
-import { Log, readOn, SideTurn, Turn, unread, type Entry, type TurnEvent } from "./turn"
+import { Log, LiveFeed, readOn, SideTurn, Turn, unread, type Entry, type TurnEvent } from "./turn"
 
 const ask = (text: string): TurnEvent => ({ _tag: "prompt", text, mode: "build", model: "opus", effort: "high" })
 const done: TurnEvent = { _tag: "done", ok: true, ms: 100 }
@@ -39,16 +39,16 @@ it("comes to the turns that a log tells of", () => {
   })
 })
 
-/** The app over a server whose logs take `takes`, and fail while it is `broken`. */
+/** The app over a server whose logs take `takes`, have `seen` entries, and fail while it is `broken`. */
 const served = Effect.gen(function* () {
-  const server = { takes: 0, broken: false, logs: 0 }
+  const server = { takes: 0, seen: 3, broken: false, logs: 0 }
   const read = Context.get(yield* Layer.build(fakeThreads()), Log)
   const services = Layer.merge(fakeThreads(), Layer.succeed(Log, (args, fetch) => Effect.suspend(() => {
     server.logs++
-    return Effect.andThen(Effect.sleep(server.takes), server.broken ? Effect.fail(new Query.TransportError({ path: "/_data/log", message: "500" })) : read(args, fetch))
+    return Effect.andThen(Effect.sleep(server.takes), server.broken ? Effect.fail(new Query.TransportError({ path: "/_data/log", message: "500" })) : Effect.map(read(args, fetch), ({ own, beside }) => ({ own: own && { ...own, seen: server.seen }, beside })))
   })))
   const router = yield* Testing.router(app, { services: Layer.merge(services, Store.ports(Cache.memory)) })
-  return { server, router }
+  return { server, router, services }
 })
 
 it.effect("keeps the page before until the thread's conversation is here, also on the way back to it", () =>
@@ -70,21 +70,55 @@ it.effect("keeps the page before until the thread's conversation is here, also o
   }),
 )
 
-it.effect("loads a conversation once while its page is open, however often its thread is read again", () =>
+it.effect("opens a thread at its newest end after its first load went on without the page", () =>
+  Effect.gen(function* () {
+    yield* sources
+    const { server, router, services } = yield* served
+    const feed = Context.get(yield* Layer.build(LiveFeed.layer.pipe(Layer.provide(services))).pipe(Store.provide(router.store)), LiveFeed)
+    yield* feed.watch({ threads: 0, tree: 0, accounts: 0, places: 0 }, yield* SubscriptionRef.make<RefreshStatus>({ _tag: "Idle" }))
+    yield* router.navigate("/inbox")
+    server.takes = 400
+    const open = Effect.gen(function* () {
+      const opening = yield* Effect.forkChild(router.navigate("/t/a1"))
+      yield* Effect.repeat(TestClock.adjust("100 millis"), { times: 9 })
+      yield* Fiber.join(opening)
+      return (yield* router.state).screen
+    })
+    const leaving = yield* Effect.forkChild(Effect.exit(router.navigate("/t/a1")))
+    yield* TestClock.adjust(300)
+    yield* router.navigate("/connect")
+    yield* Fiber.join(leaving)
+    yield* TestClock.adjust(200)
+    expect(server.logs).toBe(1)
+    // The feed tells of a turn, however soon after.
+    server.seen = 6
+    Source.opened[0]!.dispatchEvent(new MessageEvent("threads", { data: "1" }))
+    yield* TestClock.adjust(100)
+    expect(yield* open).toMatchObject({ href: "/t/a1", data: { log: { seen: 6 } } })
+    // It doesn't tell of what a turn adds while it runs.
+    yield* router.navigate("/connect")
+    yield* TestClock.adjust("1 second")
+    server.seen = 9
+    expect(yield* open).toMatchObject({ href: "/t/a1", data: { log: { seen: 9 } } })
+  }),
+)
+
+it.effect("loads a conversation only for a visit or a change, not again and again", () =>
   Effect.gen(function* () {
     const { server, router } = yield* served
+    const quiet = Effect.gen(function* () {
+      yield* TestClock.adjust("1 second")
+      const { logs } = server
+      yield* Effect.repeat(TestClock.adjust("100 millis"), { times: 99 })
+      expect(server.logs).toBe(logs)
+    })
     yield* router.navigate("/t/a1")
-    for (let i = 0; i < 3; i++) {
-      yield* Thread.invalidateAll.pipe(Store.provide(router.store))
-      yield* TestClock.adjust("10 seconds")
-    }
+    expect(server.logs).toBe(1)
+    yield* quiet
     // A step's address is on the same page.
     yield* router.navigate("/t/a1?step=toolu_1")
     expect((yield* router.state).screen).toMatchObject({ _tag: "Ready", href: "/t/a1?step=toolu_1" })
-    expect(server.logs).toBe(1)
-    // Another page with the same thread loads its own.
-    yield* router.navigate("/t/b2?with=a1")
-    expect(server.logs).toBe(2)
+    yield* quiet
   }),
 )
 

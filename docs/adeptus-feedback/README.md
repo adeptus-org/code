@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Sixteen findings are open: items 1, 2, 3, 4 and 6 to 17. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Seventeen findings are open: items 1, 2, 3, 4 and 6 to 18. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -40,6 +40,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | Code can't run a form action without a form in the page | Open, item 15, with a workaround |
 | `invalidate` ends the load that runs, so a busy feed keeps a page from ever refreshing | Open, item 16, with a workaround |
 | `provides` can't start a service from the loaded data | Open, item 17 |
+| A query made from one with `staleTime: 0` is loaded without end | Open, item 18 |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -380,6 +381,27 @@ const page = Page.define({
 **What the app does instead:** each component gets the loaded log as a prop, and its `follows` asks the service for the state of that log, which makes it on the first call (`of` in `src/turn.ts`). It works in all three cases, but a function that should only pick refs also makes them, and every component has to pass the log along.
 
 **Suggested change:** a `live: ({ data, params }) => Layer` that is built once the data is there, before the view is drawn, also at hydration. Or show this pattern in `live-events.md`: load what there is, then stream from its cursor.
+
+## 18. A query made from one with `staleTime: 0` is loaded without end
+
+**Expected:** `staleTime: 0` means that each visit loads the data again, also when the page's query reads it with `get`.
+
+**What happened (0.7.1):** a query is only as fresh as what it reads, so the page's query is old as soon as it is made. After a link within the open page, the router loads both again and again, about every 100 ms, until the page is left. Nothing warns of it, and no guide says that a time passes on from the inner query.
+
+**Reproduction:** seen in this app and its tests, not yet in a small app of its own.
+
+```ts
+const Log = Query.define("Log", { args: { id: Schema.String }, staleTime: 0, success: Schema.String, fetch: readLog })
+const Opened = Query.define("Opened", {
+  args: { id: Schema.String }, staleTime: "5 seconds", whenStale: "wait", success: Schema.String,
+  fetch: (args) => Log.get(args),
+})
+// A page with Route.query(Opened, { id }): open it, wait a second, and follow a link that changes only its search.
+```
+
+**What the app does instead:** `Log` in `src/turn.ts` has one second. "loads a conversation only for a visit or a change" in `src/opened.test.ts` fails with 0.
+
+**Suggested change:** don't load an entry on screen again only because it was old when it was made, or warn about it in development. The guides should say that a query is never fresher than what it reads.
 
 ## What worked
 

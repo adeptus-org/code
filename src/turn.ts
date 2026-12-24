@@ -454,11 +454,12 @@ export class SideTurn extends Context.Service<SideTurn, TurnReader>()("harness/S
   static readonly layer = Layer.effect(SideTurn, makeTurn)
 }
 
-/** The conversations of a thread's page so far: its own, and the one beside. It is loaded once each time the page is
- * opened. Its panes read on from there, so what changes meanwhile doesn't make it old. */
+/** The conversations of a thread's page so far: its own, and the one beside. An open pane reads on by itself, so a newer
+ * one changes nothing there. The feed expires it with its thread. Its time is for what a running turn adds, which the
+ * feed doesn't tell. It can't be 0: a page is as fresh as what it was made from, so it would be loaded without end. */
 export class Log extends Query.Service<Log>()("harness/Log", {
   args: Thread.definition.args,
-  staleTime: "1 hour",
+  staleTime: "1 second",
   success: Schema.Struct({ own: Schema.NullOr(Reading), beside: Schema.NullOr(Reading) }),
   error: Query.TransportError,
 }) {}
@@ -603,8 +604,6 @@ export class LiveFeed extends Context.Service<LiveFeed, {
   readonly watch: (versions: Versions, refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>) => Effect.Effect<void>
   /** Reads the thread page again, for what the feed doesn't tell. */
   readonly readThreads: Effect.Effect<void>
-  /** A thread's page was left, so its conversations are loaded again when it is opened the next time. */
-  readonly left: (page: typeof Thread.definition.args.Type) => Effect.Effect<void>
   /** The newest pulses of the helpers that work, by thread. Those of the others come with the threads. */
   readonly pulses: SubscriptionRef.SubscriptionRef<Pulses>
   /** Since when the server can't be heard, by this computer's clock. Nobody knows then what still works. */
@@ -626,7 +625,7 @@ export class LiveFeed extends Context.Service<LiveFeed, {
       const pulses = yield* SubscriptionRef.make<Pulses>({})
       const lost = yield* SubscriptionRef.make<number | undefined>(undefined)
       const { ask: readWorkspace, renew: renewWorkspace } = yield* paced(Workspace, Effect.ignore(Workspace.invalidate({})))
-      const { ask: readThreads, renew: renewThreads } = yield* paced(Opened, Effect.andThen(Thread.invalidateAll, Opened.invalidateAll))
+      const { ask: readThreads, renew: renewThreads } = yield* paced(Opened, Effect.all([Thread.invalidateAll, Log.invalidateAll, Opened.invalidateAll], { discard: true }))
       const refreshThreads = Effect.andThen(readWorkspace, readThreads)
       yield* Deferred.await(started).pipe(
         Effect.flatMap(([versions, refresh]) => Effect.all([
@@ -654,7 +653,7 @@ export class LiveFeed extends Context.Service<LiveFeed, {
       )
       const acts = yield* SubscriptionRef.make<ReadActs | undefined>(undefined)
       const merged = yield* SubscriptionRef.make<ReadMerged | undefined>(undefined)
-      const reads = yield* Effect.context<Effect.Services<ReturnType<typeof Actions.get> | ReturnType<typeof Merged.get> | ReturnType<typeof Log.invalidate>>>()
+      const reads = yield* Effect.context<Effect.Services<ReturnType<typeof Actions.get> | ReturnType<typeof Merged.get>>>()
       return {
         pulses,
         lost,
@@ -667,7 +666,6 @@ export class LiveFeed extends Context.Service<LiveFeed, {
           Effect.flatMap((read) => SubscriptionRef.set(merged, read)), Effect.provideContext(reads)),
         watch: (versions, refresh) => Effect.asVoid(Deferred.succeed(started, [versions, refresh])),
         readThreads,
-        left: (page) => Effect.provideContext(Effect.ignore(Log.invalidate(page)), reads),
       }
     }),
   )
