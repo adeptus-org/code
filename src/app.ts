@@ -51,6 +51,7 @@ import {
   type Versions,
   type Worktree,
 } from "./threads"
+import { type Anchor, anchorAt, type Block, Left, nowhere, scrollFor } from "./place"
 
 /** The reads the browser fetches from the server; the generated entries wire them. */
 export const queries = [workspaceEndpoint, threadEndpoint, plansEndpoint, actionsEndpoint, mergedEndpoint] as const
@@ -1820,56 +1821,138 @@ const watch = Page.ref<HTMLElement, { readonly pane: Pane; readonly id: string; 
   }),
 )
 
+/** The parts of a turn that a place in it is told by. They are the same while it runs and after, and none
+ * of them is a step, since those fold away. */
+const turnBlocks = ".user-message, .brief > *, .brief .reply > *, .results li, .note, .agent-message > .reply .part > *"
+/** What turn `turn` of a conversation is drawn as. The newest isn't in the history yet. */
+const turnParts = (conversation: HTMLElement, turn: number): ReadonlyArray<Element> => {
+  const history = conversation.querySelector(":scope > .history")
+  const past = history?.children[turn - 1]
+  if (past) return [past]
+  if (turn !== (history?.childElementCount ?? 0) + 1) return []
+  return [...conversation.children].filter((part) => part !== history && !part.matches(".queued"))
+}
+const blocksIn = (conversation: HTMLElement, turn: number): ReadonlyArray<Block> => {
+  const { top } = conversation.getBoundingClientRect()
+  return turnParts(conversation, turn).flatMap((part) => [...(part.matches(turnBlocks) ? [part] : []), ...part.querySelectorAll(turnBlocks)]).map((block) => {
+    const at = block.getBoundingClientRect()
+    return { top: at.top - top, height: at.height, shown: block.getClientRects().length > 0 }
+  })
+}
+
+const placeKey = (pane: Pane, id: string) => `adeptus-code:place:${pane}:${id}`
+const leftWire = Schema.fromJsonString(Left)
+const decodeLeft = Schema.decodeUnknownOption(leftWire)
+
 /** Keeps a conversation at its newest message as it grows, such as a turn the thread beside
  * started, while the reader is at the bottom. One who scrolled up to read stays where they are.
  * When a turn has ended, it shows its answer from the start instead of the answer's last lines,
  * until the reader scrolls: from then on the end is where they went, so it keeps them there. A link
  * to one turn, such as `#turn-2`, or to `#goals`, opens the page's own thread there instead, or the helper
- * open beside its commander. */
-const followNewest = Page.ref<HTMLElement, { readonly id: string }>()((element) =>
+ * open beside its commander.
+ *
+ * A reader who comes back finds the conversation where they left it, for as long as the tab is open. Its
+ * log is read again each time, so it stays out of sight until it has come to that place, and is held there
+ * until the reader scrolls or writes. */
+const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane: Pane }>()((element, { id, pane }) =>
   Effect.asVoid(
     Effect.acquireRelease(
       Effect.sync(() => {
+        const key = placeKey(pane, id)
+        let left = Option.getOrElse(Option.flatMap(readStored(key), decodeLeft), () => nowhere)
+        const leave = (at: Partial<Left>) => {
+          left = { ...left, ...at }
+          saveStored(key, JSON.stringify(left))
+        }
         let atEnd = true
-        // Whether the reader has scrolled since the newest turn ended.
-        let moved = false
         let height = element.scrollHeight
         let placed = -1
         let turns = 0
+        const past = () => element.querySelector(":scope > .history")?.childElementCount ?? 0
         const ended = () => element.querySelector(':scope > .agent-message > .reply[aria-busy="false"] > .part')
-        const pane = element.closest("[data-pane]")?.getAttribute("data-pane")
+        // The address changes while the page before is still there, whose turns the link doesn't mean.
+        const here = () => (pane === "main" ? location.pathname === threadHref(id) : new URLSearchParams(location.search).get("with") === id)
         /** The turn that the link names, once the log has come that far. The goals are in the first. */
-        const linkedTurn = () => pane !== (element.closest(".panes[data-helper]") ? "side" : "main") ? 0 : location.hash === "#goals" ? 1 : Number(/^#turn-(\d+)$/.exec(location.hash)?.[1] ?? 0)
+        const linkedTurn = () => pane !== (element.closest(".panes[data-helper]") ? "side" : "main") || !here() ? 0 : location.hash === "#goals" ? 1 : Number(/^#turn-(\d+)$/.exec(location.hash)?.[1] ?? 0)
+        // Back leads to the entry of a link again, and then to where the reader went from there.
+        const entry = () => { const at = window.navigation?.currentEntry?.key; return at && at + location.hash }
         let linked = linkedTurn()
+        let link = entry()
+        if (linked && left.anchor && (link ? left.links.includes(link) : returning)) linked = 0
+        /** The place that it is held at. */
+        let kept = linked ? undefined : left.anchor
+        // Longer than a log takes to arrive. After that it shows wherever it is.
+        let unseen = kept && element.animate([{ opacity: 0 }, { opacity: 0 }], 1500)
+        let rest: ReturnType<typeof setTimeout> | undefined
+        const show = () => {
+          clearTimeout(rest)
+          unseen?.cancel()
+          unseen = undefined
+        }
+        unseen?.addEventListener("finish", show)
+        const free = () => {
+          if (kept === undefined || unseen) return
+          kept = undefined
+          atEnd = false
+        }
+        const toKept = (kept: Anchor) => {
+          turns = past()
+          atEnd = false
+          // Another part of the page is in its place, as on a phone.
+          if (element.clientHeight === 0) return
+          const end = kept.turn > turns ? element.scrollHeight - element.scrollTop : blocksIn(element, kept.turn + 1).find(({ shown }) => shown)?.top ?? element.scrollHeight - element.scrollTop
+          const by = scrollFor(kept, blocksIn(element, kept.turn), end)
+          const to = by === undefined ? undefined : element.scrollTop + by
+          if (to !== undefined) element.scrollTop = to
+          placed = element.scrollTop
+          height = element.scrollHeight
+          if (!unseen) return
+          if (to !== undefined && Math.abs(placed - Math.max(0, to)) < 2) return show()
+          // The rest of the log can still make room below. Once it is all here and nothing more comes, it can't.
+          clearTimeout(rest)
+          if (turns + 1 >= Number(element.dataset.turns)) rest = setTimeout(show, 200)
+        }
+        /** Keeps where the reader is now. */
+        const leaveHere = () => {
+          if (element.clientHeight === 0) return
+          const { top } = element.getBoundingClientRect()
+          const exchanges = [...element.querySelector(":scope > .history")?.children ?? []]
+          const at = exchanges.findIndex((exchange) => exchange.getBoundingClientRect().bottom > top)
+          leave({ anchor: atEnd ? undefined : anchorAt(at < 0 ? exchanges.length + 1 : at + 1, blocksIn(element, at < 0 ? exchanges.length + 1 : at + 1)) })
+        }
         const toLinked = () => {
-          const past = element.querySelectorAll(".exchange")
-          const last = past.length + 1 >= Number(element.dataset.turns) ? element.querySelector(":scope > .history + *") : null
-          const turn = (location.hash === "#goals" ? element.querySelector(".all-goals") : null) ?? past[linked - 1] ?? (linked === past.length + 1 ? last : null)
+          turns = past()
+          const [part] = turnParts(element, linked)
+          // The newest turn that has arrived is another one's, until the log has come to it.
+          const turn = (location.hash === "#goals" ? element.querySelector(".all-goals") : null) ?? (linked <= turns || turns + 1 >= Number(element.dataset.turns) ? part : undefined)
           if (turn) element.scrollTop += turn.getBoundingClientRect().top - element.getBoundingClientRect().top - 16
           placed = element.scrollTop
           atEnd = false
-          turns = past.length
+          if (!turn) return
+          leaveHere()
+          if (link && !left.links.includes(link)) leave({ links: [...left.links, link].slice(-20) })
         }
         const followLink = () => {
           linked = linkedTurn()
-          if (linked) toLinked()
+          if (!linked) return
+          link = entry()
+          kept = undefined
+          show()
+          toLinked()
         }
         const toEnd = () => {
           if (linked) return toLinked()
+          if (kept) return toKept(kept)
           // A new turn is where the reader wants to be, wherever they were in the last one.
-          const past = element.querySelectorAll(".exchange").length
-          if (past > turns) {
-            atEnd = true
-            moved = false
-          }
-          turns = past
-          const answer = ended()
-          if (!answer) moved = false
+          if (past() > turns) atEnd = true
+          turns = past()
           if (!atEnd) return
-          element.scrollTop = answer && !moved
+          const answer = ended()
+          element.scrollTop = answer && left.read !== turns + 1
             ? element.scrollTop + answer.getBoundingClientRect().top - element.getBoundingClientRect().top - 16
             : element.scrollHeight
           placed = element.scrollTop
+          if (left.anchor) leave({ anchor: undefined })
         }
         // A scroll is the reader's when it follows their wheel, touch, key or pointer, or when the
         // content kept its height. Otherwise the content changed under it, such as a turn redrawn
@@ -1878,15 +1961,19 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string }>()((element) 
         let holding = false
         const reader = () => {
           byReader = true
+          free()
         }
         const hold = (down: boolean) => () => {
           holding = down
+          if (down) free()
         }
         const onScroll = () => {
-          if (Math.abs(element.scrollTop - placed) > 1 && (byReader || holding || element.scrollHeight === height)) {
+          if (Math.abs(element.scrollTop - placed) > 1 && !unseen && element.clientHeight > 0 && (byReader || holding || element.scrollHeight === height)) {
+            free()
             atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 80
-            moved = ended() !== null
             linked = 0
+            leaveHere()
+            leave({ read: ended() ? past() + 1 : 0 })
           }
           byReader = false
           height = element.scrollHeight
@@ -1901,9 +1988,18 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string }>()((element) 
         ] as const
         const grown = new MutationObserver(toEnd)
         // Also when the pane is shown, such as the phone's Beside tab: while hidden it had no height.
-        const resized = new ResizeObserver(toEnd)
+        let hidden = element.clientHeight === 0
+        const resized = new ResizeObserver(() => {
+          // Not every browser keeps the scroll of what is hidden.
+          if (hidden && element.clientHeight > 0 && !linked && !atEnd) kept ??= left.anchor
+          hidden = element.clientHeight === 0
+          toEnd()
+        })
         element.addEventListener("scroll", onScroll, { passive: true })
         for (const [name, listener] of inputs) element.addEventListener(name, listener, { passive: true })
+        // What the reader writes takes them to it, as any new turn does unless it is held.
+        const section = element.closest("section.thread")
+        section?.addEventListener("submit", free)
         grown.observe(element, { childList: true, subtree: true, characterData: true, attributeFilter: ["aria-busy"] })
         resized.observe(element)
         window.addEventListener("hashchange", followLink)
@@ -1917,10 +2013,12 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string }>()((element) 
         window.navigation?.addEventListener("currententrychange", followEntry)
         toEnd()
         return () => {
+          show()
           window.removeEventListener("hashchange", followLink)
           window.navigation?.removeEventListener("currententrychange", followEntry)
           grown.disconnect()
           resized.disconnect()
+          section?.removeEventListener("submit", free)
           element.removeEventListener("scroll", onScroll)
           for (const [name, listener] of inputs) element.removeEventListener(name, listener)
         }
@@ -3593,7 +3691,7 @@ const SidePane = (
       ...(lead && { lead: leadLink(ui, lead, props.main === null || props.main === lead.id ? threadHref(lead.id) : pairHref(props.main, lead.id)) }), open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }),
     ui.el(
       "div",
-      { class: "conversation", "data-turns": String(thread.turns), ref: followNewest({ id: thread.id }) },
+      { class: "conversation", "data-turns": String(thread.turns), ref: followNewest({ id: thread.id, pane: "side" }) },
       History(ui, { ...props.links, known: knownOf(thread), target: thread.worktree?.target }),
       Asked(ui, { pane: "side", thread }),
       ui.el("div", { class: "agent-message" }, Trace(ui, { ...props.links, crewed: lead !== undefined }), Reply(ui, { pane: "side" }), NewestEnd(ui, { pane: "side" })),
@@ -3864,7 +3962,7 @@ export const threadPage = Page.define({
       // The styles hide it where the crew view takes its place, which isn't so on a phone.
       ui.el(
         "div",
-        { class: "conversation", key: "conversation", "data-turns": String(page.data.turns), ref: followNewest({ id: page.params.id }) },
+        { class: "conversation", key: "conversation", "data-turns": String(page.data.turns), ref: followNewest({ id: page.params.id, pane: "main" }) },
         History(ui, { ...links("main"), known: knownOf(page.data), target: page.data.worktree?.target }),
         Asked(ui, { pane: "main", thread: page.data }),
         ui.el(
