@@ -1,0 +1,38 @@
+main {
+  height: var(--screen, 100dvh);
+  outline: none;
+}
+
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text3);
+}
+
+.dot[data-tone="accent"] {
+  background: var(--accent);
+}
+
+
+.app {
+  display: grid;
+  grid-template: "side main changes" minmax(0, 1fr) / 272px minmax(0, 1fr) auto;
+  height: var(--screen, 100dvh);
+  background: var(--sunken);
+}
+
+/* The page and the panel beside it share one frame. */
+.app > .sidebar { grid-area: side; }
+.app > [data-router-outlet] { --toggle: calc(42px + min(var(--counts), 1) * 8.3px + max(var(--counts) - 1, 0) * 5px + var(--digits) * 6.7px); grid-area: main; margin: 8px 8px 8px 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--outer); background: var(--bg); }
+.app > .changes { grid-area: changes; width: 372px; margin: 8px 8px 8px 0; overflow: hidden; border: 1px solid var(--line); border-radius: 0 var(--outer) var(--outer) 0; }
+
+/* The panel's button sits at the end of the page's toolbar, which leaves it room. */
+.changes-toggle { grid-area: main; z-index: 1; place-self: start end; margin: 19px 19px 0 0; }
+.changes-button .tx { display: flex; gap: 5px; }
+:is(.changes-button, .crew-button)[aria-current] { background: var(--raised); }
+:is(.changes-button, .chip, .file) :is(.add, .del) { font: 11px/16px var(--mono); }
+
+/* Only a phone has them: its way back to the threads, and what its home screen and its new thread add. */
+:is(.topbar, .start-head, .home-links, .start-thread, .details-button, .head-line, .list-title) { display: none; }

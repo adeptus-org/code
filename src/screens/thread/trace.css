@@ -1,0 +1,72 @@
+/* What folds into one grey sentence: a turn's steps, many edited files, and what the agent said on
+ * the way to its answer. */
+.notes { margin-bottom: 14px; }
+.turn-tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.turn-facts { padding: 8px 0 0 20px; color: var(--text3); font-size: 11px; }
+.halted { display: flex; align-items: center; gap: 11px; color: var(--text3); }
+.outcome { color: var(--fault); overflow-wrap: anywhere; }
+.outcome[data-stopped] { color: var(--text2); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.chips > li { max-width: 100%; }
+.chips .chip .tx { display: flex; align-items: center; gap: 5px; }
+.chips .chip .file-name { margin-right: 2px; }
+.chips .chip .file-name small { font-size: inherit; }
+.file-name { display: flex; align-items: baseline; gap: 3.5px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.file-name > span { overflow: hidden; font-weight: 500; text-overflow: ellipsis; }
+.file-name small { flex: 0 1000 auto; min-width: 0; overflow: hidden; color: var(--text3); font-size: 11px; text-overflow: ellipsis; }
+.caption { font-size: 13px; font-style: italic; color: var(--text3); margin: 4px 0; overflow-wrap: anywhere; }
+.step .kind small { display: block; color: var(--text2); overflow: hidden; text-overflow: ellipsis; }
+.steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0 6px 0 20px;
+  list-style: none;
+}
+
+.step {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  font: 11px var(--mono);
+}
+
+/* Each step links to its inspector. */
+a.step {
+  margin: -3px -6px;
+  padding: 3px 6px;
+  border-radius: var(--inner);
+  color: inherit;
+  text-decoration: none;
+}
+
+a.step:hover { background: var(--raised); }
+a.step:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+a.step[aria-current="true"] { background: var(--accent-soft); }
+a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft); }
+
+
+.step .kind {
+  overflow: hidden;
+  color: var(--text2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.step .label {
+  display: block;
+  overflow: hidden;
+  font: inherit;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.step .dur {
+  color: var(--text2);
+  text-align: right;
+}
+
+.step[data-state="running"] .dur { color: var(--accent-text); }
+.step[data-state="failed"] .dur { color: var(--fault); }

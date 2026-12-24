@@ -1,0 +1,19 @@
+/* Search shares the header with New thread. */
+.search-host {
+  grid-area: side;
+  align-self: start;
+  justify-self: end;
+  /* Beside New thread, at the end of the sidebar's first row. */
+  margin: 14px 42px 0 0;
+  z-index: 1;
+}
+.dialog.palette { grid-template-columns: minmax(0, 1fr); width: min(620px, 94vw); margin: 8dvh auto auto; padding: 0; overflow: hidden; }
+.palette input { height: 49px; padding: 0 16px; border-bottom: 1px solid var(--line); outline: none; }
+.palette [role="listbox"] { padding: 8px; overflow-y: auto; max-height: 58dvh; }
+.palette .no-results { padding: 12px; }
+.palette .no-results:not(:only-child) { display: none; }
+.palette [role="option"] { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.palette [role="option"] span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette small { margin-left: auto; color: var(--text3); font-size: 11px; }
+.palette footer { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 12px 16px; border-top: 1px solid var(--line); color: var(--text3); font-size: 11px; }
+.palette footer span { white-space: nowrap; }

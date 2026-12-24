@@ -1,0 +1,9 @@
+/* Under a pane's finished reply, when another thread is open beside it. */
+.send-over {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.send-over:not(:has(button)):not(:has(.notice:not(:empty))) { display: none; }

@@ -1,0 +1,88 @@
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 10px 0;
+  overflow: hidden;
+  background: var(--sunken);
+}
+.sidebar > .brand { flex: none; }
+
+.brand { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 2px 0 8px; }
+.brand strong { flex: 1; min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.brand .mark { flex: none; width: 16px; height: 16px; border-radius: 5px; background: var(--accent); }
+.brand .new-thread { color: var(--text); }
+
+/* The scrollbar takes the sidebar's right edge, so rows keep their width with or without one. The
+ * room at the left is for a row's focus ring. */
+.threads { flex: 1; min-height: 0; margin-inline: -10px; padding: 0 0 24px 10px; overflow-y: auto; scrollbar-gutter: stable; }
+/* A touch screen draws its scrollbar over the rows and leaves it no room. */
+@media (pointer: coarse) { .threads { padding-right: 10px; } }
+.threads .empty { padding: 14px 8px 0; color: var(--text3); }
+.threads ul { margin: 0; padding: 0; list-style: none; }
+
+.group { display: flex; align-items: center; gap: 6px; height: 28px; margin: 14px 0 0; padding: 0 8px; color: var(--text3); font: 500 11px/16px var(--sans); }
+.group small { font-size: inherit; font-weight: 400; }
+.group a { display: flex; align-items: center; align-self: stretch; text-decoration: none; }
+.group a:hover { color: var(--text2); text-decoration: underline; }
+summary.group { margin-top: 8px; border-radius: var(--inner); }
+summary.group:hover { color: var(--text2); }
+
+.row { display: flex; align-items: center; border-radius: var(--inner); }
+.row:hover, .row:has([aria-current="page"]) { background: var(--raised); }
+.row-link { flex: 1; min-width: 0; }
+.thread-link { display: flex; align-items: center; gap: 9px; min-height: 32px; padding: 0 8px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
+.threads :focus-visible { position: relative; z-index: 2; }
+.thread-link[data-need] { align-items: flex-start; min-height: 46px; padding-block: 6px; }
+.thread-link[data-need] .glyph { margin-top: 2px; }
+.thread-link > .tile { align-self: center; }
+/* The page that a link leads to waits for its whole conversation. */
+a[data-navigation="pending"] { opacity: 0.6; cursor: progress; }
+a[data-navigation="failed"] { color: var(--fault); }
+.thread-link .words { flex: 1; min-width: 0; }
+.thread-link :is(.title, .why) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-link[data-strong] .title { font-weight: 500; }
+.thread-link[data-merged] .title { color: var(--text2); }
+.thread-link .why { color: var(--text2); font-size: 11px; line-height: 16px; }
+.thread-link .when { flex: none; color: var(--text3); font-size: 11px; }
+.thread-link .when:empty { display: none; }
+.thread-link .merged { color: var(--accent-text); }
+.thread-link .trouble { color: var(--fault); }
+.thread-link .trouble > .not-merged { margin-right: 4px; }
+.thread-link > .octicon { color: var(--text3); }
+
+/* The card has it too, but a card needs a pointer that can rest, and JavaScript. */
+@media (hover: hover) and (scripting: enabled) { .row .beside { display: none; } }
+
+.fold { display: flex; flex: none; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--inner); color: var(--text3); background: transparent; font-size: 11px; cursor: pointer; }
+.fold:hover { color: var(--text); }
+.row:has(.fold) .thread-link { padding-right: 4px; }
+/* All tiles stand in one column, so a commander's count goes before its tile, and a row without
+ * "Open beside" leaves its room free where the others have it. */
+.row:has(> .fold):has([data-need]) { position: relative; --edge-room: 8px; }
+.row:has(> .fold) .thread-link[data-need] { padding-right: var(--edge-room); }
+.row:has(> .fold) .thread-link[data-need] .words { padding-right: 38px; }
+.row:has([data-need]) > .fold { position: absolute; right: calc(var(--edge-room) + 26px + var(--beside, 0px)); }
+@media (hover: none) and (min-width: 761px), (scripting: none) and (min-width: 761px) {
+  .threads:has(.beside) .row:has([data-need]) { --beside: 28px; }
+  .threads:has(.beside) .row:has([data-need]):not(:has(> .beside)) { padding-right: var(--beside); }
+}
+@media (pointer: coarse) and (min-width: 761px) { .threads:has(.beside) .row:has([data-need]) { --beside: 44px; } }
+
+/* The threads a commander started, each on a branch of the line that comes down from its icon.
+ * Without JavaScript nothing could open them, so they all show. */
+.crew:has(> .helpers:not([data-closed])) { padding-bottom: 4px; }
+@media (scripting: enabled) { .helpers[data-closed] { display: none; } }
+.helpers li { position: relative; --line-x: 16px; --turn: 15px; }
+.helpers li:has([data-need]) { --turn: 16px; }
+.helpers .thread-link { min-height: 30px; padding-left: 34px; }
+.helpers .thread-link[data-need] { min-height: 46px; }
+.helpers li::before, .helpers li::after { content: ""; position: absolute; z-index: 1; top: 0; left: var(--line-x); border: 0 solid color-mix(in srgb, var(--text3) 55%, transparent); pointer-events: none; }
+.helpers li::before { width: 12px; height: var(--turn); border-width: 0 0 1px 1px; border-bottom-left-radius: 8px; }
+.helpers li:not(:last-child)::after { bottom: 0; border-left-width: 1px; }
+.fold-done { display: flex; align-items: center; gap: 11px; width: 100%; height: 30px; padding: 0 8px 0 36px; border: 0; border-radius: var(--inner); color: var(--text3); background: transparent; font: inherit; cursor: pointer; }
+.fold-done:hover { color: var(--text2); background: var(--raised); }
+@media (scripting: enabled) {
+  .helpers li[data-folded] { display: none; }
+  /* The line ends at the last row that shows. */
+  .helpers li:has(+ li[data-folded])::after { display: none; }
+}

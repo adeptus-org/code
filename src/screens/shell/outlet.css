@@ -1,0 +1,6 @@
+/* ui.outlet() draws the active page inside a <div data-router-outlet>: it is the grid cell. */
+[data-router-outlet] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}

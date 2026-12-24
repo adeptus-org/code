@@ -1,0 +1,6 @@
+/* The step inspector: one tool call's input and result. */
+.inspector-body { display: grid; gap: 8px; padding: 4px 20px 24px; }
+.inspector-body h3 { margin: 12px 0 0; color: var(--text3); font: 500 11px/16px var(--sans); }
+.inspector-meta { margin: 0; color: var(--text2); overflow-wrap: anywhere; }
+.inspector-meta[data-state="failed"] { color: var(--fault); }
+.inspector-note { color: var(--text3); }

@@ -1,0 +1,6 @@
+/* A phone's new thread has buttons of its own, which the page draws once it knows the width. The others
+   don't show before that, unless it takes too long. */
+@media (max-width: 760px) and (scripting: enabled) {
+  .start .composer:not(:has(.setup)) .controls { animation: unsure 1.5s step-end; }
+}
+@keyframes unsure { from { visibility: hidden; } }

@@ -1,0 +1,19 @@
+/* The page that connects the agents to the user's plans. */
+/* Centred while it fits, and scrolled from its top when it doesn't. */
+.fresh:has(> .plans) { justify-content: safe center; overflow-y: auto; }
+/* The inbox's heading stays where it is when the last item leaves. */
+.fresh:has(> .inbox) { justify-content: start; }
+.plans { align-content: start; padding-top: 24px; }
+/* Long titles are cut or wrapped, not left to widen the page. */
+.plans, .plan { grid-template-columns: minmax(0, 1fr); }
+.plan { display: grid; gap: 10px; margin-top: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--outer); background: var(--raised); }
+.plan h2 { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600; }
+.plan a, .connect-link { color: var(--accent-text); }
+/* Tall enough for a finger, without moving the text around it. */
+@media (max-width: 760px), (pointer: coarse) { .plan > p a { position: relative; display: inline-block; margin-block: -13px; padding-block: 13px; } }
+.plan .paste { display: flex; gap: 8px; }
+.plan-state { color: var(--text2); font-size: 13px; font-weight: 500; }
+.plan[data-state="connected"] .plan-state { color: var(--accent-text); }
+.plan[data-state="connecting"] .plan-state { color: var(--accent-text); }
+.plan .device-code { color: var(--text); font: 600 16px var(--mono); letter-spacing: 0.08em; user-select: all; }
+.connect-link { justify-self: start; }

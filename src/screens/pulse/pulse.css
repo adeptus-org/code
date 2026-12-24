@@ -1,0 +1,27 @@
+/* A helper's newest actions, a bar for each. Newer ones push the others to the left. */
+.pulse { display: block; flex: none; overflow: visible; fill: var(--text3); }
+.pulse [data-bar="c"] { fill: var(--text2); }
+.pulse [data-bar="o"] { fill: var(--text); }
+.pulse [data-bar="p"] { fill: var(--accent); }
+.pulse :is([data-bar="f"], [data-bar="flat"]) { fill: var(--fault); }
+@media (prefers-reduced-motion: no-preference) { .pulse rect { transition: transform 0.2s ease-out; } }
+/* A pulse whose bars can be pointed at. Each answers in its whole step and a little above and below it. */
+.bars { position: relative; display: block; width: fit-content; max-width: 100%; }
+.bars .pulse { max-width: 100%; }
+.bars > a { position: relative; display: block; outline-offset: 4px; border-radius: 4px; }
+.bars > a::before { position: absolute; inset: -4px -2.5px; content: ""; }
+.bars > a > .pulse { position: relative; z-index: 1; pointer-events: none; }
+.bar-at { position: absolute; top: -4px; bottom: -4px; border-radius: 4.5px; background: var(--line); pointer-events: none; }
+.bar-card { display: flex; flex-direction: column; gap: 3px; }
+.bar-card[hidden] { display: none; }
+.bar-card code { font: 12px/19.5px var(--mono); }
+.bar-card b { font-weight: 500; }
+.bar-card [data-bad] { color: var(--fault); }
+.bar-what { display: flex; align-items: baseline; gap: 5px; }
+.bar-what > :first-child { display: -webkit-box; overflow: hidden; min-width: 0; margin-right: 3px; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.bar-what > .bar-end { flex: none; align-self: flex-end; margin-left: -4px; }
+.bar-what[data-file] > :first-child { -webkit-line-clamp: none; }
+.bar-what > :is(.add, .del) { flex: none; font: 11px/16px var(--mono); }
+.bar-card > .bar-error { margin: 0; padding: 8px 10px; border-radius: 7px; background: var(--sunken); overflow-wrap: anywhere; white-space: pre-wrap; font-size: 11px; line-height: 17.6px; }
+.bar-card > small { color: var(--text2); font-size: 11px; line-height: 16px; overflow-wrap: anywhere; }
+.bar-card > small code { font-size: 11px; line-height: 16px; }

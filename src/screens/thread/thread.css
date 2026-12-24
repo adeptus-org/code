@@ -1,0 +1,90 @@
+.thread {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  /* Its trace fits the thread's own width, which two threads side by side halve. */
+  container: thread / inline-size;
+}
+
+/* A thread page holds its own thread and, at ?with=, a second one beside it. */
+.panes {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.panes > .thread { flex: 1 1 0; min-width: 0; }
+.panes > [data-pane="side"] { border-left: 1px solid var(--line); }
+/* The note in place of a thread beside that no longer exists lines up with its header's title. */
+.panes > [data-pane="side"] > .empty { padding: 24px; color: var(--text2); }
+
+/* Two threads need the room the Changes panel takes, so it moves into its drawer. The drawer
+ * needs JavaScript, so without it the panel stays where it is. */
+@media (scripting: enabled) {
+  .app:has(.panes[data-split]) > .changes, .panes[data-split] > .crew-panel { display: none; }
+}
+@media (min-width: 1181px) {
+  .app:has(> .changes):not(:has(.panes[data-split])) > [data-router-outlet] { margin-right: 0; border-right: 0; border-radius: var(--corner, var(--outer)) 0 0 var(--outer); }
+  .app:has(> .changes):not(:has(.panes[data-split])) > .changes-toggle { margin-right: 10px; }
+}
+
+/* The phone's tabs; wider screens show both threads. */
+.pane-tabs { display: none; }
+
+@media (max-width: 760px) {
+  .panes[data-split] { flex-direction: column; }
+  .panes > [data-pane="side"] { border-left: 0; border-top: 1px solid var(--line); }
+  .pane-tabs {
+    display: flex;
+    gap: 4px;
+    /* Between the way back and the changes. */
+    padding: 8px 76px;
+  }
+  .pane-tabs button {
+    flex: 1;
+    padding: 6px 4px;
+    border: 0;
+    border-radius: var(--inner);
+    color: var(--text2);
+    background: transparent;
+    font: 500 13px var(--sans);
+  }
+  .pane-tabs button[aria-pressed="true"] { color: var(--text); background: var(--line); }
+  .pane-tabs[data-shown="main"] ~ [data-pane="side"],
+  .pane-tabs[data-shown="side"] ~ [data-pane="main"] { display: none; }
+}
+
+/* Without JavaScript the tabs can't switch, so both threads stay, one above the other. */
+@media (max-width: 760px) and (scripting: none) {
+  .pane-tabs { display: none; }
+  .pane-tabs[data-shown="main"] ~ [data-pane="side"] { display: flex; }
+}
+
+.thread-title { display: flex; flex: 1 1 0; align-items: center; gap: 4px; min-width: 0; }
+.thread-title > .octicon { flex: none; color: var(--text3); }
+.thread-title > .lead-link { flex: 0 0.3 auto; max-width: 45%; margin-left: -8px; }
+.lead-link + .octicon + h1 { margin-left: 6px; }
+.lead-link .tx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crew-button { flex: none; }
+.toolbar > :is(h1, h2) { flex: 1; }
+:is(.toolbar, .thread-title) > :is(h1, h2) { min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+/* Below the title: the branch, which is cut first, and whose checkout it is. */
+.place { display: flex; flex: 1 0 100%; align-items: center; gap: 6px; min-width: 0; margin-top: -4px; color: var(--text3); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.place > .octicon { flex: none; }
+.place > .branch { min-width: 0; overflow: hidden; color: var(--text2); font-family: var(--mono); text-overflow: ellipsis; }
+/* The last thing in the row leaves room for the button that opens Changes. */
+.panes:not([data-split]) .toolbar, .panes[data-split] > [data-pane="side"] > .toolbar { padding-right: var(--toggle); }
+
+/* Its buttons sit in the header's row; a refusal wraps onto a line of its own below it. */
+.thread-actions { display: contents; }
+.thread-actions > div { display: contents; }
+.thread-actions button,
+.thread-actions a { flex: none; }
+
+.thread-actions > .notice { flex-basis: 100%; order: 10; }
+
+@media (scripting: none) {
+  /* A step comes with the live log, so its drawer would never fill or close. */
+  .inspector-host { display: none; }
+}

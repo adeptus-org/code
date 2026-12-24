@@ -1,0 +1,46 @@
+.composer-area {
+  width: min(760px, 100%);
+  margin-inline: auto;
+  padding: 16px 24px 18px;
+}
+
+.fresh .composer-area {
+  width: min(704px, 100%);
+  margin: 0 auto;
+}
+
+
+/* The box at the end of a thread, and the one that starts it. */
+.dock { border: 1px solid var(--line); border-radius: var(--outer); background: var(--raised); box-shadow: var(--shadow); }
+.dock form { margin: 0; }
+.composer textarea { display: block; min-height: 46px; max-height: 16rem; padding: 14px 16px 6px; outline: none; resize: none; }
+.dock:focus-within:has(textarea:focus-visible) { border-color: var(--accent); }
+/* The helper that a message is about stands before its first line. */
+.write { display: flex; align-items: flex-start; }
+.write > .field { flex: 1; }
+.about { flex: none; max-width: 45%; padding: 13px 0 0 16px; }
+.about:empty { display: none; }
+.about:not(:empty) + .field textarea { padding-left: 8px; }
+/* Beside a name, a phone has too little room for the words. */
+@container thread (max-width: 480px) {
+  .write { flex-wrap: wrap; }
+  .about { max-width: 100%; padding-right: 16px; }
+  .write > .field { flex-basis: 100%; }
+  .about:not(:empty) + .field textarea { min-height: 40px; padding: 8px 16px 6px 18px; }
+}
+.about .helper-chip { padding-right: 0; background: var(--line); }
+.about .helper-chip a { display: flex; flex: none; align-items: center; justify-content: center; width: 22px; height: 22px; margin-left: -6px; border-radius: 6px; color: var(--text3); }
+.about .helper-chip a:hover { color: var(--text); }
+.composer:has(.mentions) { position: relative; }
+.mentions { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 220px; max-width: min(320px, 100%); max-height: min(300px, 50vh); overflow-y: auto; }
+.composer:has(textarea:placeholder-shown) .ends > .send { display: none; }
+.composer [data-slot="field-error"] { padding: 0 16px 8px; }
+.dock .notice { padding: 0 16px 8px; }
+.dock .notice.early { padding: 10px 16px 0; }
+[aria-label="Approval"] > .notice.early { padding: 0 16px 10px; }
+.composer-area > .notice { padding: 0 2px 8px; }
+/* In a narrow thread the send button goes below the model, so both keep all of their words. */
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 8px 8px; }
+/* The model's name gets shorter before the buttons go to a next line, but "GPT-6.3" always fits. */
+.controls > .choices { flex: 1 1 160px; max-width: max-content; }
+.ends { display: flex; flex: none; align-items: center; gap: 2px; margin-left: auto; }

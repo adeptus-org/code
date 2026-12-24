@@ -1,0 +1,33 @@
+.thread.fresh {
+  justify-content: center;
+}
+
+.welcome {
+  display: grid;
+  gap: 8px;
+  width: min(640px, 100%);
+  margin: 0 auto;
+  padding: 0 32px 24px;
+}
+
+.welcome h1 {
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.welcome p {
+  color: var(--text2);
+}
+
+.welcome .reopen { justify-self: start; margin-top: 8px; }
+
+/* Near the middle, but by its lower edge: what the message box gains goes up, so its buttons stay under
+ * the pointer. When the window is low, the words above give way. */
+@media (min-width: 761px) {
+  .app[data-layout="sidebar"] .start { justify-content: flex-end; }
+  .app[data-layout="sidebar"] .start::after { flex: 0 0 max(0px, calc(50% - 132px)); content: ""; }
+  .app[data-layout="sidebar"] .start > .welcome { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+  .app[data-layout="sidebar"] .start > .composer-area { flex: none; }
+}
+
+.not-loaded { display: grid; flex: 1; place-content: center; }

@@ -1,0 +1,23 @@
+/* The numbers and signs keep their columns, so a long line wraps under its own text. */
+.diff { margin: 2px 10px 8px; padding: 6px 0; overflow: hidden; border-radius: var(--inner); background: var(--sunken); font: 12px/1.65 var(--mono); }
+.diff > p { padding: 4px 12px; color: var(--text3); }
+.diff .line { display: grid; grid-template-columns: 34px 14px minmax(0, 1fr); padding-right: 12px; color: var(--text2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff .number { padding-right: 10px; color: var(--text2); font-size: 11px; text-align: right; user-select: none; }
+.diff .sign { user-select: none; }
+.diff .line[data-sign="+"] { color: var(--text); background: var(--accent-soft); }
+.diff .line[data-sign="+"] .sign { color: var(--accent-text); }
+.diff .line[data-sign="-"] { color: var(--text); background: var(--fault-soft); }
+.diff .line[data-sign="-"] .sign { color: var(--fault); }
+.diff .line[data-sign="@"] { margin-block: 4px; color: var(--text3); }
+/* A block of added lines has no other color above and below it. */
+.diff:not(:has(.line:not([data-sign="+"]), p)) { background: var(--accent-soft); }
+
+.commit { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 0 8px 8px 20px; border-top: 1px solid var(--line); }
+.commit > small { color: var(--text3); font-size: 11px; }
+
+.commit-field { flex: 1 0 100%; }
+.commit input:not(.boxed) { width: calc(100% + 28px); height: 44px; margin: 0 -8px 0 -20px; padding: 0 20px; outline-offset: -3px; }
+
+.commit > .notice { flex: 1 0 100%; }
+/* Why a builder's work was held back can be the end of a test run. */
+.commit > .merge-said { max-height: 40vh; padding: 12px 12px 8px 0; overflow: auto; white-space: pre-wrap; }

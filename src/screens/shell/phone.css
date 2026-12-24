@@ -1,0 +1,123 @@
+@media (max-width: 760px) {
+  /* Home: the threads take the page's place. The page keeps its heading, for a screen reader. */
+  .app:has(.start[data-list]) > .sidebar { display: flex; grid-area: main; padding: 0; background: var(--bg); }
+  .app:has(.start[data-list]) > [data-router-outlet] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .start[data-list] > :not(.welcome), .start[data-list] > .welcome > :not(h1), .start[data-list] .form-title { display: none; }
+  .start[data-list] .list-title { display: inline; }
+  .brand { height: 72px; padding: 12px 60px 0 16px; }
+  .brand .mark, .brand .new-thread { display: none; }
+  .brand strong { font-size: 22px; font-weight: 700; line-height: 28px; letter-spacing: -0.02em; }
+  .threads { margin: 0; padding: 0 0 84px; scrollbar-gutter: auto; }
+  .threads .empty { padding: 14px 16px; }
+  .group { height: 32px; margin-top: 10px; padding: 0 16px; }
+  summary.group { height: 44px; }
+  .row, .thread-link { border-radius: 0; }
+  .threads :focus-visible { outline-offset: -2px; }
+  .thread-link { gap: 12px; min-height: 48px; padding: 0 16px; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  .thread-link[data-need], .helpers .thread-link[data-need] { min-height: 58px; padding-block: 10px; }
+  .helpers .thread-link { min-height: 44px; padding-left: 46px; }
+  .fold-done { gap: 14px; height: 44px; padding-left: 48px; }
+  .helpers li { --line-x: 24px; --turn: 22px; }
+  .helpers li:has([data-need]) { --turn: 20px; }
+  .helpers li::before { width: 16px; }
+  .fold { min-width: 44px; height: 44px; padding: 0 16px 0 8px; justify-content: flex-end; }
+  .row:has(> .fold):has([data-need]) { --edge-room: 16px; }
+  .row:has([data-need]) > .fold { padding-right: 8px; }
+  .home-links { display: flex; flex-wrap: wrap; gap: 8px; padding: 20px 16px 0; }
+  /* Above the lines of a crew that scrolls behind it. */
+  .start-thread { position: absolute; z-index: 1; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); left: 12px; display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 18px; color: var(--text2); font-size: 16px; text-decoration: none; }
+  .start-thread > .octicon { color: var(--accent-text); }
+  .search-host { grid-area: main; margin: 20px 8px 0 0; }
+  .search-host > .icon-button { color: var(--text2); }
+  .search-host > .icon-button > .octicon { width: 20px; height: 20px; }
+  .app:not(:has(.start[data-list])) .search-host > .icon-button, .app:has(.start) .changes-button { display: none; }
+
+  /* A thread: the way back, its title over one line of state, and its changes. */
+  .app:not(:has(.start)) > .topbar { display: block; grid-area: main; z-index: 1; place-self: start; }
+  .back { display: flex; align-items: center; gap: 3px; min-width: 44px; height: 44px; margin: 10px 0 0 6px; padding-left: 6px; border-radius: var(--inner); color: var(--text2); text-decoration: none; }
+  .back > span { min-width: 20px; padding: 0 5px; border-radius: 10px; color: var(--accent-text); background: var(--accent-soft); font-size: 11px; font-weight: 600; line-height: 20px; text-align: center; }
+  .changes-toggle { margin: 10px 6px 0 0 !important; }
+  .changes-button > .ico:not(:only-child) { display: none; }
+  .changes-button:has(.tx) { justify-content: flex-end; padding-right: 10px; }
+  .changes-button > .tx { --edge: 0px; }
+  .panes:not([data-split]) .toolbar { position: relative; flex-direction: column; flex-wrap: nowrap; justify-content: center; gap: 0; min-height: 60px; padding: 4px 76px 0 !important; }
+  .panes:not([data-split]) .thread-title { flex: none; max-width: 100%; }
+  .panes:not([data-split]) .thread-title > h1, .toolbar > h1 { flex: none; max-width: 100%; font-size: 14px; line-height: 19px; }
+  .panes:not([data-split]) .thread-title > :not(h1), .panes:not([data-split]) .toolbar > .icon-button { display: none; }
+  .panes:not([data-split]) .head-line { display: block; max-width: 100%; overflow: hidden; color: var(--text3); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+  .panes:not([data-split]) .toolbar > .place { flex: none; max-width: 100%; margin-top: 0; }
+  .panes:not([data-split]) .toolbar { padding-block: 5px 4px !important; }
+  .panes:not([data-split]) .toolbar > :is(.crew-button, .details-button) { position: absolute; inset: 8px 76px 4px; display: block; height: auto; border-radius: var(--inner); background: none; }
+  .crew-button > * { visibility: hidden; }
+  .panes[data-split] .crew-button > * { visibility: visible; }
+  .thread-actions > .notice:not(:empty) { flex-basis: auto; padding: 4px 0 8px; text-align: center; }
+  /* The other pages start below the way back. */
+  :is(.fresh:not(.start), .main-page) { padding-top: 60px; }
+
+  /* A new thread: the words first, then how to run it. */
+  .start:not([data-list]) { justify-content: flex-start; }
+  .start:not([data-list]) > .start-head { display: flex; flex: none; align-items: center; justify-content: space-between; height: 56px; padding: 4px 18px 0 6px; color: var(--text3); }
+  .start-head .icon-button { color: var(--text2); }
+  .start:not([data-list]) > .welcome { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  .start:not([data-list]) > .welcome > :not(h1) { display: none; }
+  .start > .composer-area:has(.setup) { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0; }
+  .start > .composer-area:not(:has(.setup)) { margin-top: auto; }
+  .start .dock:has(.setup), .start .composer:has(.setup) { display: flex; flex: 1; flex-direction: column; min-height: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+  .start .composer:has(.setup) textarea { height: 150px; min-height: 90px; max-height: 38dvh; padding: 8px 16px; font-size: 22px; line-height: 30px; letter-spacing: -0.01em; }
+  .setup { display: flex; flex: 1; flex-direction: column; min-height: 0; border-top: 1px solid var(--line); border-radius: 24px 24px 0 0; background: var(--raised); }
+  .setup-choices { flex: 1; min-height: 0; padding-top: 18px; overflow-y: auto; border-radius: inherit; }
+  .modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0 16px; }
+  .choice.mode { flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px; border: 1px solid var(--line); }
+  .choice.mode:hover { background: none; }
+  .choice.mode b { font-weight: 600; }
+  .choice.mode small { color: var(--text2); }
+  .choice.mode > .octicon { color: var(--text2); }
+  .choice.mode:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+  .choice.mode:has(input:checked) > .octicon { color: var(--accent-text); }
+  .models { padding: 8px 0; }
+  .models .choice { min-height: 48px; padding: 0 16px; gap: 12px; border-radius: 0; color: var(--text); text-decoration: none; }
+  .models .choice:has(input:checked) .choice-words { font-weight: 600; }
+  .setup > .notice { padding: 8px 16px 0; }
+  .setup-end { display: flex; flex: none; flex-wrap: wrap; gap: 10px 4px; padding: 8px 16px max(16px, env(safe-area-inset-bottom)); }
+  .setup-end > :not(.main) { flex: none; }
+  .setup-end .button.main { flex: 1; }
+  .setup-end summary.button { font-weight: 500; }
+  .setup-end summary small { margin-left: 6px; color: var(--text3); font-size: inherit; font-weight: 400; }
+
+  /* Sheets. */
+  .sheet .panel-body { padding-inline: 6px; }
+  .sheet .panel-body:has(> .crew-list) { padding-inline: 16px; }
+  .sheet { container: thread / inline-size; }
+  .sheet .panel-head .tabs { margin-left: 4px; }
+  .sheet[data-size="tall"]:has(.tabs) { height: calc(100% - 64px); max-height: calc(100% - 64px); }
+  .sheet .crew-history { padding: 4px 16px 0; }
+  .sheet .crew-report .report { font-size: 15px; }
+  .sheet .crew-row:has(> [aria-current]) { background: var(--sunken); }
+  .sheet .commit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 16px 16px; border: 0; }
+  .sheet .commit .merge-said { padding: 0; }
+  .sheet-body { width: auto; min-height: 0; padding-bottom: 14px; overflow-y: auto; }
+  .sheet-close { position: absolute; top: 8px; right: 8px; outline-offset: -2px; }
+  .sheet-body > .card-body > strong { padding-right: 44px; }
+  .sheet-actions { padding-top: 6px; border-top: 1px solid var(--line); }
+  .sheet-actions > :is(a, button) { display: flex; align-items: center; gap: 12px; width: 100%; height: 48px; padding: 0 16px; border: 0; border-radius: 0; color: var(--text); background: none; font: 13px/20px var(--sans); text-align: start; text-decoration: none; }
+  .sheet-actions > :focus-visible { outline-offset: -2px; }
+  .sheet-actions :is(.ico, .tx) { --edge: 0px; }
+  .sheet-actions .ico { width: 16px; color: inherit; }
+  .sheet-actions > .danger { color: var(--fault); }
+}
+@media (min-width: 761px) and (pointer: coarse) { .brand { height: 44px; } }
+/* The button's words need all of its width, beside the microphone. */
+@media (max-width: 389px) { .setup-end .button.main > .ico { display: none; } }
+/* Details need JavaScript, so without it the menu beside the title stays. */
+@media (max-width: 760px) and (scripting: none) {
+  .panes:not([data-split]) .thread-title > .actions { display: block; }
+  .toolbar > .details-button { display: none !important; }
+  .panes:not([data-split]) .toolbar > .crew-button { right: 120px; }
+}
+
+/* A phone on its side is wider than 760px, so this goes by touch as well as by width. */
+@media (max-width: 760px), (pointer: coarse) {
+  .palette input { height: 53px; }
+  /* Its keys need a keyboard. */
+  .palette footer { display: none; }
+}
