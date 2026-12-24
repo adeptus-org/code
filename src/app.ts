@@ -5,7 +5,7 @@ import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, isShown, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
 import { type Above, againText, canCheckAgain, changedBy, checksAgain, clock, distance, firstOf, holdOf, type Arrival, mainView, maxTries, mergeWords, type Places, placed, queues, resultFor, type Since, sinceOf, type Stands, standsOf, stillWords, unpushedWords } from "./main"
 import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, nothingOpen, notice, notMerged, panelHead, Press, radio, spacer, split, Switch, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
-import { aboutJob, alsoOf, builtInJobs, changeJob, crewLimit, isAway, isOwn, issuesOf, jobLimits, mayDecide, newJobId, sameJobs, withChanges, type JobChange, type JobChanges, type JobWords } from "./crew"
+import { aboutJob, alsoOf, builtInJobs, changeJob, isAway, isOwn, issuesOf, jobLimits, mayDecide, newJobId, sameJobs, withChanges, type JobChange, type JobChanges, type JobWords } from "./crew"
 import { backNote, limitFor, withBack } from "./limits"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
@@ -202,6 +202,7 @@ const modeOptions: ReadonlyArray<{ readonly value: Mode; readonly label: string;
 ]
 const modelOptions: ReadonlyArray<{ readonly value: Model; readonly label: string }> = [
   { value: defaultOpus, label: "Opus 5.6" },
+  { value: "claude-sonnet-5-6", label: "Sonnet 5.6" },
   { value: "sonnet", label: "Sonnet 5.5" },
   { value: "haiku", label: "Haiku 5.5" },
   { value: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
@@ -4872,7 +4873,7 @@ const CrewJobs = Page.component(
     return ui.el("section", { class: "crew-jobs", "aria-label": "Who works on this", ref: keepPlace({ at: "jobs " + lead.id, busy: false }) },
       ui.el("header", { ref: keepHeading() },
         ui.el("div", {}, ui.el("h2", { tabindex: "-1" }, "Who works on this"),
-          ui.el("p", {}, fresh ? `The commander starts them when it needs them, up to ${crewLimit} at once.` : helpers.length ? "A change counts for the helpers it starts from now on. Those at work keep their model."
+          ui.el("p", {}, fresh ? "The commander starts them when it needs them." : helpers.length ? "A change counts for the helpers it starts from now on. Those at work keep their model."
             : "The commander works alone until it starts somebody. A change counts from then on.")),
         ...(usual ? fresh ? [ui.el("small", { key: "usual" }, "Your usual crew")] : [] : [ui.el("form", { method: "post", key: "keep" },
           fresh ? ui.el("input", { type: "hidden", name: "crew", value: JSON.stringify(list) }) : threadField(ui, lead.id),

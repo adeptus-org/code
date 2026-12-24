@@ -582,8 +582,8 @@ async function standIn(provider, args, ids) {
   const [, which, seconds_, good] = /\brun out (?:of (sonnet|haiku|opus|claude|chatgpt)|before the test)(?: for (?:(\d+) seconds|(good)))?/i.exec(asked) ?? []
   if (/\brun out (of|before)\b/i.test(asked)) {
     const [name, models, window] = {
-      sonnet: ["sonnet", ["sonnet"], "seven_day_sonnet"], haiku: ["haiku", ["haiku"], "seven_day_haiku"], opus: ["claude-opus-5-6", ["claude-opus-5-6"], "seven_day_opus"],
-      claude: ["sonnet", ["claude-opus-5-6", "sonnet", "haiku", "default"], "five_hour"], chatgpt: ["gpt-6.3-astra", ["gpt-6.3-astra", "gpt-6.2-sol"], "weekly"],
+      sonnet: ["sonnet", ["claude-sonnet-5-6", "sonnet"], "seven_day_sonnet"], haiku: ["haiku", ["haiku"], "seven_day_haiku"], opus: ["claude-opus-5-6", ["claude-opus-5-6"], "seven_day_opus"],
+      claude: ["sonnet", ["claude-opus-5-6", "claude-sonnet-5-6", "sonnet", "haiku", "default"], "five_hour"], chatgpt: ["gpt-6.3-astra", ["gpt-6.3-astra", "gpt-6.2-sol"], "weekly"],
     }[which?.toLowerCase() ?? "sonnet"]
     const start = (title, brief, job) => callTool("create_thread", { title, brief, goals: [title], files: [], job, model: name })
     let told = ""

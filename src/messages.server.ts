@@ -1,7 +1,6 @@
 import { Effect, Layer, Option, Schema } from "effect"
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
-import { crewLimit } from "./crew"
 import { guardPath, patchedFiles } from "./guard.server"
 import { Effort, Mode, Model } from "./threads"
 import { messagingPath, ServerOrigin, Turns } from "./turns.server"
@@ -18,8 +17,7 @@ const SendMessage = Tool.make("send_message", {
     "Agents can pass at most 3 messages between threads before the user has to send the next one. " +
     "A message to a thread you created is another job for it: it doesn't count, and the result comes back to you. " +
     "Such a thread reads it only when its turn ends, so call stop_helper first if it can't wait. " +
-    `One that is at rest can't start while ${crewLimit} other helpers of its crew work: then this is refused, unless it answers a question. ` +
-    "Where helpers share a worktree, it takes its place in their line instead, and you are told for whom it waits.",
+    "Where helpers share a worktree, it takes its place in their line, and you are told for whom it waits.",
   parameters: Schema.Struct({
     thread: Schema.String.annotate({ description: "The id of the thread to message, from list_threads." }),
     text: Schema.String.check(Schema.isNonEmpty()).annotate({ description: "The message, written for the other agent." }),
@@ -44,7 +42,6 @@ const createThread = (branched: boolean) => Tool.make("create_thread", {
         "In plan mode it only reads, and works beside the others without waiting. "
       : "In build mode it gets its own git worktree, made from the last commit: it can't see uncommitted edits, so commit what it needs first. " +
         "What it commits is merged into the main checkout when its turn ends, if the checks pass. Otherwise its result says why not. For a job that only reads and runs, such as tester, nothing is merged. ") +
-    `At most ${crewLimit} of your helpers work at the same time${branched ? ", and those that wait don't count" : ""}. ` +
     "To give the same thread more work, such as a failed check to fix, use send_message with its id. " +
     "Before you start more than one, write the plan with set_plan.",
   parameters: Schema.Struct({
@@ -60,7 +57,7 @@ const createThread = (branched: boolean) => Tool.make("create_thread", {
     }),
     job: Schema.String.check(Schema.isNonEmpty()).annotate({ description: "The job it is started for, by its id, such as \"builder\" or \"tester\". Your instructions list those that the user has turned on. Any other is refused." }),
     step: Schema.optionalKey(Schema.Number).annotate({ description: "The number of the step in your plan that it does." }),
-    model: Schema.optionalKey(Model).annotate({ description: "The model to use: claude-opus-5-6, sonnet and haiku are Claude, the gpt- models are Codex. One that the user set for the job wins over this. Leave it out to use that one, or else yours." }),
+    model: Schema.optionalKey(Model).annotate({ description: "The model to use: claude-opus-5-6, claude-sonnet-5-6, sonnet (which is Sonnet 5.5) and haiku are Claude, the gpt- models are Codex. One that the user set for the job wins over this. Leave it out to use that one, or else yours." }),
     effort: Schema.optionalKey(Effort).annotate({ description: "How hard the thread thinks, from low to max. Codex runs max as xhigh. One that the user set for the job wins over this. Leave it out to use that one, or else yours." }),
     mode: Schema.optionalKey(Mode.pick(["plan", "build"])).annotate({ description: "plan only reads; build can also edit files and run commands. Leave it out to use yours. A job that only reads and runs is always in build, without the tools that edit files." }),
   }),
@@ -127,7 +124,7 @@ const ChangeModel = Tool.make("change_model", {
     "It keeps its place in the line, its files and what it did. With the model it already has, it tries that again now. Without this tool it goes on by itself once its plan is back.",
   parameters: Schema.Struct({
     thread: helperId,
-    model: Model.annotate({ description: "The model that the user picked: claude-opus-5-6, sonnet and haiku are Claude, the gpt- models are Codex." }),
+    model: Model.annotate({ description: "The model that the user picked: claude-opus-5-6, claude-sonnet-5-6, sonnet (which is Sonnet 5.5) and haiku are Claude, the gpt- models are Codex." }),
     effort: Schema.optionalKey(Effort).annotate({ description: "How hard it thinks, from low to max. Leave it out to keep what it has." }),
   }),
   success: Schema.String,

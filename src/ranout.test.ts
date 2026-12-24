@@ -137,7 +137,7 @@ live("counts no fail when the plan of a tester runs out, and can stop one that w
     const leading = yield* call("Lead it")
     yield* turns.create(leading.token, { title: "One", job: "builder", brief: commits("one.txt") + "\nBuild one" })
     const until = yield* inSeconds(9)
-    yield* runOut(["sonnet"], until, "seven_day_sonnet")
+    yield* runOut(["claude-sonnet-5-6"], until, "seven_day_sonnet")
     const test = yield* turns.create(leading.token, { title: "Test", job: "tester", brief: "Test one\nHOLD AGAIN" })
     yield* reach(turns, test.id, isCut)
     yield* runOut()
@@ -151,7 +151,7 @@ live("counts no fail when the plan of a tester runs out, and can stop one that w
     yield* reach(turns, test.id, done)
     yield* reach(turns, lead, stands("ready"))
 
-    yield* runOut(["sonnet"], yield* inSeconds(60))
+    yield* runOut(["claude-sonnet-5-6"], yield* inSeconds(60))
     yield* turns.reply(lead, "One more\nHOLD", build)
     const more = yield* call("One more")
     yield* turns.message(more.token, test.id, "Test again")
@@ -179,7 +179,7 @@ live("lets the commander decide when the plan of a job isn't connected, and asks
     expect(yield* of(turns, three.id)).toMatchObject({ model: "gpt-6.3-astra", effort: "high" })
     yield* reach(turns, three.id, rests)
     plans.claude = "disconnected"
-    expect(yield* Effect.flip(turns.create(leading.token, { title: "Test", job: "tester", brief: "Test it" }))).toMatch(/set sonnet for the job Tester.*ask_user.*in Crew/)
+    expect(yield* Effect.flip(turns.create(leading.token, { title: "Test", job: "tester", brief: "Test it" }))).toMatch(/set claude-sonnet-5-6 for the job Tester.*ask_user.*in Crew/)
     yield* release(leading)
   }), 120_000)
 

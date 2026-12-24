@@ -71,7 +71,7 @@ it.live("says that a plan ran out and until when, only when that ended the turn"
     expect(yield* last([rate("rejected", "seven_day_new"), hit], "haiku")).toMatchObject({ limit: { models: ["haiku"] } })
     // Without the event only the words tell, and not until when.
     expect(yield* last([hit])).toEqual({ ...out, limit: {} })
-    expect(yield* last([failing("You've hit your Sonnet limit · resets Mon 12:00am")])).toMatchObject({ limit: { models: ["sonnet"] } })
+    expect(yield* last([failing("You've hit your Sonnet limit · resets Mon 12:00am")])).toMatchObject({ limit: { models: ["claude-sonnet-5-6", "sonnet"] } })
     // One that ends before its result.
     expect(yield* last([rate("rejected")])).toMatchObject({ limit: { until: 1798155600_000 } })
     // Being near a limit, a busy service, another error and a turn that went on all the same are none.

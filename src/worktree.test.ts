@@ -912,12 +912,12 @@ live("gives a new conversation its own worktree before its first turn, and all o
     expect(looking.cwd).toBe(leading.cwd)
     expect(looking.prompt).toContain("You work in the worktree of your commander")
     // It tests on Sonnet, though its commander and the builder run on Opus.
-    expect(looking.args.join(" ")).toContain("--model sonnet --effort medium")
+    expect(looking.args.join(" ")).toContain("--model claude-sonnet-5-6 --effort medium")
     expect(building.args.join(" ")).toContain("--model claude-opus-5-6 --effort medium")
     yield* turns.create(leading.token, { title: "Hard one", job: "tester", brief: "Look hard", model: "claude-opus-5-6", effort: "high" })
     // Naming another doesn't change that. A builder can edit files, and a tester can't.
     const hard = yield* call("Look hard")
-    expect(hard.args.join(" ")).toContain("--model sonnet --effort medium")
+    expect(hard.args.join(" ")).toContain("--model claude-sonnet-5-6 --effort medium")
     expect(hard.args.join(" ")).toContain("--permission-mode auto")
     expect(hard.args).toContain("Edit,Write,NotebookEdit")
     expect(building.args).not.toContain("Edit,Write,NotebookEdit")

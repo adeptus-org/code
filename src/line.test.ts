@@ -33,10 +33,9 @@ live("has helpers take turns in the order of the plan, each from the committed w
     expect(yield* of(turns, test.id)).toMatchObject({ inLine: { place: 2, thread: two.id, name: "Two", why: "waits" } })
     expect((yield* of(turns, one.id)).inLine).toBeUndefined()
 
-    // Those that only plan don't wait, and those that wait don't count as at work.
-    const plans = yield* Effect.forEach(["Read a", "Read b"], (brief) => turns.create(leading.token, { title: brief, job: "builder", mode: "plan", brief: brief + "\nHOLD" }))
-    const reading = [yield* call("Read a"), yield* call("Read b")]
-    expect(yield* Effect.flip(turns.create(leading.token, { title: "Read c", job: "builder", mode: "plan", brief: "Read c" }))).toContain("3 helpers of this crew are at work")
+    // Those that only plan don't wait, however many there are.
+    const plans = yield* Effect.forEach(["Read a", "Read b", "Read c"], (brief) => turns.create(leading.token, { title: brief, job: "builder", mode: "plan", brief: brief + "\nHOLD" }))
+    const reading = [yield* call("Read a"), yield* call("Read b"), yield* call("Read c")]
     expect((yield* received).filter(({ prompt }) => /Build two|Test both/.test(prompt))).toEqual([])
     yield* Effect.forEach(reading, release)
     for (const { id } of plans) yield* reach(turns, id, rests)

@@ -5,7 +5,7 @@ import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, H
 import { Accounts } from "./accounts.server"
 import { clip, toolsFor } from "./agent.server"
 import { claudeBrowser } from "./browser.server"
-import { builtInJobs, changeJob, completeJobs, crewLimit, isAway, isOwn, jobOf, mayDecide, newJobId, onlyReads, sameJobs, type JobChange, type JobWords } from "./crew"
+import { builtInJobs, changeJob, completeJobs, isAway, isOwn, jobOf, mayDecide, newJobId, onlyReads, sameJobs, type JobChange, type JobWords } from "./crew"
 import { eventsOf } from "./events"
 import { fixable, requestsOf, troubleOf } from "./groups"
 import { claudeGuard, guardEnv, mainRiskOf, movesFiles, real, riskOf } from "./guard.server"
@@ -89,7 +89,7 @@ interface Run {
   place?: Deferred.Deferred<void>
   /** For a thread that leads a conversation: why the line didn't move when it was last looked at, though nobody works
    * in the worktree. */
-  hold?: { readonly why: "edits" | "room" | "plan"; readonly reason: string; /** The plan that ran out. */ readonly limit?: Limit } | undefined
+  hold?: { readonly why: "edits" | "plan"; readonly reason: string; /** The plan that ran out. */ readonly limit?: Limit } | undefined
   /** True once the thread is being deleted, so nothing starts in it any more. */
   removed?: boolean
   /** Set from the moment a turn is asked for until it ends, so two follow-ups sent at once
@@ -748,7 +748,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
     // One request for the user at a time, so two that an agent sends together can't both find the
     // inbox free, which would hide the first.
     const asking = yield* Semaphore.make(1)
-    // One helper starts at a time, so that two asked for together can't both be the last that may.
+    // Helpers are started one after the other, though any number of them work at once, so that two calls
+    // together can't both act on what only one of them may, such as the model of a helper that waits.
     const hiring = yield* Semaphore.make(1)
     // One change of a crew at a time, since each starts from the one before.
     const crewing = yield* Semaphore.make(1)
@@ -1371,7 +1372,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
     const holdOf = (run: Run, entries: ReadonlyArray<Entry>, next: { readonly id: string; readonly log: Log } | undefined) => {
       const { mode, line } = promptsOf(entries).at(-1) ?? {}
       const { hold } = run
-      if (hold === undefined || hold.why === "room" || next === undefined || mode === "plan") return undefined
+      if (hold === undefined || next === undefined || mode === "plan") return undefined
       if (hold.why === "edits") return line?.thread !== next.id ? { thread: next.id, reason: hold.reason } : undefined
       // Nothing it does changes that a plan ran out, so it hears of it once for each turn that waits.
       const asked = next.log.entries.findLastIndex(({ event }) => event._tag === "prompt")
@@ -1412,10 +1413,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const asked = back?.prompt ?? (isParked(entries) ? cut?.prompt : undefined)
       if (asked === undefined) return Option.none<Request>()
       const lead = parentOf(entries)
-      const leader = lead === undefined ? undefined : runs.get(lead)
-      if (lead !== undefined && leader === undefined) return Option.none<Request>()
-      // Those that wait in the line see to that themselves.
-      if (leader && !asked.lined && Option.isNone(yield* Effect.option(refuseFull((yield* current(leader)).entries, "")))) return Option.none<Request>()
+      if (lead !== undefined && !runs.has(lead)) return Option.none<Request>()
       return Option.some<Request>({ ...(back ? afterRestart(asked) : resumption(asked, {}, lead === undefined)), hops: run.hops ?? 0, parent: lead })
     })
 
@@ -1698,7 +1696,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
     }
 
     /** The line of the commander with `entries`: who works in the worktree, whose work there isn't finished, and who waits, the
-     * next one first. `next` is who may start once the worktree is free, and `beside` who only plans. */
+     * next one first. `next` is who may start once the worktree is free. */
     const lineOf = Effect.fnUntraced(function* (entries: ReadonlyArray<Entry>) {
       const crew = conversationIn(entries) === undefined ? [] : yield* childrenOf(entries)
       const steps = planOf(entries).map(({ title }) => sameStep(title))
@@ -1722,8 +1720,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         return [{ ...helper, order: [helper.id === stuck?.id ? 0 : cutOff(entries) ? 1 : again ? 2 : 3, moment, moment > 0 && may === "read" ? 1 : 0, step < 0 ? steps.length : step, index] }]
       }).sort((a, b) => a.order.map((part, index) => part - b.order[index]!).find((difference) => difference !== 0) ?? 0)
       const next = works !== undefined || (stuck !== undefined && waiting[0]?.id !== stuck.id) ? undefined : waiting[0]
-      const beside = crew.filter(({ id, log }) => id !== works?.id && stateOf(log) === "running" && !isWaiting(log.entries))
-      return { works, stuck, waiting, next, beside }
+      return { works, stuck, waiting, next }
     })
 
     /** Lets the next helper in the line of thread `lead` start, once nobody works in the worktree and all in it is
@@ -1733,12 +1730,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       if (run === undefined || retired) return
       const { entries } = yield* current(run)
       const branch = conversationIn(entries)
-      const { stuck, next, beside } = yield* lineOf(entries)
+      const { stuck, next } = yield* lineOf(entries)
       const conversations = worktrees?.conversations
       const before = run.hold
       const out = next && (yield* heldBy(promptsOf(next.log.entries).at(-1)!))
       const hold: Run["hold"] = branch === undefined || next === undefined || conversations === undefined || next.run.place === undefined || next.run.halting || run.halting ? undefined
-        : out ? { why: "plan" as const, reason: `the ${planOut(out)}`, limit: out } : beside.length >= crewLimit ? { why: "room" as const, reason: "" } : yield* Effect.gen(function* () {
+        : out ? { why: "plan" as const, reason: `the ${planOut(out)}`, limit: out } : yield* Effect.gen(function* () {
         // Something can have started them just before this one asked.
         if (run.checking) yield* calm(lead)
         // Without its folder, the turn itself says what is wrong.
@@ -1770,7 +1767,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const run = runs.get(lead)
       if (run === undefined) return undefined
       const { entries } = yield* current(run)
-      const { works, stuck, waiting, beside } = yield* lineOf(entries)
+      const { works, stuck, waiting } = yield* lineOf(entries)
       const index = waiting.findIndex((helper) => helper.id === id)
       if (index < 0) return undefined
       const behind = (helper: { readonly id: string; readonly log: Log }, why: InLine["why"]): InLine => ({ place: index + 1, thread: helper.id, name: nameOf(helper.log.entries), why })
@@ -1778,7 +1775,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       if (works) return behind(works, "works")
       if (stuck && stuck.id !== id) return behind(stuck, "stuck")
       if (run.hold?.limit) return { place: 1, thread: lead, name: `the ${planNames[run.hold.limit.provider]} plan`, why: "plan", limit: run.hold.limit } satisfies InLine
-      if (run.hold?.why === "room" && beside[0]) return behind(beside[0], "room")
       return run.hold?.why === "edits" ? { place: 1, thread: lead, name: "the commander", why: "edits" } satisfies InLine : undefined
     })
     /** What a commander is told of helper `id` that it just gave work. */
@@ -1803,7 +1799,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         Match.when("stuck", () => `the work of "${line.name}" (thread ${line.thread}) isn't finished`),
         // `out` above has said so.
         Match.when("plan", () => "its plan ran out"),
-        Match.when("room", () => `${crewLimit} other helpers are at work`),
         Match.when("edits", () => `your worktree isn't ready: ${hold?.reason ?? "it has changes that aren't committed"}`),
         Match.exhaustive,
       )
@@ -2836,12 +2831,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       return (open.find(({ at }) => newest.has(at)) ?? open[0])?.at
     })
 
-    /** Refuses to start one more helper of the thread with `entries` while as many work as may. */
-    const refuseFull = Effect.fnUntraced(function* (entries: ReadonlyArray<Entry>, then: string) {
-      const busy = (yield* childrenOf(entries)).filter(({ log }) => stateOf(log) === "running" && !isWaiting(log.entries))
-      if (busy.length >= crewLimit) return yield* Effect.fail(`${busy.length} helpers of this crew are at work, and at most ${crewLimit} may be: ${busy.map(({ log }) => `"${nameOf(log.entries)}"`).join(", ")}. ${then}`)
-    })
-
     /** Refuses a message from agent `from` that would start a stopped helper again. Only its commander can
      * do that, and once the person has stopped it, only after they wrote to the commander again. */
     const refuseStopped = Effect.fnUntraced(function* (from: string, to: string, job: boolean) {
@@ -2920,12 +2909,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         yield* changed
         return "Queued for the next turn. Stop or server restart cancels queued messages." + (asks ? " " + thenWait : "")
       }
-      // It would start. An answer may, or the helper that asked would wait for ever.
-      const lead = by === "agent" && answers === undefined && (yield* helps(to)) ? runs.get(receiver.parent!) : undefined
-      // One that waits in line isn't at work.
-      if (lead && !lines) yield* refuseFull((yield* current(lead)).entries, job
-        ? "So this was not sent. Send it again once one of their results has come: end your turn when you have nothing else to do."
-        : "So this was not sent, since it would start another. Go on without it, and say in your final reply what stays open.")
       const id = yield* follow(to, prompt, { mode, model: receiver.model, effort: receiver.effort ?? defaultEffort }, { hops, forwarded: true, from: [message], parent, senders: job || answers !== undefined ? [] : [from] })
       yield* Effect.andThen(pass, yours ? changed : Effect.void)
       return by === "person" ? id : job ? yield* startNote(from, id) : asks ? "Sent. " + thenWait : "Sent. The thread answers it in a turn of its own."
@@ -2972,8 +2955,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const how = testsOnly ? "build" : mode ?? asked.mode
       const conversation = conversationIn(entries)
       const lines = conversation !== undefined && how !== "plan"
-      // One that waits in line isn't at work.
-      if (!lines) yield* refuseFull(entries, "So this one was not started. Start it once one of their results has come: end your turn when you have nothing else to do.")
       const plansNow = yield* plans
       const isGone = (model: Model) => isAway(model, { providers: { claude: true, codex: true }, plans: plansNow })
       const planOfModel = (model: Model) => `the user's ${planNames[providerOf(model)]} plan isn't connected`
@@ -3128,7 +3109,6 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const since = Math.max(entries.findLast(({ event }) => event._tag === "prompt")?.began ?? 0, cut?.at ?? 0)
       if (writtenAt(lead.entries) <= since) return yield* Effect.fail("Not yet: the user decides this, and they haven't written since. Ask them with ask_user whether to wait or which model to use. Their answer arrives as your next prompt.")
       if (isGone(model)) return yield* Effect.fail(`The user's ${planNames[providerOf(model)]} plan isn't connected, so nothing runs on ${pinnedModel(model)}. Ask them for another model.`)
-      if (!asked.lined) yield* refuseFull(lead.entries, "Try again once one of their results has come.")
       const unread = run.unread = run.inbox?.splice(0) ?? []
       const again = Effect.suspend(() => begin(id, run, { ...resumption(asked, { model: pinnedModel(model), ...(effort && { effort }) }), hops: lead.run.hops ?? 0, parent: lead.id }))
       yield* (waits ? Effect.andThen(halt(id, run, "commander"), again) : again).pipe(

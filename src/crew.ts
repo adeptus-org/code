@@ -4,14 +4,11 @@ import { defaultEffort, pinnedModel, providerOf, type Effort, type Job, type Job
 // The jobs of a crew: who may help a commander, on which model, and what each may do. The server enforces
 // them when a helper starts, and tells the commander about them with each of its turns.
 
-/** How many helpers of a conversation may work at the same time. */
-export const crewLimit = 3
-
 /** The jobs that every crew has. A crew that was saved keeps only what a person can set of these: whether each is on,
  * and its model. */
 export const builtInJobs: Jobs = [
   { id: "builder", name: "Builder", does: "Makes a change, with its tests and its docs, and commits it.", on: true, may: "change", starts: "commander" },
-  { id: "tester", name: "Tester", does: "Tests what was changed the way a user would, and reports what is wrong with the steps to see it.", on: true, runs: { model: "sonnet", effort: "medium" }, may: "read", starts: "builders" },
+  { id: "tester", name: "Tester", does: "Tests what was changed the way a user would, and reports what is wrong with the steps to see it.", on: true, runs: { model: "claude-sonnet-5-6", effort: "medium" }, may: "read", starts: "builders" },
   { id: "reviewer", name: "Reviewer", does: "Reads all that was changed, and reports mistakes, risks and what could be simpler.", on: false, may: "read", starts: "merge" },
 ]
 /** What the person reads of a job, where `does` is what its helper is told. Of a job of their own it is the same. */

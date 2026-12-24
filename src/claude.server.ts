@@ -119,7 +119,9 @@ const limitLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union(
 ])))
 /** The windows that are for all models. The others are for a family, or for what only the turn's own model is known to use. */
 const shared = ["five_hour", "seven_day", "overage"]
-const familyOf = (window: string): ReadonlyArray<Model> | undefined => window === "seven_day_opus" ? [defaultOpus] : window === "seven_day_sonnet" ? ["sonnet"] : undefined
+const opuses: ReadonlyArray<Model> = [defaultOpus]
+const sonnets: ReadonlyArray<Model> = ["claude-sonnet-5-6", "sonnet"]
+const familyOf = (window: string) => window === "seven_day_opus" ? opuses : window === "seven_day_sonnet" ? sonnets : undefined
 
 /** Follows what a turn on `model` says of its plan. `add` answers with what ran out if `line` ends the turn for that, and
  * `out` with what the plan last refused. */
@@ -144,8 +146,8 @@ const makePlanWatch = (model: Model) => {
     // A 429 can also mean that the service is busy, and any other error isn't about the plan.
     if (!told?.is_error || (told.api_error_status ?? 429) !== 429) return
     const [, what] = /^You've (?:hit|reached) your ([^·]*?)limit/i.exec(told.result?.trim() ?? "") ?? []
-    const family: Model | undefined = /opus/i.test(what ?? "") ? defaultOpus : /sonnet/i.test(what ?? "") ? "sonnet" : undefined
-    return refused ?? (what === undefined ? undefined : family ? { models: [family] } : {})
+    const family = /opus/i.test(what ?? "") ? opuses : /sonnet/i.test(what ?? "") ? sonnets : undefined
+    return refused ?? (what === undefined ? undefined : family ? { models: family } : {})
   }
   return { add, out: () => refused }
 }

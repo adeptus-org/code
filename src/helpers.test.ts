@@ -290,9 +290,9 @@ live("delivers after a restart what was still owed, and not what was already act
     yield* four.shutdown
   }))
 
-live("starts at most three helpers of a crew at once, also by a message", () =>
+live("has as many helpers of a crew at work at once as are asked for, also by a message", () =>
   Effect.gen(function* () {
-    const { server, received, turn, finish } = yield* setup()
+    const { server, turn, finish } = yield* setup()
     const turns = yield* server
     yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
@@ -300,27 +300,11 @@ live("starts at most three helpers of a crew at once, also by a message", () =>
     const first = yield* turns.create(lead.token, job(1))
     yield* finish(yield* turn("Do job 1"), "Did it")
     yield* settled(turns, first.id, "done")
-    // Asked for together, only as many start as may.
-    const asked = yield* Effect.forEach([2, 3, 4, 5], (n) => Effect.exit(turns.create(lead.token, job(n))), { concurrency: "unbounded" })
-    expect(asked.filter(Exit.isSuccess)).toHaveLength(3)
-    const refused = yield* Effect.flip(turns.create(lead.token, job(6)))
-    expect(refused).toContain("at most 3 may be")
-    expect(refused).toContain("once one of their results has come")
-    // One at rest can't start either, and nobody else can start it.
-    expect(yield* Effect.flip(turns.message(lead.token, first.id, "Once more"))).toContain("this was not sent")
-    const busy = (yield* turns.list).filter(({ parent, state }) => parent !== undefined && state === "running")
-    const other = yield* turn(busy[0]!.title.replace("Job", "Do job"))
-    expect(yield* Effect.flip(turns.message(other.token, first.id, "Which one?", true))).toContain("this was not sent")
-    // One at work still gets its messages, and another conversation has its own three.
-    expect(yield* turns.message(lead.token, busy[1]!.id, "Mind the tests")).toContain("Queued")
-    yield* turns.start("Second conversation", build)
-    yield* turns.create((yield* turn("Second conversation")).token, { title: "Elsewhere", job: "builder", brief: "Do it elsewhere" })
-    // Once one is done, the next can start.
-    yield* finish(other, "Done")
-    yield* settled(turns, busy[0]!.id, "done")
+    const others = yield* Effect.forEach([2, 3, 4, 5, 6], (n) => turns.create(lead.token, job(n)), { concurrency: "unbounded" })
     yield* turns.message(lead.token, first.id, "Once more")
-    yield* turn("Once more")
-    expect((yield* received).some(({ prompt }) => prompt.includes("Do job 6"))).toBe(false)
+    // Each has its CLI at work while the others still are.
+    yield* Effect.forEach(["Do job 2", "Do job 3", "Do job 4", "Do job 5", "Do job 6", "Once more"], (part) => turn(part))
+    expect(yield* Effect.forEach([first, ...others], ({ id }) => state(turns, id))).toEqual(Array(6).fill("running"))
   }))
 
 live("lets a question's answer start its helper, though three others work", () =>
@@ -364,8 +348,8 @@ live("starts only jobs that are on, on the model that is set for them, and tells
     // A tester's model is always the one that is set, whatever the commander names, and it isn't a plan.
     const summary = (helper: string) => Option.getOrThrow(turns.get(helper))
     const tester = yield* turns.create(lead.token, { title: "Test", brief: "Test it", job: "tester", model: "claude-opus-5-6", effort: "high", mode: "plan" })
-    expect(tester.note).toContain("It runs on sonnet at medium effort, which the user set for the job Tester. That wins over what you named.")
-    expect(yield* summary(tester.id)).toMatchObject({ model: "sonnet", effort: "medium", mode: "build", job: { id: "tester", name: "Tester" } })
+    expect(tester.note).toContain("It runs on claude-sonnet-5-6 at medium effort, which the user set for the job Tester. That wins over what you named.")
+    expect(yield* summary(tester.id)).toMatchObject({ model: "claude-sonnet-5-6", effort: "medium", mode: "build", job: { id: "tester", name: "Tester" } })
     expect((yield* turn("Test it")).prompt).toContain("Your job is Tester: Tests what was changed")
     expect(yield* Effect.flip(turns.setJob(id, "tester", { model: "commander" }))).toContain("always runs on the model that is set here")
     // Until one is set, the commander's word counts for a builder.
@@ -385,7 +369,7 @@ live("starts only jobs that are on, on the model that is set for them, and tells
     const two = yield* start
     const { jobs } = yield* Option.getOrThrow(two.turns.open(id))
     expect(jobs?.usual).toBe(false)
-    expect(jobs?.list.map(({ id, on, runs }) => [id, on, runs?.model, runs?.effort])).toEqual([["builder", true, "claude-opus-5-6", "high"], ["tester", false, "sonnet", "medium"], ["reviewer", false, undefined, undefined]])
+    expect(jobs?.list.map(({ id, on, runs }) => [id, on, runs?.model, runs?.effort])).toEqual([["builder", true, "claude-opus-5-6", "high"], ["tester", false, "claude-sonnet-5-6", "medium"], ["reviewer", false, undefined, undefined]])
     yield* two.turns.reply(id, "Go on", build)
     const next = yield* turn("Go on")
     expect(next.prompt).toContain("these are the jobs of your crew now")
