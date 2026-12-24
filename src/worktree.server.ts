@@ -15,6 +15,9 @@ import type { Check } from "./threads"
 // A conversation is a thread that a person started, with its helpers. One that began while the switch
 // was on has a worktree and a branch too, made from the main branch. Its builders then start from that
 // branch and merge into it, and only the person merges the conversation into the main branch.
+//
+// That was so until helpers began to share the conversation's worktree. Now its builders work there one after
+// another, and commit on its branch themselves. A builder that has a worktree of its own from before keeps it.
 
 /** Where the worktrees are, from the repository's root. Inside it, so `.gitignore` leaves them out
  * and the watcher of the main checkout sees them too. */
@@ -349,8 +352,7 @@ export interface Landed {
 
 export interface WorktreesOptions {
   readonly root?: string
-  /** The commands that must pass before work is merged. Only the first runs on what a builder merges into
-   * its conversation: the others run on the conversation as a whole. */
+  /** The commands that must pass before work is merged, or before a conversation's next builder starts. */
   readonly checks?: ReadonlyArray<ReadonlyArray<string>>
 }
 
@@ -627,6 +629,15 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       )
 
     const held = (reason: string): Landed => ({ ok: false, reason })
+    /** Runs all checks in `cwd`, and answers with what to say of the first that fails. */
+    const runChecks = Effect.fnUntraced(function* (cwd: string, ran: Array<Check>, restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) {
+      for (const check of checks) {
+        const failed = yield* restore(failure(check, cwd))
+        const command = check.join(" ")
+        if (Option.isSome(failed)) return { ...held(failed.value.reason), checks: [...ran, { command, ok: false, error: failed.value.error?.trim().slice(0, 500) }] } satisfies Landed
+        ran.push({ command, ok: true })
+      }
+    })
     // The markers stay for the builder, who may edit, add and commit, but not merge.
     const conflicted = (target: string, files: ReadonlyArray<string>) =>
       held(`It conflicts with ${target} in ${files.join(", ")}.${resolveMarkers}`)
@@ -700,12 +711,8 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
             return held(`${target} could not be merged into it: ${said(merged)}`)
           }
           const ran: Array<Check> = []
-          for (const check of lead === "" ? checks : checks.slice(0, 1)) {
-            const failed = yield* restore(failure(check, cwd))
-            const command = check.join(" ")
-            if (Option.isSome(failed)) return { ...held(failed.value.reason), checks: [...ran, { command, ok: false, error: failed.value.error?.trim().slice(0, 500) }] }
-            ran.push({ command, ok: true })
-          }
+          const failed = yield* runChecks(cwd, ran, restore)
+          if (failed !== undefined) return failed
           // What was checked is what is merged, so a check may not leave edits behind.
           if (!(yield* clean(cwd))) return held("The checks changed files that git tracks. Commit those changes, or undo them.")
           const commit = (yield* git(cwd, "rev-parse", "HEAD")).out
@@ -730,12 +737,12 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       })
     }
 
-    /** Commits what a deleted thread left in `cwd`. Its agent was just stopped, so a git of it can still be at work
+    /** Commits what a deleted thread, or one that is set aside, left in `cwd`. Its agent was just stopped, so a git of it can still be at work
      * there for a moment, or have left its lock behind. */
-    const save = Effect.fnUntraced(function* (cwd: string) {
+    const save = Effect.fnUntraced(function* (cwd: string, title = "Unfinished work of a deleted thread") {
       for (let tries = 1; ; tries++) {
         const added = yield* git(cwd, "add", "-A")
-        const saved = added.ok ? yield* git(cwd, "commit", "--no-verify", "-m", "Unfinished work of a deleted thread") : added
+        const saved = added.ok ? yield* git(cwd, "commit", "--no-verify", "-m", title) : added
         if (saved.ok || tries === 10 || !saved.err.includes("index.lock")) return saved
         yield* unlock(cwd)
         yield* Effect.sleep("400 millis")
@@ -1152,7 +1159,117 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       if ((yield* git(root, "worktree", "remove", cwd)).ok) yield* git(root, "config", "--unset", `branch.${branch}.port`)
     }, Effect.uninterruptible)
 
-    const conversations = { adopt, begin, reopen, home, discard, survey, facts, unsaved, unready, check, prepare, deliver, already, away, arrive, arrived, retire }
+    const names = ({ out }: Answer) => out.split("\0").filter(Boolean)
+    /** The files in `cwd` that aren't as its newest commit has them, and that git doesn't ignore. */
+    const changedIn = (cwd: string) => Effect.map(git(cwd, "status", "--porcelain", "--no-renames", "-z"), (answer) => answer.ok ? answer.out.split("\0").filter(Boolean).map((line) => line.trim().replace(/^\S{1,2} +/, "")) : undefined)
+    const few = (files: ReadonlyArray<string>) => files.slice(0, 10).join(", ") + (files.length > 10 ? ` and ${files.length - 10} more` : "")
+
+    /** Where the branch of the conversation of thread `id` is, and why no other helper can start in its worktree, if
+     * so: what is there belongs to somebody. */
+    const spot = Effect.fn("Conversations.spot")(function* (id: string, branch: string) {
+      const cwd = path(id)
+      const head = (yield* commitOf(root, "refs/heads/" + branch)) ?? ""
+      const [at, merging, files] = [yield* branchAt(cwd), yield* midMerge(cwd), yield* changedIn(cwd)]
+      const wrong = at !== branch ? `it isn't on its branch, ${branch}, but on ${at || "no branch"}`
+        : files === undefined ? "git gives no answer there"
+        : merging ? "it has a merge that isn't finished"
+        : files.length > 0 ? `it has changes that aren't committed: ${few(files)}` : undefined
+      return { head, wrong }
+    })
+
+    /** Whether a builder's work in the worktree of the conversation of thread `id` is finished: committed on its branch,
+     * after `since`, and past all checks. Only the checks can be interrupted, as in `land`. */
+    const verify = Effect.fn("Conversations.verify")(function* (id: string, branch: string, since: string, restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>): Effect.fn.Return<Landed> {
+      const cwd = path(id)
+      if (!(yield* exists(join(cwd, ".git")))) return held("The conversation's worktree is gone.")
+      yield* unlock(cwd)
+      const at = yield* branchAt(cwd)
+      if (at !== branch) return held(`The worktree isn't on this conversation's branch, ${branch}, but on ${at || "no branch"}, at commit ${(yield* git(cwd, "rev-parse", "--short", "HEAD")).out}. If that commit has the work, switch to ${branch} and run git merge with it there.`)
+      const head = yield* commitOf(cwd, "HEAD")
+      if (head === undefined) return held("Git gives no answer in the conversation's worktree.")
+      const unmerged = names(yield* git(cwd, "diff", "--name-only", "--diff-filter=U", "-z"))
+      if (unmerged.length > 0) return held(`It left a merge with conflicts in ${few(unmerged)}. Resolve them, then git add and git commit.`)
+      if (yield* midMerge(cwd)) return held("It left a merge that isn't finished. Run git commit.")
+      const files = yield* changedIn(cwd)
+      if (files === undefined || files.length > 0) return held(`It left uncommitted changes: ${few(files ?? [])}. They need to be committed, or undone.`)
+      if (since === head) return { ok: true }
+      if (since !== "" && !(yield* contains(cwd, since, "HEAD"))) return held(`It changed commits that were there before it, which others work from: ${since.slice(0, 7)} isn't in ${branch} any more. Bring that back, and add commits after it instead.`)
+      const ran: Array<Check> = []
+      const failed = yield* runChecks(cwd, ran, restore)
+      if (failed !== undefined) return failed
+      if (!(yield* clean(cwd))) return held("The checks changed files that git tracks. Commit those changes, or undo them.")
+      if ((yield* commitOf(cwd, "HEAD")) !== head) return held("The branch changed while the checks ran.")
+      return { ok: true, commit: head.slice(0, 7), ...(since !== "" && { base: since }) }
+    })
+
+    /** What a turn left in the worktree of the conversation of thread `id`, which was clean and on its branch at `from`:
+     * the branch's newest commit, the files that differ, and what of the checkout itself moved. */
+    const leftIn = Effect.fn("Conversations.leftIn")(function* (id: string, branch: string, from: string, cut = false) {
+      const cwd = path(id)
+      if (cut) yield* gitRuns(cwd).pipe(Effect.repeat({ while: (runs) => runs, times: 12, schedule: Schedule.spaced("250 millis") }))
+      const to = (yield* commitOf(root, "refs/heads/" + branch)) ?? from
+      const at = yield* branchAt(cwd)
+      const now = (yield* commitOf(cwd, "HEAD")) ?? to
+      const committed = now === from ? [] : names(yield* git(cwd, "diff", "--no-renames", "--name-only", "-z", from, now))
+      const moved = at !== branch ? `The worktree is no longer on ${branch}, but on ${at || "no branch"}, at commit ${now.slice(0, 7)}. ${branch} is at ${to.slice(0, 7)}.`
+        : to !== from ? `${branch} moved from commit ${from.slice(0, 7)} to ${to.slice(0, 7)}.` : undefined
+      return { to, files: [...new Set([...committed, ...(yield* changedIn(cwd)) ?? []])].sort(), ...(moved !== undefined && { moved }) }
+    })
+
+    /** Takes back what a builder did in the worktree of the conversation of thread `id`: commits what is `unfinished`
+     * there, and then undoes that and all commits of its `ranges` in one more. What the commits of others say stays.
+     * If that conflicts, it says so and has changed nothing: git makes the files first without touching any. */
+    const setAside = Effect.fn("Conversations.setAside")(function* (id: string, branch: string, ranges: ReadonlyArray<{ readonly from: string; readonly to: string }>, title: string) {
+      const cwd = path(id)
+      yield* mend(cwd)
+      if ((yield* branchAt(cwd)) !== branch) return yield* Effect.fail(`The worktree isn't on ${branch}. Switch it back first.`)
+      if (yield* midMerge(cwd)) return yield* Effect.fail("The worktree has a merge that isn't finished. Run git merge --abort there first, or have the helper finish it.")
+      const [head, files] = [yield* commitOf(cwd, "HEAD"), yield* changedIn(cwd)]
+      if (head === undefined || files === undefined) return yield* Effect.fail("Git gives no answer there now. Try again in a moment.")
+      const target = yield* targetFor(id, branch)
+      const theirs = new Set<string>()
+      for (const { from, to } of ranges) if (from !== to) {
+        const listed = yield* git(cwd, "rev-list", "--first-parent", to, "^" + from)
+        if (!listed.ok) return yield* Effect.fail("Git can't tell which commits are its own: " + said(listed))
+        for (const commit of listed.out.split("\n").filter(Boolean)) theirs.add(commit)
+      }
+      // Newest first, and only what the branch still has: a commit can have been replaced by another.
+      const all = (yield* git(cwd, "rev-list", "--topo-order", "--parents", "HEAD", ...(target === "" ? [] : ["^refs/heads/" + target]))).out.split("\n").map((line) => line.split(" "))
+      const undone: Array<string> = []
+      let tree = head
+      for (const [commit = "", parent, other] of all) {
+        if (!theirs.has(commit) || parent === undefined) continue
+        // A merge that brought in others' commits isn't its work, and undoing one would keep those out for good.
+        if (other !== undefined) continue
+        const made = yield* git(cwd, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "--merge-base=" + commit, tree, parent)
+        if (!made.ok) return yield* Effect.fail(`Commit ${commit.slice(0, 7)} can't be taken back, because later commits changed the same lines in ${few([...new Set(names(made).slice(1))]) || "its files"}. Nothing was changed.`)
+        const [wrote = ""] = names(made)
+        // The next one is merged into a commit, not a tree.
+        const step = yield* git(cwd, "commit-tree", wrote, "-p", head, "-m", "step")
+        if (!step.ok) return yield* Effect.fail("Git could not take its work back: " + said(step))
+        tree = step.out
+        undone.push(commit)
+      }
+      if (files.length > 0) {
+        const saved = yield* save(cwd, `Unfinished work of "${title}"`)
+        if (!saved.ok) {
+          yield* git(cwd, "reset")
+          return yield* Effect.fail("Its unfinished work could not be committed: " + said(saved))
+        }
+        undone.unshift((yield* commitOf(cwd, "HEAD")) ?? "")
+      }
+      if (undone.length === 0) return undefined
+      const last = yield* git(cwd, "commit-tree", tree + "^{tree}", "-p", "HEAD", "-m", `Set aside "${title}"`, "-m", undone.map((commit) => `This reverts commit ${commit}.`).join("\n"))
+      const moved = last.ok ? yield* advance(cwd, last.out) : last
+      if (!moved.ok) {
+        // Its files are as they were, only not committed.
+        if (files.length > 0) yield* git(cwd, "reset", head)
+        return yield* Effect.fail("Its work could not be taken back: " + said(moved))
+      }
+      return { commit: last.out, undone: undone.length }
+    }, Effect.uninterruptible)
+
+    const conversations = { spot, verify, leftIn, setAside, adopt, begin, reopen, home, discard, survey, facts, unsaved, unready, check, prepare, deliver, already, away, arrive, arrived, retire }
     /** Runs `use`, which changes the main folder, while no merge does. */
     const still = <A, E, R>(use: Effect.Effect<A, E, R>) => alone(root, use)
     return { path, modules, still, open, unfinishedMerge, land, remove, target, checks: checks.map((check) => check.join(" ")), conversations }
