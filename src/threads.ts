@@ -108,8 +108,6 @@ export const Conversation = Schema.Struct({
   away: Schema.optional(Schema.Boolean),
 })
 export type Conversation = typeof Conversation.Type
-/** Why nothing more is known of a conversation for a moment, between its last turn and its checks. */
-export const unchecked = "It hasn't been checked yet."
 
 /** Merges the conversation that `thread` leads into the main branch. `head` is the commit the person was shown,
  * so a page that is behind can't merge anything else. It answers with the merge commit, or with "" when the

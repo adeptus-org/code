@@ -1,8 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { tabsOf } from "./groups"
-import { changedBy, checkIn, checkNote, distance, firstOf, headlineOf, holdOf, mainView, mergeWords, standsOf, unpushedWords } from "./main"
+import { changedBy, checkIn, checkNote, distance, firstOf, headlineOf, holdOf, mainView, mergeWords, standsOf, unchecked, unpushedWords } from "./main"
 import { thread as plain } from "./threads.fake"
-import { unchecked } from "./threads"
 import type { Conversation, FileChange, HelperChanges, Piece, ThreadSummary } from "./threads"
 
 const conversation = (more: Partial<Conversation> = {}): Conversation => ({ branch: "a-branch", target: "main", state: "ready", head: "h", ahead: 6, behind: 1, tries: 0, merges: [], left: [], ...more })

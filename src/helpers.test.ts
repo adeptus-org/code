@@ -632,6 +632,8 @@ live("has a helper wait for the thread it asked, and go on with its job once tha
     expect(kinds).toEqual([["question", theme.id, form.id], ["reply", form.id, theme.id]])
     // What comes of the answer is still the commander's to hear.
     yield* finish(answered, "The switch uses theme")
+    // Only then does the commander's turn end, or it gets the form's result alone, and this one a turn later.
+    yield* settled(turns, theme.id, "done")
     yield* finish(yield* turn("I asked"), "Fine")
     expect((yield* turn("The switch uses theme")).prompt).toContain(results)
   }), 60_000)

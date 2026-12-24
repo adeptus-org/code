@@ -1,6 +1,6 @@
 import { Match } from "effect"
 import { byHealth, heldReason, tabsOf, type Crew } from "./groups"
-import { unchecked, type Conversation, type HelperChanges, type MainBranch, type ThreadSummary } from "./threads"
+import type { Conversation, HelperChanges, MainBranch, ThreadSummary } from "./threads"
 
 // What the app says about a conversation with a branch of its own, and about the main branch.
 
@@ -9,6 +9,8 @@ const firstLine = (title: string) => title.trim().split("\n")[0]!
 /** Names in a sentence. */
 const list = (names: ReadonlyArray<string>) => names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names.at(-1)
 
+/** Why nothing more is known of a conversation for a moment, between its last turn and its checks. */
+export const unchecked = "It hasn't been checked yet."
 /** Why a conversation isn't ready, in a few words. `line` is what a failed check said. */
 export const holdOf = (why = "It isn't ready"): { readonly why: string; readonly line?: string | undefined } => {
   // A path has dots of its own, so the sentence ends where one is followed by a space.

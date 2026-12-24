@@ -12,14 +12,14 @@ import { choiceArgs, claudeCommand, claudeTurn, readArgs } from "./claude.server
 import { codexTurn } from "./codex.server"
 import { continuation } from "./history.server"
 import { actsOf, briefOf, circlesIn, actionsOf, goalsOf, limitIn, pulseOf, strayedIn, troublesIn } from "./health"
-import { checkNote, maxTries } from "./main"
+import { checkNote, maxTries, unchecked } from "./main"
 import { lastSentence, previewLine } from "./markdown"
 import { sameStep } from "./plan"
 import { agentHeader, exchangesOf, namedIn, readPrompt, type Message, type Notice, type Result } from "./prompt"
 import { WorkingTree } from "./tree.server"
 import { doingNow } from "./step"
 import { backgroundCommands, feeds, pulsesWire, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
-import { defaultEffort, lesserMode, providerOf, unchecked, type Ask, type Conversation, type ConversationMerge, type CrewView, type HelperName, type OpenThread, type Passed, type PlanStep, type Pulse, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
+import { defaultEffort, lesserMode, providerOf, type Ask, type Conversation, type ConversationMerge, type CrewView, type HelperName, type OpenThread, type Passed, type PlanStep, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
 import { branchOf, inTheWay, makeWorktrees, resolveMarkers, worktreesDir, type Facts, type Home, type Worktrees } from "./worktree.server"
 
 interface Log {
@@ -62,8 +62,6 @@ interface Run {
   facts?: Facts
   /** The merges that git was asked about for that. */
   asked?: ReadonlyArray<string>
-  /** How many times work had ended in it by then, as `endsOf` counts. */
-  ends?: number
   read?: string
   /** The checks of that conversation, and the merge after them. Whatever starts in its crew ends them. */
   checking?: { fiber?: Fiber.Fiber<void> } | undefined
@@ -281,10 +279,6 @@ const closedOf = (entries: ReadonlyArray<Entry>, crew: ReadonlyArray<Log>) => {
     Match.orElse(() => false),
   )) && !crew.some((log) => askOf(log.entries) !== undefined && (askedAtOf(log.entries) ?? 0) > event.at)
 }
-/** How many times work ended in a conversation. What git said before the newest one is out of date. */
-const endsOf = (entries: ReadonlyArray<Entry>, crew: ReadonlyArray<{ readonly log: Log }>) =>
-  [entries, ...crew.map(({ log }) => log.entries)].reduce((sum, entries) =>
-    sum + entries.filter(({ event }) => event._tag === "done" || event._tag === "failed" || event._tag === "landed").length, 0)
 
 /** A commander's newest plan and report. */
 const planOf = (entries: ReadonlyArray<Entry>) => {
@@ -1121,14 +1115,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** Asks git where the conversation that thread `id` leads stands, and keeps that for the page. */
     const look = Effect.fnUntraced(function* (id: string, run: Run) {
       const { entries } = yield* current(run)
-      const crew = yield* childrenOf(entries)
-      const ends = endsOf(entries, crew)
-      const builders = crew.flatMap(({ id, log }) => promptsOf(log.entries)[0]?.worktree && !briefOf(log.entries)?.testsOnly ? [id] : [])
+      const builders = (yield* childrenOf(entries)).flatMap(({ id, log }) => promptsOf(log.entries)[0]?.worktree && !briefOf(log.entries)?.testsOnly ? [id] : [])
       const merges = mergingOf(entries).merges.map(({ commit }) => commit)
       const facts = yield* worktrees!.conversations!.facts(id, conversationIn(entries)!, merges, builders)
-      const same = JSON.stringify(facts) === JSON.stringify(run.facts) && run.ends === ends
+      const same = JSON.stringify(facts) === JSON.stringify(run.facts)
       run.facts = facts
-      run.ends = ends
       run.asked = merges
       if (!same) yield* changed
       return facts
@@ -1268,8 +1259,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const heads = yield* worktrees.conversations.heads
       // Git is only asked here, so several at once, or forty conversations would take a minute after a start.
       const seen = yield* Effect.forEach(all, ({ id, run, entries, branch }) => Effect.gen(function* () {
-        const helpers = yield* childrenOf(entries)
-        const crew = [endsOf(entries, helpers), ...helpers.map(({ id }) => heads.get(branchOf(id)))]
+        const crew = (yield* childrenOf(entries)).map(({ id }) => heads.get(branchOf(id)))
         const now = () => [heads.get(branch), run.facts && heads.get(run.facts.target), edited(id), mergingOf(entries).merges.length, ...crew].join(" ")
         if (run.facts && run.read === now()) return []
         const facts = yield* Effect.option(look(id, run))
@@ -1368,14 +1358,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const nothing = facts === undefined ? over : facts.ahead === 0 && facts.clean
       const ready = checked?.ok === true && checked.head === facts?.head && facts?.clean === true
       const state = stateOf(log)
-      // What a turn did since git was asked could be anything, so nothing is called over or ready before it was asked again.
-      const outdated = facts !== undefined && run.ends !== endsOf(entries, yield* childrenOf(entries))
       const [now, why] = Match.value({ crew, state }).pipe(
         Match.withReturnType<readonly [Conversation["state"], string?]>(),
         Match.when(() => pending !== undefined, () => ["merging"]),
         Match.when(() => run.checking !== undefined, () => ["checking"]),
         Match.when({ crew: "works" }, () => ["working"]),
-        Match.when(() => outdated && (nothing || ready), () => ["working"]),
         Match.when(() => nothing, () => [merges.length > 0 ? "merged" : "unchanged"]),
         // Only git knows what it changed.
         Match.when(() => facts === undefined, () => ["working"]),
@@ -1625,7 +1612,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         } : undefined
         const ask = askOf(log.entries)
         /** Only the person merges a conversation, so in one a helper whose work is in its branch is just finished. */
-        const inOne = (pulse: Pulse): Pulse => worktree?.helps && pulse.health.word === "Done" ? { ...pulse, health: { ...pulse.health, word: "Finished", reason: "" } } : pulse
+        const inOne = (pulse: ReturnType<typeof pulseOf>): typeof pulse => worktree?.helps && pulse.health.word === "Done" ? { ...pulse, health: { ...pulse.health, word: "Finished", reason: "" } } : pulse
         const stopped = state === "stopped" ? haltOf(log.entries) : undefined
         const waiting = last?.event._tag === "waiting"
         const failure = state === "failed" ? reasonOf(log.entries) ?? "The agent reported an error." : undefined
