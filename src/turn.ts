@@ -1,6 +1,6 @@
 import { Cause, Clock, Context, Deferred, Effect, FiberHandle, Layer, Match, Option, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
 import type { RefreshStatus } from "@adeptus/core/web"
-import { Decision, Message, Notice, readPrompt, Result, Stopped, type Asked } from "./prompt"
+import { Decision, Message, Notice, readPrompt, Result, Stopped, Unready, type Asked } from "./prompt"
 import { Actions, Ask, Check, defaultEffort, Effort, Merged, Mode, Model, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type FileChange, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
@@ -47,9 +47,8 @@ export const TurnEvent = Schema.Union([
     // True when the turn runs in the thread's own worktree. A build turn there that ends well
     // isn't over until `landed` says what became of its work.
     worktree: Schema.optional(Schema.Boolean),
-    // True when the server started this turn only to say why the conversation can't be merged yet, as the
-    // newest `checked` before it says.
-    check: Schema.optional(Schema.Boolean),
+    // Set when the server started this turn only to say why the conversation can't be merged yet.
+    unready: Schema.optional(Unready),
     // On the first turn of a thread: the branch of the conversation that it leads or helps. The person merges
     // that branch as a whole. Without one, the thread is from before conversations had a branch, and stays so.
     conversation: Schema.optional(Schema.String),
@@ -106,6 +105,8 @@ export const TurnEvent = Schema.Union([
   }),
   // The person put it away, or took it back.
   Schema.TaggedStruct("away", { away: Schema.Boolean }),
+  // The person closed the thread's tab, or it is back because they opened the thread. `at` is when, by the clock.
+  Schema.TaggedStruct("closed", { closed: Schema.Boolean, at: Schema.Number }),
   // The thread's new name. It belongs to the thread, not a turn, so turns skip it.
   Schema.TaggedStruct("title", { text: Schema.String }),
   // A thread this one's agent created.
@@ -133,7 +134,7 @@ export const TurnEvent = Schema.Union([
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -376,6 +377,7 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       case "checked":
       case "merge":
       case "away":
+      case "closed":
         return Effect.void
     }
   }

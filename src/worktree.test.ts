@@ -1147,6 +1147,7 @@ live("tells the commander of a conflict or a failed check, and holds it back aft
     expect(yield* text(leading.cwd, "a.txt")).toContain("<<<<<<<")
     yield* Effect.sleep("300 millis")
     expect((yield* received).filter(({ prompt }) => prompt.includes("can't be merged into the main branch yet")).map(({ prompt }) => /try (\d) of 3/.exec(prompt)?.[1])).toEqual(["1", "2"])
+    expect((yield* Option.getOrThrow(turns.open(id))).asked).toMatchObject({ _tag: "Unready", tries: 2, reason: expect.stringContaining("a.txt") })
     expect(git(dir, "log", "-1", "--format=%s", "main")).toBe("write a.txt")
     expect(yield* Effect.flip(press(turns, id))).toContain("isn't ready")
 
@@ -1185,6 +1186,30 @@ live("refuses to merge over edits in the main folder, or while that is on anothe
     yield* press(turns, id)
     expect(git(dir, "status", "--porcelain")).toBe("?? notes.txt")
     expect(yield* text(dir, "a.txt")).toBe("mine\n")
+  }))
+
+live("closes the tabs of what is over, and never one that has something to merge", () =>
+  Effect.gen(function* () {
+    const { start } = yield* conversing
+    const { turns } = yield* start()
+    const id = yield* turns.start(`Ship it now\n${commits("a.txt", "mine")}`, build)
+    const talk = yield* turns.start("Only a question", build)
+    const closed = Effect.forEach([id, talk], (thread) => Effect.map(Option.getOrThrow(turns.get(thread)), ({ closed }) => closed === true))
+    const { conversation: ready } = yield* reach(turns, id, stands("ready"))
+    yield* reach(turns, talk, stands("unchanged"))
+    // The page can have been drawn before the first had work, so it asks for both.
+    yield* turns.closeTabs([id, talk], "over")
+    expect(yield* closed).toEqual([false, true])
+    yield* press(turns, id)
+    yield* reach(turns, id, landed)
+    yield* turns.closeTabs([id, talk], "over")
+    expect(yield* closed).toEqual([true, true])
+    // It says no more than that: the merge is still there, and so is the conversation.
+    expect((yield* Option.getOrThrow(turns.get(id))).conversation).toMatchObject({ state: "merged", merges: [{ on: true }] })
+    yield* turns.reply(id, commits("b.txt"), build)
+    const { conversation: again } = yield* reach(turns, id, stands("ready"))
+    expect(again?.head).not.toBe(ready?.head)
+    expect(yield* closed).toEqual([false, true])
   }))
 
 live("takes in the work that waited for the commander's edits once those are committed", () =>

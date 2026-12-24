@@ -42,6 +42,8 @@ export const Worktree = Schema.Struct({
   target: Schema.optional(Schema.String),
   /** While it merges, all the checks. When it was held back, those that ran. */
   checks: Schema.optional(Schema.Array(Check)),
+  /** Its work goes into the branch of its conversation, which only the person merges into the main branch. */
+  helps: Schema.optional(Schema.Boolean),
 })
 export type Worktree = typeof Worktree.Type
 
@@ -56,6 +58,11 @@ export const ConversationMerge = Schema.Struct({
   removed: Schema.optional(Schema.Number),
   /** It changed which packages the project needs, so the main folder needs an install. */
   packages: Schema.optional(Schema.Boolean),
+  /** The helpers that ended work between the merge before it and this one, and the lines each brought, once git has
+   * told them. Only on the thread's own page. */
+  crew: Schema.optional(Schema.Array(Schema.Struct({
+    thread: Schema.String, end: Schema.Literals(["done", "fault", "stopped"]), added: Schema.optional(Schema.Number), removed: Schema.optional(Schema.Number),
+  }))),
 })
 export type ConversationMerge = typeof ConversationMerge.Type
 
@@ -78,6 +85,8 @@ export const Conversation = Schema.Struct({
   refused: Schema.optional(Schema.String),
   /** The branch's newest commit, which `merge` sends back to say what the person was shown. */
   head: Schema.optional(Schema.String),
+  /** Whether all in its worktree is committed. Missing, like `ahead`, until git has said it. */
+  clean: Schema.optional(Schema.Boolean),
   /** How many commits it has that the main branch doesn't, and the other way around. These, and the lines with
    * what isn't committed yet, are missing until the server has asked git, soon after it started. */
   ahead: Schema.optional(Schema.Number),
@@ -94,6 +103,9 @@ export const Conversation = Schema.Struct({
   merges: Schema.Array(ConversationMerge),
   /** Its helpers with commits that aren't in its branch, also deleted ones, so a merge leaves those out. */
   left: Schema.Array(Schema.String),
+  /** Those and its helpers with files that aren't committed. Missing until everything was read, soon after the
+   * server started, since nothing can be called over before. */
+  loose: Schema.optional(Schema.Array(Schema.String)),
   /** The person doesn't want it for now. The branch stays. */
   away: Schema.optional(Schema.Boolean),
 })
@@ -111,6 +123,13 @@ export const merge = FormAction.define({
 /** Puts the conversation that `thread` leads away, or takes it back. */
 export const putAway = FormAction.define({
   input: Schema.Struct({ thread: Schema.String, to: Schema.Literals(["away", "back"]) }),
+  success: Schema.Void,
+  error: Schema.String,
+})
+/** Hides the tabs of `threads`, their IDs with a space between them, or brings them back. It changes nothing else.
+ * `over` closes only those with nothing left to merge. */
+export const closeTabs = FormAction.define({
+  input: Schema.Struct({ threads: Schema.String, to: Schema.Literals(["closed", "over", "back"]) }),
   success: Schema.Void,
   error: Schema.String,
 })
@@ -269,6 +288,8 @@ export const ThreadSummary = Schema.Struct({
   /** The thread in whose worktree it works, if that is another one's: a helper that only reads or tests in a
    * conversation with a branch of its own works where its commander does. */
   shares: Schema.optional(Schema.String),
+  /** The person closed its tab, and since then it hasn't needed them and they haven't opened it or written to it. */
+  closed: Schema.optional(Schema.Boolean),
   /** How the newest turn ran, which a follow-up starts from. */
   mode: Mode,
   model: Model,

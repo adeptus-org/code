@@ -7,7 +7,7 @@ import { knownCommits } from "./worktree.server"
 import { WorkingTree } from "./tree.server"
 import { Turns, type Made } from "./turns.server"
 import { branchOf, mergeRanges, openWorktrees, worktreesDir } from "./worktree.server"
-import { Actions, layoutIn, Merged, Plans, Thread, Workspace, type DiffLine, type FileChange, type HelperChanges, type MainBranch, type Piece, type Place, type ThreadSummary } from "./threads"
+import { Actions, layoutIn, Merged, Plans, Thread, Workspace, type Conversation, type ConversationMerge, type DiffLine, type FileChange, type HelperChanges, type MainBranch, type Piece, type Place, type ThreadSummary } from "./threads"
 
 // A git failure here is the server's fault, not the reader's, so it fails as a defect (a 500).
 // Only looks, so it never locks the index, which would make an agent's commit fail.
@@ -258,7 +258,7 @@ const snapshot = Effect.gen(function* () {
 
 // Keep one Git snapshot per server, shared by concurrent readers. Thread-only changes
 // reuse it; the TTL bounds reuse if the filesystem watcher misses an edit.
-const workspace = Layer.unwrap(Effect.gen(function* () {
+const reads = Layer.unwrap(Effect.gen(function* () {
   const turns = yield* Turns
   const tree = yield* WorkingTree
   const accounts = yield* Accounts
@@ -289,6 +289,23 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
       for (const { path } of part.files) if (shown.has(path) && !by[path]?.includes(thread)) (by[path] ??= []).push(thread)
     return by
   }
+  /** A conversation with what only the followers know: which work isn't in its branch, and with `shows` what each
+   * helper brought to each merge. `helpers` are those of its crew. */
+  const wholeOf = (conversation: Conversation, helpers: ReadonlyArray<ThreadSummary>, shows = false): Conversation => ({
+    ...conversation,
+    ...(builders.read() && merges.read() && { loose: [...new Set([...conversation.left, ...helpers.filter(({ id, worktree }) => worktree !== undefined && builders.known.get(id)?.files.length).map(({ id }) => id)])] }),
+    ...(shows && { merges: conversation.merges.map((merge, index, all) => ({ ...merge, crew: crewOf(all[index - 1]?.at ?? 0, merge.at, helpers) })) }),
+  })
+  /** The helpers that came or brought something after `from` and by `to`. */
+  const crewOf = (from: number, to: number, helpers: ReadonlyArray<ThreadSummary>): NonNullable<ConversationMerge["crew"]> => helpers.flatMap(({ id, state, created = 0, updated = 0, worktree }) => {
+    const within = (at = 0) => at > from && at <= to
+    const made = piecesOf(id).filter(({ at }) => within(at))
+    if (made.length === 0 && !within(created)) return []
+    // What it did after the merge says nothing about this one.
+    const end = made.length > 0 || updated > to ? "done" : state === "stopped" ? "stopped" : state === "failed" || worktree?.state === "held" ? "fault" : "done"
+    const known = merges.read() && made.every(({ commit }) => merges.known.get(id)?.parts.some((part) => short(part.commit) === commit))
+    return [{ thread: id, end, ...(known && { added: made.reduce((sum, { added }) => sum + added, 0), removed: made.reduce((sum, { removed }) => sum + removed, 0) }) }]
+  })
   const mainOf = (threads: ReadonlyArray<ThreadSummary>): MainBranch | undefined => {
     const now = main.known()
     if (now === undefined) return undefined
@@ -303,15 +320,39 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
     capacity: 1,
     timeToLive: (exit) => Exit.isSuccess(exit) ? "1 minute" : 0,
   })
-  return Workspace.toLayer(() => Effect.gen(function* () {
+  // A thread's page is only read again when threads change. So say that they did once other work of a crew is known.
+  let told = ""
+  yield* tree.changes.pipe(Stream.buffer({ capacity: 1, strategy: "sliding" }), Stream.runForEach(() => Effect.suspend(() => {
+    const now = [builders.read() && merges.read(), ...[...builders.known].flatMap(([id, { files }]) => files.length ? [id] : []).sort(), ...[...merges.known].map(([id, { from }]) => id + from)].join(" ")
+    if (now === told) return Effect.void
+    told = now
+    return turns.touch
+  })), Effect.forkScoped)
+  return Layer.mergeAll(Workspace.toLayer(() => Effect.gen(function* () {
     // Read the counts first so changes during the read are replayed on connection.
     const versions = { threads: yield* turns.version, tree: yield* tree.version, accounts: yield* accounts.version, places: yield* tree.placed }
     const gitState = yield* Cache.get(snapshots, tree.edited(""))
     const picked = yield* layout
-    const threads = yield* turns.list
-    const older = picked === "sides" ? yield* turns.older(threads) : undefined
+    const listed = yield* turns.list
+    const rest = picked === "sides" ? yield* turns.older(listed) : undefined
+    const all = [...listed, ...rest ?? []]
+    const whole = (thread: ThreadSummary) => thread.conversation ? { ...thread, conversation: wholeOf(thread.conversation, all.filter(({ parent }) => parent === thread.id)) } : thread
+    const [threads, older] = [listed.map(whole), rest?.map(whole)]
     return { ...repository, layout: picked, versions, ...gitState, checkout: placeOf(tree, "", false), plans: yield* accounts.known, builders: helpers(), read: builders.read() && merges.read(), main: mainOf([...threads, ...older ?? []]), threads, ...(older && { older }) }
-  }))
+  })),
+  Thread.toLayer(({ id, with: other }) =>
+    Effect.gen(function* () {
+      const read = (key: string) => Option.match(turns.open(key), { onNone: () => Effect.succeed(null),
+        onSome: (open) => Effect.gen(function* () {
+          const thread = yield* Effect.orDie(open)
+          const helpers = thread.conversation ? Option.getOrUndefined(yield* turns.crew(key))?.helpers ?? [] : []
+          return { ...thread, ...(thread.conversation && { conversation: wholeOf(thread.conversation, helpers, true) }), place: placeOf(tree, thread.shares ?? key, thread.apart === true || thread.shares !== undefined, thread.conversation?.branch) }
+        }) })
+      const thread = yield* read(id)
+      const beside = other === undefined || other === id ? null : yield* read(other)
+      return { ...repository, layout: yield* layout, ...(thread ?? { id: null }), beside, crew: Option.getOrNull(yield* turns.crew(id)) }
+    }),
+  ))
 }))
 
 /** Where thread `id` works, which is "" for the main checkout. `apart` is whether it has a worktree of its
@@ -320,7 +361,7 @@ const placeOf = (tree: WorkingTree["Service"], id: string, apart: boolean, branc
   apart ? tree.place(id) ?? { path: join(process.cwd(), worktreesDir, id), branch, own: true } : tree.place("") ?? { path: process.cwd(), own: false }
 
 export const threadServices = Layer.mergeAll(
-  workspace,
+  reads,
   Plans.toLayer(() => Effect.flatMap(Accounts, ({ read }) => Effect.all({ claude: read("claude"), codex: read("codex") }, { concurrency: 2 }))),
   Actions.toLayer(({ id }) => Effect.flatMap(Turns, ({ acts }) => acts(id))),
   Layer.unwrap(Effect.gen(function* () {
@@ -333,15 +374,4 @@ export const threadServices = Layer.mergeAll(
       return yield* Effect.flatMap(mergeRanges(made, found.target), (ranges) => Effect.map(readRanges(ranges, true), joined))
     }).pipe(Effect.provideContext(git)))
   })),
-  Thread.toLayer(({ id, with: other }) =>
-    Effect.gen(function* () {
-      const turns = yield* Turns
-      const tree = yield* WorkingTree
-      const read = (key: string) => Option.match(turns.open(key), { onNone: () => Effect.succeed(null),
-        onSome: (open) => Effect.map(Effect.orDie(open), (thread) => ({ ...thread, place: placeOf(tree, thread.shares ?? key, thread.apart === true || thread.shares !== undefined, thread.conversation?.branch) })) })
-      const thread = yield* read(id)
-      const beside = other === undefined || other === id ? null : yield* read(other)
-      return { ...repository, layout: yield* layout, ...(thread ?? { id: null }), beside, crew: Option.getOrNull(yield* turns.crew(id)) }
-    }),
-  ),
 )

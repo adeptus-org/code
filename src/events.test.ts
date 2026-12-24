@@ -87,6 +87,7 @@ it("tells what happened in a crew from its threads' logs", () => {
   ])
   expect(branched.map(({ kind, by, commit, text }) => [kind, by, commit ?? text])).toEqual([["asked", undefined, "Go"], ["started", "lead", undefined], ["finished", "a", "Built it."], ["merged", "lead", "0123456"]])
   expect(lineIn(railOf(branched, "lead", []), "lead").at(-1)).toContain("end")
+  expect(railOf(branched, "lead", []).rows.at(-1)?.cells.find(({ thread }) => thread === "lead")?.mark).toBe("done")
   // A question isn't the end of the work, and its answer goes to who asked.
   const asked = (thread: string, more: object): Partial<Prompt> => ({ forwarded: true, from: [{ thread, turn: 1, at: 2 * minute, text: "The field?", ...more }] })
   const questions = eventsOf([

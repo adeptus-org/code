@@ -1,9 +1,9 @@
-import { Context, Effect, Layer, Match, Option, Queue, Schema, Stream, SubscriptionRef } from "effect"
+import { Context, Effect, Layer, Match, Option, Queue, Schema, Semaphore, Stream, SubscriptionRef } from "effect"
 import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, NavigationStatus, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
-import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
-import { type Above, changedBy, clock, distance, firstOf, type Arrival, mainView, mergeWords, unpushedWords } from "./main"
+import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, isShown, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
+import { type Above, againText, canCheckAgain, changedBy, checksAgain, clock, distance, firstOf, holdOf, type Arrival, mainView, maxTries, mergeWords, type Stands, standsOf, unpushedWords } from "./main"
 import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, nothingOpen, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
@@ -17,7 +17,9 @@ import {
   defaultEffort,
   defaultOpus,
   branchIn,
+  closeTabs,
   type Conversation,
+  type ConversationMerge,
   Effort,
   merge,
   mergedEndpoint,
@@ -770,7 +772,7 @@ const rowState = (ui: Page.TemplateUI, thread: ThreadSummary, need: Need | undef
     Match.when({ state: "running" }, () => words("Working")),
     Match.when({ helpers: (count: number | undefined) => count !== undefined && count > 0 }, () => words("Waiting")),
     Match.when({ state: "stopped" }, () => words("Stopped")),
-    Match.when({ worktree: { state: "merged" } }, () => ui.el("span", { class: "merged" }, icon(ui, "gitMerge", { size: 14, label: "Merged" }))),
+    Match.when({ worktree: { state: "merged", helps: undefined } }, () => ui.el("span", { class: "merged" }, icon(ui, "gitMerge", { size: 14, label: "Merged" }))),
     // A time without its day would read as today's.
     Match.orElse(({ updated }) => words(updated !== undefined && new Date(updated).toDateString() === new Date().toDateString() ? clockTime(updated) : "")),
   )
@@ -792,7 +794,7 @@ const cardEnd = (ui: Page.TemplateUI, thread: ThreadSummary) => {
     Match.when("approval", () => end("accent", icon(ui, "terminal"), "Wants to run a command")),
     Match.orElse(() => Match.value(thread.worktree).pipe(
       Match.when({ state: "merging" }, () => end("plain", icon(ui, "gitMergeQueue"), "Checking its work")),
-      Match.when({ state: "merged" }, ({ detail }) => end("accent", icon(ui, "gitMerge"), "Merged", detail)),
+      Match.when({ state: "merged" }, ({ detail, helps }) => helps ? end("accent", icon(ui, "check"), "Finished") : end("accent", icon(ui, "gitMerge"), "Merged", detail)),
       Match.orElse(() => []),
     )),
   )
@@ -1191,7 +1193,7 @@ export const sharedWords = (count: number, checkout: Place) =>
   `${count === 0 ? "No uncommitted files" : plural(count, "uncommitted file")} ${checkout.branch === undefined ? "in the main checkout, detached" + (checkout.commit ? " at " + checkout.commit : "") : "on " + checkout.branch}, shared by all threads here`
 
 /** What takes the commit form's place for a builder's changes, which the server merges itself. */
-const mergeStatus = (ui: Page.TemplateUI, { branch, state, detail }: Worktree) =>
+const mergeStatus = (ui: Page.TemplateUI, { branch, state, detail, helps }: Worktree) =>
   ui.el(
     "div",
     { class: "commit" },
@@ -1199,7 +1201,7 @@ const mergeStatus = (ui: Page.TemplateUI, { branch, state, detail }: Worktree) =
       Match.value(state).pipe(
         Match.when("working", () => `On ${branch}. Its commits are merged when a turn finishes and the checks pass.`),
         Match.when("merging", () => "Running the checks, then merging…"),
-        Match.when("merged", () => `Merged as ${detail ?? "a new commit"}.`),
+        Match.when("merged", () => helps ? `Finished. Its work is in the conversation's branch${detail ? " as " + detail : ""}.` : `Merged as ${detail ?? "a new commit"}.`),
         Match.when("held", () => `Not merged. ${detail ?? ""}`),
         Match.when("unchanged", () => "Finished with nothing to merge."),
         Match.exhaustive,
@@ -1367,8 +1369,8 @@ const Reply = Page.component(
 
 type Others = ReadonlyArray<ThreadSummary>
 /** What an open thread knows about the threads that write to it. */
-type Known = Pick<OpenThread, "others" | "exchanges" | "crewed" | "passed" | "parent" | "goals">
-const knownOf = ({ others, exchanges, crewed, passed, parent, goals }: OpenThread): Known => ({ others, exchanges, crewed, passed, parent, goals })
+type Known = Pick<OpenThread, "others" | "exchanges" | "crewed" | "passed" | "parent" | "goals"> & { /** Whether its helpers work for a conversation with a branch of its own. */ readonly branched: boolean }
+const knownOf = ({ others, exchanges, crewed, passed, parent, goals, conversation }: OpenThread): Known => ({ others, exchanges, crewed, passed, parent, goals, branched: conversation !== undefined })
 
 /** What the person wrote, with the helper it is about. */
 const drawWords = (ui: Page.TemplateUI, { text, about }: { readonly text: string; readonly about?: string | undefined }, crewed: Known["crewed"]) => {
@@ -1439,17 +1441,17 @@ const drawNote = (ui: Page.TemplateUI, { thread: id, name, turn, at, text, yours
 }
 
 /** What came of a helper's turn. A log from before that was kept says nothing. */
-const resultEnd = (ui: Page.TemplateUI, { ok, commit, held }: Result) => {
+const resultEnd = (ui: Page.TemplateUI, { ok, commit, held }: Result, branched: boolean) => {
   const end = (tone: "accent" | "fault", mark: Page.TemplateNode, ...words: ReadonlyArray<Page.TemplateNode | string>) =>
     [ui.el("span", { class: "result-end", "data-tone": tone }, mark, ui.el("span", {}, ...words))]
   if (ok === false) return end("fault", icon(ui, "alert"), "Didn't finish")
   if (held !== undefined) return end("fault", notMerged(ui), "Not merged")
-  return commit === undefined ? [] : end("accent", icon(ui, "gitMerge"), "Merged ", ui.el("code", {}, commit))
+  return commit === undefined ? [] : branched ? end("accent", icon(ui, "check"), "Finished") : end("accent", icon(ui, "gitMerge"), "Merged ", ui.el("code", {}, commit))
 }
 
 /** The results a commander got from its helpers, one row for each. A helper that reported twice shows
  * its last reply, and still what became of its work when the later turn had none to merge. */
-const drawResults = (ui: Page.TemplateUI, all: ReadonlyArray<Result>, others: Others) => {
+const drawResults = (ui: Page.TemplateUI, all: ReadonlyArray<Result>, { others, branched }: Known) => {
   const results = [...Map.groupBy(all, ({ thread }) => thread).values()].map((turns) => {
     const work = turns.findLast(({ commit, held }) => commit !== undefined || held !== undefined)
     return { ...turns.at(-1)!, commit: work?.commit, held: work?.held }
@@ -1464,7 +1466,7 @@ const drawResults = (ui: Page.TemplateUI, all: ReadonlyArray<Result>, others: Ot
       return ui.el("li", { key: result.thread },
         thread ? glyph(ui, thread, true) : ui.el("span", { class: "glyph" }),
         ui.el("div", {}, nameIn(ui, thread), ...(result.said ? [ui.el("p", {}, result.said)] : [])),
-        ...resultEnd(ui, result))
+        ...resultEnd(ui, result, branched))
     })))
 }
 
@@ -1490,13 +1492,48 @@ const drawStops = (ui: Page.TemplateUI, stops: ReadonlyArray<Stopped>, others: O
         ui.el("span", { class: "result-end" }, "Stopped", ui.el("small", {}, sentAt(at))))
     })))
 
+/** Why the conversation can't be merged yet, as the server told its commander. */
+const drawCheck = (ui: Page.TemplateUI, { reason, tries }: { readonly reason: string; readonly tries: number }) => {
+  const { why, line } = holdOf(reason)
+  return ui.el("section", { class: "results", "aria-label": "Checks of the conversation" },
+    ui.el("strong", {}, "This conversation can't be merged yet"),
+    ui.el("ul", {}, ui.el("li", {}, ui.el("span", { class: "glyph" }, notMerged(ui)),
+      ui.el("div", {}, ui.el("strong", {}, why), ...(line ? [ui.el("p", {}, line)] : [])),
+      ui.el("span", { class: "result-end" }, ui.el("small", {}, `Try ${tries} of ${maxTries}`)))))
+}
+
+/** The merge of a conversation into the main branch, below the turn it came after: what each helper brought to it. */
+const drawMerge = (ui: Page.TemplateUI, { commit, at, on, added = 0, removed = 0, packages, crew = [] }: ConversationMerge, { main, names }: MergedInto) => {
+  const lines = (added: number | undefined, removed: number | undefined) => added === undefined || removed === undefined ? "" : added || removed ? ui.el("span", { class: "counts" }, ...counted(ui, added, removed)) : ui.el("small", {}, "No changes")
+  return ui.el("section", { class: "results merged-card", key: "merge " + commit, "aria-label": "Merged into " + main },
+    ui.el("div", { class: "merged-head" }, markBeside(ui, "done", 0.94), ui.el("strong", {}, "Merged into " + main), ui.el("code", {}, commit.slice(0, 7)),
+      spacer(ui), ...(crew.length ? [] : [lines(added, removed)]), ui.el("time", {}, sentAt(at))),
+    ...(crew.length ? [ui.el("ul", {}, ...crew.map(({ thread, end, added, removed }) => ui.el("li", { key: thread },
+      markBeside(ui, end, 0.94), ui.el("div", {}, ui.el("a", { href: threadHref(thread) }, titleOf(names.find(({ id }) => id === thread)?.title ?? "A deleted thread"))),
+      end === "done" || added || removed ? lines(added, removed) : ui.el("small", {}, end === "fault" ? "Didn't finish" : "Stopped"))))] : []),
+    ...(packages ? [ui.el("p", {}, "It changed packages. Run ", ui.el("code", {}, "npm install"), " in the main folder.")] : []),
+    ...(on === false ? [ui.el("p", {}, `It isn't on ${main} any more.`)] : []))
+}
+interface MergedInto { readonly main: string; readonly names: ReadonlyArray<HelperName>; readonly merges: ReadonlyArray<ConversationMerge> }
+const mergedInto = ({ conversation, crewed }: OpenThread): MergedInto => ({ main: conversation?.target ?? "main", names: crewed, merges: conversation?.merges ?? [] })
+/** The merges after a turn that began at `from`, and before the one that began at `to`. */
+const drawMerges = (ui: Page.TemplateUI, into: MergedInto, from: number | undefined, to: number | undefined) =>
+  from === undefined ? [] : into.merges.filter(({ at }) => at >= from && (to === undefined || at < to)).map((merge) => drawMerge(ui, merge, into))
+/** Those after the newest turn. */
+const NewestMerges = Page.component(
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ prompt: turns[pane].prompt, began: turns[pane].began }) },
+  ({ thread }: { readonly pane: Pane; readonly thread: OpenThread }, _services, ui, { prompt, began }) =>
+    ui.el("div", { class: "newest-merges" }, ...drawMerges(ui, mergedInto(thread), prompt ? began : thread.began, undefined)),
+)
+
 /** What a turn was asked, without the text that is only for the agent. `starts` on the first turn,
  * which another thread's agent may have asked for. */
 const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { starts, began, ...known }: Known & { readonly starts: boolean; readonly began: number | undefined }) =>
   Match.valueTags(asked, {
     Words: (words) => drawWords(ui, words, known.crewed),
+    Unready: (unready) => drawCheck(ui, unready),
     Decision: ({ command, approved, text }) => ui.el("div", { class: "user-message" }, approved ? "Approved" : text, ui.el("code", {}, command)),
-    Results: ({ results }) => drawResults(ui, results, known.others),
+    Results: ({ results }) => drawResults(ui, results, known),
     Notices: ({ notices }) => drawNotices(ui, notices, known.others),
     Stops: ({ stops }) => drawStops(ui, stops, known.others),
     Notes: ({ notes }) => {
@@ -1552,8 +1589,8 @@ const NewestEnd = Page.component(
 
 /** The turns before the newest, drawn once each as they end. */
 const History = Page.component(
-  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ history: turns[pane].history }) },
-  ({ known, target, ...links }: StepLinks & { readonly known: Known } & { readonly target: string | undefined }, _services, ui, { history }) =>
+  { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ history: turns[pane].history, began: turns[pane].began }) },
+  ({ known, target, helps, into, ...links }: StepLinks & { readonly known: Known; readonly into: MergedInto } & Pick<Worktree, "target" | "helps">, _services, ui, { history, began }) =>
     ui.el(
       "div",
       { class: "history" },
@@ -1565,7 +1602,8 @@ const History = Page.component(
           ui.el("div", { class: "agent-message" },
             drawTrace(ui, exchange, links), drawReply(ui, exchange.reply, false)),
           ...drawPassed(ui, known, index + 1),
-          ...(exchange.landed ? landedCard(ui, exchange.landed, { target, worked: exchange.elapsed }) : []),
+          ...(exchange.landed ? landedCard(ui, exchange.landed, { target, helps, worked: exchange.elapsed }) : []),
+          ...drawMerges(ui, into, exchange.began, history[index + 1]?.began ?? began),
         ),
       ),
     ),
@@ -2522,7 +2560,8 @@ const heldBy = ({ detail = "", checks }: Pick<Merging, "detail" | "checks">) => 
 }
 
 /** What became of a turn's work, below its reply. */
-const landedCard = (ui: Page.TemplateUI, { ok, commit, reason, checks }: Omit<Landed, "_tag">, more: Pick<Merging, "target" | "worked">) => {
+const landedCard = (ui: Page.TemplateUI, { ok, commit, reason, checks }: Omit<Landed, "_tag">, more: Pick<Merging, "target" | "worked"> & Pick<Worktree, "helps">) => {
+  if (commit && more.helps) return [ui.el("p", { class: "landed", key: "landed" }, icon(ui, "check"), "Finished")]
   if (commit) return [ui.el("p", { class: "landed", key: "landed" }, icon(ui, "gitMerge"), more.target ? "Merged into " + more.target : "Merged", ui.el("code", {}, commit))]
   if (ok) return []
   const { checked, about } = heldBy({ detail: reason, checks })
@@ -2686,6 +2725,7 @@ const Dock = Page.component(
         ...(shows === "ask" ? [spacer(ui), stopButton("text", "stop")]
           : shows === "message" ? [spacer(ui), StopWhileRecording(ui, { key: "stop", id: pane + "-stop-turn", box: thread.id, attrs: stopping })] : []))]
       : waiting ? [ui.el("div", { class: "strip", key: "strip" }, icon(ui, "hourglass"), ui.el("strong", {}, waiting), spacer(ui), stopButton("text", "stop"))]
+      : thread.worktree?.state === "merged" && thread.worktree.helps ? [ui.el("div", { class: "strip", key: "strip", "data-tone": "merged" }, icon(ui, "check"), ui.el("strong", {}, "Finished"))]
       : thread.worktree?.state === "merged" ? [ui.el("div", { class: "strip", key: "strip", "data-tone": "merged" }, icon(ui, "gitMerge"),
         ui.el("strong", {}, thread.worktree.target ? "Merged into " + thread.worktree.target : "Merged"), spacer(ui), ui.el("code", {}, thread.worktree.detail ?? ""))]
       : []
@@ -2776,7 +2816,7 @@ const helperChanges = (ui: Page.TemplateUI, { thread, changes: { files, merged }
     glyph(ui, thread),
     ui.el("span", { class: "title" }, titleOf(thread.title)),
     ui.el("span", { class: "counts" }, ...changeCount(ui, files)),
-    ui.el("small", {}, ui.el("span", { "data-tone": tone }, words), files.length ? ", " + fileCount(files) : "", merged && words !== "Merged" ? " merged earlier" : "")))
+    ui.el("small", {}, ui.el("span", { "data-tone": tone }, words), files.length ? ", " + fileCount(files) : "", merged && tone !== "merged" ? thread.worktree?.helps ? " finished earlier" : " merged earlier" : "")))
 }
 
 /** The diff that a press on a file opens below the list can be out of sight. */
@@ -2784,23 +2824,25 @@ const showDiff = Page.ref<HTMLElement, { readonly path: string; readonly asked: 
   if (asked) diff.scrollIntoView({ block: "nearest" })
 }))
 
-/** How a merge of `thread` goes, from the form that asks for it, which all conversations share, and what the server says. */
-const mergeRun = (run: { readonly _tag: string; readonly input?: { readonly thread?: string | undefined } }, thread: string, { state, refused }: Conversation) => {
+/** How a merge of `thread` goes, from the form that asks for it, which all conversations share, and what the server says.
+ * `pressed` is the conversation as it was drawn when that was sent: until the page has a newer one, it still goes on. */
+const mergeRun = (run: { readonly _tag: string; readonly input?: { readonly thread?: string | undefined } }, thread: string, conversation: Conversation, pressed: Conversation | undefined) => {
+  const { state, refused } = conversation
   const own = run.input?.thread === thread
-  const busy = state === "merging" || (own && run._tag === "Pending")
-  return { busy, said: busy ? "" : (own && refusalOf(run)) || (refused ?? "") }
+  const busy = state === "merging" || (own && (run._tag === "Pending" || (run._tag === "Succeeded" && pressed === conversation)))
+  return { busy, checking: busy && (state === "held" || checksAgain(conversation)), said: busy ? "" : (own && refusalOf(run)) || (refused ?? "") }
 }
 
 /** Asks the server to merge the conversation into the main branch, and says what became of it. */
 const MergeForm = Page.component(
-  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(merge) }) },
-  ({ id, thread, conversation, intent, text, words, label }: { readonly id: string; readonly thread: string; readonly conversation: Conversation; readonly intent: Intent<"merge">; readonly text: string; readonly words?: string; /** Its name, where the text alone says too little. */ readonly label?: string }, _services, ui, { run }) => {
+  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(merge) }), state: () => undefined as Conversation | undefined },
+  ({ id, thread, conversation, pressed, intent, text, again = false, words, label }: { /** What `mergeRun` asks for, when another form of the row sent it. */ readonly pressed?: Conversation | undefined; readonly id: string; readonly thread: string; readonly conversation: Conversation; readonly intent: Intent<"merge">; readonly text: string; /** Whether it takes one that was held back. */ readonly again?: boolean; readonly words?: string; /** Its name, where the text alone says too little. */ readonly label?: string }, _services, ui, { run }) => {
     const { state, head } = conversation
-    const { busy, said } = mergeRun(run, thread, conversation)
-    return ui.el("form", { method: "post", class: "merge" },
+    const { busy, checking, said } = mergeRun(run, thread, conversation, pressed ?? ui.state.value)
+    return ui.el("form", { method: "post", class: "merge", on: { submit: () => ui.state.set(conversation) } },
       ui.el("input", { type: "hidden", name: "thread", value: thread }), ui.el("input", { type: "hidden", name: "head", value: head ?? "" }),
       // Off, it can still be focused, which tells why.
-      Button(ui, { id, submit: true, text: busy ? "Merging" : text, busy: busy || state !== "ready" || head === undefined, attrs: { ...intent, ...(words !== undefined && { "aria-describedby": id + "-why" }), ...(label !== undefined && !busy && { "aria-label": label }) } }),
+      Button(ui, { id, submit: true, text: checking ? "Checking" : busy ? "Merging" : text, busy: busy || (state !== "ready" && !again) || head === undefined, attrs: { ...intent, ...(words !== undefined && { "aria-describedby": id + "-why" }), ...(label !== undefined && !busy && { "aria-label": label }) } }),
       ...(words === undefined ? [] : [ui.el("p", { id: id + "-why", class: "merge-why" }, words)]),
       // A list has its own place for that.
       ...(words === undefined ? [] : [notice(ui, said)]))
@@ -2821,9 +2863,10 @@ const BranchChanges = Page.component(
       return names.length === 0 ? [] : [ui.el("small", { class: "by", title: names.join(", ") }, changedBy(names))]
     }
     const left = conversation.left.map((id) => titleOf(helpers.find((helper) => helper.id === id)?.title ?? "a deleted helper"))
+    const again = !unread && canCheckAgain(thread, helpers)
     return ui.el("div", { class: "branch-changes" },
       ui.el("div", { class: "branch-head" }, icon(ui, "gitBranch"), ui.el("span", { class: "branch-name", title: conversation.branch }, conversation.branch), ui.el("span", { class: "distance" }, distance(conversation, main))),
-      MergeForm(ui, { id: at + "-merge", thread: thread.id, conversation, intent, text: "Merge into " + main, words: unread ? "Reading its changes…" : mergeWords(conversation, main, { files: files.length, crewed: helpers.length > 0, left }) }),
+      MergeForm(ui, { id: at + "-merge", thread: thread.id, conversation, intent, again, text: again ? againText : "Merge into " + main, words: unread ? "Reading its changes…" : mergeWords(conversation, main, { files: files.length, crewed: helpers.length > 0, left, again }) }),
       ...(file === undefined ? [] : [
         ui.el("ul", { class: "files", "aria-label": "Changed files" }, ...files.map(({ path, added, removed, created, deleted }) => ui.el("li", { key: path }, Press(ui, {
           id: at + "-branch-file-" + path.replace(/[^\w-]/g, "_"),
@@ -2849,7 +2892,7 @@ const changesPanel = (ui: Page.TemplateUI, at: PanelPlace, { shown, shared, chec
       const { files = [], merged, lost } = changes ?? {}
       return [
         body(
-          ...(merged && files.length && worktree?.state !== "merged" ? [ui.el("p", { key: "earlier" }, "It has nothing new. This is what it merged earlier.")] : []),
+          ...(merged && files.length && worktree?.state !== "merged" ? [ui.el("p", { key: "earlier" }, worktree?.helps ? "It has nothing new. This is what it finished earlier." : "It has nothing new. This is what it merged earlier.")] : []),
           ...(lost ? [ui.el("p", { key: "lost" }, files.length ? "Git no longer knows what some of its merges changed." : "Git no longer knows what this merge changed.")] : []),
           ...(files.length === 0 ? lost ? [] : [ui.el("p", { key: "none" }, unread ? "Reading its changes…" : "No changes")]
             : merged ? [MergedFiles(ui, { key: "merged " + id, at, thread: id, commit: merged, files })] : [fileList(ui, at, files)])),
@@ -3314,8 +3357,13 @@ export const newThread = Page.define({
 
 /** A little larger than beside a line of History. */
 const mainMark = (ui: Page.TemplateUI, mark: Mark) => markBeside(ui, mark, 0.93)
-/** From a row that goes to another group, to the headline that counts them. */
-const keepHeadline = followFocus((view) => view.querySelector("h1"))
+/** From a row that goes to another group, to the headline that counts them. In a row that stays, what was pressed
+ * gives way to the button that says how it goes, and that to the row's title. */
+const keepHeadline = followFocus((view, last) => {
+  const thread = last.closest("form")?.querySelector<HTMLInputElement>('[name="thread"]')?.value
+  const title = thread === undefined ? null : view.querySelector<HTMLElement>("#on-" + CSS.escape(thread))
+  return title?.closest("li")?.querySelector<HTMLElement>("form.merge button") ?? title ?? view.querySelector("h1")
+})
 const lineCounts = (ui: Page.TemplateUI, { added, removed }: { readonly added: number; readonly removed: number }) => ui.el("span", { class: "counts" }, ...counted(ui, added, removed))
 
 /** Puts a conversation away, or takes it back. */
@@ -3325,11 +3373,11 @@ const awayForm = (ui: Page.TemplateUI, id: string, thread: string, to: "away" | 
 
 /** A conversation that isn't on the main branch. */
 const AboveRow = Page.component(
-  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(merge) }) },
-  ({ row: { thread, mark, about, state, why, fault, lines, action, asks, awayable }, merge: intent, putAway }: { readonly row: Above; readonly merge: Intent<"merge">; readonly putAway: Intent<"putAway"> }, _services, ui, { run }) => {
+  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(merge) }), state: () => undefined as Conversation | undefined },
+  ({ row: { thread, mark, about, state, why, fault, lines, action, again, asks, awayable }, merge: intent, putAway }: { readonly row: Above; readonly merge: Intent<"merge">; readonly putAway: Intent<"putAway"> }, _services, ui, { run }) => {
     const { id, conversation } = thread
     const title = titleOf(thread.title)
-    const { said, busy } = conversation ? mergeRun(run, id, conversation) : { said: "", busy: false }
+    const { said, busy } = conversation ? mergeRun(run, id, conversation, ui.state.value) : { said: "", busy: false }
     const href = action === "answer" && asks !== undefined ? threadHref(asks) : threadHref(id)
     return ui.el("li", { class: "main-row" },
       ui.el("span", { class: "mark" }, mark === "question" || mark === "approval" ? stateTile(ui, mark) : mainMark(ui, mark === "ready" ? "waits" : mark)),
@@ -3339,9 +3387,13 @@ const AboveRow = Page.component(
       lineCounts(ui, lines),
       ui.el("div", { class: "does" },
         ...(!awayable || busy ? [] : [actions(ui, { label: "More for " + title, icon: "kebab" },
+          ...(again && conversation?.head !== undefined ? [ui.el("form", { method: "post", key: "again-" + id, on: { submit: () => ui.state.set(conversation) } },
+            ui.el("input", { type: "hidden", name: "thread", value: id }), ui.el("input", { type: "hidden", name: "head", value: conversation.head }),
+            Press(ui, { id: "again-" + id, submit: true, content: [againText], attrs: { ...intent } }))] : []),
           awayForm(ui, "away-" + id, id, "away", putAway, Press(ui, { id: "put-away-" + id, submit: true, content: ["Put away"], attrs: { ...putAway } })))]),
-        Match.value(action).pipe(
-          Match.when("merge", () => conversation ? MergeForm(ui, { id: "merge-" + id, thread: id, conversation, intent, text: "Merge", label: "Merge " + title }) : ""),
+        // At once, so that the press is seen and what had the focus has a place to give it to.
+        Match.value(busy ? "merge" : action).pipe(
+          Match.when("merge", () => conversation ? MergeForm(ui, { id: "merge-" + id, thread: id, conversation, pressed: ui.state.value === conversation ? conversation : undefined, intent, text: "Merge", label: "Merge " + title }) : ""),
           Match.when("answer", () => buttonLink(ui, { href, text: "Answer", attrs: { "aria-label": "Answer " + title } })),
           Match.when("pick", () => buttonLink(ui, { href: threadHref(id, { write: "1" }), text: "Pick up", attrs: { "aria-label": "Pick up " + title } })),
           Match.orElse(() => ""))))
@@ -3466,7 +3518,7 @@ export const edgesOf = ({ left, right, before, after }: { readonly left: number;
   return { left: { more: back, needs: past.length, nearest: past.at(-1)?.id }, right: { more: on, needs: ahead.length, nearest: ahead[0]?.id } }
 }
 
-/** The width of each tab by its thread, and the room of the closed one, which holds a strip that has scrolled. */
+/** The width of each tab by its thread, and the room of New thread's closed one, which holds a strip that has scrolled. */
 interface Kept { readonly widths: Readonly<Record<string, number>>; readonly room: number }
 
 /** What the tabs of the layout without a sidebar show beside the threads themselves. */
@@ -3479,8 +3531,14 @@ class Tabs extends Context.Service<Tabs, {
   readonly measure: (strip: HTMLElement) => Effect.Effect<void>
   /** The tab that has the focus, which is the strip's one stop for the Tab key meanwhile. */
   readonly held: SubscriptionRef.SubscriptionRef<string | undefined>
-  /** The widths of the tabs since New thread's was closed with the pointer, until it leaves the bar. */
+  /** The widths of the tabs since one was closed with the pointer, until it leaves the bar. */
   readonly kept: SubscriptionRef.SubscriptionRef<Kept | undefined>
+  /** The tabs that were closed here, until the server has said so too. */
+  readonly shut: SubscriptionRef.SubscriptionRef<ReadonlyArray<string>>
+  /** Closes the tabs of `threads` at once, and tells the server after. One that it doesn't close is back then. */
+  readonly close: (threads: ReadonlyArray<string>, to: "closed" | "over") => Effect.Effect<void>
+  /** The person opened a conversation, so its tab is no longer closed. */
+  readonly opened: (thread: string, closed: boolean) => Effect.Effect<void>
   /** No navigation, for a bar that has no use for the real one: following that draws every tab three more times on each. */
   readonly still: SubscriptionRef.SubscriptionRef<NavigationStatus>
 }>()("harness/Tabs") {
@@ -3488,8 +3546,25 @@ class Tabs extends Context.Service<Tabs, {
     const reports = yield* SubscriptionRef.make<Readonly<Record<string, string>>>({})
     const edges = yield* SubscriptionRef.make<Edges | undefined>(undefined)
     const read = (id: string) => Thread.get({ id })
-    const reads = yield* Effect.context<Effect.Services<ReturnType<typeof read>>>()
+    const readAll = Effect.ignore(Workspace.invalidate({}))
+    const reads = yield* Effect.context<Effect.Services<ReturnType<typeof read>> | Effect.Services<typeof readAll>>()
+    const scope = yield* Effect.scope
+    const shut = yield* SubscriptionRef.make<ReadonlyArray<string>>([])
+    // One after the other, so that the last word is the person's.
+    const line = yield* Semaphore.make(1)
+    // ADEPTUS-WORKAROUND: Only a form in the page can run a FormAction. Its run belongs to the page and its contract, so a
+    // navigation at the same moment or a second tab closed would take its place. This posts the same fields by itself.
+    const tell = (threads: ReadonlyArray<string>, to: "closed" | "over" | "back") => Effect.tryPromise(() =>
+      fetch("/", { method: "POST", body: new URLSearchParams({ intent: "closeTabs", threads: threads.join(" "), to }), redirect: "manual", keepalive: true })).pipe(
+      Effect.andThen(readAll), Effect.ignore, line.withPermits(1), Effect.provideContext(reads))
+    const without = (threads: ReadonlyArray<string>) => SubscriptionRef.update(shut, (all) => all.filter((id) => !threads.includes(id)))
     return {
+      shut,
+      close: (threads, to) => threads.length === 0 ? Effect.void : Effect.andThen(
+        SubscriptionRef.update(shut, (all) => [...new Set([...all, ...threads])]),
+        Effect.asVoid(Effect.forkIn(Effect.ensuring(tell(threads, to), without(threads)), scope))),
+      opened: (thread, closed) => Effect.flatMap(SubscriptionRef.get(shut), (all) => !closed && !all.includes(thread) ? Effect.void
+        : Effect.andThen(without([thread]), Effect.asVoid(Effect.forkIn(tell([thread], "back"), scope)))),
       held: yield* SubscriptionRef.make<string | undefined>(undefined),
       kept: yield* SubscriptionRef.make<Kept | undefined>(undefined),
       still: yield* SubscriptionRef.make<NavigationStatus>({ _tag: "Idle" }),
@@ -3505,6 +3580,10 @@ class Tabs extends Context.Service<Tabs, {
     }
   }))
 }
+/** Brings back the closed tab of the conversation that opens. Only when another one opens: closed in a second browser, it
+ * stays closed there while it is open here. */
+const reopen = Page.ref<HTMLElement, { readonly open: string }>()((bar, { open }) => Effect.flatMap(Tabs, ({ opened }) => Effect.suspend(() =>
+  open === "" ? Effect.void : opened(open, bar.querySelector(".tab[data-open]")?.hasAttribute("data-closed") === true))))
 /** What `strip` hides now. */
 const edgesIn = (strip: HTMLElement): Edges => {
   const { left, right } = strip.getBoundingClientRect()
@@ -3602,7 +3681,7 @@ const edgeButton = (ui: Page.TemplateUI, side: "left" | "right", { needs }: Edge
 
 type TabCrew = Crew<ThreadsProps["threads"][number]>
 /** What the thread of a tab asks, with the whole command, or what it last said, and its commander's report. */
-const tabCard = (ui: Page.TemplateUI, { lead: { thread }, from, need }: TabCrew, report: string) => {
+const tabCard = (ui: Page.TemplateUI, { lead: { thread }, from, need }: TabCrew, report: string, stands: Stands | undefined) => {
   const helper = from.id === thread.id ? undefined : titleOf(from.title)
   const [head, line = "", code] = Match.value(need).pipe(
     Match.withReturnType<readonly [string, string?, string?]>(),
@@ -3622,7 +3701,7 @@ const tabCard = (ui: Page.TemplateUI, { lead: { thread }, from, need }: TabCrew,
   return [
     // A tab that is short of room cuts its name.
     ...(need ? [ui.el("small", { class: "tab-name" }, titleOf(thread.title))] : []),
-    ui.el("div", {}, ui.el("strong", {}, head), ...(line ? [ui.el("p", { ...(!need && { class: "preview" }) }, line)] : [])),
+    ui.el("div", {}, ui.el("strong", {}, head), ...(stands && !need ? [ui.el("small", { class: "stands" }, stands.words)] : []), ...(line ? [ui.el("p", { ...(!need && { class: "preview" }) }, line)] : [])),
     ...(code ? [codeBlock(ui, need === "approval" ? unbroken(ui, code) : code)] : []),
     ...(report ? [ui.el("small", {}, report)] : []),
   ]
@@ -3631,16 +3710,17 @@ const tabCard = (ui: Page.TemplateUI, { lead: { thread }, from, need }: TabCrew,
 /** The tab that the pointer moved on. A tab that scrolls under a resting pointer isn't pointed at. */
 let pointed: string | undefined
 /** One conversation's tab: its name and state, and a card about it unless it is open. `stop` is whether the
- * Tab key stops at it. It can't be closed: that would put the conversation away, and there is no such thing yet. */
+ * Tab key stops at it. Where `stands` is known, its mark takes the icon's place. The strip hears the press on Close, since a
+ * component for each of these buttons would make every switch slower. A tab that needs the person has none. */
 const ThreadTab = Page.component(
   { uses: { tabs: Tabs, room: Room }, follows: ({ tabs, room }) => ({ reports: tabs.reports, room }), state: (): "closed" | "waits" | "open" => "closed" },
-  ({ crew, words, current, stop, width }: { readonly crew: TabCrew; readonly words: string; readonly current: boolean; readonly stop: boolean; readonly width: number | undefined }, { tabs }, ui, { reports, room }) => {
+  ({ crew, words, stands, current, stop, width }: { readonly crew: TabCrew; readonly words: string; readonly stands: Stands | undefined; readonly current: boolean; readonly stop: boolean; readonly width: number | undefined }, { tabs }, ui, { reports, room }) => {
     const { lead: { thread, href }, need, group, helpers } = crew
     const title = titleOf(thread.title)
     const works = group === "working" || [thread, ...helpers.map(({ thread }) => thread)].some(({ state }) => state === "running")
     // Already when the pointer comes, so that the card doesn't grow.
     const read = () => current || helpers.length === 0 ? Effect.void : tabs.readReport(thread.id)
-    return ui.el("li", { class: "tab", "data-thread": thread.id, ...(current ? { "data-open": "" } : need && { "data-state": "need" }), ...(width !== undefined && { style: `flex: none; width: ${width}px; min-width: 0` }), ...(!works && !need && { "data-resting": "" }) },
+    return ui.el("li", { class: "tab", "data-thread": thread.id, ...(thread.closed && { "data-closed": "" }), ...(!need && { "data-closes": "" }), ...(current ? { "data-open": "" } : need && { "data-state": "need" }), ...(width !== undefined && { style: `flex: none; width: ${width}px; min-width: 0` }), ...(!works && !need && { "data-resting": "" }) },
       HoverCard(ui, {
         id: "tab-card-" + thread.id, class: "tab-card", side: "bottom", open: ui.state.value === "open" && !current, disabled: current || room === "phone",
         onOpenChange: (next, details) => Effect.suspend(() => {
@@ -3655,17 +3735,24 @@ const ThreadTab = Page.component(
           pointermove: ({ movementX, movementY }: PointerEvent) => Effect.suspend(() => { if (movementX === 0 && movementY === 0) return Effect.void; pointed = thread.id; return ui.state.value === "waits" ? ui.state.set("open") : Effect.void }),
         } },
         words: [
-          glyph(ui, { model: thread.model, state: works ? "running" : "done" }),
-          ui.el("span", { class: "title" }, title),
+          stands ? markBeside(ui, stands.mark, 0.94, 16) : glyph(ui, { model: thread.model, state: works ? "running" : "done" }),
+          ui.el("span", { class: "title" }, title), ...(stands ? [unseen(ui, ", " + stands.words)] : []),
           // The page of the open one says the state already.
           ...(current ? [] : need ? [stateTile(ui, need, true)] : words ? [ui.el("small", {}, words)] : [])],
-        content: tabCard(ui, crew, reports[thread.id] ?? ""),
-      }))
+        content: tabCard(ui, crew, reports[thread.id] ?? "", stands),
+      }),
+      ...(need ? [] : [ui.el("button", { type: "button", class: "icon-button tab-close", "aria-label": "Close the tab of " + title, title: "Close tab", ...(!stop && { tabindex: "-1" }) }, icon(ui, "x", { size: 12, alone: true }))]))
   },
 )
 
 /** The arrow keys, Home and End go from tab to tab, so that the Tab key needs one press to pass them all. */
 const stepTabs = (event: KeyboardEvent) => Effect.sync(() => {
+  const tab = event.target as HTMLElement
+  if ((event.key === "Delete" || event.key === "Backspace") && tab.matches(".tab-link")) {
+    event.preventDefault()
+    tab.closest(".tab")?.querySelector<HTMLElement>(".tab-close")?.click()
+    return
+  }
   const links = Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(".tab-link"))
   const at = links.indexOf(event.target as HTMLElement)
   if (at < 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
@@ -3676,47 +3763,99 @@ const stepTabs = (event: KeyboardEvent) => Effect.sync(() => {
   links[to]?.focus({ preventScroll: true })
 })
 
-/** The top of the window in the layout without a sidebar: a tab for each conversation, and on a narrow window
+/** The tab of the main branch, before those of the threads, and how many conversations aren't on it. Until git has said
+ * it, the place of that count is kept free, so that no other tab moves. */
+const mainTab = (ui: Page.TemplateUI, { href, name, count, read, current }: MainTab, stop: boolean, width: number | undefined) =>
+  ui.el("li", { key: "main", class: "tab tab-main", "data-thread": "main", ...(current && { "data-open": "" }), ...(width !== undefined && { style: `width: ${width}px` }) },
+    ui.el("a", { class: "tab-link", href, ...(!stop && { tabindex: "-1" }), ...(current && { "aria-current": "page" as const }) }, icon(ui, "gitBranch"), ui.el("span", { class: "title" }, name),
+      ...(count ? [ui.el("small", { ...(!read && { "data-unread": "", "aria-hidden": "true" }) }, `${count} not on it`)] : [])))
+interface MainTab {
+  readonly href: string
+  readonly name: string
+  readonly count: number
+  /** Whether git has said enough to count. */
+  readonly read: boolean
+  readonly current: boolean
+}
+
+/** The top of the window in the layout without a sidebar: a tab for the main branch and one for each conversation, and on a narrow window
  * which of the two parts shows. `fresh` while New thread is open, which then has the last tab. */
 const TopBar = Page.component(
-  { uses: { feed: LiveFeed, tabs: Tabs, nav: Navigator, router: RouterStatus }, follows: ({ feed, tabs, router }, { fresh }: { readonly fresh: boolean }) => ({ live: feed.pulses, edges: tabs.edges, held: tabs.held, kept: tabs.kept, started: router.form(start), going: fresh ? router.navigation : tabs.still }) },
-  ({ threads, newHref, plans, parts, shown, ...props }: Pick<ThreadsProps, "threads" | "newHref"> & {
+  { uses: { feed: LiveFeed, tabs: Tabs, nav: Navigator, router: RouterStatus }, follows: ({ feed, tabs, router }, { fresh }: { readonly fresh: boolean }) => ({ live: feed.pulses, edges: tabs.edges, held: tabs.held, kept: tabs.kept, shut: tabs.shut, started: router.form(start), going: fresh ? router.navigation : tabs.still }) },
+  ({ threads, newHref, plans, parts, shown, main, ...props }: Pick<ThreadsProps, "threads" | "newHref"> & {
     /** The page that connects the plans, and whether it is open. */
     readonly plans: { readonly href: string; readonly current: boolean }
+    /** Only once a conversation has a branch of its own. */
+    readonly main: MainTab | undefined
     readonly open: string | undefined
     readonly fresh: boolean
     readonly parts: { readonly left: string; readonly right: string; readonly crew: boolean } | undefined
     readonly shown: "left" | "right"
-  }, { tabs: { measure, held: hold, kept: keep }, nav }, ui, { live, edges, held, kept, started, going }) => {
-    const crews = tabsOf(threads)
+  }, { tabs: { measure, held: hold, kept: keep, close }, nav }, ui, { live, edges, held, kept, shut, started, going }) => {
+    const every = tabsOf(threads)
     // The thread that New thread just started has its tab a moment before its page shows. New thread's becomes it at once,
     // but only on the way there: the start is still known when New thread opens again.
-    const begun = props.fresh && started._tag === "Succeeded" && going._tag === "Pending" && going.href.includes(started.result) && crews.some(({ lead }) => lead.thread.id === started.result) ? started.result : undefined
+    const begun = props.fresh && started._tag === "Succeeded" && going._tag === "Pending" && going.href.includes(started.result) && every.some(({ lead }) => lead.thread.id === started.result) ? started.result : undefined
     const [open, fresh] = begun === undefined ? [props.open, props.fresh] : [begun, false]
-    const ids = crews.map(({ lead }) => lead.thread.id)
+    const crews = every.filter((crew) => !shut.includes(crew.lead.thread.id) && isShown(crew, isIn(crew, open)))
+    const ids = [...(main ? ["main"] : []), ...crews.map(({ lead }) => lead.thread.id)]
     const own = crews.find((crew) => isIn(crew, open))
+    const at = fresh ? "new" : main?.current ? "main" : own?.lead.thread.id
+    const standings = new Map(crews.flatMap((crew) => { const stands = standsOf(crew, main?.name ?? "main"); return stands ? [[crew.lead.thread.id, stands] as const] : [] }))
+    const over = crews.filter(({ lead, need }) => need === undefined && standings.get(lead.thread.id)?.mark === "done").map(({ lead }) => lead.thread.id)
     const asks = own?.need !== undefined && own.need !== "held"
     const last = crews.at(-1)?.lead
     // The Tab key stops at one tab: the one with the focus, or else the open one, or else the newest.
-    const stop = [held, fresh ? "new" : own?.lead.thread.id].find((id) => id !== undefined && (ids.includes(id) || (fresh && id === "new"))) ?? last?.thread.id
+    const stop = [held, at].find((id) => id !== undefined && (ids.includes(id) || (fresh && id === "new"))) ?? last?.thread.id ?? ids[0]
     /** Closes New thread. The newest conversation shows, and takes the focus of a button that was pressed with a key.
      * Under a mouse the other tabs stay where they are. A finger never leaves the bar, so it keeps nothing. */
     const leave = (event: MouseEvent) => Effect.suspend(() => {
       const keyed = document.activeElement?.matches(".tab-close:focus-visible")
       const strip = (event.currentTarget as HTMLElement).closest<HTMLElement>(".tab-strip")!
-      const widthOf = (tab: Element) => tab.getBoundingClientRect().width
-      const keeps = event.detail > 0 && matchMedia("(hover: hover)").matches && !("pointerType" in event && event.pointerType === "touch")
-      return Effect.andThen(!keeps ? Effect.void : SubscriptionRef.set(keep, {
-        widths: Object.fromEntries(Array.from(strip.querySelectorAll<HTMLElement>("[data-thread]"), (tab) => [tab.dataset.thread!, widthOf(tab)])),
-        room: strip.scrollLeft > 0 ? widthOf(strip.lastElementChild!) : 0,
-      }), Effect.andThen(nav.go(last!.href), !keyed ? Effect.void : Effect.andThen(Effect.sleep(0),
-        Effect.sync(() => document.querySelector<HTMLElement>(`.tab[data-thread="${CSS.escape(last!.thread.id)}"] .tab-link`)?.focus()))))
+      return Effect.andThen(keepWidths(event, strip, strip.scrollLeft > 0 ? strip.lastElementChild!.getBoundingClientRect().width : 0),
+        Effect.andThen(nav.go(last!.href), !keyed ? Effect.void : Effect.andThen(Effect.sleep(0), focusTab(last!.thread.id))))
     })
-    return ui.el("header", { class: "bar-top", on: { pointerleave: () => SubscriptionRef.set(keep, undefined) } },
+    /** Under a mouse no tab moves until it leaves the bar: each keeps its width, and a closed one its place. */
+    const keepWidths = (event: MouseEvent, strip: HTMLElement, room = 0) =>
+      event.detail === 0 || !matchMedia("(hover: hover)").matches || ("pointerType" in event && event.pointerType === "touch") ? Effect.void
+        : SubscriptionRef.update(keep, (was) => ({
+          widths: { ...was?.widths, ...Object.fromEntries(Array.from(strip.querySelectorAll<HTMLElement>("[data-thread]"), (tab) => [tab.dataset.thread!, tab.getBoundingClientRect().width])) },
+          room: room || (was?.room ?? 0),
+        }))
+    const focusTab = (id: string) => Effect.sync(() => document.querySelector<HTMLElement>(id === "new" ? ".tab-fresh .tab-link" : `.tab[data-thread="${CSS.escape(id)}"] .tab-link`)?.focus({ preventScroll: true }))
+    /** Closes the tabs of `closing`. If the open one is among them, the next one opens, or else the one before. With the
+     * keyboard, the focus goes there too. */
+    const shutTabs = (event: MouseEvent, closing: ReadonlyArray<string>, to: "closed" | "over") => Effect.suspend(() => {
+      if (closing.length === 0) return Effect.void
+      const strip = (event.currentTarget as HTMLElement).closest("nav, .bar-top")!.querySelector<HTMLElement>(".tab-strip") ?? event.currentTarget as HTMLElement
+      const from = crews.findIndex(({ lead }) => lead.thread.id === (at !== undefined && closing.includes(at) ? at : closing[0]))
+      const stays = ({ lead }: TabCrew) => !closing.includes(lead.thread.id)
+      const next = (crews.slice(from).find(stays) ?? crews.slice(0, from).findLast(stays))?.lead
+      const goes = next ? { id: next.thread.id, href: next.href } : main ? { id: "main", href: main.href } : { id: "new", href: newHref }
+      const leaves = at !== undefined && closing.includes(at)
+      const focus = event.detail === 0 && to === "closed" ? focusTab(goes.id) : Effect.void
+      return Effect.andThen(keepWidths(event, strip), leaves
+        ? Effect.andThen(nav.go(goes.href), Effect.andThen(close(closing, to), Effect.andThen(Effect.sleep(0), focus)))
+        // First the focus, which would be lost with the tab.
+        : Effect.andThen(focus, close(closing, to)))
+    })
+    const tabFor = (crew: TabCrew) => {
+      const { id } = crew.lead.thread
+      const stands = standings.get(id)
+      // A mark says how one stands that nobody works on. Before it is known, no word stands in its place, which would go again.
+      const { words } = crew.lead.thread.conversation && crew.group !== "working" ? { words: "" } : tabState(crew, (thread) => newest(thread, live)?.health.word)
+      return ThreadTab(ui, { key: id, crew, words, stands, current: crew === own, stop: id === stop, width: kept?.widths[id] })
+    }
+    const place = (width: number | undefined, id: string) => width === undefined ? [] : [ui.el("li", { key: "gap " + id, class: "tab-gap", "aria-hidden": "true", style: `width: ${width}px` })]
+    return ui.el("header", { class: "bar-top", ref: reopen({ open: own?.lead.thread.id ?? "" }), on: { pointerleave: () => SubscriptionRef.set(keep, undefined) } },
       ui.el("nav", { "aria-label": "Threads", ...(edges && { "data-measured": "" }), ...(edges?.left.more && { "data-before": edges.left.needs ? "needs" : "more" }), ...(edges?.right.more && { "data-after": edges.right.needs ? "needs" : "more" }),
         ref: watchEdges({ tabs: ids.join(".") + (fresh ? ".new" : ""), needs: crews.map((crew) => crew === own ? "open" : crew.need ?? "").join(".") }) },
         ...(edges?.left.needs ? [edgeButton(ui, "left", edges.left)] : []),
-        ui.el("ul", { class: "tab-strip", key: "strip", ...(kept?.room && !fresh && { style: `--kept: ${kept.room}px` }), ref: showTab({ open: fresh ? "new" : own?.lead.thread.id ?? "" }), on: {
+        ui.el("ul", { class: "tab-strip", key: "strip", ...(kept?.room && !fresh && { style: `--kept: ${kept.room}px` }), ref: showTab({ open: at ?? "" }), on: {
+          click: (event: MouseEvent) => Effect.suspend(() => {
+            const tab = (event.target as Element).closest(".tab-close")?.closest<HTMLElement>(".tab")
+            return tab?.dataset.thread === undefined ? Effect.void : shutTabs(event, [tab.dataset.thread], "closed")
+          }),
           scroll: ({ currentTarget }: Event) => measure(currentTarget as HTMLElement),
           keydown: stepTabs,
           focusout: () => SubscriptionRef.set(hold, undefined),
@@ -3732,12 +3871,15 @@ const TopBar = Page.component(
               })
             })),
         } },
-          ...crews.map((crew) => ThreadTab(ui, { key: crew.lead.thread.id, crew, words: tabState(crew, (thread) => newest(thread, live)?.health.word).words, current: crew === own, stop: crew.lead.thread.id === stop, width: kept?.widths[crew.lead.thread.id] })),
+          ...(main ? [mainTab(ui, main, stop === "main", kept?.widths.main)] : []),
+          ...every.flatMap((crew): ReadonlyArray<ReturnType<typeof tabFor> | Page.TemplateNode> => crews.includes(crew) ? [tabFor(crew)] : place(kept?.widths[crew.lead.thread.id], crew.lead.thread.id)),
           ...(fresh ? [ui.el("li", { key: "new", class: "tab tab-fresh", "data-open": "" },
             ui.el("a", { class: "tab-link", href: newHref, "aria-current": "page", ...(stop !== "new" && { tabindex: "-1" }) }, icon(ui, "pencil"), ui.el("span", { class: "title" }, "New thread")),
             ...(last ? [IconButton(ui, { id: "tab-close-new", class: "tab-close", icon: "x", size: 12, label: "Close the tab of New thread", attrs: { title: "Close tab", on: { click: leave } } })] : []))] : [])),
         ...(edges?.right.needs ? [edgeButton(ui, "right", edges.right)] : [])),
       iconLink(ui, { class: "tab-new", href: newHref, icon: "plus", label: "New thread", attrs: { title: "New thread" } }),
+      ...(main ? [actions(ui, { class: "tab-menu", label: "More for the tabs", icon: "chevronDown", size: 12 },
+        Press(ui, { id: "close-over", content: ["Close the ones that are over"], disabled: over.length === 0, attrs: { on: { click: (event: MouseEvent) => shutTabs(event, over, "over") } } }))] : []),
       spacer(ui),
       ...(parts ? [tabs(ui, { label: "Shown part", class: "part-switch", items: [
         { href: parts.left, text: parts.crew ? "Commander" : "Thread", current: shown === "left", end: asks && shown === "right" ? [stateTile(ui, own!.need!, true)] : [] },
@@ -3763,6 +3905,14 @@ const HeadLine = Page.component(
 /** Where a thread works: the branch, and whose checkout that is. */
 const placeLine = (ui: Page.TemplateUI, place: Place) =>
   ui.el("p", { class: "place", title: place.path }, icon(ui, "gitBranch", { size: 12, label: "Branch" }), ui.el("span", { class: "branch" }, branchIn(place)), ui.el("span", {}, place.own ? "Own worktree" : "Main checkout"))
+
+/** Beside the title of a conversation: that it can be merged, or that nothing of it is left to merge. */
+const titleMark = (ui: Page.TemplateUI, thread: OpenThread, crew: CrewView | null) => {
+  if (thread.conversation === undefined) return []
+  const [own] = tabsOf([thread, ...(crew?.helpers ?? [])].map((thread) => ({ thread })))
+  const stands = own && standsOf(own, thread.conversation.target ?? "main")
+  return stands?.mark === "done" || stands?.mark === "waits" ? [ui.el("span", { class: "title-mark" }, markBeside(ui, stands.mark, 0.94, 16), stands.words)] : []
+}
 
 /** What can be done with the thread of a pane. */
 const paneActions = <R, C>(ui: Page.TemplateUI, pane: Pane, ...items: ReadonlyArray<Page.TemplateNode<R, C>>) =>
@@ -3833,6 +3983,7 @@ const standing = (thread: ThreadSummary): { readonly words: string; readonly mar
       Match.when({ state: "running" }, () => ({ words: "Working", tone: "plain" as const })),
       Match.when(({ helpers = 0 }) => helpers > 0, () => ({ words: "Waiting", mark: "hourglass" as const, tone: "plain" as const })),
       Match.when({ state: "stopped" }, () => ({ words: "Stopped", tone: "plain" as const })),
+      Match.when({ worktree: { state: "merged", helps: true } }, () => ({ words: "Finished", tone: "merged" as const })),
       Match.when({ worktree: { state: "merged" } }, () => ({ words: "Merged", mark: "gitMerge" as const, tone: "merged" as const })),
       Match.orElse(() => ({ words: "Finished", tone: "plain" as const })),
     )),
@@ -4041,8 +4192,8 @@ const markAt = (ui: Page.TemplateUI, mark: Mark, x: number, y: number, scale: nu
   ))
 }
 /** The same mark beside words. */
-const markBeside = (ui: Page.TemplateUI, mark: Mark, scale = 0.86) =>
-  ui.svg("svg", { class: "state-mark", "aria-hidden": "true", width: "18", height: "18", viewBox: "0 0 18 18" }, markAt(ui, mark, 9, 9, scale, false))
+const markBeside = (ui: Page.TemplateUI, mark: Mark, scale = 0.86, size = 18) =>
+  ui.svg("svg", { class: "state-mark", "aria-hidden": "true", width: String(size), height: String(size), viewBox: "0 0 18 18" }, markAt(ui, mark, 9, 9, scale, false))
 
 /** What the crew does now, then what happened in it, newest first. Beside it, each helper has a line
  * that leaves the commander's where it was started. With `tabs` it takes the conversation's place. A
@@ -4119,7 +4270,7 @@ const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs, 
       Match.when("asks", () => [[], ["Waiting for your answer"], text]),
       Match.when("wants", () => [[], ["Waiting for your approval"], text]),
       Match.when("held", () => [[], ["Not merged, " + lower(text ?? "") + (times > 1 ? `, ${times} times in a row` : "")]]),
-      Match.when("merged", () => [[], ["Merged ", ui.el("code", {}, commit ?? "")]]),
+      Match.when("merged", () => [[], [by === lead.id && lead.conversation ? `Merged into ${lead.conversation.target ?? "main"} ` : "Merged ", ui.el("code", {}, commit ?? "")]]),
       Match.when("finished", () => [[], ["Finished"], text]),
       Match.when("failed", () => [[], ["Didn't finish"], text]),
       Match.when("stopped", () => [[], ["Stopped" + (text ? " " + text : "")]]),
@@ -4217,10 +4368,11 @@ const SidePane = (
     ui.el(
       "div",
       { class: "conversation", "data-turns": String(thread.turns), "data-state": thread.state, ref: followNewest({ id: thread.id, pane: "side" }) },
-      History(ui, { ...props.links, known: knownOf(thread), target: thread.worktree?.target }),
+      History(ui, { ...props.links, known: knownOf(thread), into: mergedInto(thread), target: thread.worktree?.target, helps: thread.worktree?.helps }),
       Asked(ui, { pane: "side", thread }),
       ui.el("div", { class: "agent-message" }, Trace(ui, { ...props.links, crewed: lead !== undefined }), Reply(ui, { pane: "side" }), NewestEnd(ui, { pane: "side" })),
       NewestPassed(ui, { pane: "side", thread }),
+      ...(thread.conversation?.merges.length ? [NewestMerges(ui, { key: "merges", pane: "side", thread })] : []),
       ...(lead ? [HelperEnd(ui, { pane: "side", thread })] : []),
       ...drawQueued(ui, thread),
       ...(props.main === null || props.mainHelps ? [] : [SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, finished: thread.state === "done" })]),
@@ -4462,6 +4614,7 @@ export const threadPage = Page.define({
         ui.el("div", { class: "thread-title" },
         ...(crew && !leads ? leadLink(ui, crew.lead, threadHref(crew.lead.id)) : []),
         ui.el("h1", writes || (sides && side !== undefined) ? { tabindex: "-1" } : focusHere, titleOf(page.data.title)),
+        ...titleMark(ui, page.data, crew),
         ...(crew && !leads && crew.helpers.length > 1 ? [HelperSwitch(ui, crew, page.data.id)] : []),
         paneActions(ui, "main", ...(page.data.beside ? [
           ui.el("a", { href: pairHref(page.data.beside.id, page.data.id) }, "Swap sides"),
@@ -4498,7 +4651,7 @@ export const threadPage = Page.define({
       ui.el(
         "div",
         { class: "conversation", key: "conversation", "data-turns": String(page.data.turns), "data-state": page.data.state, ref: followNewest({ id: page.params.id, pane: "main" }) },
-        History(ui, { ...links("main"), known: knownOf(page.data), target: page.data.worktree?.target }),
+        History(ui, { ...links("main"), known: knownOf(page.data), into: mergedInto(page.data), target: page.data.worktree?.target, helps: page.data.worktree?.helps }),
         Asked(ui, { pane: "main", thread: page.data }),
         ui.el(
           "div",
@@ -4508,6 +4661,7 @@ export const threadPage = Page.define({
           NewestEnd(ui, { pane: "main" }),
         ),
         NewestPassed(ui, { pane: "main", thread: page.data }),
+        ...(page.data.conversation?.merges.length ? [NewestMerges(ui, { key: "merges", pane: "main", thread: page.data })] : []),
         ...(lead ? [HelperEnd(ui, { pane: "main", thread: page.data })] : []),
         ...drawQueued(ui, page.data),
         ...(page.data.beside === null || leadOf(page.data.beside) ? [] : [SendBeside(ui, { from: page.params.id, to: page.data.beside.id, intent: page.intent("sendBeside"), finished: page.data.state === "done" })]),
@@ -4618,7 +4772,7 @@ export const shell = App.layout({
     ? { links: ["Regular", "Medium"].map((weight) => ({ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: `/fonts/allo/Allo-${weight}.woff2` })) } : {},
   provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Tabs.layer, Dictation.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
-  actions: { commit, merge, putAway },
+  actions: { commit, merge, putAway, closeTabs },
   pages: [newThread, connectPage, inboxPage, mainPage, threadPage],
   view: (page, ui) => {
     const every = everyThread(page.data)
@@ -4647,6 +4801,8 @@ export const shell = App.layout({
     const sides = page.data.layout === "sides"
     // Without a conversation that has a branch of its own, nothing leads there.
     const main = every.some(({ conversation }) => conversation) ? { href: page.href(mainPage), name: page.data.main?.name ?? "main" } : undefined
+    // Counted as the headline of its page does.
+    const above = main && sides ? mainView({ threads: every, builders: page.data.builders, main: main.name, now: Date.now() }) : undefined
     // Without a sidebar, the thread on the right is the one whose changes the right part shows.
     const side = sides ? page.url.searchParams.get("with") ?? undefined : undefined
     const of = side ?? open
@@ -4678,7 +4834,7 @@ export const shell = App.layout({
       Palette(ui, { ...threads, paths: page.data.paths, main }),
       ui.el("span", { hidden: true, ref: tellPlan({ state: page.data.plans.codex }) }),
       ...(sides ? [
-        TopBar(ui, { threads: threads.threads, newHref: threads.newHref, plans: { href: page.href(connectPage), current: page.url.pathname === "/connect" }, open, fresh: page.url.pathname === "/", shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : crewed ? partTabs[0]![1] : partTabs[2]![1], crew: crewed } : undefined }),
+        TopBar(ui, { main: main && above && { ...main, count: above.waiting.length + above.going.length, read: page.data.main?.read === true, current: page.url.pathname === main.href }, threads: threads.threads, newHref: threads.newHref, plans: { href: page.href(connectPage), current: page.url.pathname === "/connect" }, open, fresh: page.url.pathname === "/", shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : crewed ? partTabs[0]![1] : partTabs[2]![1], crew: crewed } : undefined }),
       ] : []),
       ui.el("nav", { class: "sidebar", "aria-label": "Threads", ref: rememberCrews() }, Brand(ui, threads),
         ThreadList(ui, { ...threads, threads: threads.threads.slice(0, page.data.threads.length) }, ui.el("div", { class: "home-links" },

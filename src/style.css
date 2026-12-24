@@ -427,6 +427,20 @@ summary.group:hover { color: var(--text2); }
 .result-end[data-tone="accent"] .octicon { color: var(--accent-text); }
 .result-end[data-tone="fault"] { gap: 9px; color: var(--fault); }
 
+/* What a merge brought to the main branch. */
+.merged-head { display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 14px; }
+.merged-head strong { color: var(--text); font-weight: 600; }
+.merged-head code { color: var(--text3); font: 12px/16px var(--mono); }
+.merged-card :is(time, small) { color: var(--text3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.merged-card ul li { align-items: center; gap: 10px; padding: 8px 14px; }
+.merged-card .counts { display: flex; gap: 6px; }
+.merged-card > p { padding: 9px 14px; border-top: 1px solid var(--line); color: var(--text2); }
+.merged-card > p code { font: 12px/16px var(--mono); }
+.newest-merges { display: grid; gap: 14px; }
+.newest-merges:empty { display: none; }
+.exchange > .merged-card { margin-top: 14px; }
+.title-mark { display: flex; flex: none; align-items: center; gap: 5px; margin: 0 6px; color: var(--text2); font-size: 11px; white-space: nowrap; }
+
 .agent-message { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .agent-message > :empty { display: none; }
 

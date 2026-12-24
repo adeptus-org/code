@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { foldedOf, groupsOf, heldReason, spentBy, tabsOf, tabState, tokenWords, took, untilNext, workedBy, workTime } from "./groups"
+import { foldedOf, groupsOf, heldReason, isShown, spentBy, tabsOf, tabState, tokenWords, took, untilNext, workedBy, workTime } from "./groups"
 import type { ThreadSummary } from "./threads"
 import { thread } from "./threads.fake"
 
@@ -97,6 +97,15 @@ it("gives every conversation a tab, in the order they were started", () => {
   expect(tabs([row("old", { created: 1, ask, askedAt: 10 }), ...rows.slice(0, 3).reverse(), row("left", { parent: "gone", created: 5, state: "running" })])).toBe("old lead left new")
   // Two that started at once, or whose start isn't known, still have one order.
   expect([tabs([row("b"), row("a")]), tabs([row("a"), row("b")])]).toEqual(["a b", "a b"])
+})
+
+it("hides a closed tab until its conversation needs the person or is the open one", () => {
+  const shown = (more: Partial<ThreadSummary>, open = false) => isShown(tabsOf([row("a", more)])[0]!, open)
+  expect(shown({})).toBe(true)
+  expect(shown({ closed: true })).toBe(false)
+  expect(shown({ closed: true }, true)).toBe(true)
+  expect(shown({ closed: true, ask })).toBe(true)
+  expect(shown({ closed: true, state: "running" })).toBe(false)
 })
 
 it("tells work time from a second to many hours", () => {

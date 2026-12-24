@@ -37,6 +37,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | The guides don't say when a ref runs again, nor how to draw a running time | Open, item 12 |
 | A keyed component with `state` is always drawn again with its parent | Open, item 13 |
 | An app can't say where the DevTools launcher stands | Open, item 14 |
+| Code can't run a form action without a form in the page | Open, item 15, with a workaround |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -319,6 +320,20 @@ Found with `@adeptus/devtools` 0.7.1.
 **In the app:** no workaround.
 
 **Suggested change:** a `corner` in `PanelOptions` and in the plugin's `devtools` option, used until someone moves the launcher. The names that it already has would do, such as `"bottom-right"`.
+
+## 15. Code can't run a form action without a form in the page
+
+Found with `@adeptus/core` 0.7.1.
+
+**What was expected:** a way to run a `FormAction` from an event handler or a service, with its input checked and its typed answer, that a navigation doesn't end.
+
+**What happened:** `form.requestSubmit(button)` is the only way in. `RouterStatus.form(contract)` keeps one run for each contract, so a second submission takes the place of the first. Closing a tab must also open the next one in the same moment, and several can be closed within a second, so neither fits.
+
+**Reproduction:** a list where each row has a button that removes it and goes to another page. Press two of them quickly, or press the one of the row whose page is open: one form can't both post and navigate, and the first of two runs is no longer known.
+
+**In the app:** `Tabs` in `src/app.ts` posts the same fields with `fetch`, one after the other, and then invalidates the query. It has to know the name of the field `intent`, that the answer is a redirect, and it gets no typed error.
+
+**Suggested change:** `Action.run(page, "closeTabs", input)`, an Effect with the action's `success` and `error`, whose lifetime is that of the scope it runs in.
 
 ## What worked
 

@@ -175,6 +175,7 @@ it.effect("merges a conversation and puts it away and back, from whichever page 
         Layer.mock(Turns, {
           merge: (id, head) => head === "old" ? Effect.fail("It has changed since.") : Effect.sync(() => { asked.push(["merge", id, head]); return "abc1234" }),
           putAway: (id, away) => Effect.sync(() => void asked.push(["putAway", id, away])),
+          closeTabs: (ids, to) => Effect.sync(() => void asked.push(["closeTabs", ...ids, to])),
           read: Option.none, get: Option.none, open: Option.none,
         }),
         Layer.mock(Accounts, {}),
@@ -186,7 +187,8 @@ it.effect("merges a conversation and puts it away and back, from whichever page 
       expect((yield* server.submit(page, "merge", { thread: "a1", head: "new" })).status).toBe(303)
       expect((yield* server.submit(page, "putAway", { thread: "a1", to: "away" })).status).toBe(303)
       expect((yield* server.submit(page, "putAway", { thread: "a1", to: "back" })).status).toBe(303)
-      expect(asked.splice(0)).toEqual([["merge", "a1", "new"], ["putAway", "a1", true], ["putAway", "a1", false]])
+      expect((yield* server.submit(page, "closeTabs", { threads: "a1 b2", to: "over" })).status).toBe(303)
+      expect(asked.splice(0)).toEqual([["merge", "a1", "new"], ["putAway", "a1", true], ["putAway", "a1", false], ["closeTabs", "a1", "b2", "over"]])
     }
     expect((yield* server.submit("/", "merge", { thread: "a1", head: "old" })).status).toBe(422)
     // What the page has to say is there, or nothing happens.
@@ -222,7 +224,7 @@ it.effect("draws what each helper and all of them worked and used, by the server
   }),
 )
 
-it.effect("draws a tab for every conversation in the first page, and only New thread's can be closed", () =>
+it.effect("draws a tab for every conversation in the first page, which can be closed unless it needs the person", () =>
   Effect.gen(function* () {
     const ask = { question: "Which one?", recommended: "A", others: [] }
     const threads: ReadonlyArray<ThreadSummary> = [{ ...thread, id: "d4", title: "Fourth", created: 4, ask }, { ...thread, created: 2 }, { ...thread, id: "b2", parent: "a1", created: 3 }]
@@ -238,15 +240,15 @@ it.effect("draws a tab for every conversation in the first page, and only New th
       const strip = /<ul class="tab-strip".*?<\/ul>/s.exec(html)?.[0] ?? ""
       return [...strip.matchAll(/<li.*?<\/li>/gs)].map(([tab]) => [/data-thread="(\w+)"/.exec(tab)?.[1] ?? "new", tab.includes('aria-current="page"') ? "open" : "", tab.includes("tab-close") ? "closes" : "", tab.includes('class="tile"') ? "needs" : "", /class="tab-link"[^>]*tabindex="-1"/.test(tab) ? "" : "stops"].filter(Boolean).join(" "))
     })
-    expect(yield* tabsAt("/t/a1")).toEqual(["c3", "a1 open stops", "d4 needs"])
+    expect(yield* tabsAt("/t/a1")).toEqual(["c3 closes", "a1 open closes stops", "d4 needs"])
     // A helper opens beside its commander, whose tab is the open one.
-    expect(yield* tabsAt("/t/a1?with=b2")).toEqual(["c3", "a1 open stops", "d4 needs"])
+    expect(yield* tabsAt("/t/a1?with=b2")).toEqual(["c3 closes", "a1 open closes stops", "d4 needs"])
     expect((yield* read("/t/e5")).to).toContain("/t/c3?with=e5")
-    expect(yield* tabsAt("/?new=1")).toEqual(["c3", "a1", "d4 needs", "new open closes stops"])
+    expect(yield* tabsAt("/?new=1")).toEqual(["c3 closes", "a1 closes", "d4 needs", "new open closes stops"])
     // The page of the open one says what it needs.
-    expect(yield* tabsAt("/t/d4")).toEqual(["c3", "a1", "d4 open stops"])
+    expect(yield* tabsAt("/t/d4")).toEqual(["c3 closes", "a1 closes", "d4 open stops"])
     // Without an open one the Tab key stops at the newest.
-    expect(yield* tabsAt("/connect")).toEqual(["c3", "a1", "d4 needs stops"])
+    expect(yield* tabsAt("/connect")).toEqual(["c3 closes", "a1 closes", "d4 needs stops"])
     expect(yield* tabsAt("/t/a1", "sidebar")).toEqual([])
     // The title is plain, on every screen, and the bar leads to the plans.
     for (const path of ["/t/a1", "/t/gone", "/?new=1", "/connect", "/inbox"]) {

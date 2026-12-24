@@ -243,7 +243,8 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, standing:
     const waits = kind === "asks" || kind === "wants" || kind === "question"
     const mark: Mark = failed(kind) ? "fault" : kind === "stopped" ? "stopped" : "point"
     if (at === lead) {
-      own.set(row, mark)
+      // The person merged the conversation.
+      own.set(row, kind === "merged" ? "done" : mark)
       ownWait = waits ? row : undefined
       return
     }
