@@ -65,7 +65,7 @@ export const groupsOf = <R extends Row>(rows: ReadonlyArray<R>) => {
 type Health = Pulse["health"]["word"]
 /** How much a helper's health asks for attention, the most first. A healthy helper goes between waiting
  * and steady all the time, so those share a place, or rows would swap under the pointer. */
-const worst: ReadonlyArray<ReadonlyArray<Health>> = [["In circles"], ["Off its brief"], ["Quiet"], ["Failed"], ["Not merged"], ["Waiting", "Running low", "Steady"], ["Stopped"], ["Finished", "Done"]]
+const worst: ReadonlyArray<ReadonlyArray<Health>> = [["In circles"], ["Off its brief"], ["Quiet"], ["Failed"], ["Not merged", "Not finished"], ["Waiting", "Running low", "Steady"], ["Stopped"], ["Finished", "Done"]]
 const rankOf = (word: Health = "Finished") => worst.findIndex((words) => words.includes(word))
 /** How many helpers a crew lists before it folds the ones that are done. */
 const unfolded = 5
@@ -98,7 +98,7 @@ export const tabState = <R extends Row>({ need, group, helpers }: Crew<R>, healt
   const threads = helpers.map(({ thread }) => thread)
   const [word] = byHealth(threads, healthOf).map(healthOf)
   if (word !== undefined && rankOf(word) < rankOf("Steady")) return { words: `${threads.filter((helper) => healthOf(helper) === word).length} ${word.toLowerCase()}` }
-  const working = threads.filter(({ state }) => state === "running").length
+  const working = threads.filter(({ state, inLine }) => state === "running" && inLine === undefined).length
   return { words: working ? `${working} helper${working === 1 ? "" : "s"}` : "" }
 }
 

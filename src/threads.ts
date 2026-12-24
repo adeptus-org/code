@@ -62,6 +62,9 @@ export const Worktree = Schema.Struct({
   checks: Schema.optional(Schema.Array(Check)),
   /** Its work goes into the branch of its conversation, which only the person merges into the main branch. */
   helps: Schema.optional(Schema.Boolean),
+  /** It commits on that branch itself, in the conversation's worktree, so nothing is merged. `merging` then only
+   * means that the checks run. */
+  shared: Schema.optional(Schema.Boolean),
 })
 export type Worktree = typeof Worktree.Type
 
@@ -207,7 +210,7 @@ export const Pulse = Schema.Struct({
   count: Schema.Number,
   health: Schema.Struct({
     /** The last four are how its turn ended, for one that isn't at work. */
-    word: Schema.Literals(["Done", "In circles", "Off its brief", "Quiet", "Waiting", "Running low", "Steady", "Failed", "Stopped", "Not merged", "Finished"]),
+    word: Schema.Literals(["Done", "In circles", "Off its brief", "Quiet", "Waiting", "Running low", "Steady", "Failed", "Stopped", "Not merged", "Not finished", "Finished"]),
     reason: Schema.String,
     /** The time the reason speaks of. */
     at: Schema.optional(Schema.Number),
@@ -262,6 +265,22 @@ export class Actions extends Query.Service<Actions>()("harness/Actions", {
 export const StoppedBy = Schema.Literals(["person", "crew", "commander"])
 export type StoppedBy = typeof StoppedBy.Type
 
+/** Where a helper is in the line of those that need the files of the conversation's worktree to stay still. */
+export const InLine = Schema.Struct({
+  /** 1 for the one that is next. */
+  place: Schema.Number,
+  /** Whom it waits for: the one before it in the line, or else what `why` says. */
+  thread: Schema.String,
+  name: Schema.String,
+  /** - `works`: that one works in the worktree now
+   * - `waits`: that one waits too
+   * - `stuck`: that one's work isn't finished, and somebody has to see to it
+   * - `edits`: that one is the commander, whose worktree has uncommitted edits or is on something else
+   * - `room`: that one is one of the helpers that only plan, of which as many work as may */
+  why: Schema.Literals(["works", "waits", "stuck", "edits", "room"]),
+})
+export type InLine = typeof InLine.Type
+
 export const ThreadSummary = Schema.Struct({
   id: Schema.String,
   /** The first prompt. */
@@ -304,6 +323,13 @@ export const ThreadSummary = Schema.Struct({
   step: Schema.optional(Schema.String),
   /** Whether its turn only waits for commands it left running in the background. */
   waiting: Schema.optional(Schema.Boolean),
+  /** Set while its turn waits in the line and hasn't begun. Its `state` is `running` then too. */
+  inLine: Schema.optional(InLine),
+  /** A builder in the conversation's worktree whose work isn't finished, and which isn't at work: it failed, was
+   * stopped or didn't pass the checks. The line waits until it goes on or its work is set aside. */
+  stuck: Schema.optional(Schema.Boolean),
+  /** Its commander set its work aside, with the commit that took it back if there was any. */
+  aside: Schema.optional(Schema.Struct({ at: Schema.Number, commit: Schema.optional(Schema.String) })),
   /** Who stopped it and when, until its next turn. */
   stopped: Schema.optional(Schema.Struct({ by: StoppedBy, at: Schema.Number })),
   /** Why its newest turn failed, in the agent's words. */
@@ -365,7 +391,7 @@ const repository = { project: Schema.String, providers: Providers, layout: Layou
 // A failed background refresh keeps the last screen. Missing panes are successful reads
 // so the router can replace their composers even when the other pane is still live.
 /** A helper's name and mark, for a commander's message box and its messages. */
-export const HelperName = Schema.Struct({ id: Schema.String, title: Schema.String, model: Model, state: ThreadState, parent: Schema.String })
+export const HelperName = Schema.Struct({ id: Schema.String, title: Schema.String, model: Model, state: ThreadState, /** Whether it only waits in the line. */ waiting: Schema.optional(Schema.Boolean), parent: Schema.String })
 export type HelperName = typeof HelperName.Type
 
 /** What a commander passed on to a helper from the person, in its own words, and what came of it.
@@ -401,9 +427,9 @@ export type OpenThread = typeof OpenThread.Type
 export const CrewEvent = Schema.Struct({
   /** The person `asked`, `answered`, `approved` or `refused`, and then nobody is `by`. A helper `asks`
    * the person something or `wants` to run a command. The commander `started` helpers, sent one `back`
-   * after its work came to nothing, or `passed` on what the person wrote. Threads send each other
+   * after its work came to nothing, set one's work `aside`, or `passed` on what the person wrote. Threads send each other
    * a `question` and its `reply`, or one `missed` to answer. */
-  kind: Schema.Literals(["question", "reply", "missed", "asked", "answered", "approved", "refused", "started", "wrote", "back", "passed", "asks", "wants", "held", "merged", "finished", "failed", "stopped"]),
+  kind: Schema.Literals(["question", "reply", "missed", "asked", "answered", "approved", "refused", "started", "wrote", "back", "passed", "asks", "wants", "held", "merged", "finished", "failed", "stopped", "aside"]),
   by: Schema.optional(Schema.String),
   to: Schema.Array(Schema.String),
   at: Schema.Number,

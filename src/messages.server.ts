@@ -2,7 +2,7 @@ import { Effect, Layer, Option, Schema } from "effect"
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { crewLimit } from "./crew"
-import { guardPath } from "./guard.server"
+import { guardPath, patchedFiles } from "./guard.server"
 import { Effort, Mode, Model } from "./threads"
 import { messagingPath, ServerOrigin, Turns } from "./turns.server"
 
@@ -18,7 +18,8 @@ const SendMessage = Tool.make("send_message", {
     "Agents can pass at most 3 messages between threads before the user has to send the next one. " +
     "A message to a thread you created is another job for it: it doesn't count, and the result comes back to you. " +
     "Such a thread reads it only when its turn ends, so call stop_helper first if it can't wait. " +
-    `One that is at rest can't start while ${crewLimit} other helpers of its crew work: then this is refused, unless it answers a question.`,
+    `One that is at rest can't start while ${crewLimit} other helpers of its crew work: then this is refused, unless it answers a question. ` +
+    "Where helpers share a worktree, it takes its place in their line instead, and you are told for whom it waits.",
   parameters: Schema.Struct({
     thread: Schema.String.annotate({ description: "The id of the thread to message, from list_threads." }),
     text: Schema.String.check(Schema.isNonEmpty()).annotate({ description: "The message, written for the other agent." }),
@@ -31,23 +32,19 @@ const SendMessage = Tool.make("send_message", {
   dependencies: [HttpServerRequest.HttpServerRequest, Turns],
 })
 
-const ownCheckout = {
-  own_checkout: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "true for a job that only reads and runs and has to check out another commit, such as to compare with an older one. It then gets a git worktree of its own, from the last commit of your branch. Leave it out otherwise.",
-  }),
-}
 /** The tool, as it works for a thread in the main checkout, or for one whose conversation has a branch of its own. */
 const createThread = (branched: boolean) => Tool.make("create_thread", {
   description:
     "Create a thread of this Adeptus Code workspace and give it one of the jobs of your crew, such as building or testing one thing. " +
     "It works on its own while you do, with a separate context. Its final reply comes back to you as your next prompt. " +
     (branched
-      ? "In build mode it gets its own git worktree, made from the last commit of your branch: it can't see uncommitted edits, so commit what it needs first. " +
-        "What it commits is merged into your branch when its turn ends, if the type check passes. Otherwise its result says why not. Nothing reaches the main branch: only the user merges the conversation there. " +
-        "In plan mode, or for a job that only reads and runs, such as tester, it works in your worktree and sees your files as they are, so leave those alone meanwhile. "
+      ? "It works in your worktree, on your branch. Builders, testers and reviewers need the files there to stay still, so one works at a time and the others wait in line: in the order of your plan's steps, and then those without a step in the order you created them. " +
+        "The server starts each by itself once the one before is done, and this tool says for whom it waits. Commit or undo your own edits first, since a helper starts only from committed work, and change no files while one works. " +
+        "A builder commits on your branch, and then the server runs the type check and the automatic tests. If they fail, it gets its work back before the next one starts. Nothing reaches the main branch: only the user merges the conversation there. " +
+        "In plan mode it only reads, and works beside the others without waiting. "
       : "In build mode it gets its own git worktree, made from the last commit: it can't see uncommitted edits, so commit what it needs first. " +
         "What it commits is merged into the main checkout when its turn ends, if the checks pass. Otherwise its result says why not. For a job that only reads and runs, such as tester, nothing is merged. ") +
-    `At most ${crewLimit} of your helpers work at the same time. ` +
+    `At most ${crewLimit} of your helpers work at the same time${branched ? ", and those that wait don't count" : ""}. ` +
     "To give the same thread more work, such as a failed check to fix, use send_message with its id. " +
     "Before you start more than one, write the plan with set_plan.",
   parameters: Schema.Struct({
@@ -62,7 +59,6 @@ const createThread = (branched: boolean) => Tool.make("create_thread", {
       description: "The files and folders it may change, from the repository's root, such as [\"src/theme.ts\", \"docs\"]. You are told when it changes another. Leave the list empty when you can't know them.",
     }),
     job: Schema.String.check(Schema.isNonEmpty()).annotate({ description: "The job it is started for, by its id, such as \"builder\" or \"tester\". Your instructions list those that the user has turned on. Any other is refused." }),
-    ...(branched ? ownCheckout : {} as typeof ownCheckout),
     step: Schema.optionalKey(Schema.Number).annotate({ description: "The number of the step in your plan that it does." }),
     model: Schema.optionalKey(Model).annotate({ description: "The model to use: claude-opus-5-6, sonnet and haiku are Claude, the gpt- models are Codex. One that the user set for the job wins over this. Leave it out to use that one, or else yours." }),
     effort: Schema.optionalKey(Effort).annotate({ description: "How hard the thread thinks, from low to max. Codex runs max as xhigh. One that the user set for the job wins over this. Leave it out to use that one, or else yours." }),
@@ -109,7 +105,17 @@ const Report = Tool.make("report", {
 const StopHelper = Tool.make("stop_helper", {
   description:
     "Stop the running turn of a thread you created, for example because it goes the wrong way. It keeps its files and what it knows, and send_message starts its next turn. " +
-    "You get no result for the turn you stopped.",
+    "You get no result for the turn you stopped. One that waits in line leaves it, and has changed nothing.",
+  parameters: Schema.Struct({ thread: helperId }),
+  success: Schema.String,
+  ...turnTool,
+})
+
+const SetAside = Tool.make("set_aside", {
+  description:
+    "Take the work of a builder you created back out of your branch, when it is stuck and the helpers that wait for it can go on without it. " +
+    "The server commits what it left unfinished and reverts all of its commits, so the history keeps them, and then the next one in line starts. " +
+    "If later commits changed the same lines, nothing changes and you are told. Try to unblock it with send_message first. Only for a conversation that has a branch of its own.",
   parameters: Schema.Struct({ thread: helperId }),
   success: Schema.String,
   ...turnTool,
@@ -161,7 +167,7 @@ const AskUser = Tool.make("ask_user", {
   // It changes no files. Claude Code refuses any tool without this in Plan.
 }).annotate(Tool.Readonly, true)
 
-const messaging = (branched: boolean) => Toolkit.make(SendMessage, createThread(branched), ListThreads, AskUser, SetPlan, Report, StopHelper, GoalDone, ReopenGoal)
+const messaging = (branched: boolean) => Toolkit.make(SendMessage, createThread(branched), ListThreads, AskUser, SetPlan, Report, StopHelper, SetAside, GoalDone, ReopenGoal)
 
 const bearer = /^Bearer (\S+)$/
 
@@ -184,17 +190,18 @@ const handlers = (tools: Messaging) => tools.toLayer(
           const turns = yield* Turns
           return yield* turns.message(token, thread, text, needs_reply).pipe(Effect.provideService(ServerOrigin, origin))
         }),
-      create_thread: ({ own_checkout: ownCheckout, ...helper }) =>
+      create_thread: (helper) =>
         Effect.gen(function* () {
           const { token, origin } = yield* calling
           const turns = yield* Turns
-          return yield* turns.create(token, { ...helper, ownCheckout }).pipe(Effect.provideService(ServerOrigin, origin))
+          return yield* turns.create(token, helper).pipe(Effect.provideService(ServerOrigin, origin))
         }),
       set_plan: ({ steps }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.setPlan(token, steps))),
       report: ({ text }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.report(token, text))),
       goal_done: ({ goal }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.goalDone(token, goal))),
       reopen_goal: ({ thread, goal }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.reopenGoal(token, thread, goal))),
       stop_helper: ({ thread }) => Effect.flatMap(calling, ({ token, origin }) => Effect.flatMap(Turns, (turns) => turns.stopHelper(token, thread).pipe(Effect.provideService(ServerOrigin, origin)))),
+      set_aside: ({ thread }) => Effect.flatMap(calling, ({ token, origin }) => Effect.flatMap(Turns, (turns) => turns.setAside(token, thread).pipe(Effect.provideService(ServerOrigin, origin)))),
       ask_user: ({ others = [], ...question }) =>
         Effect.gen(function* () {
           const { token } = yield* calling
@@ -205,20 +212,27 @@ const handlers = (tools: Messaging) => tools.toLayer(
           const { token } = yield* calling
           const turns = yield* Turns
           const threads = yield* turns.others(token)
-          return threads.map(({ id, title, state }) => ({ id, title: title.split("\n")[0]!.trim(), state }))
+          return threads.map(({ id, title, state, inLine, stuck }) => ({ id, title: title.split("\n")[0]!.trim(), state: inLine ? "waiting in line" : stuck ? state + ", its work isn't finished" : state }))
         }),
     }),
   ),
 )
 
-const HeldCommand = HttpServerRequest.schemaBodyJson(Schema.Struct({ tool_input: Schema.Struct({ command: Schema.String }), cwd: Schema.optional(Schema.String) }))
+const text = Schema.optional(Schema.String)
+const HeldCommand = HttpServerRequest.schemaBodyJson(Schema.Struct({ tool_name: text, tool_input: Schema.Struct({ command: text, file_path: text, notebook_path: text }), cwd: text }))
+/** The tools that change files. Codex gives its patch where a shell command would be. */
+const edits = /^(Edit|Write|MultiEdit|NotebookEdit|apply_patch)$/
 
-/** Answers the hook that asks before each shell command of a running turn. Whatever isn't let
+/** Answers the hook that asks before each shell command of a running turn, and before each edit. Whatever isn't let
  * through is refused, with what to tell the agent. */
 export const guardRoute = HttpRouter.add("POST", guardPath, Effect.gen(function* () {
   const { token } = yield* calling
-  const { tool_input, cwd } = yield* Effect.mapError(HeldCommand, () => "Adeptus Code could not read this command, so it did not run.")
-  yield* (yield* Turns).guard(token, tool_input.command, cwd)
+  const { tool_name = "", tool_input, cwd } = yield* Effect.mapError(HeldCommand, () => "Adeptus Code could not read this command, so it did not run.")
+  const turns = yield* Turns
+  const { command, file_path: file, notebook_path: notebook } = tool_input
+  if (edits.test(tool_name)) yield* turns.guardEdit(token, command === undefined ? [file ?? notebook ?? []].flat() : patchedFiles(command))
+  else if (command === undefined) return yield* Effect.fail("Adeptus Code could not read this command, so it did not run.")
+  else yield* turns.guard(token, command, cwd)
   return HttpServerResponse.empty()
 }).pipe(Effect.catch((reason) => Effect.succeed(HttpServerResponse.text(reason, { status: 403 })))))
 

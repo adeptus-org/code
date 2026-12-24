@@ -57,7 +57,11 @@ export type Notice = typeof Notice.Type
 export const Stopped = Schema.Struct({ thread: Schema.String, at: Schema.Number })
 export type Stopped = typeof Stopped.Type
 
-/** Why a conversation can't be merged yet, and how many times in a row its commander was told so. */
+/** Why the line of helpers doesn't move, and the one that is next in it. */
+export const LineNotice = Schema.Struct({ thread: Schema.String, reason: Schema.String })
+export type LineNotice = typeof LineNotice.Type
+
+/** Why a conversation can't be merged yet, or a builder's work isn't finished, and how many times in a row its thread was told so. */
 export const Unready = Schema.Struct({ reason: Schema.String, tries: Schema.Number })
 export type Unready = typeof Unready.Type
 
@@ -85,6 +89,7 @@ export const Asked = Schema.Union([
   Schema.TaggedStruct("Stops", { stops: Schema.Array(Stopped) }),
   Schema.TaggedStruct("Decision", Decision.fields),
   Schema.TaggedStruct("Unready", Unready.fields),
+  Schema.TaggedStruct("Line", LineNotice.fields),
 ])
 export type Asked = typeof Asked.Type
 
@@ -114,7 +119,7 @@ const legacyNotes = (text: string): ReadonlyArray<Note> => {
 }
 
 /** Reads a prompt from a thread's log. */
-export const readPrompt = ({ text, forwarded, from, results, notices, stops, decision, unready, about }: {
+export const readPrompt = ({ text, forwarded, from, results, notices, stops, decision, unready, line, about }: {
   readonly text: string
   readonly forwarded?: boolean | undefined
   readonly from?: ReadonlyArray<Message> | undefined
@@ -123,12 +128,14 @@ export const readPrompt = ({ text, forwarded, from, results, notices, stops, dec
   readonly stops?: ReadonlyArray<Stopped> | undefined
   readonly decision?: typeof Decision.Type | undefined
   readonly unready?: Unready | undefined
+  readonly line?: LineNotice | undefined
   readonly about?: string | undefined
 }): Asked => {
   if (decision) return { _tag: "Decision", ...decision }
   if (results?.length) return { _tag: "Results", results }
   if (notices?.length) return { _tag: "Notices", notices }
   if (stops?.length) return { _tag: "Stops", stops }
+  if (line) return { _tag: "Line", ...line }
   // A person can paste one of these texts. Only the server's own prompts are messages.
   const failed = unready ?? (forwarded === true ? legacyUnready(text) : undefined)
   if (failed) return { _tag: "Unready", ...failed }
@@ -140,6 +147,7 @@ export const readPrompt = ({ text, forwarded, from, results, notices, stops, dec
 export const namedIn = (asked: Asked): ReadonlyArray<string> =>
   asked._tag === "Results" ? asked.results.map(({ thread }) => thread)
     : asked._tag === "Notices" ? asked.notices.map(({ thread }) => thread)
+    : asked._tag === "Line" ? [asked.thread]
     : asked._tag === "Stops" ? asked.stops.map(({ thread }) => thread)
     : asked._tag === "Notes" ? asked.notes.flatMap(({ thread }) => thread ?? []) : []
 

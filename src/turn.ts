@@ -1,7 +1,7 @@
 import { Cause, Clock, Context, Deferred, Effect, Fiber, FiberHandle, Layer, Match, Option, PubSub, Queue, Ref, Schedule, Schema, Scope, Stream, SubscriptionRef } from "effect"
 import { Loads, Store } from "@adeptus/core/advanced"
 import type { RefreshStatus } from "@adeptus/core/web"
-import { Decision, Message, Notice, readPrompt, Result, Stopped, Unready, type Asked } from "./prompt"
+import { Decision, LineNotice, Message, Notice, readPrompt, Result, Stopped, Unready, type Asked } from "./prompt"
 import { Actions, Ask, Check, defaultEffort, Effort, Jobs, Merged, Mode, Model, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type FileChange, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
@@ -53,6 +53,11 @@ export const TurnEvent = Schema.Union([
     // On the first turn of a thread: the branch of the conversation that it leads or helps. The person merges
     // that branch as a whole. Without one, the thread is from before conversations had a branch, and stays so.
     conversation: Schema.optional(Schema.String),
+    // True for a turn of a helper that needs the files of its conversation's worktree to stay still. It waits in line
+    // until `begun`.
+    lined: Schema.optional(Schema.Boolean),
+    // Set when the server started this turn only to say that the line waits: for the helper `thread`, and why.
+    line: Schema.optional(LineNotice),
     ...Choice,
     // Left out by logs written before turns recorded an effort: what they ran at isn't known.
     effort: Schema.optional(Effort),
@@ -93,6 +98,13 @@ export const TurnEvent = Schema.Union([
   // Whether the work of the turn that just ended was merged, as which commit, or why not. Without
   // a commit there was nothing to merge.
   Schema.TaggedStruct("landed", { ok: Schema.Boolean, commit: Schema.optional(Schema.String), /** Where the target branch was before. */ base: Schema.optional(Schema.String), reason: Schema.optional(Schema.String), checks: Schema.optional(Schema.Array(Check)) }),
+  // The turn has the conversation's worktree to itself from here on, with the branch at `head`.
+  Schema.TaggedStruct("begun", { head: Schema.String }),
+  // What that turn left there. Its commits are those after `from`, up to `to`. Of a job that only reads and runs, also
+  // the files it changed, and what else it moved.
+  Schema.TaggedStruct("worked", { from: Schema.String, to: Schema.String, files: Schema.optional(Schema.Array(Schema.String)), moved: Schema.optional(Schema.String) }),
+  // The commander set the helper's work aside: `commit` takes back all it had committed until then.
+  Schema.TaggedStruct("aside", { commit: Schema.optional(Schema.String) }),
   // The rest is only in the log of a thread that leads a conversation with a branch of its own. First, what the
   // checks said of it once its crew was done: on which commit of the branch, which has all of the main branch
   // up to `main`. Each that failed is a try.
@@ -137,7 +149,7 @@ export const TurnEvent = Schema.Union([
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew", "begun", "worked", "aside"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -311,6 +323,8 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
   const model = yield* SubscriptionRef.make("")
   const elapsed = yield* SubscriptionRef.make(0)
   let landed: Landed | undefined
+  /** How many seconds the turn waited in the line before it began. That isn't work, so its times start after it. */
+  let waited = 0
   const reading = yield* FiberHandle.make()
 
   // A tool still running when the turn ends never reports back: it ends with the turn.
@@ -356,9 +370,14 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       landed = undefined
     })
 
-  const apply = ({ at, event, began: start }: Entry): Effect.Effect<void> => {
+  const apply = ({ at: written, event, began: start }: Entry): Effect.Effect<void> => {
+    const at = written - waited
     switch (event._tag) {
+      case "begun":
+        waited = written
+        return SubscriptionRef.update(began, (began) => began === undefined ? undefined : began + written * 1000)
       case "prompt":
+        waited = 0
         return next(event.text, readPrompt(event), event.mode, event.model, event.effort, start)
       case "start":
         session = event.provider === "claude" ? event.session : undefined
@@ -424,6 +443,8 @@ const makeTurn: Effect.Effect<TurnState, never, Scope.Scope> = Effect.gen(functi
       case "away":
       case "closed":
       case "crew":
+      case "worked":
+      case "aside":
         return Effect.void
     }
   }

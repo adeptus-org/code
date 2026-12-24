@@ -26,6 +26,8 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
     const found: Array<CrewEvent> = []
     let turn = 0
     let began: number | undefined
+    /** When it had its turn in the line, in seconds since the turn's start. Waiting isn't work. */
+    let opened = 0
     const branched = entries.some(({ event }) => event._tag === "prompt" && event.conversation !== undefined)
     /** Whether the server merges what this turn did, which `landed` then tells. */
     let lands = false
@@ -45,7 +47,7 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
     const add = (at: number, event: Omit<CrewEvent, "at" | "open"> & { readonly open?: CrewEvent["open"] }) => {
       if (began !== undefined) found.push({ open: { thread: id, turn }, ...event, at: began + at * 1000 })
     }
-    const ended = (at: number) => ({ by: id, to: [], took: at * 1000, ...(again && { more: true }) })
+    const ended = (at: number) => ({ by: id, to: [], took: (at - opened) * 1000, ...(again && { more: true }) })
     const finish = (at: number) => {
       fell = false
       if (id !== lead && !halted && !asking && !waiting && (acted || !wrote.has(`${id} ${turn}`))) add(at, { kind: "finished", ...ended(at), text: lastSentence(text) })
@@ -53,8 +55,9 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
     for (const { at, began: start, event } of entries) Match.value(event).pipe(
       Match.tag("prompt", (prompt) => {
         began = start
+        opened = 0
         again = fell
-        lands = prompt.worktree === true && prompt.mode === "build" && !onlyReads(briefOf(entries))
+        lands = (prompt.worktree === true || prompt.lined === true) && prompt.mode === "build" && !onlyReads(briefOf(entries))
         text = ""
         acted = false
         halted = false
@@ -118,6 +121,11 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
         const last = found.findLastIndex(({ kind }) => kind === "held" || kind === "merged")
         const same = found[last]?.kind === "held" && found[last].text === why && found[last].error === comparable(line) ? found.splice(last, 1)[0] : undefined
         add(at, { kind: "held", ...ended(at), text: why, error: comparable(line), times: (same?.times ?? 0) + 1 })
+      }),
+      Match.tag("begun", () => { opened = at }),
+      Match.tag("aside", ({ commit }) => {
+        fell = true
+        add(at, { kind: "aside", by: lead, to: [id], commit: commit?.slice(0, 7) })
       }),
       Match.tag("merge", ({ state, commit }) => state === "done" ? add(at, { kind: "merged", by: id, to: [], commit: commit?.slice(0, 7) }) : undefined),
       Match.orElse(() => undefined),
@@ -218,6 +226,18 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, standing:
   const turns = new Map<string, number>()
 
   events.forEach(({ kind, by, to, open }, row) => {
+    if (kind === "aside") {
+      // Its work was taken back, so nothing of it waits for anyone. The line ends here.
+      const span = now.get(to[0]!)
+      if (span) {
+        span.to = row
+        span.wait = undefined
+        span.marks.set(row, "stopped")
+        mend(span, row)
+        stopped.set(to[0]!, open.turn)
+      }
+      return
+    }
     for (const thread of to) {
       if (thread === lead) continue
       // A question that only the asker's log has was not read yet, so nothing starts with it.
@@ -350,7 +370,7 @@ export const railOf = (events: ReadonlyArray<CrewEvent>, lead: string, standing:
  * of those were work that wasn't merged. */
 export const tallyOf = (events: ReadonlyArray<CrewEvent>, lead: string, standing: ReadonlyArray<Standing>) => {
   const helpers = standing.filter(({ id }) => id !== lead)
-  const over = new Map(events.flatMap(({ kind, by }) => by !== undefined && by !== lead && (ends(kind) || failed(kind) || kind === "stopped") ? [[by, kind] as const] : []))
+  const over = new Map(events.flatMap(({ kind, by, to }) => kind === "aside" ? [[to[0]!, "stopped" as const] as const] : by !== undefined && by !== lead && (ends(kind) || failed(kind) || kind === "stopped") ? [[by, kind] as const] : []))
   for (const { id } of helpers) over.delete(id)
   const last = [...over.values()]
   const failures = events.filter(({ kind }) => failed(kind))

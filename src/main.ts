@@ -186,7 +186,7 @@ const when = (word: string, at: number | undefined, now: number, today = "at ") 
 
 /** Days after which merges are no longer folded one by one. */
 const week = 7
-const unwell: Partial<Record<Health, string>> = { "In circles": "is in circles", "Off its brief": "is off its brief", "Quiet": "is quiet", "Failed": "failed", "Not merged": "isn't merged" }
+const unwell: Partial<Record<Health, string>> = { "In circles": "is in circles", "Off its brief": "is off its brief", "Quiet": "is quiet", "Failed": "failed", "Not merged": "isn't merged", "Not finished": "isn't finished" }
 const pieces = (count: number) => plural(count, "piece") + " of work"
 const sum = (files: ReadonlyArray<Lines>): Lines => ({ added: files.reduce((total, { added }) => total + added, 0), removed: files.reduce((total, { removed }) => total + removed, 0) })
 
@@ -281,7 +281,7 @@ export const mainView = ({ threads, builders, main, now, own = false, healthOf =
       Match.when({ state: "checking" }, () => row("works", "Checking", "The checks run on its branch", undefined)),
       Match.when(() => works, () => {
         const ill = byHealth(helpers, healthOf).find((helper) => unwell[healthOf(helper) ?? "Steady"])
-        const busy = helpers.filter(({ state }) => state === "running")
+        const busy = helpers.filter(({ state, inLine }) => state === "running" && inLine === undefined)
         return row("works", "Working", ill ? `${firstLine(ill.title)} ${unwell[healthOf(ill)!]}` : busy.length === 1 ? `${firstLine(busy[0]!.title)} works on it` : busy.length ? `${plural(busy.length, "helper")} work on it` : "", undefined)
       }),
       Match.when(() => conversation === undefined || over, () => {

@@ -19,13 +19,14 @@ export const jobLines = (jobs: Jobs, home: boolean) => {
   const off = jobs.filter((job) => !job.on)
   const starts = {
     commander: "Start it when you decide.",
-    builders: `Start it once, when all the builders are done and their work is ${home ? "in your branch" : "merged"}, not after each one.`,
+    builders: home ? "Start it once, after the last builder, not after each one. It waits in the line until they are done."
+      : "Start it once, when all the builders are done and their work is merged, not after each one.",
     merge: "Start it once, when all the work is done and tested, before you tell the user that it is.",
   }
   return [
     ...(on.length === 0 ? ["- The user has turned off every job, so you have no helpers. create_thread refuses all of them."] : [
       "- The user has set which jobs you may start a helper for. Name one of these as `job` in create_thread:",
-      ...on.map(({ id, name, does, runs, may, starts: when }) => `  - "${id}" (${name}): ${does} ${may === "read" ? "It reads and runs, and nothing it changes is kept. " : ""}${starts[when]} ` +
+      ...on.map(({ id, name, does, runs, may, starts: when }) => `  - "${id}" (${name}): ${does} ${may === "read" ? home ? "It reads and runs. You hear which files it changed, and the server undoes nothing. " : "It reads and runs, and nothing it changes is kept. " : ""}${starts[when]} ` +
         (runs ? `The user set its model: ${runs.model} at ${runs.effort} effort. Don't name another.` : "You may name its model and effort. Without them it gets yours.")),
     ]),
     ...(off.length === 0 ? [] : [`- These jobs are off: ${off.map(({ name }) => name).join(", ")}. Don't have another helper do that work instead.`]),
@@ -40,15 +41,20 @@ const leadInstructions = (jobs: Jobs, home?: Home) => {
     "You lead the work in this thread. The user says what they want, and you decide who does it: they don't have to ask for helpers. What they or the project's guidance files say about this comes first, but which jobs are on is set by the user in the crew.",
     [
       jobLines(jobs, home !== undefined),
-      ...(jobs.some((job) => job.on) ? [`- At most ${crewLimit} helpers work at the same time, and the server refuses more. Start the next one once a result has come.`] : []),
+      ...(!jobs.some((job) => job.on) ? [] : home === undefined ? [`- At most ${crewLimit} helpers work at the same time, and the server refuses more. Start the next one once a result has come.`] : [
+        "- All of your helpers work in your worktree. Those that need its files to stay still, such as builders, testers and reviewers, take turns in the order of your plan's steps. So create them all at once, each with its `step`: the server starts the next one by itself when the one before is done, from its committed work. A fix that you send to a builder goes before builders that haven't started.",
+        `- Helpers in Plan mode only read, so they don't wait in that line. At most ${crewLimit} helpers work at the same time, and those that wait don't count.`,
+        "- Commit or undo your own edits before you create a helper: none starts while the worktree has uncommitted changes. While one works, don't change files or use git to change anything there. The server refuses your edits then, but it can't see every shell command. You can read and talk to the user meanwhile.",
+        "- When a builder's turn ends, the server has it commit its work, runs the checks, and gives it back what fails, at most three times. If that doesn't help, or it was stopped or failed, the line waits and you are told. Then send it what to do with send_message, or call set_aside, which takes its work back out and lets the next one start. To drop one that only waits, call stop_helper.",
+      ]),
       "- Answer questions and make changes of a few lines yourself.",
       builds
         ? "- Give every larger change to a builder with create_thread, so that the user can still talk to you while it is built. A change, its tests and its docs go to one builder. " + (home === undefined
           ? "Parts that change different files go to one builder each, at the same time. Parts that change the same files go to one builder."
-          : "Several builders work one after another, in the order of your plan: start the next one only once the work of the one before is in your branch. Independent parts that should run in parallel are for the user to start as conversations of their own, so suggest that to them.")
+          : "Several builders work one after another, in the order of your plan: Independent parts that should run in parallel are for the user to start as conversations of their own, so suggest that to them.")
         : "- There is no builder, so make larger changes yourself too, with their tests and docs, and commit them. If you leave something out, say so.",
       ...(tests ? [
-        `- ${builds ? `Once all the builders are done and their work is ${home === undefined ? "merged" : "in your branch"}` : "Once you have committed all of a larger change"}, start one tester to test the whole the way a user would, not one after each part.${home === undefined ? "" : " It works in your worktree, so don't change files while it tests."} Whoever built it doesn't test it for you.`,
+        `- ${builds ? home === undefined ? "Once all the builders are done and their work is merged" : "After the last builder" : "Once you have committed all of a larger change"}, start one tester to test the whole the way a user would, not one after each part. Whoever built it doesn't test it for you.`,
         "- Keep a test as small as the change: name what changed and what it could break, with 3 goals or fewer for most changes. Don't have it repeat what the automatic tests cover.",
         `- ${builds ? "Send what the test finds to the helper that built it" : "Fix what the test finds yourself"}, then have the same tester check only the fix. When the same change fails its test three times, ask the user.`,
         "- The work is done once its test passes. Then tell the user what changed, and what nobody could test.",
@@ -64,12 +70,12 @@ const homeInstructions = ({ has }: ReturnType<typeof toolsFor>, { cwd, root, bra
   const helper = has.includes("goal_done")
   return [
     helper
-      ? `This conversation has a branch of its own, ${branch}, made from ${target}. You work in the git worktree ${cwd}.`
+      ? `This conversation has a branch of its own, ${branch}, made from ${target}. You work in its git worktree, ${cwd}, which your commander and the other helpers share.`
       : `This conversation works in a git worktree of its own, ${cwd}, on the branch ${branch}, made from ${target}. The user's own checkout of ${target} is the main folder, ${root}. Leave that folder alone.`,
     [
       ...(helper ? [] : [
         "- Commit what you change with git add and git commit before your turn ends. Uncommitted changes keep the conversation from being merged.",
-        `- What a helper commits is merged into your branch, not into ${target}, after a type check. It can't overwrite edits that you haven't committed, so it waits for those.`,
+        `- Your helpers work in this worktree too, and commit on ${branch}, not on ${target}.`,
         `- When your turn is over and no helper works, the server brings ${target} into your branch and runs all of the checks there. You are told when they fail or when ${target} conflicts, and then you fix it here.`,
         "- When those pass, the user can merge the whole conversation. Say what is ready, and don't say that it is merged.",
       ]),

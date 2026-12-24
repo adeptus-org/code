@@ -29,7 +29,7 @@ const run = (scenario: string) => codexTurn(
         const server = params.config.mcp_servers['adeptus-code']
         if (params.approvalPolicy !== approval || params.approvalsReviewer !== reviewer || params.sandbox !== sandbox ||
             params.config.sandbox_workspace_write?.network_access !== (mode === 'build' ? true : undefined) ||
-            server.default_tools_approval_mode || server.enabled_tools.join() !== 'list_threads,ask_user,set_plan,report' + (build ? ',send_message,create_thread,stop_helper,reopen_goal' : '') ||
+            server.default_tools_approval_mode || server.enabled_tools.join() !== 'list_threads,ask_user,set_plan,report' + (build ? ',send_message,create_thread,stop_helper,set_aside,reopen_goal' : '') ||
             server.enabled_tools.some(name => (server.tools[name]?.approval_mode === 'approve') === (name === 'list_threads'))) process.exit(1)
         return result({thread:{id:'saved'}, model:params.model, modelProvider:params.modelProvider,
           approvalPolicy:params.approvalPolicy, approvalsReviewer:scenario === 'unreviewed' ? 'user' : params.approvalsReviewer,

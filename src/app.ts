@@ -516,10 +516,10 @@ const spin = Page.ref<HTMLElement>()((element, _, signal) => Effect.sync(() => {
 
 /** A gear for a thread a person started, goggles for a helper another thread created. It moves while
  * the thread works, unless `still`. */
-const glyph = (ui: Page.TemplateUI, thread: Pick<ThreadSummary, "model" | "state"> & Partial<Pick<ThreadSummary, "parent" | "waiting">>, still = false) => {
+const glyph = (ui: Page.TemplateUI, thread: Pick<ThreadSummary, "model" | "state"> & Partial<Pick<ThreadSummary, "parent" | "waiting" | "inLine">>, still = false) => {
   const provider = providerOf(thread.model)
   const helper = thread.parent !== undefined
-  const working = thread.state === "running" && !thread.waiting
+  const working = thread.state === "running" && !thread.waiting && !thread.inLine
   const moving = working && !still
   return ui.el("span", { class: "glyph", role: "img", "aria-label": (provider === "claude" ? "Claude" : "Codex") + (working ? ", working" : ""), "data-provider": provider, ...(moving && { "data-moving": "" }) },
     ui.el("span", { class: helper ? "goggles" : "gear", key: String(moving), ...(moving && !helper && { ref: spin() }) },
@@ -532,6 +532,11 @@ const glyph = (ui: Page.TemplateUI, thread: Pick<ThreadSummary, "model" | "state
 
 const waitingFor = ({ state, helpers = 0 }: ThreadSummary) =>
   helpers > 0 && state !== "running" ? `Waiting for ${helpers} ${helpers === 1 ? "helper" : "helpers"}` : ""
+
+/** Whom a helper waits for before its turn begins. */
+const lineWords = ({ inLine }: ThreadSummary) => inLine === undefined ? "" : "Waiting for " + titleOf(inLine.name)
+/** What is said of work that the checks held back. A helper that commits on the conversation's branch has nothing to merge. */
+const heldWords = (worktree: Pick<Worktree, "shared"> | undefined) => worktree?.shared ? "Not finished" : "Not merged"
 
 /** The model as the picker names it, or else as its agent does. */
 const modelLabel = (model: Model) => {
@@ -565,7 +570,7 @@ const healthReason = ({ now, health: { word, reason, at } }: Pulse) => {
   const age = at === undefined ? "" : ageOf(now - at)
   return Match.value(word).pipe(
     Match.whenOr("Done", "Stopped", () => reason + (at === undefined ? "" : " at " + sentAt(at))),
-    Match.when("Not merged", () => heldReason(reason).why),
+    Match.whenOr("Not merged", "Not finished", () => heldReason(reason).why),
     Match.when("Quiet", () => `${reason} for ${age}`),
     Match.when("Steady", () => age && `${reason} ${age} ago`),
     Match.when("Waiting", () => age ? `${age}, ${reason[0]!.toLowerCase()}${reason.slice(1)}` : reason),
@@ -767,11 +772,12 @@ const rowState = (ui: Page.TemplateUI, thread: ThreadSummary, need: Need | undef
   if (strip.length) return strip[0]!
   // Its commander sees to it: the mark says what happened, without the tile that calls the person.
   const trouble = troubleOf(thread)
-  if (trouble === "held" || trouble === "failed") return ui.el("span", { class: "trouble" }, trouble === "held" ? notMerged(ui, "Not merged") : icon(ui, "alert", { size: 14, label: "Turn failed" }))
+  if (trouble === "held" || trouble === "failed") return ui.el("span", { class: "trouble" }, trouble === "held" ? notMerged(ui, heldWords(thread.worktree)) : icon(ui, "alert", { size: 14, label: "Turn failed" }))
   const words = (text: string) => ui.el("span", { class: "when" }, text)
   if (trouble) return words("Waiting")
   return Match.value(thread).pipe(
     Match.when({ state: "running", worktree: { state: "merging" } }, () => icon(ui, "gitMergeQueue", { size: 14, label: "Checking" })),
+    Match.when(({ inLine }) => inLine !== undefined, () => words("Waiting")),
     Match.when({ state: "running", waiting: true }, () => words("Waiting")),
     Match.when({ state: "running" }, () => words("Working")),
     Match.when({ helpers: (count: number | undefined) => count !== undefined && count > 0 }, () => words("Waiting")),
@@ -791,7 +797,7 @@ const cardEnd = (ui: Page.TemplateUI, thread: ThreadSummary) => {
   return Match.value(troubleOf(thread)).pipe(
     Match.when("held", () => {
       const { why, line } = heldReason(thread.worktree?.detail)
-      return end("fault", notMerged(ui), "Not merged, " + why[0]!.toLowerCase() + why.slice(1), line && ui.el("code", {}, line))
+      return end("fault", notMerged(ui), heldWords(thread.worktree) + ", " + why[0]!.toLowerCase() + why.slice(1), line && ui.el("code", {}, line))
     }),
     Match.when("failed", () => end("fault", icon(ui, "alert"), "Turn failed", thread.failure)),
     Match.when("question", () => end("accent", icon(ui, "question"), "Question", thread.ask?.question)),
@@ -1197,17 +1203,17 @@ export const sharedWords = (count: number, checkout: Place) =>
   `${count === 0 ? "No uncommitted files" : plural(count, "uncommitted file")} ${checkout.branch === undefined ? "in the main checkout, detached" + (checkout.commit ? " at " + checkout.commit : "") : "on " + checkout.branch}, shared by all threads here`
 
 /** What takes the commit form's place for a builder's changes, which the server merges itself. */
-const mergeStatus = (ui: Page.TemplateUI, { branch, state, detail, helps }: Worktree) =>
+const mergeStatus = (ui: Page.TemplateUI, { branch, state, detail, helps, shared }: Worktree) =>
   ui.el(
     "div",
     { class: "commit" },
     notice(ui,
       Match.value(state).pipe(
-        Match.when("working", () => `On ${branch}. Its commits are merged when a turn finishes and the checks pass.`),
-        Match.when("merging", () => "Running the checks, then merging…"),
+        Match.when("working", () => shared ? `On ${branch}, which it shares with the others. It is finished once it has committed its work and the checks pass.` : `On ${branch}. Its commits are merged when a turn finishes and the checks pass.`),
+        Match.when("merging", () => shared ? "Running the checks…" : "Running the checks, then merging…"),
         Match.when("merged", () => helps ? `Finished. Its work is in the conversation's branch${detail ? " as " + detail : ""}.` : `Merged as ${detail ?? "a new commit"}.`),
-        Match.when("held", () => `Not merged. ${detail ?? ""}`),
-        Match.when("unchanged", () => "Finished with nothing to merge."),
+        Match.when("held", () => `${heldWords({ shared })}. ${detail ?? ""}`),
+        Match.when("unchanged", () => shared ? "Finished without a change." : "Finished with nothing to merge."),
         Match.exhaustive,
       ),
       { tone: state === "held" ? "fault" : "ok", class: "merge-said" }),
@@ -1449,7 +1455,7 @@ const resultEnd = (ui: Page.TemplateUI, { ok, commit, held }: Result, branched: 
   const end = (tone: "accent" | "fault", mark: Page.TemplateNode, ...words: ReadonlyArray<Page.TemplateNode | string>) =>
     [ui.el("span", { class: "result-end", "data-tone": tone }, mark, ui.el("span", {}, ...words))]
   if (ok === false) return end("fault", icon(ui, "alert"), "Didn't finish")
-  if (held !== undefined) return end("fault", notMerged(ui), "Not merged")
+  if (held !== undefined) return end("fault", notMerged(ui), branched ? "Not finished" : "Not merged")
   return commit === undefined ? [] : branched ? end("accent", icon(ui, "check"), "Finished") : end("accent", icon(ui, "gitMerge"), "Merged ", ui.el("code", {}, commit))
 }
 
@@ -1496,14 +1502,24 @@ const drawStops = (ui: Page.TemplateUI, stops: ReadonlyArray<Stopped>, others: O
         ui.el("span", { class: "result-end" }, "Stopped", ui.el("small", {}, sentAt(at))))
     })))
 
-/** Why the conversation can't be merged yet, as the server told its commander. */
-const drawCheck = (ui: Page.TemplateUI, { reason, tries }: { readonly reason: string; readonly tries: number }) => {
+/** Why the conversation can't be merged yet, as the server told its commander, or why a builder got its work back. */
+const drawCheck = (ui: Page.TemplateUI, { reason, tries }: { readonly reason: string; readonly tries: number }, helper: boolean) => {
   const { why, line } = holdOf(reason)
-  return ui.el("section", { class: "results", "aria-label": "Checks of the conversation" },
-    ui.el("strong", {}, "This conversation can't be merged yet"),
+  return ui.el("section", { class: "results", "aria-label": helper ? "Checks of its work" : "Checks of the conversation" },
+    ui.el("strong", {}, helper ? "This work isn't finished yet" : "This conversation can't be merged yet"),
     ui.el("ul", {}, ui.el("li", {}, ui.el("span", { class: "glyph" }, notMerged(ui)),
       ui.el("div", {}, ui.el("strong", {}, why), ...(line ? [ui.el("p", {}, line)] : [])),
       ui.el("span", { class: "result-end" }, ui.el("small", {}, `Try ${tries} of ${maxTries}`)))))
+}
+
+/** Why no helper can start, as the server told their commander. */
+const drawLine = (ui: Page.TemplateUI, { thread: id, reason }: { readonly thread: string; readonly reason: string }, others: Others) => {
+  const thread = others.find((other) => other.id === id)
+  return ui.el("section", { class: "results", "aria-label": "Helpers that wait" },
+    ui.el("strong", {}, "A helper can't start yet"),
+    ui.el("ul", {}, ui.el("li", {}, thread ? glyph(ui, thread, true) : ui.el("span", { class: "glyph" }),
+      ui.el("div", {}, nameIn(ui, thread), ui.el("p", {}, reason[0]!.toUpperCase() + reason.slice(1))),
+      ui.el("span", { class: "result-end", "data-tone": "plain" }, "Waiting"))))
 }
 
 /** The merge of a conversation into the main branch, below the turn it came after: what each helper brought to it. */
@@ -1535,7 +1551,8 @@ const NewestMerges = Page.component(
 const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { starts, began, ...known }: Known & { readonly starts: boolean; readonly began: number | undefined }) =>
   Match.valueTags(asked, {
     Words: (words) => drawWords(ui, words, known.crewed),
-    Unready: (unready) => drawCheck(ui, unready),
+    Unready: (unready) => drawCheck(ui, unready, known.parent !== undefined),
+    Line: (line) => drawLine(ui, line, known.others),
     Decision: ({ command, approved, text }) => ui.el("div", { class: "user-message" }, approved ? "Approved" : text, ui.el("code", {}, command)),
     Results: ({ results }) => drawResults(ui, results, known),
     Notices: ({ notices }) => drawNotices(ui, notices, known.others),
@@ -1594,7 +1611,7 @@ const NewestEnd = Page.component(
 /** The turns before the newest, drawn once each as they end. */
 const History = Page.component(
   { uses: panes, follows: (turns, { pane }: { readonly pane: Pane }) => ({ history: turns[pane].history, began: turns[pane].began }) },
-  ({ known, target, helps, into, ...links }: StepLinks & { readonly known: Known; readonly into: MergedInto } & Pick<Worktree, "target" | "helps">, _services, ui, { history, began }) =>
+  ({ known, target, helps, shared, into, ...links }: StepLinks & { readonly known: Known; readonly into: MergedInto } & Pick<Worktree, "target" | "helps" | "shared">, _services, ui, { history, began }) =>
     ui.el(
       "div",
       { class: "history" },
@@ -1606,7 +1623,7 @@ const History = Page.component(
           ui.el("div", { class: "agent-message" },
             drawTrace(ui, exchange, links), drawReply(ui, exchange.reply, false)),
           ...drawPassed(ui, known, index + 1),
-          ...(exchange.landed ? landedCard(ui, exchange.landed, { target, helps, worked: exchange.elapsed }) : []),
+          ...(exchange.landed ? landedCard(ui, exchange.landed, { target, helps, shared, worked: exchange.elapsed }) : []),
           ...drawMerges(ui, into, exchange.began, history[index + 1]?.began ?? began),
         ),
       ),
@@ -2635,14 +2652,14 @@ const retryForm = (ui: Page.TemplateUI, pane: Pane, thread: ThreadSummary) =>
   ui.el("form", { id: pane + "-retry-form", method: "post", hidden: true }, threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) }))
 
 /** Where a helper's work stands on its way to the main branch. */
-type Merging = Pick<Partial<Worktree>, "detail" | "target" | "checks"> & {
+type Merging = Pick<Partial<Worktree>, "detail" | "target" | "checks" | "shared"> & {
   /** How many seconds it took. */
   readonly worked: number | undefined
 }
 const mergingOf = ({ worktree, worked }: ThreadSummary): Merging => ({ ...worktree, worked: worked && worked / 1000 })
 
 /** The way of a helper's work to the main branch. */
-const mergeSteps = (ui: Page.TemplateUI, { detail = "", target, checks = [], worked }: Merging, merging: boolean) => {
+const mergeSteps = (ui: Page.TemplateUI, { detail = "", target, checks = [], worked, shared }: Merging, merging: boolean) => {
   // A log from before the checks were kept has only the reason.
   const old = heldReason(detail)
   const ran = checks.length ? checks : merging || old.command === undefined ? [] : [{ command: old.command, ok: false, error: old.line }]
@@ -2654,23 +2671,23 @@ const mergeSteps = (ui: Page.TemplateUI, { detail = "", target, checks = [], wor
       ok === undefined ? ui.el("span", { class: "dot" }) : ui.el("span", { ...(ok === false && { "data-bad": "" }) }, icon(ui, ok ? "check" : "x")),
       ui.el("code", {}, command), ok === undefined ? "" : ok ? "Passed" : "Failed",
       ...(error ? [codeBlock(ui, error)] : []))),
-    step("merge", icon(ui, "gitMerge"), ui.el("span", { class: "quiet" }, target ? "Merge into " + target : "Merge"), merging ? "Next" : "Blocked"))
+    ...(shared ? [] : [step("merge", icon(ui, "gitMerge"), ui.el("span", { class: "quiet" }, target ? "Merge into " + target : "Merge"), merging ? "Next" : "Blocked")]))
 }
 
 /** Whether a check is what kept the work from being merged, and what to say of it. */
-const heldBy = ({ detail = "", checks }: Pick<Merging, "detail" | "checks">) => {
+const heldBy = ({ detail = "", checks, shared }: Pick<Merging, "detail" | "checks" | "shared">) => {
   const checked = !!checks?.length || heldReason(detail).command !== undefined
-  return { checked, about: checked ? "One check failed, so this work is still on its own branch." : detail }
+  return { checked, about: checked ? shared ? "One check failed." : "One check failed, so this work is still on its own branch." : detail }
 }
 
 /** What became of a turn's work, below its reply. */
-const landedCard = (ui: Page.TemplateUI, { ok, commit, reason, checks }: Omit<Landed, "_tag">, more: Pick<Merging, "target" | "worked"> & Pick<Worktree, "helps">) => {
+const landedCard = (ui: Page.TemplateUI, { ok, commit, reason, checks }: Omit<Landed, "_tag">, more: Pick<Merging, "target" | "worked" | "shared"> & Pick<Worktree, "helps">) => {
   if (commit && more.helps) return [ui.el("p", { class: "landed", key: "landed" }, icon(ui, "check"), "Finished")]
   if (commit) return [ui.el("p", { class: "landed", key: "landed" }, icon(ui, "gitMerge"), more.target ? "Merged into " + more.target : "Merged", ui.el("code", {}, commit))]
   if (ok) return []
-  const { checked, about } = heldBy({ detail: reason, checks })
-  return [ui.el("section", { class: "merge-card", key: "landed", "aria-label": "Merge" },
-    ui.el("div", { class: "dock-head" }, notMerged(ui), ui.el("div", {}, ui.el("h3", {}, "Not merged"), ui.el("p", {}, about))),
+  const { checked, about } = heldBy({ detail: reason, checks, shared: more.shared })
+  return [ui.el("section", { class: "merge-card", key: "landed", "aria-label": more.shared ? "Checks" : "Merge" },
+    ui.el("div", { class: "dock-head" }, notMerged(ui), ui.el("div", {}, ui.el("h3", {}, heldWords(more)), ui.el("p", {}, about))),
     ...(checked ? [mergeSteps(ui, { detail: reason, checks, ...more }, false)] : []))]
 }
 
@@ -2698,14 +2715,16 @@ const HelperEnd = Page.component(
     const health = thread.pulse?.health
     const waitsFor = thread.state === "done" && thread.ask === undefined && health?.word === "Waiting" ? health.reason : ""
     return ui.el("div", { class: "helper-end" },
-      ...(running ? [ui.el("p", { class: "now", key: "now" }, glyph(ui, { ...thread, state: "running", waiting: waiting !== "" }), waiting || (step?.state === "running" ? doingNow(step) : "Working"))]
-        : merging ? [ui.el("section", { class: "merge-card", key: "checking", "aria-label": "Merge" }, dockHead(ui, "checking", "Checking and merging", ""), mergeSteps(ui, { ...worktree, worked }, true))]
+      ...(running ? [ui.el("p", { class: "now", key: "now" }, glyph(ui, { ...thread, state: "running", waiting: waiting !== "" || thread.inLine !== undefined }), waiting || lineWords(thread) || (step?.state === "running" ? doingNow(step) : "Working"))]
+        : merging ? [ui.el("section", { class: "merge-card", key: "checking", "aria-label": worktree.shared ? "Checks" : "Merge" }, dockHead(ui, "checking", worktree.shared ? "Checking its work" : "Checking and merging", ""), mergeSteps(ui, { ...worktree, worked }, true))]
         : [
           ...(early && thread.failure ? [ui.el("p", { class: "outcome", key: "failure" }, ...linked(ui, thread.failure))] : []),
           // Work from an earlier turn has its card there. A turn that was stopped or failed has none of its own.
           ...(worktree?.state === "held" && mode !== "plan" && ((early ? thread.state : stateOf(status)) === "done" || !history.some(({ landed }) => landed?.ok === false && landed.reason === worktree.detail)) ? landedCard(ui, { ok: false, reason: worktree.detail, checks: worktree.checks }, { ...worktree, worked })
             : worktree?.state === "merged" && !history.some(({ landed }) => landed?.commit === worktree.detail) ? landedCard(ui, { ok: true, commit: worktree.detail }, { ...worktree, worked }) : []),
-          ...((early ? thread.state : stateOf(status)) === "stopped" || thread.stopped ? [ui.el("p", { class: "halted", key: "stopped" }, icon(ui, "squareFill"), haltedWords(thread.stopped))]
+          ...(thread.aside ? [ui.el("p", { class: "halted", key: "aside" }, icon(ui, "squareFill"), "The commander set its work aside at " + sentAt(thread.aside.at))]
+            : (early ? thread.state : stateOf(status)) === "stopped" || thread.stopped ? [ui.el("p", { class: "halted", key: "stopped" }, icon(ui, "squareFill"), haltedWords(thread.stopped))]
+            : thread.stuck ? [ui.el("p", { class: "now", key: "stuck" }, icon(ui, "hourglass"), "The helpers behind it wait until this is fixed or set aside")]
             : waitsFor ? [ui.el("p", { class: "now", key: "waits" }, icon(ui, "hourglass"), "Waiting " + waitsFor[0]!.toLowerCase() + waitsFor.slice(1))] : [])]))
   },
 )
@@ -2819,7 +2838,7 @@ const Dock = Page.component(
       Match.when("failed", () => "Turn failed"),
       Match.when("checking", () => "Checking and merging"),
       Match.when("held", () => "Finished, but not merged"),
-      Match.orElse(() => running ? (left ? "Waiting for " + left : "Working") : waiting || (state === "stopped" || thread.stopped ? "Stopped" : prompt && status._tag === "Done" ? `Finished in ${took(elapsed)}` : "")),
+      Match.orElse(() => running ? (left ? "Waiting for " + left : lineWords(thread) || "Working") : waiting || (state === "stopped" || thread.stopped ? "Stopped" : prompt && status._tag === "Done" ? `Finished in ${took(elapsed)}` : "")),
     )
     const step = steps.at(-1)
     const strip = running
@@ -3006,7 +3025,8 @@ const changesPanel = (ui: Page.TemplateUI, at: PanelPlace, { shown, shared, chec
       ]
     }),
     Match.when({ of: "conversation" }, (shown) => [body(BranchChanges(ui, { key: shown.thread.id, at, shown, intent: merge }))]),
-    Match.when({ of: "shares" }, ({ lead }) => [body(ui.el("p", { key: "shares" }, "It works in its commander's folder and changed nothing of its own. ",
+    Match.when({ of: "shares" }, ({ thread, lead }) => [body(ui.el("p", { key: "shares" }, thread.aside ? "Its work was set aside, so none of it counts as a change of the conversation. "
+      : "It works in its commander's folder. What it commits there is part of the conversation's changes. ",
       ...(lead ? [ui.el("a", { href: threadHref(lead.id, { panel: "changes" }) }, "Changes of the conversation")] : [])))]),
     Match.when({ of: "crew" }, ({ helpers, unread }) => [
       body(
@@ -4024,8 +4044,8 @@ const HeadLine = Page.component(
 )
 
 /** Where a thread works: the branch, and whose checkout that is. */
-const placeLine = (ui: Page.TemplateUI, place: Place) =>
-  ui.el("p", { class: "place", title: place.path }, icon(ui, "gitBranch", { size: 12, label: "Branch" }), ui.el("span", { class: "branch" }, branchIn(place)), ui.el("span", {}, place.own ? "Own worktree" : "Main checkout"))
+const placeLine = (ui: Page.TemplateUI, { place, shares }: { readonly place: Place; readonly shares?: string | undefined }) =>
+  ui.el("p", { class: "place", title: place.path }, icon(ui, "gitBranch", { size: 12, label: "Branch" }), ui.el("span", { class: "branch" }, branchIn(place)), ui.el("span", {}, !place.own ? "Main checkout" : shares === undefined ? "Own worktree" : "The conversation's worktree"))
 
 /** Beside the title of a conversation: that it can be merged, or that nothing of it is left to merge. */
 const titleMark = (ui: Page.TemplateUI, thread: OpenThread, crew: CrewView | null) => {
@@ -4047,7 +4067,7 @@ const leadLink = (ui: Page.TemplateUI, lead: ThreadSummary, href: string) => [
 
 const sideHead = (
   ui: Page.TemplateUI,
-  props: { readonly title: string; readonly place?: Place; readonly lead?: ReadonlyArray<Page.TemplateNode>; readonly close: string; readonly open?: string; readonly swap?: string },
+  props: { readonly title: string; readonly shares?: string | undefined; readonly place?: Place; readonly lead?: ReadonlyArray<Page.TemplateNode>; readonly close: string; readonly open?: string; readonly swap?: string },
 ) =>
   toolbar(ui, {},
     ui.el("div", { class: "thread-title" },
@@ -4058,7 +4078,7 @@ const sideHead = (
         ...(props.open === undefined ? [] : [ui.el("a", { href: props.open }, "Open full")]),
         ui.el("a", { href: props.close, "aria-label": "Close the thread beside" }, "Close"),
       )),
-    ...(props.place ? [placeLine(ui, props.place)] : []),
+    ...(props.place ? [placeLine(ui, { place: props.place, shares: props.shares })] : []),
   )
 
 /** A helper's title opens a list of the others that its commander started. */
@@ -4085,7 +4105,9 @@ const crewLine = (thread: ThreadSummary, doing: string | undefined) =>
     Match.when(Match.defined, (need) => whyOf(thread, need)),
     Match.orElse(() => Match.value(thread).pipe(
       Match.when({ state: "running", worktree: { state: "merging" } }, () => "Running the checks"),
+      Match.when(({ inLine }) => inLine !== undefined, () => lineWords(thread)),
       Match.when({ state: "running", waiting: true }, () => "Waiting for background commands"),
+      Match.when(({ aside }) => aside !== undefined, () => "Its work was set aside"),
       Match.when({ state: "running" }, () => doing ?? thread.preview ?? "Starting"),
       Match.orElse(() => waitingFor(thread) || (thread.preview ?? "")),
     )),
@@ -4094,15 +4116,17 @@ const crewLine = (thread: ThreadSummary, doing: string | undefined) =>
 /** Where a thread of the crew stands, in a word or two. */
 const standing = (thread: ThreadSummary): { readonly words: string; readonly mark?: IconName; readonly tone: "plain" | "fault" | "accent" | "merged" } =>
   Match.value(troubleOf(thread)).pipe(
-    Match.when("held", () => ({ words: "Not merged", tone: "fault" as const })),
+    Match.when("held", () => ({ words: heldWords(thread.worktree), tone: "fault" as const })),
     Match.when("failed", () => ({ words: "Didn't finish", mark: "alert" as const, tone: "fault" as const })),
     Match.when("approval", () => ({ words: "Needs approval", mark: "terminal" as const, tone: "accent" as const })),
     Match.when("question", () => ({ words: "Asks", mark: "question" as const, tone: "accent" as const })),
     Match.orElse(() => Match.value(thread).pipe(
       Match.when({ state: "running", worktree: { state: "merging" } }, () => ({ words: "Checking", mark: "gitMergeQueue" as const, tone: "plain" as const })),
+      Match.when(({ inLine }) => inLine !== undefined, () => ({ words: lineWords(thread), mark: "hourglass" as const, tone: "plain" as const })),
       Match.when({ state: "running", waiting: true }, () => ({ words: "Waiting", mark: "hourglass" as const, tone: "plain" as const })),
       Match.when({ state: "running" }, () => ({ words: "Working", tone: "plain" as const })),
       Match.when(({ helpers = 0 }) => helpers > 0, () => ({ words: "Waiting", mark: "hourglass" as const, tone: "plain" as const })),
+      Match.when(({ aside }) => aside !== undefined, () => ({ words: "Set aside", tone: "plain" as const })),
       Match.when({ state: "stopped" }, () => ({ words: "Stopped", tone: "plain" as const })),
       Match.when({ worktree: { state: "merged", helps: true } }, () => ({ words: "Finished", tone: "merged" as const })),
       Match.when({ worktree: { state: "merged" } }, () => ({ words: "Merged", mark: "gitMerge" as const, tone: "merged" as const })),
@@ -4115,7 +4139,7 @@ const healthWords = (ui: Page.TemplateUI, pulse: Pulse) =>
   ui.el("span", { class: "health", "data-health": pulse.health.word }, ui.el("b", {}, pulse.health.word), ui.el("small", {}, healthReason(pulse)))
 
 /** Whether nothing happens in the thread now. */
-const isResting = ({ state, waiting }: ThreadSummary) => state !== "running" || waiting === true
+const isResting = ({ state, waiting, inLine }: ThreadSummary) => state !== "running" || waiting === true || inLine !== undefined
 
 /** What the commander last told the person about its crew. */
 const reportOf = (ui: Page.TemplateUI, { lead, report }: CrewView, level: "h2" | "p") => report === undefined ? [] : [
@@ -4324,8 +4348,8 @@ const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs, 
   const threads = new Map([lead, ...helpers].map((thread) => [thread.id, thread]))
   const nameOf = (id: string | undefined) => id === undefined ? "You" : id === lead.id ? "Commander" : titleOf(threads.get(id)?.title ?? "A deleted thread")
   // Whoever works now is above the rest. The commander's own work shows in the dock.
-  const standing = [lead, ...helpers].flatMap(({ id, state, began, waiting, worktree, ask, pulse }) => {
-    const waits = waiting === true || worktree?.state === "merging" || ask !== undefined || pulse?.health.word === "Waiting"
+  const standing = [lead, ...helpers].flatMap(({ id, state, began, waiting, inLine, worktree, ask, pulse }) => {
+    const waits = waiting === true || inLine !== undefined || worktree?.state === "merging" || ask !== undefined || pulse?.health.word === "Waiting"
     return waits || state === "running" ? [{ id, waits, began }] : []
   }).sort((a, b) => (b.began ?? 0) - (a.began ?? 0))
   const { rows, columns, live } = railOf(events, lead.id, standing)
@@ -4378,19 +4402,19 @@ const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs, 
     const [before, said, quote] = Match.value(kind).pipe(
       Match.withReturnType<readonly [ReadonlyArray<Page.TemplateNode>, ReadonlyArray<Page.TemplateNode | string>, string?]>(),
       Match.when("asked", () => [[], [to[0] === lead.id ? "Asked the commander" : "Wrote about " + other], text]),
-      Match.when("answered", () => [mark("comment"), ["Answered " + other], text]),
       Match.when("approved", () => [mark("check"), [`Approved a command of ${other}`], text]),
       Match.when("refused", () => [mark("x"), [`Didn't approve a command of ${other}`], text]),
       Match.when("started", () => [mark("gitBranch"), ["Started " + all]]),
       Match.when("question", () => [mark("question"), ["Asked " + other], text]),
-      Match.when("reply", () => [mark("comment"), ["Answered " + other], text]),
+      Match.whenOr("answered", "reply", () => [mark("comment"), ["Answered " + other], text]),
       Match.when("missed", () => [mark("x"), ["Didn't answer " + other], text]),
       Match.when("wrote", () => [mark("comment"), ["Wrote to " + other], text]),
       Match.when("back", () => [mark("reply"), [`Sent ${other} back`], text]),
+      Match.when("aside", () => [mark("reply"), [`Set the work of ${other} aside`, ...(commit ? [" ", ui.el("code", {}, commit)] : [])]]),
       Match.when("passed", () => [mark("reply"), ["Passed on your message to " + other], text]),
       Match.when("asks", () => [[], ["Waiting for your answer"], text]),
       Match.when("wants", () => [[], ["Waiting for your approval"], text]),
-      Match.when("held", () => [[], ["Not merged, " + lower(text ?? "") + (times > 1 ? `, ${times} times in a row` : "")]]),
+      Match.when("held", () => [[], [(lead.conversation ? "Not finished, " : "Not merged, ") + lower(text ?? "") + (times > 1 ? `, ${times} times in a row` : "")]]),
       Match.when("merged", () => [[], [by === lead.id && lead.conversation ? `Merged into ${lead.conversation.target ?? "main"} ` : "Merged ", ui.el("code", {}, commit ?? "")]]),
       Match.when("finished", () => [[], ["Finished"], text]),
       Match.when("failed", () => [[], ["Didn't finish"], text]),
@@ -4483,13 +4507,13 @@ const SidePane = (
     "section",
     { ...sideAttrs, key: props.key, ref: watch({ pane: "side", id: thread.id, turns: thread.turns }) },
     back ? SideTop(ui, { thread, helps, crew: helps ? back.crew : null, back: { href: props.close, words: back.words }, stop: "stopBeside",
-      ...(helps ? {} : { open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }) }) : sideHead(ui, { title: titleOf(thread.title), place: thread.place, close: props.close,
+      ...(helps ? {} : { open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }) }) : sideHead(ui, { title: titleOf(thread.title), place: thread.place, shares: thread.shares, close: props.close,
       // The commander takes the helper's place, unless it is the thread on the left.
       ...(lead && { lead: leadLink(ui, lead, props.main === null || props.main === lead.id ? threadHref(lead.id) : pairHref(props.main, lead.id)) }), open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }),
     ui.el(
       "div",
       { class: "conversation", "data-turns": String(thread.turns), "data-state": thread.state, ref: followNewest({ id: thread.id, pane: "side" }) },
-      History(ui, { ...props.links, known: knownOf(thread), into: mergedInto(thread), target: thread.worktree?.target, helps: thread.worktree?.helps }),
+      History(ui, { ...props.links, known: knownOf(thread), into: mergedInto(thread), target: thread.worktree?.target, helps: thread.worktree?.helps, shared: thread.worktree?.shared }),
       Asked(ui, { pane: "side", thread }),
       ui.el("div", { class: "agent-message" }, Trace(ui, { ...props.links, crewed: lead !== undefined }), Reply(ui, { pane: "side" }), NewestEnd(ui, { pane: "side" })),
       NewestPassed(ui, { pane: "side", thread }),
@@ -4556,7 +4580,7 @@ const SideTop = Page.component(
         ...(stops ? [ui.el("form", { method: "post", class: "side-stop", key: "stop", on: { submit: keepFocus } },
           threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) }),
           Button(ui, { id: "side-stop-" + thread.id, submit: true, text: "Stop", attrs: { name: "intent", value: stop, "aria-label": "Stop " + title } }))] : []),
-        placeLine(ui, thread.place)),
+        placeLine(ui, thread)),
       notice(ui, notStopped && "Not stopped: " + notStopped),
       ...(helps && pulse ? [ui.el("div", { class: "side-state" },
         ...(stripOf(pulse, "now").slots ? [PulseBars(ui, { key: "pulse " + thread.id, id: thread.id, title, pulse, size: "now" })] : []),
@@ -4764,7 +4788,7 @@ export const threadPage = Page.define({
           rename: page.intent("rename"),
           remove: page.intent("remove"),
         }),
-        placeLine(ui, page.data.place),
+        placeLine(ui, page.data),
       ),
       ...(sides ? [] : crew && view === "now" ? [CrewNow(ui, { key: "now", crew, shown: page.data.id, tabs, stop: page.intent("stopBeside") })]
         : crew && view === "history" ? [CrewHistory(ui, { key: "history", crew, tabs })] : []),
@@ -4772,7 +4796,7 @@ export const threadPage = Page.define({
       ui.el(
         "div",
         { class: "conversation", key: "conversation", "data-turns": String(page.data.turns), "data-state": page.data.state, ref: followNewest({ id: page.params.id, pane: "main" }) },
-        History(ui, { ...links("main"), known: knownOf(page.data), into: mergedInto(page.data), target: page.data.worktree?.target, helps: page.data.worktree?.helps }),
+        History(ui, { ...links("main"), known: knownOf(page.data), into: mergedInto(page.data), target: page.data.worktree?.target, helps: page.data.worktree?.helps, shared: page.data.worktree?.shared }),
         Asked(ui, { pane: "main", thread: page.data }),
         ui.el(
           "div",
