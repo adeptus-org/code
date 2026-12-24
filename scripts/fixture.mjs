@@ -11,7 +11,7 @@
 // work, with one file committed and one not. Haiku, Opus, Claude and ChatGPT work too, "for 90 seconds" sets when the plan is back, and "for good" gives no time. The commander
 // then asks you what to do: "wait", or a model it is to use. "Run out before the test" does it to a tester. "Disconnect ChatGPT" and "connect ChatGPT" end and start a login. A Codex thread told to "edit beside" has a helper work and then edits a file itself, which is refused. It copies this
 // checkout to a temporary folder and runs a dev server there, so your threads, files and Git history
-// are never touched. Write "Ask me" to a Claude thread and it asks you a question. Edits in `src` here are copied over as you make them. Stand-ins take the place
+// are never touched. An edit of a server file, or `touch` of one in the copy, restarts the app's services, as a restart of the server does. Write "Ask me" to a Claude thread and it asks you a question. Edits in `src` here are copied over as you make them. Stand-ins take the place
 // of Claude Code and Codex, so threads really run, merge and answer, without using a plan.
 import { execFileSync, spawn } from "node:child_process"
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs"
@@ -504,6 +504,13 @@ async function standIn(provider, args, ids) {
   if (provider === "codex") return args[0] === "login" ? plans.without("codex") ? (console.error("Not logged in"), process.exit(1)) : console.log("Logged in using ChatGPT") : codex(out)
   let prompt = ""
   for await (const chunk of process.stdin) prompt += chunk
+  // Each session keeps what it was asked last, so one that a restart of the server cut off can do that again.
+  const { existsSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs")
+  const session = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : crypto.randomUUID()
+  const memory = process.argv[1] + "-sessions"
+  mkdirSync(memory, { recursive: true })
+  if (prompt.includes("Note from the server: it restarted and cut your turn off") && existsSync(memory + "/" + session)) prompt = readFileSync(memory + "/" + session, "utf8")
+  writeFileSync(memory + "/" + session, prompt)
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const forever = () => setInterval(() => {}, 1 << 30)
   let calls = 0
@@ -529,7 +536,7 @@ async function standIn(provider, args, ids) {
     return said
   }
   const send = (thread, text) => callTool("send_message", { thread, text, needs_reply: false })
-  out({ type: "system", subtype: "init", model: args[args.indexOf("--model") + 1], session_id: crypto.randomUUID() })
+  out({ type: "system", subtype: "init", model: args[args.indexOf("--model") + 1], session_id: session })
   await pause(300)
   const model = args[args.indexOf("--model") + 1]
   const works = prompt.includes("Stop halfway.")
@@ -680,8 +687,8 @@ async function standIn(provider, args, ids) {
     const { appendFileSync } = await import("node:fs")
     const [, seconds = 0] = /take (\d+) seconds/.exec(prompt) ?? []
     use("Read", { file_path: "src/app.ts" }, "1\tcontents")
+    if (!existsSync(file)) appendFileSync(file, file + "\n")
     await pause(seconds * 1000)
-    appendFileSync(file, file + "\n")
     execFileSync("git", ["add", file])
     execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "Add " + file])
     say("Committed " + file + " in " + process.cwd() + "." + (own ? " My job, in your words:\n\n" + own : ""))

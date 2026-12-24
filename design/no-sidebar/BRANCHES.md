@@ -33,7 +33,8 @@ Felipe approved this on December 23, 2026, as the answer to "Before you build it
 - **A stuck builder** failed three times, was stopped or didn't finish. Its commander can send it more work, which goes first, or call `set_aside`. That commits what is unfinished and takes back all of its commits in one new commit. If later commits changed the same lines, it changes nothing and says so.
 - **Testers and reviewers:** the server compares the commit, the branch and the files before and after. The commander hears what differs. Nothing is deleted or restored.
 - **While a helper works, or a builder is stuck,** the server refuses the commander's edits and the git commands that change that worktree. It can't see a file that a shell command writes in another way.
-- **A restart** changes nothing in the line: it is read from the logs. The builder that the restart cut off keeps its place, and its commander is told.
+- **A restart** changes nothing in the line: it is read from the logs. A helper whose turn it cut off goes on by itself, in its place, in the same session and with its uncommitted work, once somebody opens the app. That isn't one of its three tries, and its commander hears only the end result. If restarts cut it off twice in a row without it having done anything in between, or five times without a commit or a goal, it counts as stuck and its commander is told. A helper that a person or its commander stopped stays stopped.
+- **When the line stands still,** the conversation, the crew and each helper that waits say why and what to do.
 
 ## Tests and reviews
 
