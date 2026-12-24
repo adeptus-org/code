@@ -44,8 +44,9 @@ it("offers to check a conversation again only when nothing is in the way, and sa
   expect(words({}, true)).toBe("The checks run again, and it is merged if they pass. Last time the tests failed. error TS1: No.")
   expect(words({ clean: false })).toBe("You can't merge it yet. Tests failed. error TS1: No. Its worktree also has changes that aren't committed.")
   expect(words({ clean: false, why: "It conflicts with main in a.ts." })).toBe("You can't merge it yet. Conflict with main in a.ts.")
-  expect(words({ state: "merging" })).toBe("The checks are running on its branch again. It is merged once they pass.")
-  expect(words({ state: "merging", tries: 0 })).toBe("It is being merged. If main has moved, the checks run again first.")
+  expect(words({ state: "merging", why: undefined })).toBe("The checks are running on its branch again. It is merged once they pass.")
+  expect(words({ state: "merging", why: "It waits until another conversation is merged." })).toBe("It waits until another conversation is merged. Then the checks run again, and it is merged if they pass.")
+  expect(words({ state: "merging", tries: 0, why: undefined })).toBe("It is being merged. If main has moved, the checks run again first.")
 })
 
 it("says why a conversation was held back as a sentence, whatever the reason", () => {
@@ -78,6 +79,7 @@ it("marks a conversation that nobody works on, and never says that one is over w
     return stands && `${stands.mark}: ${stands.words}`
   }
   expect(mark({ state: "ready" })).toBe("waits: Ready to merge")
+  expect([mark({ state: "merging", checkedAt: 1 }), mark({ state: "merging", checkedAt: 1, tries: 1 }), mark({ state: "merging", checkedAt: 1, why: "It waits." })]).toEqual(["waits: Merging", "waits: Checking again", "waits: Waits to merge"])
   expect(mark(over)).toBe("done: On trunk")
   expect(mark({ state: "unchanged", ahead: 0, loose: [] })).toBe("done: Done, without changes")
   expect(mark({ state: "held", why: "It conflicts with main in a.ts. Resolve it." })).toBe("fault: Conflict with main in a.ts")
@@ -148,7 +150,19 @@ it("keeps one that is checked again in its place, with what comes of it", () => 
   const conflict = "Conflict with main in src/diff.ts"
   const others = [["ready", "Ready to merge", "merge", false], ["dirty", conflict, "pick", false]]
   expect(rows({})).toEqual(expect.arrayContaining([...others, ["again", conflict, "pick", true]]))
-  expect(rows({ state: "merging" })).toEqual(rows({}).map((row) => row[0] === "again" ? ["again", "Checking again", "merge", false] : row))
+  expect(rows({ state: "merging", why: undefined })).toEqual(rows({}).map((row) => row[0] === "again" ? ["again", "Checking again", "merge", false] : row))
+})
+
+it("keeps the rows of a queue where they are, and says which one is merged now", () => {
+  const names = Array.from({ length: 12 }, (_, i) => "c" + i)
+  const rows = (states: ReadonlyArray<object>) => view(names.map((name, i) => lead(name, "ready", { checkedAt: at(9), ...states[i] }))).waiting
+  const queue = names.map((_, i) => i === 3 ? { state: "merging" } : { state: "merging", why: "It waits until another conversation is merged." })
+  started = 0
+  const before = ids(rows([]))
+  started = 0
+  const during = rows(queue)
+  expect(ids(during)).toEqual(before)
+  expect(during.map(({ thread, state }) => [thread.id, state])).toEqual(before.map((id) => [id, id === "c3" ? "Merging" : "Waits to merge"]))
 })
 
 it("never shows the command that waits for an approval as something to answer here", () => {

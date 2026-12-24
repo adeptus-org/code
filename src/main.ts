@@ -63,6 +63,9 @@ export const canCheckAgain = ({ conversation, ask }: Pick<ThreadSummary, "conver
 /** Whether the checks run again before the merge that the person asked for, because they had not passed. */
 export const checksAgain = ({ state, tries, checkedAt }: Conversation) => state === "merging" && (tries > 0 || checkedAt === undefined)
 
+/** Whether the person asked for its merge, and others are merged before it. The server says so in `why`. */
+export const queues = ({ state, why }: Conversation) => state === "merging" && why !== undefined
+
 /** Whether the merge can be pressed is in `state`, and for one that was held back in `again`. This says why it can't,
  * or what it will do. `left` are the names of the helpers whose work isn't in the branch. */
 export const mergeWords = (conversation: Conversation, main: string, { files, crewed, left, again = false }: { readonly files: number; readonly crewed: boolean; readonly left: ReadonlyArray<string>; readonly again?: boolean }): string => {
@@ -76,7 +79,7 @@ export const mergeWords = (conversation: Conversation, main: string, { files, cr
     Match.when("working", () => ahead === undefined && why === undefined && files === 0 ? "Reading its branch…" : `You can merge once ${crewed ? "the crew" : "it"} is done.`),
     Match.when("checking", () => "The checks are running on its branch. You can merge once they pass."),
     Match.when("ready", () => "The checks passed on its branch."),
-    Match.when("merging", () => checksAgain(conversation) ? "The checks are running on its branch again. It is merged once they pass." : `It is being merged. If ${main} has moved, the checks run again first.`),
+    Match.when("merging", () => queues(conversation) ? "It waits until another conversation is merged. Then the checks run again, and it is merged if they pass." : checksAgain(conversation) ? "The checks are running on its branch again. It is merged once they pass." : `It is being merged. If ${main} has moved, the checks run again first.`),
     Match.when("held", () => again ? `The checks run again, and it is merged if they pass. ${heldBefore(why)}` : waits !== undefined ? `You can't merge it yet. ${why}` : `You can't merge it yet. ${held}${edits}`),
     Match.when("merged", () => `Everything it changed is on ${main}.`),
     Match.when("unchanged", () => "There is nothing to merge."),
@@ -106,7 +109,8 @@ export const standsOf = ({ lead: { thread }, helpers, need, group }: Crew<{ read
   if ([thread, ...helpers.map(({ thread }) => thread)].some(({ state }) => state === "running")) return undefined
   const { ahead, why, merges, loose } = conversation
   const over = conversation.state === "merged" || conversation.state === "unchanged"
-  if (conversation.state === "working" || conversation.state === "checking" || conversation.state === "merging" || ahead === undefined) return undefined
+  if (conversation.state === "working" || conversation.state === "checking" || ahead === undefined) return undefined
+  if (conversation.state === "merging") return { mark: "waits", words: queues(conversation) ? "Waits to merge" : checksAgain(conversation) ? "Checking again" : "Merging" }
   if (state === "failed") return { mark: "fault", words: "Its last turn failed" }
   if (state === "stopped") return { mark: "stopped", words: "Stopped" }
   if (conversation.state === "ready") return { mark: "waits", words: "Ready to merge" }
@@ -264,6 +268,7 @@ export const mainView = ({ threads, builders, main, now, own = false, healthOf =
     }
     const hold = holdOf(conversation?.why)
     const found = Match.value({ state: conversation?.state, asks }).pipe(
+      Match.when(() => conversation !== undefined && queues(conversation), () => row("ready", "Waits to merge", "Another one is merged first", "merge")),
       Match.when(() => conversation !== undefined && checksAgain(conversation), () => row("ready", "Checking again", "It is merged once the checks pass", "merge")),
       Match.when({ state: "merging" }, () => row("ready", "Merging", `If ${main} has moved, the checks run again first`, "merge")),
       Match.when({ asks: "question" }, () => row("question", crew.from.ask?.question ?? "", when("Asked", crew.from.askedAt, now), "answer")),

@@ -297,6 +297,7 @@ The second version settled some of these. Their numbers stay, because commits an
 155. **The check comes back when a conversation is merged again** after a reset took its first merge away: only the newest merge counts, together with nothing being ahead of main.
 156. **Work left at a helper** has its branch first in the row of the view of main, then whose it is, on two lines if it has to. Changes says it once, with what to do.
 157. **The view of main without branches**, which only its URL opens then, says that conversations work in the main folder and that it lists what helpers still have to merge.
+158. **Merges wait for each other.** One that waits says "Waits to merge" in its row, its title and its tab, and "Waiting" on its button; the one whose turn it is says "Merging", or "Checking" if it had been held back. All keep their places in the view of main until they are merged. The tab and the title keep the ring of "Ready to merge" meanwhile, since it still isn't on main.
 
 ## History's lines, after the first test
 
