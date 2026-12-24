@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Seventeen findings are open: items 1, 2, 3, 4 and 6 to 18. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twenty findings are open: items 1, 2, 3, 4 and 6 to 21. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -42,6 +42,8 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | `provides` can't start a service from the loaded data | Open, item 17 |
 | A query made from one with `staleTime: 0` is loaded without end | Open, item 18 |
 | A `Switch` can't send the form around it | Open, item 19, with a workaround |
+| `app.href` makes files import each other in a circle once a view has its own file | Open, item 20, with a second route tree instead |
+| A hot update of an app that uses `page.href` always loads the page again | Open, item 21 |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -126,7 +128,7 @@ nav.urlAt(-1) // Some("/"), though navigation.entries() says sameDocument: false
 
 **How it was checked:** in the small app, in Chrome. In this app without the workaround: load a thread, load the same thread with `?panel=changes`, press Escape. The page loads again and the focus is on `<body>`. With the workaround the document stays and the focus goes to the Changes button.
 
-**Where:** `closeTo` in `src/app.ts`, which looks at `window.navigation` itself.
+**Where:** `closeTo` in `src/screens/parts/links.ts`, which looks at `window.navigation` itself.
 
 **Suggested change:** none beyond `7b0b5d0d`, which is on Adeptus `main`. When a release has it, remove the workaround.
 
@@ -238,7 +240,7 @@ const threadHref = (id: string): string => app.href(threadPage, { id })
 
 **How it was checked:** it compiles, and gives the same URLs as the string version for every combination the app uses. Only a space in a search value differs: `+` instead of `%20`. The links in the crew view, its history, the crew panel and the inbox open the right thread without a page load.
 
-**Where:** `threadHref` in `src/app.ts`. The workaround is gone.
+**Where:** `threadHref`, then in `src/app.ts`. The workaround is gone. Since the screens have files of their own, it is in `src/screens/parts/links.ts` and works another way: see item 20.
 
 **Suggested change:** put this helper next to `page.hrefSelf` in the core README and in step 3 of the routing skill. The new lint rule `no-built-href`, on Adeptus `main`, would send an agent the same wrong way: its message names `page.href`, `page.hrefSelf` and `app.href`, and not this case.
 
@@ -288,7 +290,7 @@ const Elapsed = Page.component({ state: () => undefined as number | undefined },
 })
 ```
 
-**Where:** `keepTime` and `SpentLine` in `src/app.ts`. It isn't a workaround.
+**Where:** `keepTime` and `SpentLine` in `src/screens/parts/spent.ts`. It isn't a workaround.
 
 **Suggested change:** say in section 4 of the core skill when a ref runs again, and add this example to the interactions skill, with the server's `now` and what to do while the page is hidden.
 
@@ -296,7 +298,7 @@ const Elapsed = Page.component({ state: () => undefined as number | undefined },
 
 Unlike items 3 to 11, this one was found in this app and read in the source of `@adeptus/core` 0.7.1, not reproduced in an app of its own.
 
-**What the agent did:** the bar of tabs (`TopBar` in `src/app.ts`) draws 80 keyed `ThreadTab`s. To know when one navigation is on its way, it followed `RouterStatus.navigation`.
+**What the agent did:** the bar of tabs (`TopBar` in `src/screens/topbar/topbar.ts`) draws 80 keyed `ThreadTab`s. To know when one navigation is on its way, it followed `RouterStatus.navigation`.
 
 **What was expected:** a tab whose props didn't change is left alone when the bar is drawn again. `Kept.d.ts` says so: "the root each keyed component drew (while its props and what it follows are the very same values)".
 
@@ -335,7 +337,7 @@ Found with `@adeptus/core` 0.7.1.
 
 **Reproduction:** a list where each row has a button that removes it and goes to another page. Press two of them quickly, or press the one of the row whose page is open: one form can't both post and navigate, and the first of two runs is no longer known.
 
-**In the app:** `Tabs` in `src/app.ts` posts the same fields with `fetch`, one after the other, and then invalidates the query. It has to know the name of the field `intent`, that the answer is a redirect, and it gets no typed error.
+**In the app:** `Tabs` in `src/screens/topbar/tabs.ts` posts the same fields with `fetch`, one after the other, and then invalidates the query. It has to know the name of the field `intent`, that the answer is a redirect, and it gets no typed error.
 
 **Suggested change:** `Action.run(page, "closeTabs", input)`, an Effect with the action's `success` and `error`, whose lifetime is that of the scope it runs in.
 
@@ -421,6 +423,50 @@ ui.el("form", { method: "post" },
 **Workaround:** `src/design/switch/switch.ts` is a `Button` with `role="switch"` and `aria-checked`, which the form's action keeps up to date.
 
 **Suggested change:** a `Switch.Root` of type `submit` leaves the click alone, so that the browser sends the form, and shows what `checked` says. The skill should have an example of a switch that saves at once with a form action and `optimistic`.
+
+## 20. `app.href` makes files import each other in a circle once a view has its own file
+
+**What the agent did:** it split `src/app.ts`, 5,500 lines with every page and component, into a file for each part. Components deep in a page link to another page of the same kind, with `threadHref` from item 10: `app.href(threadPage, { id })`.
+
+**What was expected:** a way to build a typed address that needs only what the address is made of.
+
+**What happened:** `app.href` needs `app`, which needs every page, which needs every component. So the file of a component that links to a page imports the app, and the app imports it: almost every file is in one circle. That works only as long as nothing reads an import while the files load, and `App.layout` does, with `provides` and `actions`. Whether it fails depends on which file is loaded first, so a test that imports one component can fail while the app runs.
+
+**Reproduction:**
+
+```ts
+// strip.ts
+import { app, project } from "./app"
+export class Strip extends Context.Service<Strip, string>()("demo/Strip") { static readonly layer = Layer.succeed(Strip, "") }
+export const link = (id: string): string => app.href(project, { id })
+
+// app.ts
+import { Strip } from "./strip"
+export const project = Page.define({ path: "/projects/:id", params: { id: Schema.String }, provides: Strip.layer, view: (_, ui) => ui.el("main", {}) })
+export const app = App.define({ pages: [project] })
+```
+
+A test that imports only `strip.ts` fails with "Cannot read properties of undefined (reading 'layer')": `app.ts` runs first, before `Strip` is there. One that imports `app.ts` before it passes.
+
+**How it was checked:** both tests were run with Vitest, on 0.7.1.
+
+**Where:** `src/screens/parts/links.ts`, on `@adeptus/core` 0.7.1. It has the path, `params` and `search` of the page, which `Page.define` takes from there. The links come from a small `Route.tree` with the same fields. The fields of the layout have to be in it too, or the query is in another order. `links.test.ts` compares both with `app.href`.
+
+**Suggested change:** let a page's address be defined by itself, such as `const project = Page.address({ path, params, search })`, which has an `href` and which `Page.define({ address: project, ... })` takes. Or let `Page.define` take its `view` later, in the file that puts the app together. The guides should also say how to split `src/app.ts`: all of them put every page in that one file.
+
+## 21. A hot update of an app that uses `page.href` always loads the page again
+
+**What the agent did:** it changed one word in a component while the dev server ran.
+
+**What was expected:** the new pages replace the old ones in place, as the generated client says: "the router, its store, what is typed, the scroll stay".
+
+**What happened:** the edit shows, but the document loads again. The console says "The app's new pages could not be drawn in place: the page loads again. RouteNotMounted: Route /t/:id is not in this app's tree: it has no address". It comes from `page.href(threadPage, { id })` in the view of the layout. The view of the new load names the page of the new load, and the error says that this one isn't in the tree. After it, `replace` can also reject with `AppDisposed`, which nothing catches.
+
+**Reproduction:** in this app, `npm run fixture -- 5310 main branches`, open a thread, set `window.same = 1`, and change a word in `placeLine` in the copy that it makes. `window.same` is gone. It was the same while every page was in `src/app.ts` (`e159622`), so it doesn't come from having several files. It wasn't reproduced in an app of its own.
+
+**Where:** no workaround. `page.href` in `src/screens/shell/shell.ts` and `src/screens/thread/thread.ts`, on `@adeptus/core` 0.7.1.
+
+**Suggested change:** let a hot update find a route of the new load by its ID or path, or draw with the new tree.
 
 ## What worked
 
