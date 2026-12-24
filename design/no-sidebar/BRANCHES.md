@@ -27,7 +27,7 @@ Felipe approved this on December 23, 2026, as the answer to "Before you build it
 
 ## The line
 
-- **Who waits:** builders, testers and reviewers, by the steps of the newest plan, and those without a step after them, in the order they were created. More work for a builder that has had a turn goes before those that haven't begun. Helpers in Plan mode only read and don't wait. Neither does a question from another helper, which starts a turn that only reads.
+- **Who waits:** builders, then testers, then reviewers. Within each, by the steps of the newest plan, and those without a step after them, in the order they were created. More work for a builder that has had a turn goes before those that haven't begun. Helpers in Plan mode only read and don't wait. Neither does a question from another helper, which starts a turn that only reads.
 - **When the next one starts:** nobody works in the worktree, no builder's work is unfinished, and the worktree is on its branch, without an unfinished merge and with nothing uncommitted. What a commander left uncommitted keeps the line waiting. It is told once, and nothing of it is moved or committed.
 - **A builder is done** when its work is committed and passes all checks. Its log keeps from which commit to which each of its turns went, so its work can be shown and undone by itself.
 - **A stuck builder** failed three times, was stopped or didn't finish. Its commander can send it more work, which goes first, or call `set_aside`. That commits what is unfinished and takes back all of its commits in one new commit. If later commits changed the same lines, it changes nothing and says so.
@@ -35,12 +35,24 @@ Felipe approved this on December 23, 2026, as the answer to "Before you build it
 - **While a helper works, or a builder is stuck,** the server refuses the commander's edits and the git commands that change that worktree. It can't see a file that a shell command writes in another way.
 - **A restart** changes nothing in the line: it is read from the logs. The builder that the restart cut off keeps its place, and its commander is told.
 
+## Tests and reviews
+
+A job of the crew says when it starts: when the commander decides, once the builders are done, or before the merge. The server goes by that and by whether the job may change code, never by its name, so a job that a person adds works the same way.
+
+- **A verdict:** a job that only reads and runs ends its turn with `verdict`, a pass or a fail and a sentence or two. The log keeps it with the commit that the helper started from. A turn without one is no pass, and its commander can ask the same helper for it. A job that changes code has no verdict: it passes when its work is finished.
+- **After the builders:** once no builder works, waits or is stuck, and there is work of builders that hasn't passed, the commander is told to start those jobs. That comes with the last builder's result, so it takes no turn of its own. It is told once for the same work, and not at all when it did so by itself. Until the pass, the builder's step says "Waits for the test". The checks of the whole start only after it.
+- **Before the merge:** once all of that passed and the server's checks pass too, the commander is told to start those jobs. "Ready to merge" comes after their pass. A pass still counts when the branch has only taken in main since. The server refuses to start such a job before the builders' work has passed.
+- **What needs no test:** what the commander changes itself, and commits that only bring in main. A review covers all of the branch, so it is asked for again after a change of the commander.
+- **After a fail** the commander sends the fix to the builder, and has the same helper check only that. After three fails in a row without a word from the person, the server refuses to start that job, and the person is asked, by the commander or else by the server.
+- **While something is missing,** the conversation is held back and says "Not tested yet" or "Its test failed", also in the answer to a Merge. Turning the job off in Crew lifts it at once, and takes back a question about its fails.
+- **Older conversations** wait for nothing until a builder is created that is newer than this. Only that builder's work and what follows counts.
+
 ## Merging and checks
 
 | When | What runs |
 |---|---|
 | A builder's turn ends | Type check and tests, on the conversation's branch |
-| The crew is done | Main is brought into the branch, then type check and tests |
+| The crew is done and the tests passed | Main is brought into the branch, then type check and tests |
 | The person presses Merge | Nothing if neither main nor the branch has moved since, otherwise both again |
 
 - The crew is done when the commander's turn is over, no helper works or waits, nothing is queued or asked, and its worktree is clean and ahead of main.

@@ -53,6 +53,7 @@ These rules are for a thread of this app that a person started and that gives wo
 
 - **All helpers** work in the conversation's one worktree, on its branch. Builders, testers and reviewers take turns there, in the order of the plan's steps, so a commander creates them all at once and the server starts each. Helpers in Plan mode don't wait. In the main folder, older conversations go on with a worktree for each builder.
 - **A builder's turn** is over once its work is committed and passes the type check and the tests. If not, it gets it back, at most three times. After that the line waits, until its commander tells it what to do or takes its work out with `set_aside`.
+- **A test** comes once all the builders are done, and a review, if the Reviewer is on, before the merge. The server tells the commander when to start each, unless it did so already, and keeps the pass or fail that such a helper gives with its `verdict` tool. A builder's step counts as done, and the conversation is ready to merge, only after the pass. Turning the job off in Crew lifts that. After three fails in a row Felipe is asked.
 - **The commander** commits or undoes its own edits before it creates a helper, and changes no files while one works there.
 - **When the crew is done**, the server brings `main` into the branch and runs all checks there. If that fails, it tells the commander, at most three times, and then waits for Felipe.
 - **Try it** with `npm run fixture -- <free port> empty branches`, never with this repository's own threads.

@@ -4,7 +4,9 @@
 // conversation gets its own worktree and branch, as with ADEPTUS_CODE_BRANCHES=1, and npm test passes at once. A Claude
 // thread told to "commit notes.txt" commits that file, and one told to "give work" has a helper do so. Told to "line up", it
 // starts two builders and a tester, each of which takes 20 seconds, with "line up a failure" the first one never passes the
-// type check, and "set aside" takes that one's work out. It copies this
+// type check, and "set aside" takes that one's work out. Once a builder is done, "test it" and "review it" have it tested or
+// reviewed with a pass, "fail the test" with a fail, and "test it silently" without either. "Keep failing" fails it three times
+// in a row. A Codex thread told to "edit beside" has a helper work and then edits a file itself, which is refused. It copies this
 // checkout to a temporary folder and runs a dev server there, so your threads, files and Git history
 // are never touched. Write "Ask me" to a Claude thread and it asks you a question. Edits in `src` here are copied over as you make them. Stand-ins take the place
 // of Claude Code and Codex, so threads really run, merge and answer, without using a plan.
@@ -399,6 +401,13 @@ standIn(provider, args, ${JSON.stringify({ theme, tests, ...(onMain && { circles
 `
 /** Codex's app-server for one turn. Asked to fix held-back work, it commits a change to it. */
 async function codex(out) {
+  let messaging
+  const callTool = async (name, input) => {
+    const ask = (body, session) => fetch(messaging.url, { method: "POST", headers: { ...messaging.http_headers, "content-type": "application/json", accept: "application/json, text/event-stream", ...(session && { "mcp-session-id": session }) }, body: JSON.stringify({ jsonrpc: "2.0", ...body }) })
+    const hello = await ask({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fixture", version: "1" } } })
+    await hello.text()
+    return (await ask({ id: 2, method: "tools/call", params: { name, arguments: input } }, hello.headers.get("mcp-session-id"))).text()
+  }
   const { createInterface } = await import("node:readline")
   const { execFileSync } = await import("node:child_process")
   const { appendFileSync } = await import("node:fs")
@@ -417,8 +426,15 @@ async function codex(out) {
   for await (const line of createInterface({ input: process.stdin })) {
     const { id, method, params } = JSON.parse(line)
     if (id === undefined) continue
+    messaging = params?.config?.mcp_servers?.["adeptus-code"] ?? messaging
     out({ id, result: answers[method]?.(params) ?? {} })
     if (method !== "turn/start") continue
+    if (/\bedit beside\b/i.test(params.input[0].text)) {
+      await callTool("create_thread", { title: "Commit helper.txt", brief: "Then take 20 seconds. Please commit helper.txt", goals: ["helper.txt is committed"], files: ["helper.txt"], job: "builder", model: "sonnet" })
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+      // As its hook does before each patch. Codex itself reports nothing of one that was refused.
+      await fetch(new URL("/api/guard", messaging.url), { method: "POST", headers: { ...messaging.http_headers, "content-type": "application/json" }, body: JSON.stringify({ tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Update File: src/theme.ts\n@@\n-a\n+b\n*** End Patch" } }) })
+    }
     const fixing = params.input[0].text.includes("Fix what kept your work from being merged")
     if (fixing) {
       const command = "git commit -am 'Give the preferences their type'"
@@ -473,6 +489,30 @@ async function standIn(provider, args, ids) {
     return finish()
   }
   const asked = prompt.slice(prompt.lastIndexOf("\n\n") + 1)
+  // A tester or a reviewer, which says what its brief asks for.
+  if (prompt.includes("call verdict once")) {
+    const [, seconds = 3] = /take (\d+) seconds/.exec(prompt) ?? []
+    use("Read", { file_path: "src/app.ts" }, "1\tcontents")
+    await pause(seconds * 1000)
+    const [fails, keeps, silent] = [/\bfail\b/i, /\bkeep failing\b/i, /\bsilently\b/i].map((word) => word.test(prompt.slice(prompt.lastIndexOf("name that in your reply."))))
+    if (!silent) await callTool("verdict", { pass: !fails && !keeps, text: fails || keeps ? "The title overlaps the buttons on a phone" : "Tried it at both widths, and all of it works" })
+    say(keeps ? "It keeps failing." : fails ? "The title overlaps the buttons." : "I went through all of it.")
+    return finish()
+  }
+  const starts = [["tester", /\btest it\b|\bfail the test\b|\bkeep failing\b/i], ["reviewer", /\breview it\b/i]].find(([, words]) => words.test(asked))
+  if (starts && !prompt.includes("Note from the server, not from the user")) {
+    const [job] = starts, title = job === "tester" ? "Test all of it" : "Review all of it"
+    const [, before] = new RegExp(`([0-9a-f-]{36})\\W+title\\W+${title}`).exec(await callTool("list_threads", {})) ?? []
+    const said = before ? await send(before, asked.trim()) : await callTool("create_thread", { title, brief: asked.trim(), goals: ["It works"], files: [], job })
+    say(/isError\W+true|Too early|was not started/.test(said) ? "It can't start now." : "It is on its way.")
+    return finish()
+  }
+  if (prompt.includes("It keeps failing.") && !prompt.includes("the user decides now")) {
+    const [, tester] = /"Test all of it" \(thread ([\w-]+)\)/.exec(prompt) ?? []
+    if (tester) await send(tester, "Keep failing")
+    say("I changed it, and have it tested again.")
+    return finish()
+  }
   // The first builder of "line up a failure" is asked to mend what it did, and doesn't.
   if (prompt.includes("Note from the server: your work isn't finished yet")) {
     await pause(3000)
