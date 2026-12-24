@@ -1804,7 +1804,7 @@ const handlers = HttpApiBuilder.group(api, "turns", (group) =>
 // a phone on the same network. Anyone who can reach such a host can start turns.
 const loopback = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/
 const extraHosts = new Set((process.env.HARNESS_HOSTS ?? "").split(",").map((host) => host.trim()).filter(Boolean))
-const sameApp = HttpRouter.middleware((app) =>
+export const sameApp = HttpRouter.middleware((app) =>
   Effect.gen(function* () {
     const { headers } = yield* HttpServerRequest.HttpServerRequest
     const host = headers.host ?? ""
