@@ -1,7 +1,7 @@
 // The app with the threads of the redesign's boards: `node scripts/fixture.mjs [port] [boards|cases|many|empty]`.
 // `cases` adds long titles, a crew of one and of ten, a long command and work that was held back. `many` adds 72 older ones, for 80 conversations. `empty` has no threads. It copies this
 // checkout to a temporary folder and runs a dev server there, so your threads, files and Git history
-// are never touched. Write "Ask me" to a thread and it asks you a question. Edits in `src` here are copied over as you make them. Stand-ins take the place
+// are never touched. Write "Ask me" to a Claude thread and it asks you a question. Edits in `src` here are copied over as you make them. Stand-ins take the place
 // of Claude Code and Codex, so threads really run, merge and answer, without using a plan.
 import { execFileSync, spawn } from "node:child_process"
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs"

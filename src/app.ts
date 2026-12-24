@@ -2969,8 +2969,9 @@ const ThreadTab = Page.component(
     return ui.el("li", { class: "tab", "data-thread": thread.id, "data-state": need ? "need" : words ? "words" : "none", ...(title.length < 9 && { "data-short": "" }), ...(!works && !need && { "data-resting": "" }) },
       HoverCard(ui, {
         id: "tab-card-" + thread.id, class: "tab-card", side: "bottom", open: ui.state.value === "open" && !current, disabled: current || room === "phone",
-        onOpenChange: (next) => Effect.suspend(() => {
+        onOpenChange: (next, details) => Effect.suspend(() => {
           const meant = pointed === thread.id || document.activeElement?.closest<HTMLElement>(".tab")?.dataset.thread === thread.id
+          if (next && !meant) details.cancel()
           return Effect.andThen(ui.state.set(!next ? "closed" : meant ? "open" : "waits"), next ? read() : Effect.void)
         }),
         host: { class: "tab-host" },
