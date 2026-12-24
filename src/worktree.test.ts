@@ -1251,6 +1251,25 @@ live("commits the person's own changes while conversations work and merge, but n
     expect(Option.isSome(yield* mine("later.txt"))).toBe(true)
   }))
 
+live("says that a conversation is being merged from the press until it is on main, and nothing else", () =>
+  Effect.gen(function* () {
+    const { start } = yield* conversing
+    const { turns } = yield* start()
+    const ids = yield* Effect.forEach(["one", "two", "three"], (name) => turns.start(`Ship number ${name}\n${commits(name + ".txt")}`, build))
+    for (const id of ids) yield* reach(turns, id, stands("ready"))
+    // Everything a page could show meanwhile, read as often as possible.
+    const seen = yield* Effect.forEach(ids, (id) => Effect.gen(function* () {
+      const states: Array<string> = []
+      yield* Effect.suspend(() => Option.getOrThrow(turns.get(id))).pipe(
+        Effect.tap(({ conversation }) => Effect.sync(() => { if (states.at(-1) !== conversation!.state) states.push(conversation!.state) })),
+        Effect.tap(() => Effect.yieldNow),
+        Effect.repeat({ until: stands("merged") }), Effect.timeout("90 seconds"))
+      return states
+    }).pipe(Effect.forkChild({ startImmediately: true })))
+    yield* Effect.forEach(ids, (id) => press(turns, id), { concurrency: "unbounded" })
+    for (const each of seen) expect(yield* Fiber.join(each)).toEqual(["ready", "merging", "merged"])
+  }), 180_000)
+
 live("merges many conversations one after the other, each checked once against the main it goes into", () =>
   Effect.gen(function* () {
     const { dir, git, start, ran, gate } = yield* conversing

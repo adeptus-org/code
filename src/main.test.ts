@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { tabsOf } from "./groups"
-import { changedBy, distance, canCheckAgain, firstOf, headlineOf, heldBefore, holdOf, mainView, mergeWords, standsOf, unchecked, unpushedWords } from "./main"
+import { changedBy, distance, canCheckAgain, firstOf, headlineOf, heldBefore, holdOf, mainView, mergeWords, placed, standsOf, unchecked, unpushedWords } from "./main"
 import { thread as plain } from "./threads.fake"
 import type { Conversation, FileChange, HelperChanges, Piece, ThreadSummary } from "./threads"
 
@@ -165,6 +165,34 @@ it("keeps the rows of a queue where they are, and says which one is merged now",
   expect(during.map(({ thread, state }) => [thread.id, state])).toEqual(before.map((id) => [id, id === "c3" ? "Merging" : "Waits to merge"]))
 })
 
+it("has one whose turn just ended on its way, never as something to pick up", () => {
+  const between = { checkedAt: at(9), tries: 1, why: undefined }
+  const { waiting, going, headline } = view([lead("ended", "working"), lead("tries", "working", between), lead("stopped", "working", {}, { state: "stopped" })])
+  expect(ids(waiting)).toEqual(["stopped"])
+  expect(going.map(({ state, fault, action }) => [state, fault, action])).toEqual([["Working", false, undefined], ["Working", false, undefined]])
+  expect(headline).toBe("3 conversations aren't on main, and 1 of them waits for you.")
+})
+
+it("keeps every row in its place under the pointer, whatever becomes of it", () => {
+  const all = (states: Readonly<Record<string, Conversation["state"]>>, more: Readonly<Record<string, Partial<Conversation>>> = {}) => {
+    started = 0
+    const threads = Object.entries(states).map(([id, state]) => lead(id, state, { ...(state === "merged" && gone), ...more[id] }))
+    return { threads, view: view(threads) }
+  }
+  const first = all({ a: "ready", b: "ready", c: "ready", d: "ready", e: "working" })
+  const places = placed(first.view, undefined, first.threads, "main")
+  expect([ids(places.waiting), ids(places.going)]).toEqual([ids(first.view.waiting), ["e"]])
+  // One is merged, one put away, one deleted, one is checked, one gets ready, and a new one comes.
+  const next = all({ a: "merged", b: "ready", d: "checking", e: "ready", f: "ready" }, { b: { away: true } })
+  const now = placed(next.view, places, next.threads, "main")
+  expect(ids(now.waiting)).toEqual(ids(places.waiting))
+  expect(Object.fromEntries([...now.waiting, ...now.going].map(({ thread, state, action }) => [thread.id, [state, action]]))).toEqual({
+    a: ["On main", undefined], b: ["Put away", undefined], c: ["Deleted", undefined], d: ["Checking", undefined], e: ["Ready to merge", "merge"], f: ["Ready to merge", "merge"] })
+  expect(ids(now.going)).toEqual(["e", "f"])
+  // Once it leaves, everything is where it belongs.
+  expect(ids(placed(next.view, undefined, next.threads, "main").waiting).sort()).toEqual(["e", "f"])
+})
+
 it("never shows the command that waits for an approval as something to answer here", () => {
   const { waiting } = view([lead("a", "held", {}, { helpers: 0 }), helper("h", "a", { ask: { ...ask, command: "npm publish" }, askedAt: at(9) })])
   expect(waiting).toMatchObject([{ state: "Wants to run a command", action: "answer", asks: "h", mark: "approval" }])
@@ -210,7 +238,7 @@ it("counts work that a merge left out, and leaves what was put away out of the c
   // Its files are read again only a moment after its merge.
   expect(view([lead("just", "merged", gone)], [{ thread: "just", files: [file] }]).waiting).toEqual([])
   // Git can fail to say where one is. That isn't "on main".
-  expect(view([lead("lost", "working", { ahead: undefined, behind: undefined, added: undefined, removed: undefined })]).waiting).toMatchObject([{ state: "Git couldn't say where it is" }])
+  expect(view([lead("lost", "working", { ahead: undefined, behind: undefined, added: undefined, removed: undefined })]).going).toMatchObject([{ state: "Working" }])
 })
 
 it("counts in the headline what isn't on the main branch", () => {
