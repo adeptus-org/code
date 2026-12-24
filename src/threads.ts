@@ -45,6 +45,58 @@ export const Worktree = Schema.Struct({
 })
 export type Worktree = typeof Worktree.Type
 
+/** A merge of a conversation into the main branch. */
+export const ConversationMerge = Schema.Struct({
+  /** The full commit. `git revert -m 1` undoes it. */
+  commit: Schema.String,
+  at: Schema.Number,
+  /** Whether it is still on the main branch: a reset can take it away. Missing while git wasn't asked yet. */
+  on: Schema.optional(Schema.Boolean),
+  added: Schema.optional(Schema.Number),
+  removed: Schema.optional(Schema.Number),
+  /** It changed which packages the project needs, so the main folder needs an install. */
+  packages: Schema.optional(Schema.Boolean),
+})
+export type ConversationMerge = typeof ConversationMerge.Type
+
+/** A conversation with a branch of its own, and how far that is from the main branch. */
+export const Conversation = Schema.Struct({
+  branch: Schema.String,
+  /** The main branch, by its name. */
+  target: Schema.optional(Schema.String),
+  /** - `working`: somebody works on it, or waits for another helper. Also for a moment after the server started,
+   *   until it has asked git
+   * - `checking`: the crew is done, and the checks run
+   * - `ready`: they passed, so the person can merge it
+   * - `merging`: the person asked for that, and it isn't done yet
+   * - `held`: it has changes that aren't on the main branch, and nobody is on it. `why` says the reason
+   * - `merged`: all it changed is on the main branch
+   * - `unchanged`: it never changed anything */
+  state: Schema.Literals(["working", "checking", "ready", "merging", "held", "merged", "unchanged"]),
+  why: Schema.optional(Schema.String),
+  /** Why the person's last Merge came to nothing, until something else happens. */
+  refused: Schema.optional(Schema.String),
+  /** The branch's newest commit, which `merge` sends back to say what the person was shown. */
+  head: Schema.optional(Schema.String),
+  /** How many commits it has that the main branch doesn't, and the other way around. These, and the lines with
+   * what isn't committed yet, are missing until the server has asked git, soon after it started. */
+  ahead: Schema.optional(Schema.Number),
+  behind: Schema.optional(Schema.Number),
+  added: Schema.optional(Schema.Number),
+  removed: Schema.optional(Schema.Number),
+  /** How many times in a row it wasn't ready. After three, the server waits for the person. */
+  tries: Schema.Number,
+  /** The checks that ran when it failed. */
+  checks: Schema.optional(Schema.Array(Check)),
+  /** Oldest first. */
+  merges: Schema.Array(ConversationMerge),
+  /** Its helpers with commits that aren't in its branch, so a merge leaves those out. */
+  left: Schema.Array(Schema.String),
+  /** The person doesn't want it for now. The branch stays. */
+  away: Schema.optional(Schema.Boolean),
+})
+export type Conversation = typeof Conversation.Type
+
 /** A decision an agent needs from the user, with the answers it offers. Only the server sets
  * `command`, one it held back: the recommended answer lets the agent run exactly that, once. */
 export const Ask = Schema.Struct({
@@ -179,6 +231,8 @@ export const ThreadSummary = Schema.Struct({
   askedAt: Schema.optional(Schema.Number),
   /** Where it works, when that isn't the main checkout. */
   worktree: Schema.optional(Worktree),
+  /** Only for a thread that leads a conversation with a branch of its own. */
+  conversation: Schema.optional(Conversation),
   /** How the newest turn ran, which a follow-up starts from. */
   mode: Mode,
   model: Model,

@@ -130,6 +130,37 @@ export interface Home {
   readonly devtools?: string | undefined
 }
 
+/** What git says of a conversation. */
+export interface Facts {
+  readonly target: string
+  /** The newest commits of its branch and of the target. */
+  readonly head: string | undefined
+  readonly main: string | undefined
+  readonly ahead: number
+  readonly behind: number
+  /** Whether its worktree is on the branch with nothing uncommitted. One that was removed is. */
+  readonly clean: boolean
+  /** Lines against the target, committed or not. */
+  readonly added: number
+  readonly removed: number
+  /** Which of its merges are on the target. */
+  readonly landed: ReadonlyArray<string>
+  /** Its builders with commits that it doesn't have. */
+  readonly left: ReadonlyArray<string>
+}
+
+/** What the checks said of a conversation as a whole. */
+export interface Checked {
+  readonly ok: boolean
+  readonly head: string
+  readonly main: string
+  readonly reason?: string
+  readonly checks?: ReadonlyArray<Check>
+}
+
+/** The files that say which packages a project needs. */
+const packageFiles = /(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
+
 /** What became of a builder's finished work. */
 export interface Landed {
   readonly ok: boolean
@@ -199,19 +230,22 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       }
     }).pipe(Semaphore.withPermit(numbering), Effect.ignore)
 
+    /** The `.env` files of a checkout that git ignores, beside any file that it tracks. */
+    const settingsIn = Effect.fnUntraced(function* (cwd: string) {
+      const tracked = (yield* git(cwd, "ls-files", "-z")).out.split("\0").filter(Boolean)
+      const found = yield* Effect.forEach(new Set([".", ...tracked.map((path) => dirname(path))]), (dir) =>
+        Effect.map(Effect.orElseSucceed(files.readDirectory(join(cwd, dir)), (): Array<string> => []), (names) => names.filter((name) => name.startsWith(".env")).map((name) => join(dir, name))), { concurrency: 16 })
+      return yield* Effect.filter(found.flat(), (name) => Effect.map(git(cwd, "check-ignore", "-q", "--", name), ({ ok }) => ok))
+    })
     /** Gives the new worktree `cwd` what git doesn't copy from the checkout `source`: a link to its packages, and
-     * its settings, the `.env` files that git ignores, beside any file that it tracks. */
+     * its settings. */
     const furnish = Effect.fnUntraced(function* (cwd: string, source: string, branch: string) {
       const packages = join(source, "node_modules")
       if (yield* exists(packages)) yield* Effect.ignore(files.symlink(packages, join(cwd, "node_modules")))
-      const tracked = (yield* git(source, "ls-files", "-z")).out.split("\0").filter(Boolean)
-      for (const dir of new Set([".", ...tracked.map((path) => dirname(path))])) {
-        const names = yield* Effect.orElseSucceed(files.readDirectory(join(source, dir)), (): Array<string> => [])
-        for (const name of names.filter((name) => name.startsWith(".env"))) {
-          const [from, to] = [join(source, dir, name), join(cwd, dir, name)]
-          if (!(yield* git(source, "check-ignore", "-q", "--", join(dir, name))).ok || (yield* exists(to))) continue
-          yield* files.copy(from, to).pipe(Effect.catch((error) => Effect.logWarning(`Could not copy ${from} to a worktree`, error.message)))
-        }
+      for (const name of yield* settingsIn(source)) {
+        const to = join(cwd, name)
+        if (yield* exists(to)) continue
+        yield* files.copy(join(source, name), to).pipe(Effect.catch((error) => Effect.logWarning(`Could not copy ${name} to a worktree`, error.message)))
       }
       yield* number(branch)
     })
@@ -484,7 +518,121 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       if (target !== "" && (yield* contains(root, "refs/heads/" + branch, "refs/heads/" + target))) yield* git(root, "branch", "-D", branch)
     }, Effect.uninterruptible)
 
-    const conversations = { begin, reopen, home, discard }
+    const commitOf = (cwd: string, ref: string) => Effect.map(git(cwd, "rev-parse", "--verify", "--quiet", ref + "^{commit}"), ({ ok, out }) => (ok ? out : undefined))
+    /** How many lines git says were added and removed, and in which files. */
+    const linesOf = ({ out }: Answer) => out.split("\0").filter(Boolean).map((line) => line.split("\t")).reduce((sum, [added, removed, name = ""]) =>
+      ({ added: sum.added + (Number(added) || 0), removed: sum.removed + (Number(removed) || 0), names: [...sum.names, name] }), { added: 0, removed: 0, names: Array<string>() })
+
+    /** The newest commit of every branch, in one call of git. */
+    const heads = Effect.map(git(root, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads"), ({ out }) =>
+      new Map(out.split("\n").filter(Boolean).map((line) => line.split(" ") as [string, string])))
+
+    /** Asks git where the conversation of thread `id` stands. `merges` are its commits on the target so far, and
+     * `builders` its helpers. */
+    const facts = Effect.fn("Conversations.facts")(function* (id: string, branch: string, merges: ReadonlyArray<string>, builders: ReadonlyArray<string>): Effect.fn.Return<Facts> {
+      const cwd = path(id)
+      const target = yield* targetFor(branch)
+      const [ours, theirs] = ["refs/heads/" + branch, "refs/heads/" + target]
+      const [head, main, here] = yield* Effect.all([commitOf(root, ours), commitOf(root, theirs), exists(join(cwd, ".git"))], { concurrency: 3 })
+      const landed = yield* Effect.filter(merges, (commit) => contains(root, commit, theirs))
+      const clean = !here || ((yield* git(cwd, "symbolic-ref", "--short", "HEAD")).out === branch && (yield* tools.git(cwd, "status", "--porcelain")).out === "" && !(yield* midMerge(cwd)))
+      if (head === undefined || main === undefined) return { target, head, main, ahead: 0, behind: 0, clean, added: 0, removed: 0, landed, left: [] }
+      const [behind = 0, ahead = 0] = (yield* git(root, "rev-list", "--left-right", "--count", `${main}...${head}`)).out.split("\t").map(Number)
+      // While it resolves a conflict, its files also hold what the target changed.
+      const merging = here ? yield* commitOf(cwd, "MERGE_HEAD") : undefined
+      const base = merging ?? (yield* git(root, "merge-base", head, main)).out
+      const changed = ahead === 0 && clean ? { added: 0, removed: 0 } : linesOf(yield* git(here ? cwd : root, "diff", "--no-renames", "--numstat", "-z", base, ...(here ? [] : [head])))
+      const fresh = clean ? [] : (yield* git(cwd, "ls-files", "--others", "--exclude-standard", "-z")).out.split("\0").filter(Boolean)
+      const counts = yield* Effect.forEach(fresh, (name) => Effect.map(Effect.orElseSucceed(files.readFileString(join(cwd, name)), () => ""), (text) => text === "" ? 0 : text.replace(/\n$/, "").split("\n").length))
+      const apart = builders.length === 0 ? [] : (yield* git(root, "for-each-ref", "--format=%(refname:lstrip=2)", "--no-merged=" + ours, "refs/heads/builder/")).out.split("\n")
+      return { target, head, main, ahead, behind, clean, added: changed.added + counts.reduce((sum, lines) => sum + lines, 0), removed: changed.removed, landed, left: builders.filter((builder) => apart.includes(branchOf(builder))) }
+    })
+
+    /** Why the conversation of thread `id` can't be checked as it is, if so. */
+    const unready = Effect.fn("Conversations.unready")(function* (id: string, branch: string) {
+      const cwd = path(id)
+      const target = yield* targetFor(branch)
+      if ((yield* git(cwd, "symbolic-ref", "--short", "HEAD")).out !== branch) {
+        const { out: commit } = yield* git(cwd, "rev-parse", "--short", "HEAD")
+        return `Its worktree isn't on its own branch, ${branch}, but at commit ${commit}. If that commit has the work, switch to ${branch} and run git merge ${commit} there.`
+      }
+      const unresolved = yield* conflictsIn(tools, cwd, target)
+      if (unresolved.length > 0) return `It conflicts with ${target} in ${unresolved.join(", ")}.${resolveMarkers}`
+      if (yield* midMerge(cwd)) return "It has a merge that isn't finished. Run git commit in its worktree."
+      return (yield* clean(cwd)) ? undefined : "It has changes that aren't committed. Commit them, or undo them."
+    })
+
+    /** Brings the target into the conversation of thread `id`, and runs all of the checks there. A conflict stays
+     * in its worktree for the commander. Only the checks can be interrupted, as in `land`. */
+    const check = Effect.fnUntraced(function* (id: string, branch: string, restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>): Effect.fn.Return<Checked> {
+      const cwd = path(id)
+      const target = yield* targetFor(branch)
+      const main = (yield* commitOf(root, "refs/heads/" + target)) ?? ""
+      const merged = yield* git(cwd, "merge", "--no-edit", "--no-autostash", "-m", `Merge branch '${target}' into ${branch}`, main)
+      const head = (yield* commitOf(cwd, "HEAD")) ?? ""
+      const failed = (reason: string, ran?: ReadonlyArray<Check>) => ({ ok: false, head, main, reason, ...(ran && { checks: ran }) })
+      if (!merged.ok) {
+        const conflicts = yield* conflictsIn(tools, cwd, target)
+        if (conflicts.length > 0) return failed(`It conflicts with ${target} in ${conflicts.join(", ")}.${resolveMarkers}`)
+        yield* git(cwd, "merge", "--abort")
+        return failed(`${target} could not be merged into it: ${said(merged)}`)
+      }
+      const ran: Array<Check> = []
+      for (const command of checks) {
+        const wrong = yield* restore(failure(command, cwd))
+        const name = command.join(" ")
+        if (Option.isSome(wrong)) return failed(wrong.value.reason, [...ran, { command: name, ok: false, error: wrong.value.error?.trim().slice(0, 500) }])
+        ran.push({ command: name, ok: true })
+      }
+      // What was checked is what is merged, so a check may not leave edits behind, and nobody may have added a
+      // commit meanwhile.
+      if (!(yield* clean(cwd))) return failed("The checks changed files that git tracks, or somebody else did meanwhile. Commit those changes, or undo them.")
+      if ((yield* commitOf(cwd, "HEAD")) !== head) return failed("Its branch changed while the checks ran.")
+      return { ok: true, head, main }
+    })
+
+    /** Makes the commit that puts a conversation on the target, without moving that: its files are exactly those
+     * of `head`, which was checked and has all of `main`. */
+    const prepare = Effect.fn("Conversations.prepare")(function* (branch: string, title: string, { head, main }: Pick<Checked, "head" | "main">) {
+      const made = yield* git(root, "commit-tree", head + "^{tree}", "-p", main, "-p", head, "-m", title, "-m", `Merge branch '${branch}'`)
+      if (!made.ok) return yield* Effect.fail("Git could not make the merge commit: " + said(made))
+      const { added, removed, names } = linesOf(yield* git(root, "diff", "--no-renames", "--numstat", "-z", main, made.out))
+      return { commit: made.out, added, removed, packages: names.some((name) => packageFiles.test(name)) }
+    }, Effect.uninterruptible)
+
+    /** Moves the target to `commit` in the main folder, unless something is in the way there, or the target has
+     * `moved` on from what `commit` was made of. Git itself sees to that, also when another copy of this app
+     * merges at the same time. */
+    const arrive = Effect.fn("Conversations.arrive")(function* (target: string, commit: string): Effect.fn.Return<{ readonly ok: boolean; readonly moved?: boolean; readonly reason?: string }> {
+      const reason = yield* away(target)
+      if (reason !== undefined) return { ok: false, reason }
+      const moved = yield* advance(root, commit)
+      if (moved.ok) return { ok: true }
+      if (!(yield* contains(root, "refs/heads/" + target, commit))) return { ok: false, moved: true }
+      return { ok: false, reason: `The main folder has edits in the way: ${said(moved)}` }
+    }, Effect.uninterruptible)
+    /** Why nothing can be merged into the target now, if the main folder is on something else. */
+    const away = (target: string) => Effect.map(git(root, "symbolic-ref", "--short", "HEAD"), ({ out }) =>
+      out === target ? undefined : `The main folder isn't on ${target}. Switch it back, then merge again.`)
+
+    /** Whether the target has `commit`, or had it since: a reset can take it away again. */
+    const arrived = (target: string, commit: string) => Effect.flatMap(contains(root, commit, "refs/heads/" + target), (on) =>
+      on ? Effect.succeed(true) : Effect.map(git(root, "log", "-g", "--format=%H", "refs/heads/" + target, "--"), ({ out }) => out.split("\n").includes(commit)))
+
+    /** Removes the folder of thread `id`, once all of its work is on `target`. Its branch stays, and its next
+     * turn makes the folder again. Git itself refuses to remove one with changes. */
+    const retire = Effect.fn("Conversations.retire")(function* (id: string, branch: string, target: string) {
+      const cwd = path(id)
+      if (!(yield* exists(join(cwd, ".git")))) return
+      const onTarget = (commit: string) => contains(cwd, commit, "refs/heads/" + target)
+      if (!(yield* onTarget("HEAD")) || !(yield* onTarget("refs/heads/" + branch)) || (yield* midMerge(cwd)) || !(yield* clean(cwd))) return
+      const read = (file: string) => Effect.orElseSucceed(files.readFileString(file), () => undefined)
+      // Git doesn't know of settings that were changed here.
+      for (const name of yield* settingsIn(cwd)) if ((yield* read(join(cwd, name))) !== (yield* read(join(root, name)))) return
+      if ((yield* git(root, "worktree", "remove", cwd)).ok) yield* git(root, "config", "--unset", `branch.${branch}.port`)
+    }, Effect.uninterruptible)
+
+    const conversations = { begin, reopen, home, discard, heads, facts, unready, check, prepare, away, arrive, arrived, retire }
     return { path, modules, open, unfinishedMerge, land, remove, target, checks: checks.map((check) => check.join(" ")), conversations }
   })
 type Made = Effect.Success<ReturnType<typeof makeWorktrees>>

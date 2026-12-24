@@ -117,6 +117,15 @@ const followBuilders = Effect.gen(function* () {
   return Effect.sync(() => [...known].map(([thread, { files }]) => ({ thread, files })))
 })
 
+/** Has the server ask git again about each conversation with a branch of its own when commits or its files
+ * changed. Pages show what was read last. */
+const followConversations = Effect.gen(function* () {
+  const turns = yield* Turns
+  const tree = yield* WorkingTree
+  yield* Stream.merge(tree.builders, turns.changes).pipe(
+    Stream.buffer({ capacity: 1, strategy: "sliding" }), Stream.runForEach(() => turns.refresh(tree.edited)), Effect.forkScoped)
+})
+
 const snapshot = Effect.gen(function* () {
   const git = yield* gitIn(process.cwd())
   const [head, changed, added, trackedPaths] = yield* Effect.all([
@@ -133,6 +142,7 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
   const tree = yield* WorkingTree
   const accounts = yield* Accounts
   const builders = yield* followBuilders
+  yield* followConversations
   const snapshots = yield* Cache.makeWith((_version: number) => snapshot, {
     capacity: 1,
     timeToLive: (exit) => Exit.isSuccess(exit) ? "1 minute" : 0,

@@ -18,8 +18,8 @@ import { agentHeader, exchangesOf, namedIn, readPrompt, type Message, type Notic
 import { WorkingTree } from "./tree.server"
 import { doingNow } from "./step"
 import { backgroundCommands, feeds, pulsesWire, tags, wire, type Choice, type Entry, type TurnEvent } from "./turn"
-import { defaultEffort, lesserMode, providerOf, type Ask, type CrewView, type HelperName, type OpenThread, type Passed, type PlanStep, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
-import { branchOf, makeWorktrees, resolveMarkers, worktreesDir, type Home, type Worktrees } from "./worktree.server"
+import { defaultEffort, lesserMode, providerOf, type Ask, type Conversation, type ConversationMerge, type CrewView, type HelperName, type OpenThread, type Passed, type PlanStep, type Pulses, type StoppedBy, type ThreadState, type ThreadSummary, type Worktree } from "./threads"
+import { branchOf, inTheWay, makeWorktrees, resolveMarkers, worktreesDir, type Facts, type Home, type Worktrees } from "./worktree.server"
 
 interface Log {
   readonly entries: ReadonlyArray<Entry>
@@ -28,7 +28,7 @@ interface Log {
 }
 type Prompt = Extract<TurnEvent, { _tag: "prompt" }>
 /** What a turn is asked, and by whom. */
-interface Request extends Pick<Prompt, "about" | "conversation" | "decision" | "forwarded" | "from" | "notices" | "parent" | "queued" | "results" | "stops" | "worktree"> {
+interface Request extends Pick<Prompt, "about" | "check" | "conversation" | "decision" | "forwarded" | "from" | "notices" | "parent" | "queued" | "results" | "stops" | "worktree"> {
   readonly prompt: string
   readonly choice: Choice
   /** How many messages between threads led here: 0 when a person asked. */
@@ -57,6 +57,11 @@ interface Run {
   unread?: Run["inbox"]
   /** Who is stopping it, until that is done. Nothing starts in it meanwhile. */
   halting?: StoppedBy | undefined
+  /** What git last said of the conversation that it leads, and of which commits and edits. */
+  facts?: Facts
+  read?: string
+  /** The checks of that conversation, and the merge after them. Whatever starts in its crew ends them. */
+  checking?: { fiber?: Fiber.Fiber<void> } | undefined
   /** True once the thread is being deleted, so nothing starts in it any more. */
   removed?: boolean
   /** Set from the moment a turn is asked for until it ends, so two follow-ups sent at once
@@ -128,7 +133,7 @@ const askedAtOf = (entries: ReadonlyArray<Entry>) => {
 }
 
 /** The newest entry of a turn, past any rename and what became of its work. */
-const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed" && event._tag !== "queued" && event._tag !== "passed" && event._tag !== "goal" && event._tag !== "halted" && event._tag !== "spent")
+const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed" && event._tag !== "queued" && event._tag !== "passed" && event._tag !== "goal" && event._tag !== "halted" && event._tag !== "spent" && event._tag !== "checked" && event._tag !== "merge" && event._tag !== "away")
 
 /** What a thread's agent worked and used over all its turns, as `ThreadSummary` tells it. */
 const effortOf = (entries: ReadonlyArray<Entry>): Pick<ThreadSummary, "worked" | "workingSince" | "tokens" | "cached"> => {
@@ -204,6 +209,52 @@ const landedNote = (entries: ReadonlyArray<Entry>) => {
   return `\n\nIts work was NOT merged. ${landed.reason ?? ""}\nTo have it fixed, send it back with send_message.`
 }
 
+/** How often a conversation may turn out not to be ready before the server waits for the person. */
+const maxTries = 3
+/** What the log of the thread that leads a conversation says of its way to the main branch. */
+const mergingOf = (entries: ReadonlyArray<Entry>) => {
+  let began = 0
+  let checked: Extract<TurnEvent, { _tag: "checked" }> | undefined
+  // Whether its commander has had a turn since the checks failed.
+  let told = true
+  let tries = 0
+  let pending: Extract<TurnEvent, { _tag: "merge" }> | undefined
+  let refused: string | undefined
+  let away = false
+  // Whether nothing was asked of it since its last merge.
+  let over = false
+  const merges: Array<ConversationMerge> = []
+  for (const { at, began: start, event } of entries) Match.value(event).pipe(
+    Match.tag("prompt", ({ forwarded }) => {
+      began = start ?? began
+      told = true
+      pending = undefined
+      refused = undefined
+      over = false
+      if (forwarded) return
+      tries = 0
+      away = false
+    }),
+    Match.tag("checked", (now) => {
+      checked = now
+      told = now.ok
+      tries = now.ok ? 0 : tries + 1
+      if (!now.ok) pending = undefined
+    }),
+    Match.tag("merge", (now) => {
+      pending = now.state === "asked" || now.state === "started" ? now : undefined
+      refused = now.state === "refused" ? now.reason : undefined
+      if (now.state !== "done" || now.commit === undefined) return
+      const { commit, added, removed, packages } = now
+      over = true
+      merges.push({ commit, at: began + at * 1000, added, removed, ...(packages && { packages }) })
+    }),
+    Match.tag("away", (now) => { away = now.away }),
+    Match.orElse(() => undefined),
+  )
+  return { checked, told, tries, pending, refused, away, over, merges }
+}
+
 /** A commander's newest plan and report. */
 const planOf = (entries: ReadonlyArray<Entry>) => {
   const event = entries.findLast(({ event }) => event._tag === "plan")?.event
@@ -271,6 +322,11 @@ const noticeText = (helper: string, { word, reason }: Notice, entries: ReadonlyA
   Match.exhaustive,
 )
 
+
+const checkNote = (reason: string, tries: number) =>
+  `Note from the server, not from the user: this conversation can't be merged into the main branch yet (try ${tries} of ${maxTries}).\n\n${reason}\n\n` +
+  "Fix this in your worktree, or send it to the helper that built it, and commit what you change. " +
+  `The server checks again once your turn is over and no helper works. After ${maxTries} failed tries it waits for the user.`
 
 /** How the prompt that carries the user's approval starts, which the agent is told to expect. */
 const approvedPrompt = "The user approved this in the Adeptus Code inbox."
@@ -376,6 +432,8 @@ export interface TurnsOptions {
   /** The switch: gives each new conversation a worktree and a branch, which the person merges as a whole.
    * Threads that exist stay as they began. */
   readonly branches?: boolean
+  /** How long the folder of a conversation stays after its merge. */
+  readonly keepFor?: Duration.Input
   /** Gives each turn that builds its own browser, and keeps its screenshots here, in a folder per
    * thread. Without it, turns have no browser. */
   readonly browsers?: string
@@ -410,7 +468,7 @@ const everyTurn = Number.MAX_SAFE_INTEGER
 /** Where the process keeps, for each threads directory, how to retire the services that own it. */
 const ownersKey = Symbol.for("adeptus-code/turns-owners")
 
-export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messages = false, worktrees, branches = false, browsers }: TurnsOptions = {}) =>
+export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messages = false, worktrees, branches = false, keepFor = "7 days", browsers }: TurnsOptions = {}) =>
   Effect.gen(function* () {
     const files = yield* FileSystem.FileSystem
     // Owns every turn. Closing it, on release or when new services take over, stops them.
@@ -749,9 +807,19 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const askersOf = (entries: ReadonlyArray<Entry>, inbox: Run["inbox"] = []) =>
       new Set([...promptsOf(entries).flatMap(({ from = [] }) => from), ...inbox.map(({ message }) => message)].flatMap(({ thread, asks }) => asks ? [thread] : []))
 
-    /** What agents owe thread `id`: which helpers to leave alone, then results, then answers that don't
+    /** The turn that tells the commander why its conversation can't be merged yet. */
+    const checkTurn = Effect.fnUntraced(function* (_: string, run: Run) {
+      const { entries } = yield* current(run)
+      const { checked, told, tries } = mergingOf(entries)
+      const choice = ownChoice(entries)
+      // A plan can't fix it, and after three tries the person decides.
+      if (told || checked?.reason === undefined || tries >= maxTries || choice.mode === "plan") return Option.none<Request>()
+      return Option.some<Request>({ prompt: checkNote(checked.reason, tries), choice, hops: run.hops ?? 0, forwarded: true, check: true })
+    })
+
+    /** What agents owe thread `id`: which helpers to leave alone, then results, then why it can't be merged yet, then answers that don't
      * come, then news of helpers in trouble. */
-    const news = (id: string, run: Run) => [stopTurn, delivery, unansweredTurn, noticeTurn].reduce<Effect.Effect<Option.Option<Request>, string>>(
+    const news = (id: string, run: Run) => [stopTurn, delivery, checkTurn, unansweredTurn, noticeTurn].reduce<Effect.Effect<Option.Option<Request>, string>>(
       (before, next) => Effect.flatMap(before, (found) => Option.isSome(found) ? Effect.succeed(found) : next(id, run)), Effect.succeedNone)
 
     /** The turn for what the person wrote first while thread `run` worked. */
@@ -792,6 +860,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       if (parent) yield* wake(parent)
       yield* Effect.forEach(askersOf(entries, unread), wake, { discard: true })
       yield* wake(id)
+      yield* considerSoon(entries, id)
     }, loaded)
 
     /** Finishes a merge that a restart cut short. */
@@ -813,7 +882,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** Write the prompt before acknowledging a start. The returned work owns the CLI, not the request. */
     const prepare = Effect.fn("Turns.prepare")(function* (id: string, run: Run, request: Request) {
       const { readers } = run
-      const { prompt, choice, hops, senders, forwarded = false, from, parent, results, notices, stops, decision, approved, queued, about } = request
+      const { prompt, choice, hops, senders, forwarded = false, from, parent, results, notices, stops, decision, approved, queued, about, check } = request
       const log = yield* run.log
       const provider = providerOf(choice.model)
       const { entries: before } = yield* SubscriptionRef.get(log)
@@ -827,7 +896,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const place = home !== undefined ? id : leader
       const cwd = home?.path(id) ?? (into && worktrees?.path(leader)) ?? process.cwd()
       const began = yield* Clock.currentTimeMillis
-      const asked: Entry = { at: 0, began, event: { _tag: "prompt", text: prompt, forwarded, from, parent, results, notices, stops, decision, queued, about, worktree: home && true, conversation: request.conversation, ...choice } }
+      const asked: Entry = { at: 0, began, event: { _tag: "prompt", text: prompt, forwarded, from, parent, results, notices, stops, decision, queued, about, worktree: home && true, conversation: request.conversation, check, ...choice } }
       yield* record(log, () => asked, (entry) => save(id, entry), false)
       // The wait for background commands has a limit of its own, so it counts as attended.
       const attended = Stream.zipLatestWith(SubscriptionRef.changes(readers), SubscriptionRef.changes(log),
@@ -876,7 +945,14 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         if (into !== undefined && worktrees?.conversations === undefined) return yield* Effect.fail("This conversation has a worktree of its own, which this server can't open.")
         if (home === undefined) {
           if (into) yield* worktrees!.conversations!.reopen(leader, into.branch, leader === id)
-          return []
+          if (!into || leader !== id) return []
+          const { checked, told, tries, merges } = mergingOf(before)
+          const began = before.findLast(({ event }) => event._tag === "prompt")?.began ?? 0
+          const merged = merges.findLast(({ at }) => at >= began)
+          return [
+            ...(merged === undefined ? [] : [`Note from the server: the user merged this conversation into the main branch, as ${merged.commit.slice(0, 7)}. Your worktree goes on from the newest main branch.`]),
+            ...(told || check || checked?.reason === undefined ? [] : [checkNote(checked.reason, tries)]),
+          ]
         }
         // Only the lead is sent a merge's outcome, so a builder hears why its own was held back here.
         const landed = standingOf(before)
@@ -956,6 +1032,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     /** Runs `request` in the claimed thread `id`, then whatever arrived for it meanwhile. The
      * turn is recorded now, and waits only while a commit is being made. */
     const launch = Effect.fnUntraced(function* (id: string, run: Run, request: Request) {
+      const { entries: before } = yield* current(run)
+      if ((request.conversation ?? branchIn(before)) !== undefined) yield* calm((before.length > 0 ? parentOf(before) : undefined) ?? request.parent ?? id)
       const inbox: NonNullable<Run["inbox"]> = []
       run.inbox = inbox
       const first = yield* prepare(id, run, request)
@@ -1001,6 +1079,267 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       runs.set(id, run)
       yield* changed
     }, Effect.uninterruptible)
+
+    /** The thread that leads the conversation of the one with `entries`, if that has a branch of its own. */
+    const leadOf = (entries: ReadonlyArray<Entry>, id: string) => branchIn(entries) === undefined ? undefined : parentOf(entries) ?? id
+
+    /** Ends the checks of the conversation that thread `id` leads, before anything starts in its crew. What is
+     * about to change the main branch is done first. */
+    const calm = Effect.fnUntraced(function* (id: string) {
+      const run = runs.get(id)
+      if (run === undefined) return
+      if (run.checking?.fiber) yield* Fiber.interrupt(run.checking.fiber)
+      yield* settleMerge(id, run)
+    })
+
+    /** Asks git where the conversation that thread `id` leads stands, and keeps that for the page. */
+    const look = Effect.fnUntraced(function* (id: string, run: Run) {
+      const { entries } = yield* current(run)
+      const builders = (yield* childrenOf(entries)).flatMap(({ id, log }) => promptsOf(log.entries)[0]?.worktree && !briefOf(log.entries)?.testsOnly ? [id] : [])
+      const facts = yield* worktrees!.conversations!.facts(id, branchIn(entries)!, mergingOf(entries).merges.map(({ commit }) => commit), builders)
+      const same = JSON.stringify(facts) === JSON.stringify(run.facts)
+      run.facts = facts
+      if (!same) yield* changed
+      return facts
+    })
+
+    /** Whether someone in the crew of thread `id` works or is about to, or else whether one asks the person. */
+    const crewState = Effect.fnUntraced(function* (id: string, run: Run) {
+      const log = yield* current(run)
+      const { entries } = log
+      if (run.claimed || run.halting || turnState(log) === "running" || queuedOf(entries).length > 0) return "works"
+      const crew = yield* childrenOf(entries)
+      if (crew.some(({ run, log }) => run.claimed || run.halting || turnState(log) === "running" || (!isStopped(log.entries) && waitsOf(log.entries).length > 0))) return "works"
+      if (!isStopped(entries) && (waitsOf(entries).length > 0 || (yield* owed(id, entries)).length > 0)) return "works"
+      if (askOf(entries) !== undefined) return "asks"
+      return crew.some(({ log }) => askOf(log.entries) !== undefined) ? "helper asks" : "rests"
+    })
+
+    /** Records what became of a merge that a restart cut short. Only git knows. One that hadn't moved the main
+     * branch yet does so now, unless that has changed since: the person asked for exactly this. */
+    const settleMerge = Effect.fnUntraced(function* (id: string, run: Run) {
+      const { entries } = yield* current(run)
+      const { pending } = mergingOf(entries)
+      const conversations = worktrees?.conversations
+      if (pending?.state !== "started" || pending.commit === undefined || run.checking || conversations === undefined) return
+      const { target, main } = yield* conversations.facts(id, branchIn(entries)!, [], [])
+      const there = yield* conversations.arrived(target, pending.commit)
+      const now = there ? { ok: true } : main === pending.main ? yield* conversations.arrive(target, pending.commit) : { ok: false }
+      yield* append(id, run, now.ok ? { ...pending, state: "done" }
+        : { _tag: "merge", state: "refused", head: pending.head, main: pending.main, reason: ("reason" in now ? now.reason : undefined) ?? `The server restarted before it was merged, and ${target} has changed since.` })
+      yield* changed
+    }, Effect.uninterruptible)
+
+    /** Checks the conversation that thread `id` leads, unless that was done for the same commits, and merges it
+     * into the main branch if the person asked for that. */
+    const carry = (id: string, run: Run, branch: string, merge: Pick<TurnEvent & { _tag: "merge" }, "head" | "main"> | undefined) => Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
+      if (merge && !mergingOf((yield* current(run)).entries).pending) {
+        yield* append(id, run, { _tag: "merge", state: "asked", ...merge })
+        yield* changed
+      }
+      const conversations = worktrees!.conversations!
+      const refuse = (reason: string, { head = "", main = "" }: Partial<Pick<Facts, "head" | "main">>) => append(id, run, { _tag: "merge", state: "refused", head, main, reason })
+      for (let tries = 0; tries < 3; tries++) {
+        const now = yield* look(id, run)
+        const { entries } = yield* current(run)
+        let { checked } = mergingOf(entries)
+        if (!checked?.ok || checked.head !== now.head || (yield* waitingFor(entries)).length > 0 || (merge && checked.main !== now.main)) {
+          const reason = (yield* conversations.unready(id, branch)) ?? (yield* takeIn(entries, restore))
+          const { ok, head, main, ...why } = reason === undefined ? yield* conversations.check(id, branch, restore) : { ok: false, head: now.head ?? "", main: now.main ?? "", reason }
+          checked = { _tag: "checked", ok, head, main, ...why }
+          yield* append(id, run, checked)
+          if (!ok) break
+        }
+        if (!merge) break
+        const made = yield* Effect.result(conversations.prepare(branch, nameOf(entries), checked))
+        if (made._tag === "Failure") {
+          yield* refuse(made.failure, checked)
+          break
+        }
+        const { head, main } = checked
+        const started = { _tag: "merge" as const, head, main, ...made.success }
+        yield* append(id, run, { ...started, state: "started" })
+        const arrived = yield* conversations.arrive(now.target, started.commit)
+        if (arrived.ok) yield* append(id, run, { ...started, state: "done" })
+        else if (!arrived.moved || tries === 2) yield* refuse(arrived.reason ?? `${now.target} kept changing while the checks ran. Try again.`, checked)
+        if (arrived.ok || !arrived.moved) break
+      }
+      yield* look(id, run)
+    })).pipe(
+      // After a restart, what the person asked for starts again.
+      Effect.onInterrupt(() => retired || !merge ? Effect.void : Effect.flatMap(loaded(current(run)), ({ entries }) => {
+        const { pending } = mergingOf(entries)
+        return pending === undefined ? Effect.void : loaded(append(id, run, { _tag: "merge", state: "refused", head: pending.head, main: pending.main, reason: "The conversation went on before it was merged." }))
+      })),
+    )
+
+    /** The builders whose work waits for the commander's edits. */
+    const waitingFor = (entries: ReadonlyArray<Entry>) => Effect.map(childrenOf(entries), (crew) =>
+      crew.filter(({ log }) => landedOf(log.entries)?.reason?.startsWith(inTheWay)))
+
+    /** Merges those builders' work. Answers why one still can't be. */
+    const takeIn = Effect.fnUntraced(function* (entries: ReadonlyArray<Entry>, restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) {
+      for (const { id, run, log } of yield* waitingFor(entries)) {
+        const landed = yield* worktrees!.land(id, restore)
+        yield* append(id, run, { _tag: "landed", ...landed })
+        if (!landed.ok) return `The work of "${nameOf(log.entries)}" (thread ${id}) isn't in this conversation yet. ${landed.reason ?? ""}`
+      }
+    })
+
+    /** Starts that work for the claimed-by-nobody thread `id`, or answers none when something is in its way. */
+    const work = Effect.fnUntraced(function* (id: string, run: Run, branch: string, merge?: Parameters<typeof carry>[3]) {
+      if (retired || run.removed || run.claimed || run.halting || run.checking) return Option.none<Fiber.Fiber<void>>()
+      const job: NonNullable<Run["checking"]> = run.checking = {}
+      job.fiber = yield* carry(id, run, branch, merge).pipe(
+        loaded,
+        Effect.ensuring(Effect.sync(() => { if (run.checking === job) run.checking = undefined })),
+        Effect.andThen(changed),
+        Effect.andThen(wake(id)),
+        Effect.forkIn(scope, { startImmediately: true }),
+      )
+      yield* changed
+      return Option.some(job.fiber)
+    }, Effect.uninterruptible)
+
+    /** Sees whether the conversation that thread `id` leads is done, and if so, has it checked. `edited` is
+     * whether only files or branches changed: what a person left uncommitted there is then none of its business. */
+    const consider = Effect.fnUntraced(function* (id: string, edited = false) {
+      const run = runs.get(id)
+      if (run === undefined || retired || run.checking || run.claimed || worktrees?.conversations === undefined) return
+      const { entries } = yield* current(run)
+      const branch = branchIn(entries)
+      if (branch === undefined || parentOf(entries) !== undefined) return
+      yield* settleMerge(id, run)
+      if ((yield* crewState(id, run)) !== "rests" || isStopped(entries) || stateOf(yield* current(run)) !== "done") return
+      const { checked, told, tries, pending, away } = mergingOf(yield* Effect.map(current(run), ({ entries }) => entries))
+      if (pending) return yield* Effect.asVoid(work(id, run, branch, pending))
+      if (away || !told || tries >= maxTries) return
+      const facts = yield* look(id, run)
+      const settled = facts.ahead === 0 || (checked?.ok === true && checked.head === facts.head)
+      if (facts.clean ? settled && (yield* waitingFor(entries)).length === 0 : edited) return
+      yield* worktrees.conversations.reopen(id, branch, false)
+      yield* work(id, run, branch)
+    }, (work): Effect.Effect<void> => Effect.ignore(Effect.uninterruptible(work)))
+    const considerSoon = (entries: ReadonlyArray<Entry>, id: string): Effect.Effect<void> => {
+      const lead = leadOf(entries, id)
+      return lead === undefined ? Effect.void : Effect.asVoid(Effect.suspend(() => consider(lead)).pipe(Effect.forkIn(scope)))
+    }
+
+    /** Every conversation with a branch of its own. */
+    const conversing = Effect.map(Effect.suspend(() => Effect.forEach([...runs], ([id, run]) => readable(Effect.map(current(run), ({ entries }) =>
+      leadOf(entries, id) === id ? [{ id, run, entries, branch: branchIn(entries)! }] : [])))), (read) => read.flat(2))
+
+    /** Asks git again about each conversation whose commits or files changed, as `edited` counts them. */
+    const refresh = Effect.fnUntraced(function* (edited: (id: string) => number) {
+      const all = yield* conversing
+      if (all.length === 0 || worktrees?.conversations === undefined) return
+      const heads = yield* worktrees.conversations.heads
+      for (const { id, run, entries, branch } of all) {
+        const crew = (yield* childrenOf(entries)).map(({ id }) => heads.get(branchOf(id)))
+        const read = [heads.get(branch), run.facts && heads.get(run.facts.target), edited(id), mergingOf(entries).merges.length, ...crew].join(" ")
+        if (run.facts && run.read === read) continue
+        yield* Effect.ignore(look(id, run))
+        run.read = [heads.get(branch), run.facts && heads.get(run.facts.target), edited(id), mergingOf(entries).merges.length, ...crew].join(" ")
+        yield* consider(id, true)
+      }
+    })
+
+    /** Merges the conversation that thread `id` leads into the main branch, as one commit, if its branch is still
+     * at `head`, as the person was shown. Answers with that commit, or "" while the checks run again first,
+     * because the main branch has moved. */
+    const merge = Effect.fn("Turns.merge")(function* (id: string, head: string) {
+      const run = runs.get(id)
+      if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
+      const { entries } = yield* current(run)
+      const branch = branchIn(entries)
+      if (branch === undefined || parentOf(entries) !== undefined || worktrees?.conversations === undefined) return yield* Effect.fail("This thread has no branch of its own to merge.")
+      const before = mergingOf(entries)
+      if (before.pending) return yield* Effect.fail("This conversation is already being merged.")
+      if (run.checking) return yield* Effect.fail("This conversation is being checked. Wait for that.")
+      const crew = yield* crewState(id, run)
+      if (crew !== "rests") return yield* Effect.fail(crew === "works" ? "Somebody works on this conversation again. Wait until that is done." : "This conversation asks you something first.")
+      const facts = yield* look(id, run)
+      if (facts.head !== head) return yield* Effect.fail("This conversation has changed since. Look at it again before you merge it.")
+      if (facts.ahead === 0) return yield* Effect.fail(`All of this conversation is already on ${facts.target}.`)
+      if (!facts.clean || !before.checked?.ok || before.checked.head !== head) return yield* Effect.fail("This conversation isn't ready to be merged. Look at where it stands.")
+      const reason = yield* worktrees.conversations.away(facts.target)
+      if (reason !== undefined) return yield* Effect.fail(reason)
+      // The checks merge the main branch in its worktree.
+      yield* worktrees.conversations.reopen(id, branch, false)
+      const job = yield* work(id, run, branch, { head, main: facts.main ?? "" })
+      if (Option.isNone(job)) return yield* Effect.fail("This conversation went on meanwhile. Look at it again.")
+      // Without new checks it takes a moment. With them, the page follows it by itself.
+      if (before.checked.main !== facts.main) return ""
+      yield* Effect.timeoutOption(Fiber.await(job.value), "20 seconds")
+      const after = mergingOf((yield* current(run)).entries)
+      if (after.refused !== undefined) return yield* Effect.fail(after.refused)
+      return after.merges.length > before.merges.length ? after.merges.at(-1)!.commit : ""
+    }, Effect.uninterruptible)
+
+    /** Puts the conversation that thread `id` leads away, which the person doesn't want for now, or takes it back.
+     * Its branch and its worktree stay. */
+    const putAway = Effect.fn("Turns.putAway")(function* (id: string, away: boolean) {
+      const run = runs.get(id)
+      if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
+      const { entries } = yield* current(run)
+      if (leadOf(entries, id) !== id) return yield* Effect.fail("Only a conversation with a branch of its own can be put away.")
+      if (mergingOf(entries).away === away) return
+      if (away && (yield* crewState(id, run)) === "works") return yield* Effect.fail("Somebody works on this conversation. Stop that first.")
+      if (away) yield* calm(id)
+      yield* quietly(id, run, { at: 0, event: { _tag: "away", away } })
+      if (!away) yield* considerSoon(entries, id)
+    })
+
+    /** Removes the folders of conversations that were merged long ago. */
+    const tidy = Effect.gen(function* () {
+      const conversations = worktrees?.conversations
+      if (conversations === undefined) return
+      for (const { id, run, entries, branch } of yield* conversing) {
+        const { merges } = mergingOf(entries)
+        const last = merges.at(-1)
+        const quiet = last === undefined ? 0 : (yield* Clock.currentTimeMillis) - Math.max(last.at, timesIn({ entries, over: true }, undefined).updated ?? 0)
+        if (last === undefined || quiet < Duration.toMillis(keepFor) || run.checking || (yield* crewState(id, run)) !== "rests") continue
+        const { target } = yield* look(id, run)
+        for (const { id: helper, log } of yield* childrenOf(entries)) if (promptsOf(log.entries)[0]?.worktree) yield* conversations.retire(helper, branchOf(helper), target)
+        yield* conversations.retire(id, branch, target)
+      }
+    }).pipe(Effect.ignore)
+
+    /** Where the conversation that thread `id` leads stands. The log says it, and what git last said. */
+    const standing = Effect.fnUntraced(function* (id: string, run: Run) {
+      const log = yield* current(run)
+      const { entries } = log
+      const branch = branchIn(entries)
+      if (leadOf(entries, id) !== id || branch === undefined) return undefined
+      const { checked, tries, pending, refused, away, over, merges } = mergingOf(entries)
+      const { facts } = run
+      const crew = yield* crewState(id, run)
+      const nothing = facts === undefined ? over : facts.ahead === 0 && facts.clean
+      const ready = checked?.ok === true && checked.head === facts?.head && facts?.clean === true
+      const state = stateOf(log)
+      const [now, why] = Match.value({ crew, state }).pipe(
+        Match.withReturnType<readonly [Conversation["state"], string?]>(),
+        Match.when(() => pending !== undefined, () => ["merging"]),
+        Match.when(() => run.checking !== undefined, () => ["checking"]),
+        Match.when({ crew: "works" }, () => ["working"]),
+        Match.when(() => nothing, () => [merges.length > 0 ? "merged" : "unchanged"]),
+        // Only git knows what it changed.
+        Match.when(() => facts === undefined, () => ["working"]),
+        Match.when({ crew: "asks" }, () => ["held", "It asks you something."]),
+        Match.when({ crew: "helper asks" }, () => ["held", "One of its helpers asks you something."]),
+        Match.when(() => ready, () => ["ready"]),
+        Match.when({ state: "stopped" }, () => ["held", "It was stopped."]),
+        Match.when({ state: "failed" }, () => ["held", "Its last turn failed."]),
+        Match.when(() => checked?.ok === false, () => ["held", checked?.reason]),
+        Match.when(() => facts?.clean === false, () => ["held", "It has changes that aren't committed."]),
+        Match.orElse(() => ["held", "It hasn't been checked yet."]),
+      )
+      return {
+        branch, target: facts?.target, state: now, why, refused, head: facts?.head, ahead: facts?.ahead, behind: facts?.behind, added: facts?.added, removed: facts?.removed,
+        tries, checks: now === "held" && checked?.ok === false ? checked.checks : undefined,
+        merges: merges.map((merge) => ({ ...merge, on: facts?.landed.includes(merge.commit) })), left: facts?.left ?? [], away: away || undefined,
+      } satisfies Conversation
+    })
 
     /** Gives thread `id` what the person wrote meanwhile, or else the results waiting for it. A busy
      * thread takes them itself as its turn ends. After a person stopped it, results wait until its
@@ -1120,6 +1459,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       run.halting = by
       // What it hasn't read goes with its turn, and those who asked it still have to hear that.
       const unread = run.inbox
+      if (run.checking) yield* calm(id)
       const record = Effect.flatMap(current(run), ({ entries }) =>
         entries.length === 0 || haltOf(entries) !== undefined ? Effect.void : append(id, run, { _tag: "halted", by }))
       yield* record
@@ -1144,7 +1484,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       if (run === undefined) return yield* Effect.fail("This turn is not on the server any more.")
       const { entries } = yield* current(run)
       // At work, or at rest until an answer comes that would start it again.
-      const active = (run: Run, log: Log) => run.claimed === true || turnState(log) === "running" ||
+      const active = (run: Run, log: Log) => run.claimed === true || run.checking !== undefined || turnState(log) === "running" ||
         (!isStopped(log.entries) && (waitsOf(log.entries).length > 0 || (parentOf(log.entries) !== undefined && askOf(log.entries) !== undefined)))
       const busy = Effect.map(childrenOf(entries), (crew) => crew.filter(({ run, log }) => active(run, log)))
       // A page can be behind, and what has ended needs no stop. A result on its way does.
@@ -1163,20 +1503,23 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       yield* wake(id)
     })
 
-    /** Names thread `id`. The name is an entry of its log, so it survives a restart. */
-    const rename = Effect.fn("Turns.rename")(function* (id: string, title: string) {
-      const run = runs.get(id)
-      if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
-      const entry: Entry = { at: 0, event: { _tag: "title", text: title } }
-      const log = yield* run.log
-      // A rename isn't activity: the file keeps its time, so the thread keeps its place after a restart.
-      yield* record(log, () => entry, () => disk("rename thread " + id, (dir) => Effect.gen(function* () {
+    /** Adds an entry that isn't activity: the file keeps its time, so the thread keeps its place after a
+     * restart. */
+    const quietly = Effect.fnUntraced(function* (id: string, run: Run, entry: Entry) {
+      yield* record(yield* run.log, () => entry, () => disk("change thread " + id, (dir) => Effect.gen(function* () {
         const file = join(dir, id + ".jsonl")
         const { atime, mtime } = yield* timesOf(file)
         yield* files.writeFileString(file, encodeEntry(entry) + "\n", { flag: "a" })
         yield* files.utimes(file, atime, mtime)
       }))).pipe(Effect.uninterruptible)
       yield* changed
+    })
+
+    /** Names thread `id`. The name is an entry of its log, so it survives a restart. */
+    const rename = Effect.fn("Turns.rename")(function* (id: string, title: string) {
+      const run = runs.get(id)
+      if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
+      yield* quietly(id, run, { at: 0, event: { _tag: "title", text: title } })
       return title
     })
 
@@ -1257,6 +1600,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           ask,
           askedAt: ask && askedAtOf(log.entries),
           worktree,
+          conversation: yield* standing(id, run),
           mode: latest?.mode ?? "plan",
           model: latest?.model ?? "default",
           effort: latest?.effort,
@@ -1753,10 +2097,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const resume = Effect.suspend(() => {
       if (resumed) return Effect.void
       resumed = true
-      return Effect.forEach([...runs.keys()].slice(-recent), (id) => Effect.andThen(reland(id), wake(id)), { discard: true }).pipe(Effect.andThen(watchHelpers), Effect.forkIn(scope), Effect.asVoid)
+      return Effect.forEach([...runs.keys()].slice(-recent), (id) => Effect.andThen(reland(id), wake(id)), { discard: true }).pipe(
+        Effect.andThen(Effect.flatMap(conversing, (all) => Effect.forEach(all, ({ id }) => consider(id), { discard: true }))),
+        Effect.andThen(tidy.pipe(Effect.repeat(Schedule.spaced("6 hours")), Effect.forkIn(scope))),
+        Effect.andThen(watchHelpers), Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, reopenGoal, stopHelper, ask, guard, answer, retry, others, list, older, get, pulses, acts, open, crew, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, stop, rename, remove, send, forward, message, setPlan, report, goalDone, reopenGoal, stopHelper, ask, guard, answer, retry, merge, putAway, refresh, others, list, older, get, pulses, acts, open, crew, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not
