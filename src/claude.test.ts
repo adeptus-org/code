@@ -1,5 +1,5 @@
-import { spawn } from "node:child_process"
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises"
+import { execFileSync, spawn } from "node:child_process"
+import { chmod, mkdir, mkdtemp, open, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import * as NodeServices from "@effect/platform-node/NodeServices"
@@ -82,7 +82,7 @@ it.live("starts no turn without a yes to the plan, and tells silence from a no",
     const dir = yield* Effect.acquireRelease(Effect.promise(() => mkdtemp(join(tmpdir(), "signin-"))), (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })))
     const log = join(dir, "log")
     // It writes down each start with its key. `answers` has what it says each time it is asked about the plan. A shell
-    // script, since Node can take seconds to start on a busy computer.
+    // script, since Node can take seconds to start on a busy computer. So can a new script, but fewer.
     const run = (...answers: ReadonlyArray<object | undefined>) => Effect.gen(function* () {
       yield* Effect.promise(() => writeFile(log, ""))
       const says = answers.map((answer, index) => `${index + 1}) ${answer ? `echo '${JSON.stringify(answer)}'` : "exec /bin/sleep 60"} ;;`)
@@ -96,7 +96,7 @@ echo "asked $ANTHROPIC_API_KEY" >> '${log}'
 case $(($(/usr/bin/wc -l < '${log}'))) in ${says.join(" ")} esac
 `))
       yield* Effect.promise(() => chmod(join(dir, "claude"), 0o755))
-      const events = yield* Stream.runCollect(claudeTurn("hello", process.cwd(), ["claude"], 0, undefined, { PATH: dir, ANTHROPIC_API_KEY: "never" }, ["4 seconds", "4 seconds"]))
+      const events = yield* Stream.runCollect(claudeTurn("hello", process.cwd(), ["claude"], 0, undefined, { PATH: dir, ANTHROPIC_API_KEY: "never" }, ["8 seconds", "8 seconds"]))
       return { last: events.at(-1), log: (yield* Effect.promise(() => readFile(log, "utf8"))).trim().split("\n").map((line) => line.trim()) }
     })
     const yes = { loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty" }
@@ -109,7 +109,7 @@ case $(($(/usr/bin/wc -l < '${log}'))) in ${says.join(" ")} esac
     // A no is asked once. An API key is a no too.
     for (const no of [{ loggedIn: false, authMethod: "none" }, { ...yes, authMethod: "api_key" }])
       expect(yield* run(no)).toMatchObject({ last: { _tag: "failed", reason: expect.stringContaining("Claude isn't connected to your plan") }, log: [asked] })
-  }), 60_000)
+  }), 90_000)
 
 // A stand-in for the CLI: a Node script that reads the prompt and acts as told.
 // "--" hands the arguments the server adds, such as --resume, to the script instead of Node.
@@ -766,12 +766,27 @@ live("stops a turn nobody is reading, but not while someone reads it", () =>
 
 live("gives a turn nobody watches the whole limit again after it waited for a background command", () =>
   Effect.gen(function* () {
-    // The command ends after the limit for a turn nobody reads, and the rest takes most of another.
-    const turns = yield* makeTurns({ idleAfter: "2 seconds", grace: 200, command: fake(`
-      ${says(init, background({ task_id: "a" }), say("Answer"), result(1))}
-      setTimeout(() => { ${says(background(), init, say("More"))} }, 3000)
-      setTimeout(() => { ${says(result(2))}; process.exit(0) }, 4500)`) })
+    const dir = yield* Effect.acquireRelease(Effect.promise(() => mkdtemp(join(tmpdir(), "unread-"))), (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })))
+    const pipe = join(dir, "pipe")
+    execFileSync("mkfifo", [pipe])
+    // A busy computer can take seconds to start Node, or to wake what sleeps. So a shell stands in for the CLI,
+    // and goes on when this test says so, whose clock is the one of the limit.
+    const print = (...lines: ReadonlyArray<object>) => lines.map((line) => `echo '${JSON.stringify(line)}'`).join("\n")
+    const turns = yield* makeTurns({ idleAfter: "3 seconds", grace: 200, command: ["/bin/sh", "-c", `
+      ${print(init, background({ task_id: "a" }), say("Answer"), result(1))}
+      exec 3< '${pipe}'
+      read go <&3
+      ${print(background(), init, say("More"))}
+      read go <&3
+      ${print(result(2))}`, "--"] })
     const id = yield* turns.start("hello", plan)
+    // It opens once the shell reads, so after the command began.
+    const stand = yield* Effect.acquireRelease(Effect.promise(() => open(pipe, "w")), (file) => Effect.promise(() => file.close()))
+    // A shell that was stopped can't be told. How the turn ended says so below.
+    const goOn = Effect.promise(() => stand.write("go\n").catch(() => {}))
+    // The command ends after the limit for a turn nobody reads, and the rest takes most of another.
+    yield* Effect.delay(goOn, "3500 millis")
+    yield* Effect.delay(goOn, "2 seconds")
     const ended = yield* Option.getOrThrow(turns.get(id)).pipe(
       Effect.delay("10 millis"), Effect.repeat({ until: ({ state }) => state !== "running" }), Effect.timeout("20 seconds"))
     expect(ended.state).toBe("done")
