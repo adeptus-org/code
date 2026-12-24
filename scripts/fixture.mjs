@@ -7,7 +7,9 @@
 // type check, and "set aside" takes that one's work out. Once a builder is done, "test it" and "review it" have it tested or
 // reviewed with a pass, "fail the test" with a fail, and "test it silently" without either. "Keep failing" fails it three times
 // in a row. 'Have "Design check" done' starts a helper for a job of your own of that name, which repeats the words it got for it: one that reads passes, and one
-// that changes code commits a file. A Codex thread told to "edit beside" has a helper work and then edits a file itself, which is refused. It copies this
+// that changes code commits a file. "Run out of Sonnet" has two builders on that model start, and its plan runs out in the middle of the first one's
+// work, with one file committed and one not. Haiku, Opus, Claude and ChatGPT work too, "for 90 seconds" sets when the plan is back, and "for good" gives no time. The commander
+// then asks you what to do: "wait", or a model it is to use. "Run out before the test" does it to a tester. "Disconnect ChatGPT" and "connect ChatGPT" end and start a login. A Codex thread told to "edit beside" has a helper work and then edits a file itself, which is refused. It copies this
 // checkout to a temporary folder and runs a dev server there, so your threads, files and Git history
 // are never touched. Write "Ask me" to a Claude thread and it asks you a question. Edits in `src` here are copied over as you make them. Stand-ins take the place
 // of Claude Code and Codex, so threads really run, merge and answer, without using a plan.
@@ -396,13 +398,45 @@ appendFileSync(join(root, "README.md"), "\n## Settings\n\nOpen Settings from the
 
 const agent = (provider) => `#!${process.execPath}
 const provider = ${JSON.stringify(provider)}, args = process.argv.slice(2)
+${half.toString()}
+${whole.toString()}
 ${codex.toString()}
 ${standIn.toString()}
+${ranOut.toString()}
+const plans = ranOut(${JSON.stringify(join(home, "plans.json"))})
 standIn(provider, args, ${JSON.stringify({ theme, tests, ...(onMain && { circles: saved }) })})
 `
+/** What the person said of their plans, for every stand-in: which models ran out and until when, and which login ended. */
+function ranOut(path) {
+  const { readFileSync, writeFileSync } = process.getBuiltinModule("node:fs")
+  const read = () => { try { return JSON.parse(readFileSync(path, "utf8")) } catch { return {} } }
+  return {
+    change: (more) => writeFileSync(path, JSON.stringify({ ...read(), ...more })),
+    without: (provider) => read().without === provider,
+    /** Why a turn on `model` can't go on, if so. */
+    of: (model) => { const { out } = read(); return out?.models.includes(model) && (out.until === undefined || out.until * 1000 > Date.now()) ? out : undefined },
+  }
+}
+/** The first work of a builder whose plan runs out: a commit, and a file that isn't in one. */
+async function half() {
+  const { execFileSync } = process.getBuiltinModule("node:child_process")
+  const { appendFileSync, existsSync } = process.getBuiltinModule("node:fs")
+  if (existsSync("half.txt")) return
+  await new Promise((resolve) => setTimeout(resolve, 3000))
+  appendFileSync("begun.txt", "begun\n")
+  execFileSync("git", ["add", "begun.txt"])
+  execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "Begin"])
+  appendFileSync("half.txt", "half\n")
+}
+/** The end of that work, once the plan is back or on another model. */
+function whole() {
+  const { execFileSync } = process.getBuiltinModule("node:child_process")
+  execFileSync("git", ["add", "-A"])
+  execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "Finish"])
+}
 /** Codex's app-server for one turn. Asked to fix held-back work, it commits a change to it. */
 async function codex(out) {
-  let messaging
+  let messaging, model
   const callTool = async (name, input) => {
     const ask = (body, session) => fetch(messaging.url, { method: "POST", headers: { ...messaging.http_headers, "content-type": "application/json", accept: "application/json, text/event-stream", ...(session && { "mcp-session-id": session }) }, body: JSON.stringify({ jsonrpc: "2.0", ...body }) })
     const hello = await ask({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fixture", version: "1" } } })
@@ -427,9 +461,23 @@ async function codex(out) {
   for await (const line of createInterface({ input: process.stdin })) {
     const { id, method, params } = JSON.parse(line)
     if (id === undefined) continue
+    model = params?.model ?? model
+    if (method === "account/rateLimits/read") {
+      const until = plans.of(model)?.until
+      out({ id, result: { rateLimits: { limitId: "codex", primary: { usedPercent: 100, windowDurationMins: 10080, ...(until && { resetsAt: until }) }, secondary: null } } })
+      continue
+    }
     messaging = params?.config?.mcp_servers?.["adeptus-code"] ?? messaging
     out({ id, result: answers[method]?.(params) ?? {} })
     if (method !== "turn/start") continue
+    const works = params.input[0].text.includes("Stop halfway.")
+    if (works && plans.of(model)) await half()
+    // What Codex says of a plan that ran out. Until when it says only when asked.
+    if (plans.of(model)) {
+      say("turn/completed", { turn: { status: "failed", error: { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" } } })
+      continue
+    }
+    if (works) whole()
     if (/\bedit beside\b/i.test(params.input[0].text)) {
       await callTool("create_thread", { title: "Commit helper.txt", brief: "Then take 20 seconds. Please commit helper.txt", goals: ["helper.txt is committed"], files: ["helper.txt"], job: "builder", model: "sonnet" })
       await new Promise((resolve) => setTimeout(resolve, 3000))
@@ -452,8 +500,8 @@ async function codex(out) {
 /** Speaks each CLI's protocol for as long as the app's screens need. What it does depends on the prompt. */
 async function standIn(provider, args, ids) {
   const out = (line) => process.stdout.write(JSON.stringify(line) + "\n")
-  if (provider === "claude" && args[0] === "auth") return out({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty" })
-  if (provider === "codex") return args[0] === "login" ? console.log("Logged in using ChatGPT") : codex(out)
+  if (provider === "claude" && args[0] === "auth") return out({ loggedIn: !plans.without("claude"), authMethod: "claude.ai", apiProvider: "firstParty" })
+  if (provider === "codex") return args[0] === "login" ? plans.without("codex") ? (console.error("Not logged in"), process.exit(1)) : console.log("Logged in using ChatGPT") : codex(out)
   let prompt = ""
   for await (const chunk of process.stdin) prompt += chunk
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -483,6 +531,19 @@ async function standIn(provider, args, ids) {
   const send = (thread, text) => callTool("send_message", { thread, text, needs_reply: false })
   out({ type: "system", subtype: "init", model: args[args.indexOf("--model") + 1], session_id: crypto.randomUUID() })
   await pause(300)
+  const model = args[args.indexOf("--model") + 1]
+  const works = prompt.includes("Stop halfway.")
+  if (works && plans.of(model)) await half()
+  const limit = plans.of(model)
+  if (limit) {
+    out({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: limit.window, ...(limit.until && { resetsAt: limit.until }) } })
+    return out({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: "You've hit your " + (limit.window === "five_hour" ? "session" : "weekly") + " limit", duration_ms: 2000, num_turns: 1 })
+  }
+  if (works) {
+    whole()
+    say("I went on where I was, and it is done.")
+    return finish()
+  }
   const about = /wrote this about your helper .* \(thread ([\w-]+)\)/.exec(prompt)
   if (about) {
     say("That only changes this part, so the others keep going.")
@@ -490,6 +551,46 @@ async function standIn(provider, args, ids) {
     return finish()
   }
   const asked = prompt.slice(prompt.lastIndexOf("\n\n") + 1)
+  // The server tells a commander that a helper's plan ran out, and the commander asks. Then the answer comes.
+  const askHow = async () => {
+    await callTool("ask_user", { question: "The plan that your helpers run on ran out. How should they go on? Nothing they did is lost.", recommended: "Wait until it is back", others: ["Go on with Haiku", "Go on with GPT-6.2 Sol"] })
+    say("Your helpers wait for a plan that ran out.")
+    return finish()
+  }
+  if (prompt.includes("so call ask_user now")) return askHow()
+  const picked = /\bgo on with (haiku|sonnet|opus|gpt-6\.2|gpt-6\.3)/i.exec(asked)?.[1].toLowerCase()
+  if (picked) {
+    const threads = await callTool("list_threads", {})
+    const all = [...threads.matchAll(/([0-9a-f]{8}-[0-9a-f-]{27})(?:(?![0-9a-f]{8}-[0-9a-f-]{27})[^])*?waiting, because its plan ran out/g)].map(([, id]) => id)
+    for (const thread of new Set(all)) await callTool("change_model", { thread, model: { haiku: "haiku", sonnet: "sonnet", opus: "claude-opus-5-6", "gpt-6.2": "gpt-6.2-sol", "gpt-6.3": "gpt-6.3-astra" }[picked] })
+    say(all.length ? "They go on with that model." : "Nobody waits for a plan.")
+    return finish()
+  }
+  const [, login, whose] = /\b(connect|disconnect) (claude|chatgpt)\b/i.exec(asked) ?? []
+  if (login) {
+    plans.change({ without: login.toLowerCase() === "connect" ? undefined : whose.toLowerCase() === "claude" ? "claude" : "codex" })
+    say("Load the page again in a minute to see it.")
+    return finish()
+  }
+  const [, which, seconds_, good] = /\brun out (?:of (sonnet|haiku|opus|claude|chatgpt)|before the test)(?: for (?:(\d+) seconds|(good)))?/i.exec(asked) ?? []
+  if (/\brun out (of|before)\b/i.test(asked)) {
+    const [name, models, window] = {
+      sonnet: ["sonnet", ["sonnet"], "seven_day_sonnet"], haiku: ["haiku", ["haiku"], "seven_day_haiku"], opus: ["claude-opus-5-6", ["claude-opus-5-6"], "seven_day_opus"],
+      claude: ["sonnet", ["claude-opus-5-6", "sonnet", "haiku", "default"], "five_hour"], chatgpt: ["gpt-6.3-astra", ["gpt-6.3-astra", "gpt-6.2-sol"], "weekly"],
+    }[which?.toLowerCase() ?? "sonnet"]
+    const start = (title, brief, job) => callTool("create_thread", { title, brief, goals: [title], files: [], job, model: name })
+    let told = ""
+    if (which) {
+      told += await start("Write the form", "Stop halfway.", "builder")
+      told += await start("Write two.txt", "Please commit two.txt", "builder")
+    } else told += await start("Test all of it", "Take 3 seconds", "tester")
+    // Last, so that a commander on the same plan has its helpers.
+    plans.change({ out: { models, window, ...(!good && { until: Math.ceil(Date.now() / 1000) + Number(seconds_ ?? 3 * 3600) }) } })
+    // They can't start on a plan that ran out before.
+    if (told.includes("so call ask_user now")) return askHow()
+    say("They are on it.")
+    return finish()
+  }
   const own = /<users_own_words>\n([^]*?)\n<\/users_own_words>/.exec(prompt)?.[1]
   // A tester or a reviewer, which says what its brief asks for.
   if (prompt.includes("call verdict once")) {
@@ -563,6 +664,10 @@ async function standIn(provider, args, ids) {
   }
   if (/"(?:Test|Review) all of it" \(thread/.test(prompt)) {
     say("I have the verdict.")
+    return finish()
+  }
+  if (/"(?:Write the form|Write two\.txt)" \(thread/.test(prompt)) {
+    say("I have its result.")
     return finish()
   }
   if (prompt.includes('"Commit helper.txt" (thread')) {
