@@ -33,7 +33,7 @@ Build all of this on Adeptus and Effect. T3 Code is a reference for how such a p
 - [ ] Two builders edit the same file in separate worktrees, and both changes land or the conflict is reported.
 - [ ] The stable copy keeps its turns running while the dev server restarts and a new version is built.
 - [ ] The commander fixes these open bugs, passes QA and pushes, without a message from Felipe: a failed Stop shows nothing; a stale "already running" refusal stays in the second tab; the layout error screen is unstyled; "Could not load this thread. Try again." has no button and doesn't recover by itself.
-- [ ] What a test of 56 agents at once found on 2026-12-23 is fixed. The first two come from `recent` in `src/turns.server.ts`: the server looks only at the newest 50 threads, helpers included. After a restart, an older commander isn't told that its helpers stopped until someone writes to it. Running threads that are older are missing from the sidebar and ⌘K. After a restart, a stopped helper shows the wrong working time. Helpers of a big crew are created one after another, at 1 to 3 seconds each.
+- [ ] What a test of 56 agents at once found on 2026-12-23 is fixed. The first two come from `recent` in `src/server/turns/turns.server.ts`: the server looks only at the newest 50 threads, helpers included. After a restart, an older commander isn't told that its helpers stopped until someone writes to it. Running threads that are older are missing from the sidebar and ⌘K. After a restart, a stopped helper shows the wrong working time. Helpers of a big crew are created one after another, at 1 to 3 seconds each.
 - [ ] Felipe completes one real feature here without opening Amp.
 
 ## After that: delegate across projects

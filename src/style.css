@@ -1,7 +1,7 @@
 /* The UI controls' base layer comes first, so these app styles always win. */
 @import "@adeptus/ui/layer.css";
 @import "./design/index.css";
-@import "./sides.css";
+@import "./screens/sides/sides.css";
 
 main {
   height: var(--screen, 100dvh);

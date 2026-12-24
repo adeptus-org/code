@@ -1,18 +1,18 @@
 import { Context, Effect, Layer, Match, Option, Queue, Schema, Semaphore, Stream, SubscriptionRef } from "effect"
 import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, NavigationStatus, Navigator, Page, RouterStatus } from "@adeptus/core/web"
-import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
-import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, isShown, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
-import { type Above, againText, canCheckAgain, changedBy, checksAgain, clock, distance, firstOf, holdOf, type Arrival, mainView, maxTries, mergeWords, type Places, placed, queues, resultFor, type Since, sinceOf, type Stands, standsOf, stillWords, unpushedWords } from "./main"
+import { type Line, type Mark, railOf, type Row, tallyOf } from "./model/events"
+import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, isShown, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./model/groups"
+import { type Above, againText, canCheckAgain, changedBy, checksAgain, clock, distance, firstOf, holdOf, type Arrival, mainView, maxTries, mergeWords, type Places, placed, queues, resultFor, type Since, sinceOf, type Stands, standsOf, stillWords, unpushedWords } from "./model/main"
 import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, nothingOpen, notice, notMerged, panelHead, Press, radio, spacer, split, Switch, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
-import { aboutJob, alsoOf, builtInJobs, changeJob, crewLimit, isAway, isOwn, issuesOf, jobLimits, mayDecide, newJobId, sameJobs, withChanges, type JobChange, type JobChanges, type JobWords } from "./crew"
-import { backNote, limitFor, withBack } from "./limits"
-import { firstSentence, markdown } from "./markdown"
-import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
-import { Palette, PickBeside } from "./palette"
-import { May, readPrompt, Starts, withoutOwnWords, type Asked as Prompted, type Due, type LineNotice, type Note, type Notice as HealthNotice, type Result, type Stopped } from "./prompt"
-import { describeStep, doing, doingNow, editPreviews, isRefused, stepsSentence } from "./step"
-import { backgroundCommands, Choice, LiveFeed, logEndpoint, Opened, SideTurn, Turn, type Landed, type Pane, type Status, type Step, type TurnReader, type ReadThread } from "./turn"
+import { aboutJob, alsoOf, builtInJobs, changeJob, crewLimit, isAway, isOwn, issuesOf, jobLimits, mayDecide, newJobId, sameJobs, withChanges, type JobChange, type JobChanges, type JobWords } from "./model/crew"
+import { backNote, limitFor, withBack } from "./model/limits"
+import { firstSentence, markdown } from "./model/markdown"
+import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./model/plan"
+import { Palette, PickBeside } from "./screens/palette/palette"
+import { May, readPrompt, Starts, withoutOwnWords, type Asked as Prompted, type Due, type LineNotice, type Note, type Notice as HealthNotice, type Result, type Stopped } from "./model/prompt"
+import { describeStep, doing, doingNow, editPreviews, isRefused, stepsSentence } from "./model/step"
+import { backgroundCommands, Choice, LiveFeed, logEndpoint, Opened, SideTurn, Turn, type Landed, type Pane, type Status, type Step, type TurnReader, type ReadThread } from "./model/turn"
 import {
   actionsEndpoint,
   CommitRefused,
@@ -67,9 +67,9 @@ import {
   type ThreadSummary,
   type Versions,
   type Worktree,
-} from "./threads"
-import { Dictation, StopWhileRecording, tellPlan, VoiceBar, VoiceButton } from "./voice"
-import { type Anchor, anchorAt, type Block, foldsAfter, isOpen, Left, nowhere, scrollFor } from "./place"
+} from "./model/threads"
+import { Dictation, StopWhileRecording, tellPlan, VoiceBar, VoiceButton } from "./screens/voice/voice"
+import { type Anchor, anchorAt, type Block, foldsAfter, isOpen, Left, nowhere, scrollFor } from "./screens/place/place"
 
 /** The reads the browser fetches from the server; the generated entries wire them. */
 export const queries = [workspaceEndpoint, threadEndpoint, plansEndpoint, actionsEndpoint, mergedEndpoint, logEndpoint] as const

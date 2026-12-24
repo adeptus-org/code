@@ -1,14 +1,14 @@
 import { Effect, Layer, Option } from "effect"
 import { expect, it } from "@effect/vitest"
 import { Testing } from "@adeptus/core/testing"
-import { Accounts } from "./accounts.server"
+import { Accounts } from "./server/agents/accounts.server"
 import { app } from "./app"
 import { options } from "./app.server"
-import type { ThreadSummary } from "./threads"
-import { fakeThreads, thread } from "./threads.fake"
-import { WorkingTree } from "./tree.server"
-import actions from "./turn.actions.server"
-import { Turns } from "./turns.server"
+import type { ThreadSummary } from "./model/threads"
+import { fakeThreads, thread } from "./testing/threads.fake"
+import { WorkingTree } from "./server/git/tree.server"
+import actions from "./server/turns/turn.actions.server"
+import { Turns } from "./server/turns/turns.server"
 
 // A thread whose own turn is over can still be stopped, so its refusals have to show too.
 const stoppable: ReadonlyArray<readonly [string, Partial<ThreadSummary>]> = [

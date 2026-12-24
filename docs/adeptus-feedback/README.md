@@ -353,7 +353,7 @@ yield* Effect.repeat(Board.invalidate({}), Schedule.spaced("500 millis"))
 
 Handling the feed's messages one at a time doesn't help, because `invalidate` doesn't wait for the read. `get` after it can wait for one query, but its caller has to know the arguments. After `invalidateAll` only the router knows which entries are on screen.
 
-**Workaround:** `paced` in `src/turn.ts`. It remembers in a sliding queue of one that something changed, waits for the loads of the keys in the store's `expirations` with `Loads.inFlight`, and only then invalidates. It takes `Loads` and `Store` from `@adeptus/core/advanced`, and finds a query's keys by its name in them. It also starts a load again that doesn't answer within 10 seconds, and gives each further try twice as long. Neither a query nor its endpoint has a time limit, so otherwise a request that hangs keeps the old data on screen until something else changes.
+**Workaround:** `paced` in `src/model/turn.ts`. It remembers in a sliding queue of one that something changed, waits for the loads of the keys in the store's `expirations` with `Loads.inFlight`, and only then invalidates. It takes `Loads` and `Store` from `@adeptus/core/advanced`, and finds a query's keys by its name in them. It also starts a load again that doesn't answer within 10 seconds, and gives each further try twice as long. Neither a query nor its endpoint has a time limit, so otherwise a request that hangs keeps the old data on screen until something else changes.
 
 **Suggested change:** an option for refreshes behind the screen, such as `invalidate(args, { during: "finish" })`: a load that runs is finished and drawn, and one more follows if the entry was expired meanwhile. Replacing it is still right for a person's own write. If that isn't wanted, an `invalidate` that can be awaited until the screen has read again would do. `live-events.md` should say what happens when messages come faster than a load. A time limit for refreshes behind the screen, with a longer one after each try, would take care of requests that hang.
 
@@ -379,7 +379,7 @@ const page = Page.define({
 })
 ```
 
-**What the app does instead:** each component gets the loaded log as a prop, and its `follows` asks the service for the state of that log, which makes it on the first call (`of` in `src/turn.ts`). It works in all three cases, but a function that should only pick refs also makes them, and every component has to pass the log along.
+**What the app does instead:** each component gets the loaded log as a prop, and its `follows` asks the service for the state of that log, which makes it on the first call (`of` in `src/model/turn.ts`). It works in all three cases, but a function that should only pick refs also makes them, and every component has to pass the log along.
 
 **Suggested change:** a `live: ({ data, params }) => Layer` that is built once the data is there, before the view is drawn, also at hydration. Or show this pattern in `live-events.md`: load what there is, then stream from its cursor.
 
@@ -400,7 +400,7 @@ const Opened = Query.define("Opened", {
 // A page with Route.query(Opened, { id }): open it, wait a second, and follow a link that changes only its search.
 ```
 
-**What the app does instead:** `Log` in `src/turn.ts` has one second. "loads a conversation only for a visit or a change" in `src/opened.test.ts` fails with 0.
+**What the app does instead:** `Log` in `src/model/turn.ts` has one second. "loads a conversation only for a visit or a change" in `src/opened.test.ts` fails with 0.
 
 **Suggested change:** don't load an entry on screen again only because it was old when it was made, or warn about it in development. The guides should say that a query is never fresher than what it reads.
 

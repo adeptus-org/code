@@ -5,11 +5,11 @@ import { Testing } from "@adeptus/core/testing"
 import { Store } from "@adeptus/core/advanced"
 import * as Cache from "@adeptus/core/cache"
 import { TestClock } from "effect/testing"
-import { layoutIn, Thread } from "./threads"
+import { layoutIn, Thread } from "./model/threads"
 import { vi } from "vitest"
-import { LiveFeed, Turn } from "./turn"
+import { LiveFeed, Turn } from "./model/turn"
 import { app, edgesOf, leftOf, noticeFor, trackPaneFocus } from "./app"
-import { fakeThreads, thread } from "./threads.fake"
+import { fakeThreads, thread } from "./testing/threads.fake"
 
 // The router runs without a browser: in-memory history, no session, no cache and
 // nothing drawing the screens. `it.effect` gives the test a Scope and a TestClock.

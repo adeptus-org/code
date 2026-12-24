@@ -1,13 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { Accounts } from "./accounts.server"
+import { Accounts } from "./server/agents/accounts.server"
 import { Posted } from "./app"
-import { threadServices } from "./threads.server"
-import { MissingThread } from "./threads"
+import { threadServices } from "./server/turns/threads.server"
+import { MissingThread } from "./model/threads"
 import { Effect, Layer, Option, Schema } from "effect"
-import { guardRoute, messagingRoutes } from "./messages.server"
-import { WorkingTree } from "./tree.server"
-import { routes as turnRoutes, ServerOrigin, Turns } from "./turns.server"
-import { Voice, voiceRoute } from "./voice.server"
+import { guardRoute, messagingRoutes } from "./server/turns/messages.server"
+import { WorkingTree } from "./server/git/tree.server"
+import { routes as turnRoutes, ServerOrigin, Turns } from "./server/turns/turns.server"
+import { Voice, voiceRoute } from "./server/voice/voice.server"
 
 // Server-only services. This module never reaches the browser.
 /** `ADEPTUS_CODE_BRANCHES=1` gives each new conversation a worktree and a branch, which the person merges as a

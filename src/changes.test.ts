@@ -3,9 +3,9 @@ import { expect, it } from "@effect/vitest"
 import { Testing } from "@adeptus/core/testing"
 import { app, changesOf, connectWords, countedIn, sharedWords } from "./app"
 import { options } from "./app.server"
-import { checkout, fakeThreads, thread } from "./threads.fake"
-import { joined } from "./threads.server"
-import type { FileChange, HelperChanges, ThreadSummary } from "./threads"
+import { checkout, fakeThreads, thread } from "./testing/threads.fake"
+import { joined } from "./server/turns/threads.server"
+import type { FileChange, HelperChanges, ThreadSummary } from "./model/threads"
 
 const file = (path: string, added = 1): FileChange => ({ path, added, removed: 0, cut: false, lines: [] })
 const helper = (id: string, more: Partial<ThreadSummary> = {}): ThreadSummary => ({ ...thread, id, title: "Helper " + id, parent: "a1", apart: true, ...more })

@@ -8,9 +8,9 @@ import * as Cache from "@adeptus/core/cache"
 import { Testing } from "@adeptus/core/testing"
 import type { RefreshStatus } from "@adeptus/core/web"
 import { app } from "./app"
-import { fakeThreads } from "./threads.fake"
-import { Thread, Workspace } from "./threads"
-import { LiveFeed } from "./turn"
+import { fakeThreads } from "./testing/threads.fake"
+import { Thread, Workspace } from "./model/threads"
+import { LiveFeed } from "./model/turn"
 
 /** An open page at `href` over a server whose reads take 700 ms. Both of its reads tell the newest change they saw. */
 const opened = (href: string) => Effect.gen(function* () {

@@ -74,13 +74,30 @@ Run `npm run typecheck` and `npm test` after every change. Run `npm test`, `git 
 
 ## Files
 
+Adeptus looks for these at the root of `src`, so they stay there:
+
 - `src/app.ts`: the pages. `App.define` and `Page.define` from `@adeptus/core/web` declare URLs, data and views.
+- `src/style.css`: the styles of the screens, included automatically. It imports `src/design/index.css`, then `src/screens/sides/sides.css` for the layout without a sidebar.
+- `src/app.server.ts`: server-only `appLayer`, built once for the server, and `services`, a Layer or a function from `Request` to a Layer built for each request.
+
+Everything else has a folder:
+
 - `src/design/`: the design system, the parts that every screen is built from. See below.
-- `src/style.css`: the styles of the screens, included automatically. It imports `src/design/index.css`, then `src/sides.css` for the layout without a sidebar.
+- `src/screens/<screen>/`: what only the pages draw or use, with its CSS: `palette`, `place` (where a reader left a conversation), `sides` and `voice`.
+- `src/model/`: types and logic that the pages and the server share, such as `threads.ts`, `turn.ts` with the events of a turn, `prompt.ts` and `crew.ts`. It imports nothing from the other folders.
+- `src/server/`: what runs only on the server. Adeptus refuses to load anything in it in the browser. Keep the `.server.ts` suffix too: `src/design/design.test.ts` goes by it.
+  - `agents/`: running Claude Code and Codex, their accounts, instructions and browser, and the guard over their commands.
+  - `git/`: git, the worktrees and the state of the working tree.
+  - `turns/`: the turns and their history, the reads behind the pages, messages between threads, and the form actions in `turn.actions.server.ts`. Adeptus finds `*.actions.server.ts` anywhere in `src`.
+  - `voice/`: writing down a recording.
+- `src/testing/`: the stand-ins that tests share, `*.fake.ts`.
+
+A test goes beside what it tests. Those that open pages of the whole app are at the root of `src`:
+
 - `src/app.test.ts`: a navigation test with `Testing.router` from `@adeptus/core/testing`. Add tests next to it.
 - `src/server.test.ts`: the document the server answers, in process, with `Testing.server`.
-- `src/app.server.ts`: server-only `appLayer`, built once for the server, and `services`, a Layer or a function from `Request` to a Layer built for each request.
-- `src/**/*.actions.server.ts`: form action handlers, discovered by the Vite plugin.
+
+Import a file by its relative path. Only `src/design` has an index file, and there are no path aliases.
 
 ### The design system
 
