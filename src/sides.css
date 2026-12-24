@@ -150,9 +150,11 @@
     .panes:has(> :is(.crew-part, [data-pane="side"])) > [data-pane="main"] { flex: 0 0 var(--left); }
     .panes > [data-pane="side"] { border-left: 0; }
     .toolbar { padding-right: 10px !important; }
-    .crew-part > .toolbar { padding-left: 12px; }
+    .crew-part > .toolbar { padding-left: 16px; }
+    .toolbar > .tabs [aria-current] { background-color: var(--raised); }
     > .changes > .toolbar { padding-left: 24px; }
-    > .changes > .toolbar:has(.tabs, .side-back) { padding-left: 12px; }
+    > .changes > .toolbar:has(.side-back) { padding-left: 12px; }
+    > .changes > .toolbar:has(.tabs) { padding-left: 16px; }
     .changes > .toolbar h2 { font-size: 13px; font-weight: 600; line-height: 20px; }
     .conversation { padding-inline: max(20px, (100% - 680px) / 2); }
     [data-helper] > [data-pane="side"] > .conversation { padding-inline: 24px; }
@@ -196,7 +198,7 @@
     .crew-now[data-part] .steps-now > li { padding: 12px 0; box-shadow: none; }
     .crew-now[data-part] .step-of > span { color: var(--text3); font-size: 11px; line-height: 16px; }
     .crew-history { padding-top: 10px; }
-    .crew-part > .crew-history > * { margin-inline: 0 auto; }
+    .crew-part > .crew-history > * { max-width: none; margin-inline: 0; }
   }
 
   /* Beside each other the columns need 924px, and the part has 24px on each side. */

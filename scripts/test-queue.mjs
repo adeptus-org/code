@@ -1,6 +1,8 @@
 // Vitest's global setup: one test run at a time on this machine. Builders in their own worktrees,
 // and the checks before their merges, would otherwise slow each other until healthy tests time out.
+import { execFileSync } from "node:child_process"
 import { readFileSync, rmSync, writeFileSync } from "node:fs"
+import { delimiter } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 
 // A fixed path, since agents can be given a temporary folder of their own.
@@ -28,7 +30,23 @@ const take = () => {
   }
 }
 
+/** Lets the tests and the programs they start find git and the system's programs in the first folders of PATH.
+ * Below `npm test` on a Mac, each folder that is looked in without success took about 3.5 ms, and npm puts some
+ * twenty in front. The worktree tests start hundreds of programs by name. Git's own folder comes first, since
+ * /usr/bin/git only looks up the real one. */
+const shortenPath = () => {
+  if (process.platform !== "darwin") return
+  let git = []
+  try {
+    git = [execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim()]
+  } catch {
+    // Without git, the tests that need it say so.
+  }
+  process.env.PATH = [...git, "/usr/bin", "/bin", "/usr/sbin", process.env.PATH].join(delimiter)
+}
+
 export default async () => {
+  shortenPath()
   try {
     const began = Date.now()
     let waiting = false
