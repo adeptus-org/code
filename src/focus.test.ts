@@ -113,6 +113,8 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         for (const [presses, to] of [
           [[finger], "heading"], [[undefined], "heading"], [[{ ...mouse, pressure: 0 }], "heading"],
           [[mouse], "field"], [[{ type: "keydown" }], "field"], [[finger, { type: "keydown" }], "field"], [[{ type: "keydown" }, finger], "heading"],
+          // Pressed by key or mouse and refused, then clicked without a press.
+          [[{ type: "keydown" }, undefined], "heading"], [[mouse, undefined], "heading"],
         ] as const) {
           const pressed = yield* open("textarea")
           yield* pressed.connect
@@ -260,3 +262,43 @@ it.effect("also marks the buttons that try again and that fix a merge", () =>
     }
   }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
 )
+
+for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
+  it.effect(`shows no number on an answer while the pane's name has the focus of a tapped control, in the layout "${layout}"`, () =>
+    Effect.gen(function* () {
+      yield* watched
+      const draw = yield* drawing(fakeThreads(new Set(), { ...thread, ask, askedAt: 1 }, () => false, { layout, threads: [thread] }))
+      const url = "/t/a1?with=b2"
+      for (const name of ["main", "side"]) {
+        const page = yield* draw(url)
+        const dockIn = (page: Drawn) => find(paneOf(page, name), (node) => node.attributes.class === "composer-area")!
+        const hints = (page: Drawn) => [find(dockIn(page), (node) => "data-quiet" in node.attributes) === undefined, find(dockIn(page), (node) => "aria-keyshortcuts" in node.attributes) !== undefined]
+        expect(hints(page)).toEqual([true, true])
+
+        // The last request's answer was tapped, and went with the focus.
+        const tapped = { isConnected: true, closest: () => tapped, contains: () => false }
+        const doc = Object.assign(new EventTarget(), { body: {}, activeElement: tapped as object })
+        const heading = { isConnected: true, closest: () => null, focus: () => { doc.activeElement = heading } }
+        const pane = Object.assign(new EventTarget(), { ownerDocument: doc, contains: (node: unknown) => node === tapped || node === heading, querySelector: () => heading })
+        const mounted = new AbortController()
+        yield* run(paneOf(page, name), pane, mounted.signal)
+        pane.dispatchEvent(Object.defineProperty(new Event("click"), "target", { value: tapped }))
+        tapped.isConnected = false
+        doc.activeElement = doc.body
+        yield* Effect.forkScoped(run(dockIn(page), Object.assign(new EventTarget(), { ownerDocument: doc, scrollTop: 0, closest: () => pane, querySelector: () => null }), mounted.signal), { startImmediately: true })
+        // Real time, for the streams that the dock follows.
+        const settle = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
+        yield* settle
+        expect(doc.activeElement).toBe(heading)
+        const quiet = yield* draw(url, page)
+        expect(hints(quiet)).toEqual([false, false])
+
+        doc.activeElement = doc.body
+        doc.dispatchEvent(new Event("focusout"))
+        yield* settle
+        expect(hints(yield* draw(url, quiet))).toEqual([true, true])
+        mounted.abort()
+      }
+    }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+  )
+}

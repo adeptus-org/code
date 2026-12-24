@@ -703,6 +703,8 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .option.main small { font-weight: 400; }
 .option.main .key { border-color: transparent; color: var(--accent-text); }
 .option[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+/* The number keys answer nothing now. The room stays, so that no word moves. */
+.dock[data-quiet] .key { visibility: hidden; }
 /* All of the command, since approving it approves every line. */
 .dock > .code-block { margin: 12px 16px; }
 /* Side by side while both answers fit beside their keys. */

@@ -1889,10 +1889,13 @@ export const trackPaneFocus = (element: HTMLElement, turn: TurnState, signal: Ab
   }, { signal })
   element.addEventListener("pointerdown", (event) => { press = event }, { signal })
   element.addEventListener("click", ({ target }) => {
+    // A press makes one click. The next click can come without any.
+    const by = press
+    press = undefined
     const control = (target as Element).closest("button, a")
     if (!control) return
     // TalkBack can press as a mouse does, but without pressure.
-    const plain = press && control.contains(press.target as Node) && (!("pointerType" in press) || press.pointerType === "mouse" && press.pressure > 0)
+    const plain = by && control.contains(by.target as Node) && (!("pointerType" in by) || by.pointerType === "mouse" && by.pressure > 0)
     if (plain) touched.delete(control)
     else touched.add(control)
   }, { signal })
@@ -2156,14 +2159,19 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
 const nothingOpen = (doc: Document) =>
   Array.from(doc.querySelectorAll("details[open] > .menu, .hover-card, .tooltip, [role='dialog'], [role='alertdialog']")).every((element) => element.getClientRects().length === 0 || element.closest("[inert]"))
 
-/** What the dock asked when it held back an Enter or a press, so that it says so until that is answered. */
-interface Held { readonly asks: string; readonly by: "key" | "press" }
+interface DockState {
+  /** What the dock asked when it held back an Enter or a press, so that it says so until that is answered. */
+  readonly asks: string
+  readonly by: "key" | "press"
+  /** Whether the number keys answer nothing, since the pane's name has the focus of a touched control. */
+  readonly quiet: boolean
+}
 
 /** The dock's keys, and its focus. Escape stops the turn, and a number presses the answer it marks.
  * `shows` changes with what the dock asks: when a control that had focus went away with the last one,
  * focus moves to the new text field, where a key that is being typed can't approve anything. After a
  * touch it moves to the pane's name instead, which opens no keyboard, and a number approves nothing there. */
-const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: string; readonly hold: (held: Held) => Effect.Effect<void> }>()((dock, { pane, shows, hold }, _, signal) =>
+const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: string; readonly update: (change: (state: DockState) => DockState) => Effect.Effect<void> }>()((dock, { pane, shows, update }, _, signal) =>
   Effect.gen(function* () {
     const turn = yield* turnIn(pane)
     const doc = dock.ownerDocument
@@ -2231,13 +2239,18 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
     }, { signal })
     const enters = field?.matches("input") ? Stream.fromEventListener<KeyboardEvent>(field, "keydown").pipe(
       Stream.filter((event) => event.key === "Enter" && event.defaultPrevented)) : Stream.empty
-    yield* Stream.merge(Stream.map(enters, () => "key" as const), Stream.map(heldPresses(dock), () => "press" as const)).pipe(
-      Stream.runForEach((by) => hold({ asks: shows, by })))
+    const hold = (by: DockState["by"]) => () => update((state) => ({ ...state, asks: shows, by }))
+    const quieted = Stream.mergeAll([Stream.succeed(null), Stream.fromEventListener(doc, "focusin"), Stream.fromEventListener(doc, "focusout")], { concurrency: "unbounded" }).pipe(
+      Stream.map(() => doc.activeElement !== null && parked.has(doc.activeElement)),
+      Stream.changes,
+      Stream.map((quiet) => update((state) => state.quiet === quiet ? state : { ...state, quiet })))
+    yield* Stream.mergeAll([Stream.map(enters, hold("key")), Stream.map(heldPresses(dock), hold("press")), quieted], { concurrency: "unbounded" }).pipe(
+      Stream.runForEach((change) => change))
   }),
 )
 
-/** The key that presses an answer. */
-const pressedBy = (digit: number) => ({ "data-digit": String(digit), "aria-keyshortcuts": String(digit) })
+/** The key that presses an answer. While the keys are `quiet`, no screen reader names it. */
+const pressedBy = (digit: number, quiet: boolean) => ({ "data-digit": String(digit), ...(!quiet && { "aria-keyshortcuts": String(digit) }) })
 
 /** The dock's last row: words of one's own. */
 const ownWords = (ui: Page.TemplateUI, { id, placeholder, busy, intent }: { readonly id: string; readonly placeholder: string; readonly busy: boolean; readonly intent: Intent<"answer" | "reply" | "replyBeside"> }) =>
@@ -2304,11 +2317,12 @@ interface Asking {
   /** What it says of a press that it held back. That stands above the answers: below them, it would push
    * them up under the finger that presses again. */
   readonly early: string
+  readonly quiet: boolean
 }
 
 /** A question, or a command that was held back, with its answers. Every control posts `answer`, which
  * names what it answers and the thread that asked. */
-const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: ThreadSummary, ask: Ask, { helper, more, strip, busy, said, early }: Asking) => {
+const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: ThreadSummary, ask: Ask, { helper, more, strip, busy, said, early, quiet }: Asking) => {
   const { question, recommended, others, command } = ask
   const [title, about] = parted(question)
   const waiting = more ? [ui.el("small", { class: "more" }, `${more} more ${more === 1 ? "waits" : "wait"}`)] : []
@@ -2319,14 +2333,14 @@ const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: Threa
   const answers = [recommended, ...others].map((text, index) =>
 {
     const key = keycap(ui, String(index + 1))
-    const button = { id: `${pane}-answer-${index}`, submit: true, busy, attrs: { ...answer, ...answering, ...pressedBy(index + 1) } }
+    const button = { id: `${pane}-answer-${index}`, submit: true, busy, attrs: { ...answer, ...answering, ...pressedBy(index + 1, quiet) } }
     return form(String(index), ui.el("input", { type: "hidden", name: "prompt", value: text }), command !== undefined
       ? Button(ui, { ...button, wide: true, text: index === 0 ? "Approve" : "Don't run it", end: [key] })
       : Press(ui, { ...button, attrs: { ...button.attrs, class: index === 0 ? "option main" : "option" },
         content: [key, ui.el("span", { class: "words" }, text), ...(index === 0 ? [ui.el("small", {}, "Recommended")] : [])] }))
   })
   // Keyed by the request, so that words written for one never stand in the next one's field.
-  return ui.el("section", { class: "dock", key: `ask-${thread.id}-${thread.askedAt}`, "aria-label": command === undefined ? "Question" : "Approval" },
+  return ui.el("section", { class: "dock", key: `ask-${thread.id}-${thread.askedAt}`, "aria-label": command === undefined ? "Question" : "Approval", ...(quiet && { "data-quiet": "" }) },
     ...strip,
     command === undefined ? dockHead(ui, "question", title, [helper && helper + " asks this.", about].filter(Boolean).join(" "), ...waiting)
       : dockHead(ui, "approval", helper ? `Run this command for ${helper}?` : "Run this command?", question, ...waiting),
@@ -2504,7 +2518,7 @@ const Dock = Page.component(
       replied: services.router.form(pane === "main" ? reply : replyBeside),
       stopped: services.router.form(pane === "main" ? stop : stopBeside),
     }),
-    state: (): Held => ({ asks: "", by: "key" }),
+    state: (): DockState => ({ asks: "", by: "key", quiet: false }),
   },
   (props: DockProps, _services, ui, { prompt, status, steps, elapsed, answered, retried, replied, stopped }) => {
     const { pane, thread } = props
@@ -2565,7 +2579,7 @@ const Dock = Page.component(
       : thread.worktree?.state === "merged" ? [ui.el("div", { class: "strip", key: "strip", "data-tone": "merged" }, icon(ui, "gitMerge"),
         ui.el("strong", {}, thread.worktree.target ? "Merged into " + thread.worktree.target : "Merged"), spacer(ui), ui.el("code", {}, thread.worktree.detail ?? ""))]
       : []
-    return ui.el("div", { class: "composer-area", ref: dockKeys({ pane, shows: asks, hold: ui.state.set }) },
+    return ui.el("div", { class: "composer-area", ref: dockKeys({ pane, shows: asks, update: ui.state.update }) },
       unseen(ui, announced, true),
       ui.el("form", { id: stopping.form, method: "post", hidden: true }, ...(pane === "side" ? [threadField(ui, thread.id)] : []),
         ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) })),
@@ -2574,7 +2588,7 @@ const Dock = Page.component(
         Match.when("bar", () => HelperBar(ui, { key: "bar", thread, lead: props.lead!, asks: trouble === "question" || trouble === "approval",
           stop: stoppable ? stopButton("plain", "halt") : undefined })),
         Match.when("ask", () => askDock(ui, props, request!, request!.ask!, {
-          helper: request!.id === thread.id ? undefined : titleOf(request!.title), more: requests.length - 1, busy, said, early, strip: running || waiting ? strip : [],
+          helper: request!.id === thread.id ? undefined : titleOf(request!.title), more: requests.length - 1, busy, said, early, quiet: ui.state.value.quiet, strip: running || waiting ? strip : [],
         })),
         Match.when("failed", () => FailedDock(ui, { ...props, key: "failed" + thread.turns, reason: problem(status) || thread.failure || "", busy, early, said: said || (own ? refusalOf(replied) : "") })),
         Match.when("checking", () => ui.el("section", { class: "dock", key: "checking", "aria-label": "Merge" },
