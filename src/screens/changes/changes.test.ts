@@ -1,13 +1,12 @@
 import { Effect } from "effect"
 import { expect, it } from "@effect/vitest"
 import { Testing } from "@adeptus/core/testing"
-import { app } from "./app"
-import { changesOf, countedIn, sharedWords } from "./screens/changes/changes"
-import { connectWords } from "./screens/connect/plans"
-import { options } from "./app.server"
-import { checkout, fakeThreads, thread } from "./testing/threads.fake"
-import { joined } from "./server/turns/threads.server"
-import type { FileChange, HelperChanges, ThreadSummary } from "./model/threads"
+import { app } from "../../app"
+import { options } from "../../app.server"
+import { checkout, fakeThreads, thread } from "../../testing/threads.fake"
+import { joined } from "../../server/turns/threads.server"
+import type { FileChange, HelperChanges, ThreadSummary } from "../../model/threads"
+import { changesOf, countedIn, sharedWords } from "./changes"
 
 const file = (path: string, added = 1): FileChange => ({ path, added, removed: 0, cut: false, lines: [] })
 const helper = (id: string, more: Partial<ThreadSummary> = {}): ThreadSummary => ({ ...thread, id, title: "Helper " + id, parent: "a1", apart: true, ...more })
@@ -104,20 +103,6 @@ it.effect("draws whose changes they are, and where each thread works", () =>
       expect(yield* read("/t/m1?manage=rename", layout, merged)).toMatch(/class="place" title="\/demo\/w\/m1".*?>builder\/m1<\/span><span>Own worktree</s)
     }
     expect(yield* read("/t/a1")).toContain('aria-label="Changes, 2 files"')
-  }))
-
-it.effect("asks on New thread only for a plan that isn't connected", () =>
-  Effect.gen(function* () {
-    expect(connectWords({})).toEqual([])
-    expect(connectWords({ claude: "connected", codex: "connected" })).toEqual([])
-    expect(connectWords({ claude: "connected", codex: "disconnected" })).toEqual(["Connect your ChatGPT plan"])
-    expect(connectWords({ claude: "disconnected" })).toEqual(["Connect your Claude plan"])
-    expect(connectWords({ claude: "disconnected", codex: "missing" })).toEqual(["Connect your Claude and ChatGPT plans"])
-    for (const [plans, shows] of [[{}, false], [{ claude: "connected", codex: "connected" }, false], [{ claude: "connected", codex: "disconnected" }, true]] as const) {
-      const server = yield* Testing.server(app, { ...options, services: fakeThreads(new Set(), thread, () => false, { layout: "sidebar", threads, plans }) })
-      const html = yield* Effect.flatMap(server.fetch("/?new=1"), (response) => Effect.promise(() => response.text()))
-      expect(html.includes("connect-button")).toBe(shows)
-    }
   }))
 
 it("says that the main checkout is shared, also on no branch", () => {

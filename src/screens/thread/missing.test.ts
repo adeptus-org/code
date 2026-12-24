@@ -1,0 +1,44 @@
+import { Effect } from "effect"
+import { TestClock } from "effect/testing"
+import { expect, it } from "@effect/vitest"
+import { vi } from "vitest"
+import { Turn } from "../../model/turn"
+import { thread } from "../../testing/threads.fake"
+import { trackPaneFocus } from "./focus"
+import { noticeFor } from "./missing"
+
+it.effect("recovers a deleted pane's draft and moves only the focus its removal lost", () =>
+  Effect.gen(function* () {
+    const turn = yield* Turn
+    class Source extends EventTarget { close() {} }
+    const saved = JSON.stringify({ ...thread, text: "Keep this draft" })
+    yield* Effect.acquireRelease(
+      Effect.sync(() => vi.stubGlobal("EventSource", Source).stubGlobal("sessionStorage", {
+        getItem: (key: string) => key === "adeptus-code:draft:a1" ? saved : null,
+      })),
+      () => Effect.sync(() => vi.unstubAllGlobals()),
+    )
+    yield* turn.watch("a1", 1)
+    yield* TestClock.adjust(0)
+    for (const location of ["composer", "elsewhere", "other pane", "blurred"]) {
+      const focus = vi.fn()
+      const field = { isConnected: true, closest: () => null }
+      const body = {}
+      const doc = Object.assign(new EventTarget(), { body, activeElement: location === "elsewhere" ? body : field })
+      const pane = Object.assign(new EventTarget(), {
+        ownerDocument: doc,
+        contains: (node: unknown) => node === field,
+        closest: () => ({ querySelector: () => ({ focus }) }),
+      }) as unknown as HTMLElement
+      const controller = new AbortController()
+      trackPaneFocus(pane, turn, controller.signal)
+      doc.activeElement = location === "other pane" ? {} : body
+      pane.dispatchEvent(new Event("focusout"))
+      if (location === "blurred") yield* Effect.yieldNow
+      field.isConnected = false
+      controller.abort()
+      expect(yield* noticeFor(turn, "a1", pane)).toEqual({ deleted: true, draft: "Keep this draft" })
+      expect(focus).toHaveBeenCalledTimes(location === "composer" ? 1 : 0)
+    }
+  }).pipe(Effect.provide(Turn.layer)),
+)
