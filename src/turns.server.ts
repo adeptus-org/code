@@ -1372,6 +1372,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
      * have something to merge, whatever the page that asked for it knew. */
     const closeTabs = Effect.fn("Turns.closeTabs")(function* (ids: ReadonlyArray<string>, to: "closed" | "over" | "back") {
       const closed = to !== "back"
+      // A page can be behind, and so can what git last said here.
+      const asked = to === "over" && worktrees?.conversations ? (yield* conversing).filter(({ id }) => ids.includes(id)) : []
+      if (asked.length > 0) {
+        const survey = yield* surveyOf(asked)
+        yield* Effect.forEach(asked, ({ id, run }) => look(id, run, survey), { concurrency: 8, discard: true })
+      }
       for (const id of ids) {
         const run = runs.get(id)
         if (run === undefined || (yield* helps(id))) continue

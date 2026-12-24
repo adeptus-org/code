@@ -1,6 +1,6 @@
 import { watch } from "node:fs"
-import { join } from "node:path"
-import { Context, Duration, Effect, FiberHandle, Layer, Queue, Stream, SubscriptionRef } from "effect"
+import { basename, dirname, join } from "node:path"
+import { Clock, Context, Duration, Effect, Layer, Option, Queue, Stream, SubscriptionRef } from "effect"
 import { makeGit, type Git } from "./git.server"
 import { CommitRefused, NothingToCommit, type Place } from "./threads"
 import { worktreesDir } from "./worktree.server"
@@ -12,6 +12,9 @@ const gitState = /^\.git\/(index|HEAD|refs\/heads\/.*)$/
 const worktreeState = /^\.git\/worktrees\/([^/]+)\/(index|HEAD)$/
 /** A path in a builder's worktree: the builder, and the path inside it. */
 const inWorktree = new RegExp(`^${worktreesDir}/([^/]+)/(.+)$`)
+
+/** What the app writes for itself, such as the log of a thread that answers. */
+const ownFiles = new RegExp(`^${dirname(worktreesDir)}/(?!${basename(worktreesDir)}(/|$))`)
 
 /** What changes when a branch moves here or, after a fetch or a push, on a remote. */
 const refState = /^\.git\/(config|packed-refs|refs\/(heads|remotes)\/.*)$/
@@ -65,6 +68,8 @@ export interface WorkingTreeOptions {
   /** How long to gather changes before reporting them once. */
   readonly settle?: Duration.Input
 }
+/** How long changes that keep coming, such as a build's, can put a report off. */
+const longest = 1000
 
 /** Watches the repository and counts each change that can show in the Changes panel, such as
  * Claude Code's edits, the user's own, or a commit. Changes to ignored files, like the thread
@@ -73,21 +78,17 @@ export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: 
   Effect.gen(function* () {
     const run = yield* makeGit
     const version = yield* SubscriptionRef.make(0)
-    const pending = new Set<string>()
     // Counts per checkout, so an edit in one never makes the others be read again.
     const edits = new Map<string, number>()
     const edited = (checkout: string) => edits.get(checkout) ?? 0
     // Builders' files are read apart from the page, so only their reader hears of these.
     const builders = yield* SubscriptionRef.make(0)
     const touch = SubscriptionRef.update(version, (n) => n + 1)
-    // Gathers the paths of a burst of changes, such as a save that writes several files, and
-    // checks them once it settles. It runs whole once begun, so a path it took is never lost.
+    // Checks the paths of a burst of changes. It runs whole once begun, so a path it took is never lost.
     let places = yield* readPlaces(run, cwd)
     const placed = yield* SubscriptionRef.make(0)
-    const flush = Effect.uninterruptible(
+    const flush = (paths: ReadonlyArray<string>) => Effect.uninterruptible(
       Effect.gen(function* () {
-        const paths = [...pending]
-        pending.clear()
         let moved = paths.some((path) => refState.test(path))
         if (paths.some((path) => headState.test(path))) {
           const now = yield* readPlaces(run, cwd)
@@ -103,27 +104,30 @@ export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: 
           yield* SubscriptionRef.update(builders, (n) => n + 1)
       }),
     )
-    const changed = Stream.callback<string>(
-      Effect.fnUntraced(function* (queue) {
-        yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            watch(cwd, { recursive: true }, (_event, name) => {
-              if (name !== null) Queue.offerUnsafe(queue, name.split("\\").join("/"))
-            }),
-          ),
-          (watcher) => Effect.sync(() => watcher.close()),
-        )
-      }),
-    )
-    // Each change restarts the wait on Effect's clock: running a new fiber in the handle
-    // interrupts the one still waiting. The layer's scope ends both the watcher and the wait.
-    const settling = yield* FiberHandle.make()
-    yield* Stream.runForEach(changed, (path) =>
-      Effect.andThen(
-        Effect.sync(() => pending.add(path)),
-        FiberHandle.run(settling, Effect.andThen(Effect.sleep(settle), flush)),
+    const changed = yield* Queue.unbounded<string>()
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        watch(cwd, { recursive: true }, (_event, name) => {
+          const path = name?.split("\\").join("/")
+          if (path !== undefined && !ownFiles.test(path)) Queue.offerUnsafe(changed, path)
+        }),
       ),
-    ).pipe(Effect.forkScoped)
+      (watcher) => Effect.sync(() => watcher.close()),
+    )
+    // Gathers a burst, such as a save that writes several files, until it settles or has gone on for long enough.
+    // One after the other, so an older answer of git never takes the place of a newer one.
+    const wait = Duration.toMillis(settle)
+    yield* Effect.gen(function* () {
+      const paths = new Set(yield* Queue.takeAll(changed))
+      const until = (yield* Clock.currentTimeMillis) + Math.max(longest, wait)
+      while (true) {
+        const left = until - (yield* Clock.currentTimeMillis)
+        const more = left <= 0 ? Option.none() : yield* Effect.timeoutOption(Queue.takeAll(changed), Math.min(wait, left))
+        if (Option.isNone(more)) break
+        for (const path of more.value) paths.add(path)
+      }
+      yield* flush([...paths])
+    }).pipe(Effect.forever, Effect.forkScoped)
     const git = (...args: ReadonlyArray<string>) => run(cwd, args)
     // Git's own answer, kept for the reader when it refuses.
     const refuse = (answer: { readonly out: string; readonly err: string }) =>

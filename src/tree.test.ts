@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { access, appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Fiber, Stream } from "effect"
@@ -73,6 +73,38 @@ live("counts a builder's edits apart, so they don't have the main checkout read 
   }),
   20_000,
 )
+
+live("tells of a commit, an edit, a reset and a push in time, also while files change all the time", () =>
+  Effect.gen(function* () {
+    const { dir, git } = yield* repository
+    yield* Effect.promise(() => writeFile(join(dir, ".gitignore"), "logs/\n.adeptus-code/\n"))
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "ignore")
+    git("worktree", "add", "-q", "-b", "builder/one", ".adeptus-code/worktrees/one")
+    yield* Effect.promise(() => mkdir(join(dir, ".adeptus-code/threads")))
+    const own = join(dir, ".adeptus-code/worktrees/one")
+    const tree = yield* makeWorkingTree({ cwd: dir, settle: 200 })
+    yield* Effect.sleep("1 second")
+    const missed: Array<string> = []
+    const soon = (what: string, count: Effect.Effect<number>, act: () => unknown) => Effect.gen(function* () {
+      const before = yield* count
+      yield* Effect.promise(async () => act())
+      yield* count.pipe(Effect.delay("20 millis"), Effect.repeat({ until: (now) => now > before }), Effect.timeout("6 seconds"),
+        Effect.catch(() => Effect.sync(() => missed.push(what))))
+    })
+    const theirs = Effect.sync(() => tree.edited("one"))
+    const mine = Effect.sync(() => tree.edited(""))
+    // The log of an answer that streams, and then a build that writes files that git ignores.
+    for (const file of [".adeptus-code/threads/other.jsonl", "logs/build.js"]) {
+      const writing = yield* Effect.promise(() => appendFile(join(dir, file), "x\n")).pipe(Effect.delay("20 millis"), Effect.forever, Effect.forkScoped)
+      yield* Effect.sleep("500 millis")
+      yield* soon("a commit in a worktree", theirs, () => git("-C", own, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "by hand"))
+      yield* soon("an edit in the main folder", mine, () => writeFile(join(dir, "a.txt"), file))
+      yield* soon("a push", tree.placed, () => git("update-ref", "refs/remotes/origin/" + file.length, "HEAD"))
+      yield* soon("a reset", tree.placed, () => git("reset", "-q", "--hard", file.startsWith("logs") ? "ORIG_HEAD" : "HEAD^"))
+      yield* Fiber.interrupt(writing)
+    }
+    expect(missed).toEqual([])
+  }), 90_000)
 
 live("knows the branch of each checkout, and follows a switch and a detached HEAD", () =>
   Effect.gen(function* () {

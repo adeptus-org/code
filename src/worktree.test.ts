@@ -1212,8 +1212,8 @@ live("refuses to merge over edits in the main folder, or while that is on anothe
 
 live("closes the tabs of what is over, and never one that has something to merge", () =>
   Effect.gen(function* () {
-    const { start } = yield* conversing
-    const { turns } = yield* start()
+    const { git, start } = yield* conversing
+    const { turns, worktrees } = yield* start()
     const id = yield* turns.start(`Ship it now\n${commits("a.txt", "mine")}`, build)
     const talk = yield* turns.start("Only a question", build)
     const closed = Effect.forEach([id, talk], (thread) => Effect.map(Option.getOrThrow(turns.get(thread)), ({ closed }) => closed === true))
@@ -1224,6 +1224,12 @@ live("closes the tabs of what is over, and never one that has something to merge
     expect(yield* closed).toEqual([false, true])
     yield* press(turns, id)
     yield* reach(turns, id, landed)
+    // Someone commits there by hand, and nothing has told the server yet.
+    const cwd = worktrees.path(id)
+    git(cwd, "commit", "-q", "--allow-empty", "-m", "by hand")
+    yield* turns.closeTabs([id, talk], "over")
+    expect(yield* closed).toEqual([false, true])
+    git(cwd, "reset", "-q", "--hard", "HEAD~1")
     yield* turns.closeTabs([id, talk], "over")
     expect(yield* closed).toEqual([true, true])
     // It says no more than that: the merge is still there, and so is the conversation.
