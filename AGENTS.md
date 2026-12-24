@@ -45,6 +45,15 @@ These rules are for a thread of this app that a person started and that gives wo
 - Stop and ask him when QA fails the same change three times.
 - Ask him with the `ask_user` tool, with the answer you recommend. It reaches his inbox. Keep going with work that doesn't depend on it.
 - A thread that another thread created never pushes. It commits, and the server merges its work.
+- In a conversation with a branch of its own (see below), you don't merge into `main`, commit there or change the main folder either. Commit on your branch. Once your crew is done, the server checks the whole, and Felipe merges it.
+
+### A branch for each conversation
+
+`ADEPTUS_CODE_BRANCHES=1`, off by default, gives each new conversation a worktree and a branch, named after its first message. `design/no-sidebar/BRANCHES.md` is the plan. What a conversation is gets decided at its first message and stays so: older ones go on in the main folder, and their builders merge into `main`. Your instructions at the start of a turn say which kind yours is, and they win over this file.
+
+- **Builders** branch from the conversation's branch and merge back into it after a type check. A helper that only reads or tests works in its commander's worktree, unless it asks for `own_checkout`.
+- **When the crew is done**, the server brings `main` into the branch and runs all checks there. If that fails, it tells the commander, at most three times, and then waits for Felipe.
+- **Try it** with `npm run fixture -- <free port> empty branches`, never with this repository's own threads.
 
 ## Commands
 
@@ -97,7 +106,7 @@ A new screen uses what `src/design` has before it writes its own. Import it only
 Check every change that users can see, and every change to loaders, queries, navigation or streams, against the running app with the Adeptus DevTools. Use them before screenshots or ad hoc scripts. Read `node_modules/@adeptus/devtools/AGENTS.md` and `node_modules/@adeptus/core/skills/adeptus-verify/references/mcp.md` for the full tool list.
 
 - **Dev server:** run it on port 5176: `npm run dev -- --port 5176 --strictPort`. `vite.config.ts` keeps `adeptus({ devtools: true })`. Vite prints `➜ MCP: http://localhost:5176/__adeptus/mcp`, which is registered as `adeptus` in `.mcp.json`. If Vite prints another port, update `.mcp.json`.
-- **In a builder's worktree** (a folder under `.adeptus-code/worktrees/`): port 5176 and the `adeptus` tools belong to the main checkout and don't show your edits. Run your own server on a free port, such as `npm run dev -- --port 5300 --strictPort`, and call the DevTools at that port's `/__adeptus/mcp`. Don't change `.mcp.json`. Run it with your shell tool's own background option or session, never with `nohup` or `&`, which leave it running after your turn. Start it as a command by itself, with nothing before it, after it or piped: in any other form Codex keeps it in its sandbox, where it crashes with `EMFILE` when a page loads. Stop your server before your turn ends, or the turn stays open for four more minutes.
+- **In a worktree** (a folder under `.adeptus-code/worktrees/`, where builders and conversations with a branch work): port 5176 and the `adeptus` tools belong to the main checkout and don't show your edits. Run your own server on a free port, such as `npm run dev -- --port 5300 --strictPort`, and call the DevTools at that port's `/__adeptus/mcp`. Don't change `.mcp.json`. Run it with your shell tool's own background option or session, never with `nohup` or `&`, which leave it running after your turn. Start it as a command by itself, with nothing before it, after it or piped: in any other form Codex keeps it in its sandbox, where it crashes with `EMFILE` when a page loads. Stop your server before your turn ends, or the turn stays open for four more minutes.
 - **Panel:** the inspector panel loads in any browser tab of the dev server on `localhost`. On a LAN address over plain http (a phone through `HARNESS_HOSTS`), the app still works, but the inspector stays off, because it needs a secure context.
 - **Browser:** building turns in Adeptus Code have `browser_*` tools, for a headless Chrome of their own. Take a screenshot at phone and desktop width and read the image before you call visible work done.
 - **MCP client:** the endpoint answers only loopback requests whose `Origin` is the dev server, such as `http://localhost:5176`. If the `adeptus` tools aren't in your session, call it over JSON-RPC: `initialize` first, then send its `mcp-session-id` header with every `tools/call`.
