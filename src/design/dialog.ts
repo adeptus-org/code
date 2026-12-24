@@ -75,3 +75,7 @@ interface ConfirmProps {
 /** The form of a dialog: its fields, then its buttons at the end of a row. */
 export const dialogForm = (ui: Page.TemplateUI, attrs: Page.TemplateAttributes<HTMLFormElement>, fields: ReadonlyArray<Page.TemplateNode>, ...buttons: ReadonlyArray<Page.TemplateNode>) =>
   ui.el("form", { method: "post", ...attrs, class: "dialog-form" }, ...fields, ui.el("div", { class: "dialog-buttons" }, ...buttons))
+
+/** Whether no menu, card or dialog is open that a key would be meant for. */
+export const nothingOpen = (doc: Document) =>
+  Array.from(doc.querySelectorAll("details[open] > .menu, .hover-card, .tooltip, [role='dialog'], [role='alertdialog']")).every((element) => element.getClientRects().length === 0 || element.closest("[inert]"))
