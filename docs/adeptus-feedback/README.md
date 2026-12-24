@@ -350,9 +350,9 @@ yield* Effect.repeat(Board.invalidate({}), Schedule.spaced("500 millis"))
 
 Handling the feed's messages one at a time doesn't help, because `invalidate` doesn't wait for the read. `get` after it can wait for one query, but its caller has to know the arguments. After `invalidateAll` only the router knows which entries are on screen.
 
-**Workaround:** `paced` in `src/turn.ts`. It remembers in a sliding queue of one that something changed, waits for the loads of the keys in the store's `expirations` with `Loads.inFlight`, and only then invalidates. It takes `Loads` and `Store` from `@adeptus/core/advanced`, and finds a query's keys by its name in them.
+**Workaround:** `paced` in `src/turn.ts`. It remembers in a sliding queue of one that something changed, waits for the loads of the keys in the store's `expirations` with `Loads.inFlight`, and only then invalidates. It takes `Loads` and `Store` from `@adeptus/core/advanced`, and finds a query's keys by its name in them. It also starts a load again that doesn't answer within 10 seconds, and gives each further try twice as long. Neither a query nor its endpoint has a time limit, so otherwise a request that hangs keeps the old data on screen until something else changes.
 
-**Suggested change:** an option for refreshes behind the screen, such as `invalidate(args, { during: "finish" })`: a load that runs is finished and drawn, and one more follows if the entry was expired meanwhile. Replacing it is still right for a person's own write. If that isn't wanted, an `invalidate` that can be awaited until the screen has read again would do. `live-events.md` should say what happens when messages come faster than a load.
+**Suggested change:** an option for refreshes behind the screen, such as `invalidate(args, { during: "finish" })`: a load that runs is finished and drawn, and one more follows if the entry was expired meanwhile. Replacing it is still right for a person's own write. If that isn't wanted, an `invalidate` that can be awaited until the screen has read again would do. `live-events.md` should say what happens when messages come faster than a load. A time limit for refreshes behind the screen, with a longer one after each try, would take care of requests that hang.
 
 ## What worked
 

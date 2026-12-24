@@ -488,13 +488,14 @@ const retryRefreshes = (refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>,
       ), { discard: true })),
   )
 
-/** How long a load may keep the next one waiting. One that hangs is then replaced. */
-const patience = "10 seconds"
+/** How long a load may take before it is taken to hang and is started again, in milliseconds: first, and at most. */
+const patience = { first: 10_000, most: 120_000 }
 
 // ADEPTUS-WORKAROUND: invalidate ends the load that already runs and starts another. While changes come faster than a
 // load takes, none ever finishes, and the page shows none of them.
 /** Answers how to ask for `query` again, which `invalidate` does. What is asked for during a load is loaded once more
- * after it, so each load is finished and the last change is always read. */
+ * after it, so each load is finished and the last change is always read. One that hangs is started again, also when
+ * nothing else changes. Each try may take twice as long as the one before, so a slow server gets to answer. */
 const paced = Effect.fnUntraced(function* <R>(query: { readonly definition: { readonly name: string } }, invalidate: Effect.Effect<void, never, R>) {
   const asked = yield* Queue.sliding<void>(1)
   const loads = yield* Loads.Loads
@@ -506,7 +507,23 @@ const paced = Effect.fnUntraced(function* <R>(query: { readonly definition: { re
   // What was loaded again since the last time, whoever asked for it.
   const settled = Effect.flatMap(PubSub.takeUpTo(expired, Infinity), (batches) =>
     Effect.forEach(new Set(batches.flatMap(({ keys }) => keys).filter((key) => key.includes(query.definition.name + ":"))), (key) => ended(Store.DataKey.make(key)), { discard: true }))
-  yield* Queue.take(asked).pipe(Effect.andThen(Effect.timeoutOption(settled, patience)), Effect.andThen(invalidate), Effect.forever, Effect.forkScoped)
+  let limit = patience.first
+  const load = Effect.gen(function* () {
+    while (true) {
+      yield* Queue.clear(asked)
+      yield* invalidate
+      const began = yield* Clock.currentTimeMillis
+      // The router starts the load a moment after invalidate returns.
+      const done = yield* Effect.sleep("50 millis").pipe(Effect.andThen(settled), Effect.timeoutOption(limit))
+      if (Option.isNone(done)) limit = Math.min(limit * 2, patience.most)
+      else {
+        // A server that needed longer gets as long the next time.
+        if ((yield* Clock.currentTimeMillis) - began < patience.first) limit = patience.first
+        return
+      }
+    }
+  })
+  yield* Queue.take(asked).pipe(Effect.andThen(Effect.suspend(() => Effect.timeoutOption(settled, limit))), Effect.andThen(load), Effect.forever, Effect.forkScoped)
   return Effect.asVoid(Queue.offer(asked, undefined))
 })
 

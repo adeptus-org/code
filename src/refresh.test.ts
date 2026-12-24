@@ -113,3 +113,50 @@ it.effect("shows the last change after a load that fails, and after the connecti
   yield* pass(11_000)
   expect(new Set(yield* shown)).toEqual(new Set([4]))
 }))
+
+for (const href of ["/inbox", "/t/a1?with=b2"]) {
+  it.effect(`starts a load at ${href} that hangs again when nothing else changes, and waits longer each time`, () => Effect.gen(function* () {
+    const { server, loads, change, pass, shown } = yield* opened(href)
+    const reads = href === "/inbox" ? 1 : 2
+    server.takes = 3_600_000
+    yield* change
+    yield* pass(9500)
+    expect(loads).toEqual({ started: reads, ended: 0, cut: 0 })
+    // The second try hangs too. It gets 20 seconds.
+    yield* pass(20_000)
+    expect(loads).toEqual({ started: 2 * reads, ended: 0, cut: reads })
+    server.takes = 700
+    yield* pass(2000)
+    expect(new Set(yield* shown)).toEqual(new Set([1]))
+    yield* pass(300_000)
+    expect(loads).toEqual({ started: 3 * reads, ended: reads, cut: 2 * reads })
+  }))
+}
+
+it.effect("gets the data of a server that takes 12 seconds, and loses only the first load", () => Effect.gen(function* () {
+  const { server, loads, change, pass, shown } = yield* opened("/inbox")
+  server.takes = 12_000
+  yield* change
+  yield* pass(23_000)
+  expect(new Set(yield* shown)).toEqual(new Set([1]))
+  expect(loads).toEqual({ started: 2, ended: 1, cut: 1 })
+  // Quiet for a while, and then busy.
+  yield* pass(60_000)
+  for (let i = 0; i < 120; i++) {
+    yield* change
+    yield* pass(500)
+  }
+  yield* pass(25_000)
+  expect(new Set(yield* shown)).toEqual(new Set([121]))
+  expect(loads.cut).toBe(1)
+  // Once it is quick again, a load that hangs is noticed as soon as at first.
+  server.takes = 700
+  yield* change
+  yield* pass(1000)
+  server.takes = 3_600_000
+  yield* change
+  yield* pass(5000)
+  server.takes = 700
+  yield* pass(6000)
+  expect(new Set(yield* shown)).toEqual(new Set([123]))
+}))
