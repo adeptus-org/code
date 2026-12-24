@@ -1026,7 +1026,7 @@ live("reopens a Claude bookmark outside the recent 50 and resumes its original s
   }),
 )
 
-live("hands the threads over when new services build before the old ones are released", () =>
+for (const linked of [false, true]) live(`hands the threads over when new services build before the old ones are released${linked ? ", also when they know the folder by a link" : ""}`, () =>
   Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), "threads-"))),
@@ -1043,7 +1043,8 @@ live("hands the threads over when new services build before the old ones are rel
     const id = yield* old.start("Keep going", plan)
     yield* Option.getOrThrow(old.read(id, 0)).pipe(Stream.takeUntil(({ entry }) => entry.event._tag === "tool"), Stream.runDrain)
     // The dev server builds the next services while the old ones still hold a request.
-    const next = yield* makeTurns({ command: busy, grace: 200, dir })
+    if (linked) yield* Effect.acquireRelease(Effect.promise(() => symlink(dir, dir + "-link")), () => Effect.promise(() => rm(dir + "-link", { force: true })))
+    const next = yield* makeTurns({ command: busy, grace: 200, dir: linked ? dir + "-link" : dir })
     const file = Effect.promise(() => readFile(join(dir, id + ".jsonl"), "utf8"))
     const written = (yield* file).trim().split("\n")
     expect(JSON.parse(written.at(-1)!).event).toEqual({ _tag: "failed", reason: "Stopped when the server restarted." })

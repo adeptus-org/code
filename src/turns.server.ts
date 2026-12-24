@@ -742,13 +742,15 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
     // on disk before this one reads them, and only one turn runs at a time.
     if (dir !== undefined) {
       const owners: Map<string, Effect.Effect<void>> = ((globalThis as any)[ownersKey] ??= new Map())
-      const previous = owners.get(dir) ?? Effect.void
+      // One folder can have two names, through a link. Under the other one, the previous owner's turns would go on beside these.
+      const folder = yield* Effect.orElseSucceed(Effect.andThen(files.makeDirectory(dir, { recursive: true }), files.realPath(dir)), () => dir)
+      const previous = owners.get(folder) ?? Effect.void
       // Known at once, so that others that start meanwhile retire this one too, and wait for the one before it.
       const both = Effect.andThen(previous, retire)
-      owners.set(dir, both)
-      yield* Effect.addFinalizer(() => Effect.sync(() => (owners.get(dir) === both || owners.get(dir) === retire) && owners.delete(dir)))
+      owners.set(folder, both)
+      yield* Effect.addFinalizer(() => Effect.sync(() => (owners.get(folder) === both || owners.get(folder) === retire) && owners.delete(folder)))
       yield* previous
-      if (owners.get(dir) === both) owners.set(dir, retire)
+      if (owners.get(folder) === both) owners.set(folder, retire)
     }
     // Runs before the finalizer above, so the folder is free only once its turns have ended.
     yield* Effect.addFinalizer(() => retire)
