@@ -63,23 +63,22 @@ live("keeps a helper in Changes once its work is merged, while the server runs",
     })
     const panel = (id: string) => Effect.map(Effect.flatMap(server.fetch(`/t/${id}?panel=changes`), (response) => Effect.promise(() => response.text())),
       (html) => /<aside[^>]*class="changes".*?<\/aside>/s.exec(html)![0])
+    /** What `read` gives once it is as wanted, however long a busy machine takes. Only the whole test has a limit. */
+    const once = <A, E>(read: Effect.Effect<A, E>, wanted: (now: A) => boolean) => read.pipe(Effect.delay("100 millis"), Effect.repeat({ until: wanted }))
     /** The panel of thread `id` once it says `text`. */
-    const says = (id: string, text: string) => panel(id).pipe(Effect.delay("50 millis"), Effect.repeat({ until: (html) => html.includes(text) }), Effect.timeout("20 seconds"))
+    const says = (id: string, text: string) => once(panel(id), (html) => html.includes(text))
 
     const build = { mode: "build", model: "default", effort: "medium" } as const
     const lead = yield* turns.start("Lead it", build)
     // The page is open before there is anything to merge.
     yield* says(lead, "No uncommitted files")
-    const held = yield* Effect.promise(() => readFile(token, "utf8").catch(() => "")).pipe(
-      Effect.delay("10 millis"), Effect.repeat({ until: (found) => found !== "" }), Effect.timeout("30 seconds"))
+    const held = yield* once(Effect.promise(() => readFile(token, "utf8").catch(() => "")), (found) => found !== "")
     const { id } = yield* turns.create(held, { title: "Helper", brief: "Write one" })
-    yield* Effect.sync(() => Option.getOrThrow(turns.get(id))).pipe(Effect.flatten,
-      Effect.delay("20 millis"), Effect.repeat({ until: ({ worktree }) => worktree?.state === "merged" }), Effect.timeout("30 seconds"))
+    yield* once(Effect.flatten(Effect.sync(() => Option.getOrThrow(turns.get(id)))), ({ worktree }) => worktree?.state === "merged")
     // Nothing else happens in the lead, which still works, so only the merge itself can bring it here.
-    yield* Effect.sleep("2 seconds")
+    yield* once(panel(lead), (html) => /helper-changes.*?Helper.*?Merged.*?1 file/s.test(html))
     expect(yield* says(id, "Diff of one.txt")).not.toContain("No changes")
-    expect(yield* panel(lead)).toMatch(/helper-changes.*?Helper.*?1 file/s)
     // What it merges later is added to that.
     yield* turns.message(held, id, "Write two")
-    yield* panel(id).pipe(Effect.delay("50 millis"), Effect.repeat({ until: (html) => /Diff of one\.txt.*Diff of two\.txt/s.test(html) }), Effect.timeout("20 seconds"))
-  }), 90_000)
+    yield* once(panel(id), (html) => /Diff of one\.txt.*Diff of two\.txt/s.test(html))
+  }), 180_000)

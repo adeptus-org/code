@@ -209,10 +209,10 @@ export const needsYou = (threads: ReadonlyArray<ThreadSummary>) => threads.filte
 
 export const Provider = Schema.Literals(["claude", "codex"])
 export type Provider = typeof Provider.Type
-/** Whether an agent is signed in to its plan. While someone signs in, `url` is the page to open:
+/** Whether an agent is signed in to its plan, or `unanswered` when it didn't say, which isn't a no. While someone signs in, `url` is the page to open:
  * Claude's shows a code to `paste` back here, and ChatGPT's asks for `code`. */
 export const Account = Schema.Struct({
-  state: Schema.Literals(["missing", "disconnected", "connecting", "connected"]),
+  state: Schema.Literals(["missing", "disconnected", "unanswered", "connecting", "connected"]),
   url: Schema.optional(Schema.String),
   code: Schema.optional(Schema.String),
   paste: Schema.optional(Schema.Boolean),

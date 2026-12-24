@@ -52,7 +52,7 @@ import {
   type Worktree,
 } from "./threads"
 import { Dictation, tellPlan, VoiceBar, VoiceButton } from "./voice"
-import { type Anchor, anchorAt, type Block, Left, nowhere, scrollFor } from "./place"
+import { type Anchor, anchorAt, type Block, foldsAfter, isOpen, Left, nowhere, scrollFor } from "./place"
 
 /** The reads the browser fetches from the server; the generated entries wire them. */
 export const queries = [workspaceEndpoint, threadEndpoint, plansEndpoint, actionsEndpoint, mergedEndpoint] as const
@@ -1944,11 +1944,15 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
         }
         unseen?.addEventListener("finish", show)
         const arrived = () => past() + 1 >= Number(element.dataset.turns)
-        /** Shows it a moment after the log's last turn came, which can still be about to end. */
-        const showSoon = (ms: number) => {
-          if (!unseen || !arrived()) return
-          if (ended()) return show()
-          rest ??= setTimeout(show, ms)
+        /** Shows it in a moment, given whether it is at its place. The log's last turn can still be about to end. Once
+         * it has, nothing may have changed for a moment: as a turn goes into the history, the newest is
+         * still drawn as that one for a frame. */
+        const showSoon = (there: boolean) => {
+          if (!unseen) return
+          if (there && !(arrived() && ended())) return void (rest ??= setTimeout(show, 100))
+          // The rest of the log can still make room below. Once it is all here and nothing more comes, it can't.
+          clearTimeout(rest)
+          rest = arrived() ? setTimeout(show, there ? 30 : 200) : undefined
         }
         const free = () => {
           if (kept === undefined || unseen) return
@@ -1960,18 +1964,13 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           atEnd = false
           // Another part of the page is in its place, as on a phone.
           if (element.clientHeight === 0) return
-          for (const [name, fold] of foldsIn(element, kept.turn)) if (kept.open?.includes(name)) fold.open = true
           const end = kept.turn > turns ? element.scrollHeight - element.scrollTop : blocksIn(element, kept.turn + 1).find(({ shown }) => shown)?.top ?? element.scrollHeight - element.scrollTop
           const by = scrollFor(kept, blocksIn(element, kept.turn), end)
           const to = by === undefined ? undefined : element.scrollTop + by
           if (to !== undefined) element.scrollTop = to
           placed = element.scrollTop
           height = element.scrollHeight
-          if (!unseen) return
-          if (to !== undefined && Math.abs(placed - Math.max(0, to)) < 2) return show()
-          // The rest of the log can still make room below. Once it is all here and nothing more comes, it can't.
-          clearTimeout(rest)
-          if (arrived()) rest = setTimeout(show, 200)
+          showSoon(to !== undefined && Math.abs(placed - Math.max(0, to)) < 2)
         }
         /** Keeps where the reader is now. */
         const leaveHere = () => {
@@ -1980,8 +1979,19 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           const exchanges = [...element.querySelector(":scope > .history")?.children ?? []]
           const at = exchanges.findIndex((exchange) => exchange.getBoundingClientRect().bottom > top)
           const turn = at < 0 ? exchanges.length + 1 : at + 1
-          const anchor = atEnd ? undefined : anchorAt(turn, blocksIn(element, turn))
-          leave({ anchor: anchor && { ...anchor, open: foldsIn(element, turn).filter(([, fold]) => fold.open).map(([name]) => name) } })
+          leave({ anchor: atEnd ? undefined : anchorAt(turn, blocksIn(element, turn)) })
+        }
+        /** What each fold on the page was when it was last set to how the reader had it. A turn is drawn anew
+         * as it goes into the history, and an element can be used again for the next turn. */
+        const set = new WeakMap<HTMLDetailsElement, string>()
+        const unfold = () => {
+          for (const turn of new Set([...(left.folds ?? []).map(({ turn }) => turn), past() + 1])) for (const [name, fold] of foldsIn(element, turn)) {
+            const [was, is] = [set.get(fold), turn + "/" + name]
+            if (was === is) continue
+            set.set(fold, is)
+            const open = isOpen(left.folds, { turn, name })
+            if (open || was !== undefined) fold.open = open
+          }
         }
         const toLinked = () => {
           turns = past()
@@ -1991,7 +2001,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           if (turn) element.scrollTop += turn.getBoundingClientRect().top - element.getBoundingClientRect().top - 16
           placed = element.scrollTop
           atEnd = false
-          showSoon(100)
+          if (arrived()) showSoon(true)
           if (!turn) return
           leaveHere()
           if (link && !left.links.includes(link)) leave({ links: [...left.links, link].slice(-20) })
@@ -2016,7 +2026,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
             ? element.scrollTop + answer.getBoundingClientRect().top - element.getBoundingClientRect().top - 16
             : element.scrollHeight
           placed = element.scrollTop
-          showSoon(100)
+          if (arrived()) showSoon(true)
           if (left.anchor) leave({ anchor: undefined })
         }
         // A scroll is the reader's when it follows their wheel, touch, key or pointer, or when the
@@ -2032,20 +2042,33 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           holding = down
           if (down) free()
         }
+        /** The reader went to where they are now, or changed what is there. */
+        const stay = () => {
+          atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 80
+          linked = 0
+          leaveHere()
+          leave({ read: ended() ? past() + 1 : 0 })
+        }
         const onScroll = () => {
           if (Math.abs(element.scrollTop - placed) > 1 && !unseen && element.clientHeight > 0 && (byReader || holding || element.scrollHeight === height)) {
             free()
-            atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 80
-            linked = 0
-            leaveHere()
-            leave({ read: ended() ? past() + 1 : 0 })
+            stay()
           }
           byReader = false
           height = element.scrollHeight
         }
-        // What the reader unfolds is part of where they are.
-        const onToggle = () => {
-          if (!kept && !unseen && !linked && !atEnd) leaveHere()
+        // What the reader unfolds is part of where they are. What the page unfolded for them is as they had it.
+        const onToggle = ({ target }: Event) => {
+          if (!(target instanceof HTMLDetailsElement)) return
+          const exchange = target.closest(".exchange")
+          const turn = exchange ? [...exchange.parentElement!.children].indexOf(exchange) + 1 : past() + 1
+          const name = foldsIn(element, turn).find(([, fold]) => fold === target)?.[0]
+          if (name === undefined || isOpen(left.folds, { turn, name }) === target.open) return
+          set.set(target, turn + "/" + name)
+          leave({ folds: foldsAfter(left.folds, { turn, name }, target.open) })
+          if (unseen || element.clientHeight === 0) return
+          free()
+          stay()
         }
         const inputs = [
           ["wheel", reader],
@@ -2055,7 +2078,10 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           ["pointerup", hold(false)],
           ["pointercancel", hold(false)],
         ] as const
-        const grown = new MutationObserver(toEnd)
+        const grown = new MutationObserver(() => {
+          unfold()
+          toEnd()
+        })
         // Also when the pane is shown, such as the phone's Beside tab: while hidden it had no height.
         let hidden = element.clientHeight === 0
         const resized = new ResizeObserver(() => {
@@ -2082,6 +2108,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           followLink()
         }
         window.navigation?.addEventListener("currententrychange", followEntry)
+        unfold()
         toEnd()
         return () => {
           show()
@@ -2870,6 +2897,7 @@ const planCard = (provider: Provider) =>
         Match.when("missing", () => [ui.el("p", {}, `${tool} runs ${name} and isn't installed on this computer. `, ui.el("a", { href: install, target: "_blank", rel: "noreferrer" }, "Install " + tool), ", then restart this app.")]),
         Match.when("connected", () => [ui.el("p", {}, `${name} models run on your plan.`)]),
         Match.when("disconnected", () => [ui.el("p", {}, `Sign in with the account that has your ${name} plan.`), start("Connect " + name)]),
+        Match.when("unanswered", () => [ui.el("p", {}, `${tool} didn't say whether it is signed in. This computer may be busy. Reload the page to ask again.`), start("Connect " + name)]),
         Match.when("connecting", () => [
           ...(account.url === undefined ? [ui.el("p", {}, "Getting the sign-in link… ", ui.el("a", { class: "no-js-only", href: "/connect" }, "Show it"))] : [
             ui.el("p", {}, ui.el("a", { href: account.url, target: "_blank", rel: "noreferrer" }, `Open the ${name} sign-in page`),
@@ -2887,7 +2915,7 @@ const planCard = (provider: Provider) =>
       )
       return ui.el("section", { class: "plan", ref: keepFocus(), "data-state": account.state, "aria-labelledby": provider + "-plan" },
         ui.el("h2", { id: provider + "-plan", tabindex: "-1" }, name, ui.el("span", { class: "plan-state", role: "status" },
-          { missing: "Not installed", disconnected: "Not connected", connecting: "Waiting for you", connected: "Connected" }[account.state])),
+          { missing: "Not installed", disconnected: "Not connected", unanswered: "No answer", connecting: "Waiting for you", connected: "Connected" }[account.state])),
         ...steps,
         notice(ui, refusal || unsent || account.error || ""),
       )
