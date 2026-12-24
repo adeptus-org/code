@@ -2,13 +2,17 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 import { Effect, Exit, Option, Schedule, Scope } from "effect"
 import { expect, it } from "@effect/vitest"
 import { live } from "./live.fake"
 import { makeTurns } from "./turns.server"
 import type { ThreadSummary } from "./threads"
 import { branchName, branchOf, makeWorktrees, mergeRanges, openWorktrees } from "./worktree.server"
+
+// On a Mac, git is a wrapper that starts the real one, and below `npm test` the system takes about a tenth of a
+// second to let any program start. These tests start hundreds, so they take the real one, in git's own folder.
+process.env.PATH = execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim() + delimiter + process.env.PATH
 
 // Real git in a temporary repository. Its one check fails while a file named "broken" exists.
 const repository = Effect.acquireRelease(
