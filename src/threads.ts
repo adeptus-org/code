@@ -85,6 +85,8 @@ export const Conversation = Schema.Struct({
   refused: Schema.optional(Schema.String),
   /** The branch's newest commit, which `merge` sends back to say what the person was shown. */
   head: Schema.optional(Schema.String),
+  /** Whether all in its worktree is committed. Missing, like `ahead`, until git has said it. */
+  clean: Schema.optional(Schema.Boolean),
   /** How many commits it has that the main branch doesn't, and the other way around. These, and the lines with
    * what isn't committed yet, are missing until the server has asked git, soon after it started. */
   ahead: Schema.optional(Schema.Number),

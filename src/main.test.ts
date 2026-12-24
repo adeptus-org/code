@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { tabsOf } from "./groups"
-import { changedBy, distance, firstOf, headlineOf, holdOf, mainView, mergeWords, standsOf, unchecked, unpushedWords } from "./main"
+import { changedBy, distance, canCheckAgain, firstOf, headlineOf, holdOf, mainView, mergeWords, standsOf, unchecked, unpushedWords } from "./main"
 import { thread as plain } from "./threads.fake"
 import type { Conversation, FileChange, HelperChanges, Piece, ThreadSummary } from "./threads"
 
@@ -31,6 +31,21 @@ it("says why a conversation can't be merged, or what the merge does", () => {
   expect(words({ state: "merged" }, 0)).toBe("Everything it changed is on main.")
   expect(words({ state: "unchanged" }, 0)).toBe("There is nothing to merge.")
   expect(words({ state: "ready", away: true })).toContain("You put it away.")
+})
+
+it("offers to check a conversation again only when nothing is in the way, and says what is", () => {
+  const held = { state: "held", clean: true, tries: 3, checkedAt: 1, why: "`npm test` failed:\nerror TS1: No." } as const
+  const can = (more: Partial<Conversation>, lead: Partial<ThreadSummary> = {}, helpers: ReadonlyArray<ThreadSummary> = []) => canCheckAgain({ ...plain, conversation: conversation({ ...held, ...more }), ...lead }, helpers)
+  const ask = { question: "Which?", recommended: "A", others: [] }
+  expect([can({}), can({ why: "It was stopped." }), can({ why: "It conflicts with main in a.ts." }), can({ why: unchecked, away: true })]).toEqual([true, true, true, true])
+  expect([can({ clean: false }), can({ clean: undefined }), can({ left: ["h"] }), can({ ahead: 0 }), can({ ahead: undefined }), can({ head: undefined }), can({ why: unchecked }), can({}, { ask }), can({}, {}, [{ ...plain, ask }]), can({ state: "merging" }), can({ state: "ready" })])
+    .toEqual(Array(11).fill(false))
+  const words = (more: Partial<Conversation>, again = false) => mergeWords(conversation({ ...held, ...more }), "main", { files: 0, crewed: true, left: [], again })
+  expect(words({}, true)).toBe("The checks run again, and it is merged if they pass. It was held back: Tests failed. error TS1: No.")
+  expect(words({ clean: false })).toBe("You can't merge it yet. Tests failed. error TS1: No. Its worktree also has changes that aren't committed.")
+  expect(words({ clean: false, why: "It conflicts with main in a.ts." })).toBe("You can't merge it yet. Conflict with main in a.ts.")
+  expect(words({ state: "merging" })).toBe("The checks are running on its branch again. It is merged once they pass.")
+  expect(words({ state: "merging", tries: 0 })).toBe("It is being merged. If main has moved, the checks run again first.")
 })
 
 it("names the helper that changed a file, or how many did", () => {
@@ -89,7 +104,7 @@ const ask = { question: "Keep it?", recommended: "Yes", others: ["No"] }
 it("puts what can be merged first, then what waits longest, and never moves the rest", () => {
   const threads = [
     lead("conflict", "held", { why: "It conflicts with main in src/diff.ts.", checkedAt: at(18, 1) }), lead("asks", "held", { why: "It asks you something." }, { ask, askedAt: at(11) }),
-    lead("ready", "ready"), lead("works", "working", {}, { state: "running" }), lead("checks", "checking"), lead("stopped", "held", { why: "It was stopped." }, { state: "stopped", stopped: { by: "person", at: at(10) } }), lead("merging", "merging"),
+    lead("ready", "ready"), lead("works", "working", {}, { state: "running" }), lead("checks", "checking"), lead("stopped", "held", { why: "It was stopped." }, { state: "stopped", stopped: { by: "person", at: at(10) } }), lead("merging", "merging", { checkedAt: at(10) }),
   ]
   const { headline, waiting, going } = view(threads)
   expect(headline).toBe("7 conversations aren't on main, and 5 of them wait for you.")
@@ -104,6 +119,15 @@ it("puts what can be merged first, then what waits longest, and never moves the 
     ["Stopped", "Since 10:05", "pick", "stopped"],
   ])
   expect(going.every(({ action }) => action === undefined)).toBe(true)
+})
+
+it("keeps one that is checked again in its place, with what comes of it", () => {
+  const held = { clean: true, tries: 3, checkedAt: at(9), why: "It conflicts with main in src/diff.ts." }
+  const rows = (more: object) => view([lead("ready", "ready"), lead("again", "held", { ...held, ...more }), lead("dirty", "held", { ...held, clean: false })]).waiting.map(({ thread, state, action, again }) => [thread.id, state, action, again])
+  const conflict = "Conflict with main in src/diff.ts"
+  const others = [["ready", "Ready to merge", "merge", false], ["dirty", conflict, "pick", false]]
+  expect(rows({})).toEqual(expect.arrayContaining([...others, ["again", conflict, "pick", true]]))
+  expect(rows({ state: "merging" })).toEqual(rows({}).map((row) => row[0] === "again" ? ["again", "Checking again", "merge", false] : row))
 })
 
 it("never shows the command that waits for an approval as something to answer here", () => {
