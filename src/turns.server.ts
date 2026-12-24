@@ -496,6 +496,9 @@ const fileName = /^([\w-]+)\.jsonl$/
 /** All of `turning`. It is no limit on turns: each takes one, and there are more than can ever run. */
 const everyTurn = Number.MAX_SAFE_INTEGER
 
+/** What a conversation says while others are merged before it. */
+const inTurn = "It waits until another conversation is merged."
+
 /** Where the process keeps, for each threads directory, how to retire the services that own it. */
 const ownersKey = Symbol.for("adeptus-code/turns-owners")
 
@@ -526,6 +529,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const turning = yield* Semaphore.make(everyTurn)
     // One wake at a time, so two results arriving together can't each leave it to the other.
     const waking = yield* Semaphore.make(1)
+    // One conversation is merged at a time, checks and all, or each would move main under the checks of the others.
+    const arriving = yield* Semaphore.make(1)
+    // How many were asked for and aren't over, and whose turn it is.
+    let arrivals = 0
+    let arrives: Run["checking"]
+    /** Whether the conversation of `run`, which is to be merged, waits for another one. */
+    const waitsForTurn = ({ checking }: Run) => checking !== undefined && arrives !== undefined && arrives !== checking
     // One request for the user at a time, so two that an agent sends together can't both find the
     // inbox free, which would hide the first.
     const asking = yield* Semaphore.make(1)
@@ -1186,12 +1196,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     }, Effect.uninterruptible)
 
     /** Checks the conversation that thread `id` leads, unless that was done for the same commits, and merges it
-     * into the main branch if the person asked for that. */
+     * into the main branch if the person asked for that, after those that were asked for before it. */
     const carry = (id: string, run: Run, branch: string, merge: Pick<TurnEvent & { _tag: "merge" }, "head" | "main"> | undefined) => Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
       if (merge && !mergingOf((yield* current(run)).entries).pending) {
         yield* append(id, run, { _tag: "merge", state: "asked", ...merge })
         yield* changed
       }
+      if (merge) yield* Effect.acquireRelease(inLine(run, restore), () => Semaphore.release(arriving, 1))
       const conversations = worktrees!.conversations!
       const refuse = (reason: string, { head = "", main = "" }: Partial<Pick<Facts, "head" | "main">>) => append(id, run, { _tag: "merge", state: "refused", head, main, reason })
       for (let tries = 0; tries < 3; tries++) {
@@ -1220,13 +1231,21 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         if (arrived.ok || !arrived.moved) break
       }
       yield* look(id, run)
-    })).pipe(
+    }).pipe(Effect.scoped)).pipe(
       // After a restart, what the person asked for starts again.
       Effect.onInterrupt(() => retired || !merge ? Effect.void : Effect.flatMap(loaded(current(run)), ({ entries }) => {
         const { pending } = mergingOf(entries)
         return pending === undefined ? Effect.void : loaded(append(id, run, { _tag: "merge", state: "refused", head: pending.head, main: pending.main, reason: "The conversation went on before it was merged." }))
       })),
     )
+
+    /** Waits until the merges that were asked for before are done. Its page says so meanwhile. */
+    const inLine = Effect.fnUntraced(function* (run: Run, restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) {
+      const waited = arrives !== undefined
+      yield* restore(Semaphore.take(arriving, 1))
+      arrives = run.checking
+      if (waited) yield* changed
+    })
 
     /** The builders whose work waits for the commander's edits. */
     const waitingFor = (entries: ReadonlyArray<Entry>) => Effect.map(childrenOf(entries), (crew) =>
@@ -1245,9 +1264,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const work = Effect.fnUntraced(function* (id: string, run: Run, branch: string, merge?: Parameters<typeof carry>[3]) {
       if (retired || run.removed || run.claimed || run.halting || run.checking) return Option.none<Fiber.Fiber<void>>()
       const job: NonNullable<Run["checking"]> = run.checking = {}
+      if (merge) arrivals++
       job.fiber = yield* carry(id, run, branch, merge).pipe(
         loaded,
-        Effect.ensuring(Effect.sync(() => { if (run.checking === job) run.checking = undefined })),
+        Effect.ensuring(Effect.sync(() => {
+          if (run.checking === job) run.checking = undefined
+          if (merge && --arrivals === 0) arrives = undefined
+        })),
         Effect.andThen(changed),
         Effect.andThen(wake(id)),
         Effect.forkIn(scope, { startImmediately: true }),
@@ -1328,8 +1351,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     })
 
     /** Merges the conversation that thread `id` leads into the main branch, as one commit, if its branch is still
-     * at `head`, as the person was shown. Answers with that commit, or "" while the checks run again first, because
-     * the main branch has moved, or because they failed before and the person may have fixed that by hand. */
+     * at `head`, as the person was shown. Answers with that commit, or "" while others are merged before it, or the
+     * checks run again first, because the main branch has moved, or because they failed before and the person may have
+     * fixed that by hand. */
     const merge = Effect.fn("Turns.merge")(function* (id: string, head: string) {
       const run = runs.get(id)
       if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
@@ -1350,10 +1374,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       if (reason !== undefined) return yield* Effect.fail(reason)
       // The checks merge the main branch in its worktree.
       yield* worktrees.conversations.reopen(id, branch, false)
+      const behind = arrivals > 0
       const job = yield* work(id, run, branch, { head, main: facts.main ?? "" })
       if (Option.isNone(job)) return yield* Effect.fail("This conversation went on meanwhile. Look at it again.")
-      // Without new checks it takes a moment. With them, the page follows it by itself.
-      if (!before.checked?.ok || before.checked.head !== head || before.checked.main !== facts.main) return ""
+      // Without new checks it takes a moment. With them, or after others, the page follows it by itself.
+      if (behind || !before.checked?.ok || before.checked.head !== head || before.checked.main !== facts.main) return ""
       yield* Effect.timeoutOption(Fiber.await(job.value), "20 seconds")
       const after = mergingOf((yield* current(run)).entries)
       if (after.refused !== undefined) return yield* Effect.fail(after.refused)
@@ -1430,7 +1455,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const state = stateOf(log)
       const [now, why] = Match.value({ crew, state }).pipe(
         Match.withReturnType<readonly [Conversation["state"], string?]>(),
-        Match.when(() => pending !== undefined, () => ["merging"]),
+        Match.when(() => pending !== undefined, () => ["merging", waitsForTurn(run) ? inTurn : undefined]),
         Match.when(() => run.checking !== undefined, () => ["checking"]),
         Match.when({ crew: "works" }, () => ["working"]),
         // Only git knows what it changed.

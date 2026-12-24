@@ -1249,6 +1249,39 @@ live("commits the person's own changes while conversations work and merge, but n
     expect(Option.isSome(yield* mine("later.txt"))).toBe(true)
   }))
 
+live("merges many conversations one after the other, each checked once against the main it goes into", () =>
+  Effect.gen(function* () {
+    const { dir, git, start, ran, gate } = yield* conversing
+    const { turns } = yield* start()
+    const names = ["one", "two", "three", "four", "five", "six"]
+    const ids = yield* Effect.forEach(names, (name) => turns.start(`Ship number ${name}\n${commits(name + ".txt")}`, build))
+    for (const id of ids) yield* reach(turns, id, stands("ready"))
+    const first = git(dir, "rev-parse", "main")
+    const before = (yield* ran).length
+    // The checks of the second one hold the others up.
+    yield* Effect.promise(() => writeFile(gate, ""))
+    yield* Effect.forEach(ids, (id) => press(turns, id), { concurrency: "unbounded" })
+    const states = Effect.map(Effect.forEach(ids, (id) => Option.getOrThrow(turns.get(id))), (all) => all.map(({ conversation }) => `${conversation!.state} ${conversation!.why ?? ""}`.trim()).sort())
+    const waits = "merging It waits until another conversation is merged."
+    yield* states.pipe(Effect.delay("20 millis"), Effect.repeat({ until: (now) => now[0] === "merged" }), Effect.timeout("30 seconds"))
+    yield* Effect.sleep("300 millis")
+    expect(yield* states).toEqual(["merged", "merging", waits, waits, waits, waits])
+    // One that waits lets go for a new message.
+    const all = yield* Effect.forEach(ids, (id) => Effect.map(Option.getOrThrow(turns.get(id)), ({ conversation }) => [id, conversation?.why] as const))
+    const last = all.findLast(([, why]) => why !== undefined)![0]
+    yield* turns.reply(last, "Wait a moment", build)
+    yield* Effect.promise(() => rm(gate))
+    for (const id of ids) if (id !== last) yield* reach(turns, id, landed)
+    const { conversation: back } = yield* reach(turns, last, stands("ready"))
+    expect(back?.merges).toEqual([])
+    expect(git(dir, "log", "--first-parent", "--format=%s", first + "..main").split("\n")).toHaveLength(5)
+    // The first went into the main it was checked with, and the last has nothing new.
+    expect((yield* ran).slice(before)).toBe("types\ntests\n".repeat(4))
+    yield* press(turns, last)
+    yield* reach(turns, last, landed)
+    expect(git(dir, "log", "--merges", "--first-parent", "--format=%P", first + "..main").split("\n")).toHaveLength(6)
+  }), 180_000)
+
 live("closes the tabs of what is over, and never one that has something to merge", () =>
   Effect.gen(function* () {
     const { git, start } = yield* conversing

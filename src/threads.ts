@@ -75,7 +75,8 @@ export const Conversation = Schema.Struct({
    *   and after each turn, until it has asked git
    * - `checking`: the crew is done, and the checks run
    * - `ready`: they passed, so the person can merge it
-   * - `merging`: the person asked for that, and it isn't done yet
+   * - `merging`: the person asked for that, and it isn't done yet. With a `why` while others are merged before it:
+   *   its own checks haven't begun
    * - `held`: it has changes that aren't on the main branch, and nobody is on it. `why` says the reason
    * - `merged`: all it changed is on the main branch
    * - `unchanged`: it never changed anything */
@@ -112,8 +113,8 @@ export const Conversation = Schema.Struct({
 export type Conversation = typeof Conversation.Type
 
 /** Merges the conversation that `thread` leads into the main branch. `head` is the commit the person was shown,
- * so a page that is behind can't merge anything else. It answers with the merge commit, or with "" when the
- * checks run again first, because the main branch moved or because they failed before: then `conversation` says how
+ * so a page that is behind can't merge anything else. It answers with the merge commit, or with "" when others are
+ * merged before it or the checks run again first, because the main branch moved or because they failed before: then `conversation` says how
  * that goes. So it also takes one that is `held`, once nothing in its worktree is uncommitted. */
 export const merge = FormAction.define({
   input: Schema.Struct({ thread: Schema.String, head: Schema.String }),
