@@ -71,8 +71,8 @@ export const Conversation = Schema.Struct({
   branch: Schema.String,
   /** The main branch, by its name. */
   target: Schema.optional(Schema.String),
-  /** - `working`: somebody works on it, or waits for another helper. Also for a moment after the server started,
-   *   until it has asked git
+  /** - `working`: somebody works on it, or waits for another helper. Also for a moment after the server started
+   *   and after each turn, until it has asked git
    * - `checking`: the crew is done, and the checks run
    * - `ready`: they passed, so the person can merge it
    * - `merging`: the person asked for that, and it isn't done yet
@@ -99,7 +99,7 @@ export const Conversation = Schema.Struct({
   checks: Schema.optional(Schema.Array(Check)),
   /** Oldest first. */
   merges: Schema.Array(ConversationMerge),
-  /** Its helpers with commits that aren't in its branch, so a merge leaves those out. */
+  /** Its helpers with commits that aren't in its branch, also deleted ones, so a merge leaves those out. */
   left: Schema.Array(Schema.String),
   /** Those and its helpers with files that aren't committed. Missing until everything was read, soon after the
    * server started, since nothing can be called over before. */
@@ -111,7 +111,8 @@ export type Conversation = typeof Conversation.Type
 
 /** Merges the conversation that `thread` leads into the main branch. `head` is the commit the person was shown,
  * so a page that is behind can't merge anything else. It answers with the merge commit, or with "" when the
- * checks run again first because the main branch moved: then `conversation` says how that goes. */
+ * checks run again first, because the main branch moved or because they failed before: then `conversation` says how
+ * that goes. So it also takes one that is `held`, once nothing in its worktree is uncommitted. */
 export const merge = FormAction.define({
   input: Schema.Struct({ thread: Schema.String, head: Schema.String }),
   success: Schema.String,

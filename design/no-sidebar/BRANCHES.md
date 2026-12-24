@@ -21,6 +21,9 @@ Felipe approved this on December 23, 2026, as the answer to "Before you build it
 - **Settings:** tracked files are there. Ignored `.env*` files are copied.
 - **Port:** the app gives each worktree a free one, tells the agent, and passes the DevTools address of that port, since `.mcp.json` always names 5176.
 - **Removal:** 7 days after the merge, if it is clean and nobody works in it. A new message makes it again in the same place, from the newest main.
+- **Files that git ignores:** what a tool makes again goes with the folder: `node_modules`, `dist`, `build`, `coverage`, caches and a few others, by name (`madeAgain` in `src/worktree.server.ts`). Any other ignored file that the main folder doesn't have with the same content keeps the folder after the 7 days. When the person deletes the thread, such files move to `.adeptus-code/kept/<thread>/`, and the server's log says so. The main folder having a folder of that name isn't enough, since `scratch/` can hold other notes there.
+- **Commits on no branch:** a deleted thread's folder goes only once a branch has its commit. If none has, the server makes one, such as `builder/1234abcd-detached`.
+- **A lock that an ended commit left behind** is cleared before the next turn, if no git runs in that folder.
 
 ## Merging and checks
 
@@ -34,6 +37,16 @@ Felipe approved this on December 23, 2026, as the answer to "Before you build it
 - When main conflicts or a check fails, the commander is told. After three failed tries the conversation is held back, and waits for the person.
 - A conversation gets one merge commit on main, so main's history has a line for each, and one command undoes it. What was checked is what is merged.
 - Two copies of the app can serve one repository. A merge may not rely on a lock inside one process alone.
+- The branch that a conversation goes into is fixed when it begins, and kept in git's config by the thread's ID, not with the branch, which an agent can rename. A merge into any other branch is refused. If nothing says the target any more, nothing is merged.
+- A helper belongs to its conversation by that ID too. Another conversation can get the same branch name later, and never gets the work of the first one's helpers.
+- No merge overwrites a file that git ignores, in the main folder or in a worktree. It is refused, with the names of the files.
+- The server notes each merge that it makes in a worktree until that is done. After a kill it undoes its own, and makes it again. One that an agent began stays the agent's.
+- Pressing Merge on a conversation that was held back runs the checks again, without a turn, as long as nothing there is uncommitted.
+- "Merged" and "unchanged" mean that it is over, so they are shown only when git has said so since the last turn, both branches are there, and no helper, also a deleted one, has work left on its branch.
+
+## What the guard can't see
+
+It reads the commands of an agent, not what they go on to do: `env -C`, `xargs`, aliases, `make` and scripts get past it. A commit on main that an agent made that way can't be told from one of the person: both have the same name and address, and git records nothing else. The one mark that git would keep, `GIT_REFLOG_ACTION`, breaks `git switch -` for the agent. So nothing is said afterwards.
 
 ## What gets recorded
 
