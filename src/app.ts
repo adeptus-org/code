@@ -3,7 +3,7 @@ import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, NavigationStatus, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
-import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
+import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, nothingOpen, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
 import { Palette, PickBeside } from "./palette"
@@ -459,8 +459,9 @@ const Composer = Page.component(
         "div",
         { class: "controls", key: "controls" },
         modelPicker(ui, { at: props.at, model, effort, providers: props.providers, onModel: choose.model, onEffort: choose.effort }),
-        // They go to a next line together.
-        ui.el("div", { class: "ends", key: "ends" }, microphone, ...(props.stop !== undefined ? [
+        // They go to a next line together. The microphone is last: what stands before it changes when a turn
+        // ends or words arrive, and it must stay under the pointer that is about to press it again.
+        ui.el("div", { class: "ends", key: "ends" }, ...(props.stop !== undefined ? [
           ui.el("input", { key: "mode", type: "hidden", name: "mode", value: mode }),
           // Only once there is something to send.
           Button(ui, { ...send, key: "send", look: "text", text: [pending ? "Sending…" : "Send", hint(ui, "↵")], attrs: props.intent }),
@@ -469,7 +470,7 @@ const Composer = Page.component(
             Button(ui, { ...send, look: "split", icon: mark, text: label, end: [hint(ui, "↵", true)],
               attrs: { "aria-label": pending ? "Starting" : `Send in ${label} mode`, ...props.intent } }),
             choices(ui, { look: "split", label: "Change mode", group: "Mode" }, ...modeOptions.map(({ value, label, icon, about }) =>
-              choice(ui, { id: props.at + "mode", name: "mode", value, label, about, icon, chosen: value === mode, onChoose: choose.mode }))))])),
+              choice(ui, { id: props.at + "mode", name: "mode", value, label, about, icon, chosen: value === mode, onChoose: choose.mode }))))]), microphone),
       ), said]),
     )
   },
@@ -1887,7 +1888,11 @@ export const trackPaneFocus = (element: HTMLElement, turn: TurnState, signal: Ab
     press = event
     typedAt.set(turn, performance.now())
   }, { signal })
+  // A key can also press nothing here, such as the Escape that cancels a recording. Space makes its click
+  // right after this event.
+  element.ownerDocument.addEventListener("keyup", () => setTimeout(() => { if (press?.type === "keydown") press = undefined }), { signal })
   element.addEventListener("pointerdown", (event) => { press = event }, { signal })
+  // Before the control's own handler, which can take it away at once.
   element.addEventListener("click", ({ target }) => {
     // A press makes one click. The next click can come without any.
     const by = press
@@ -1898,7 +1903,7 @@ export const trackPaneFocus = (element: HTMLElement, turn: TurnState, signal: Ab
     const plain = by && control.contains(by.target as Node) && (!("pointerType" in by) || by.pointerType === "mouse" && by.pressure > 0)
     if (plain) touched.delete(control)
     else touched.add(control)
-  }, { signal })
+  }, { capture: true, signal })
   // Some browsers blur a node as it is removed. Distinguish that from leaving it voluntarily.
   element.addEventListener("focusout", () => queueMicrotask(() => {
     if (focused.get(turn)?.isConnected) remember()
@@ -2155,10 +2160,6 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
 
 // ---------------------------------------------------------------- Dock
 
-/** Whether nothing else is open that a key would be meant for. */
-const nothingOpen = (doc: Document) =>
-  Array.from(doc.querySelectorAll("details[open] > .menu, .hover-card, .tooltip, [role='dialog'], [role='alertdialog']")).every((element) => element.getClientRects().length === 0 || element.closest("[inert]"))
-
 interface DockState {
   /** What the dock asked when it held back an Enter or a press, so that it says so until that is answered. */
   readonly asks: string
@@ -2230,6 +2231,8 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
       // With two threads on screen, a key is for the one that has focus.
       const mine = section.contains(active) || (active?.contains(section) && !doc.querySelector(".panes[data-split]"))
       if (!mine || event.defaultPrevented || event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !nothingOpen(doc)) return
+      // The first Escape cancels a recording, wherever it is. See `Dictation`.
+      if (event.key === "Escape" && doc.querySelector(".voice-cancel")) return
       if (event.key === "Escape") return dock.querySelector<HTMLButtonElement>("button:is(.stop, .halt)")?.click()
       if (active && (parked.has(active) || active.matches("input:not([type='hidden']), textarea, select, [contenteditable]"))) return
       const answer = dock.querySelector<HTMLButtonElement>(`button[data-digit="${CSS.escape(event.key)}"]`)
@@ -2810,11 +2813,16 @@ const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "lates
     const saved = Option.getOrUndefined(Option.flatMap(readStored(key), decodeDraft))
     let submitted = refused ? undefined : saved?.submitted
     if (saved?.submitted !== submitted) saveStored(key, JSON.stringify({ ...saved, submitted }))
-    // A start leaves New thread before its message box hears that it worked.
+    // A start can leave New thread before its message box hears that it worked. If the box hears first, it
+    // is empty by now, and `Dictation` knows what it sent.
     if (id !== newDraft) {
       const begun = Option.getOrUndefined(Option.flatMap(readStored("adeptus-code:draft:" + newDraft), decodeDraft))
       const left = begun && leftOf(begun, { turns, latest })
-      if (left !== undefined) saveStored("adeptus-code:draft:" + newDraft, left && JSON.stringify({ ...begun, text: left, submitted: undefined }))
+      if (left !== undefined) {
+        saveStored("adeptus-code:draft:" + newDraft, left && JSON.stringify({ ...begun, text: left, submitted: undefined }))
+        // What was being said there was for this thread.
+        yield* Effect.flatMap(Dictation, ({ move }) => move(newDraft, id))
+      } else if (turns === 1) yield* Effect.flatMap(Dictation, ({ began }) => began(newDraft, id, latest))
     }
     let known = saved?.known
     const write = () => {
@@ -2829,6 +2837,7 @@ const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "lates
     if (submitted && saved?.turns !== undefined && (waits || accepted?.trim() === submitted.trim() || (turns > saved.turns && latest === submitted.trim()))) {
       if (!field.value) field.value = saved.text
       if (field.value.startsWith(submitted)) field.setRangeText("", 0, submitted.length, "preserve")
+      if (id === newDraft) yield* Effect.flatMap(Dictation, ({ starts }) => starts(submitted!))
       submitted = undefined
       write()
       field.dispatchEvent(new Event("input", { bubbles: true }))

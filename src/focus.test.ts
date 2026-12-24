@@ -44,6 +44,9 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
             const field = Object.assign(new EventTarget(), { isConnected: true, closest: () => ({}), matches: (selector: string) => selector === kind, focus: () => focus(field) })
             const heading = { isConnected: true, closest: () => null, matches: () => false, focus: () => focus(heading) }
             const pane = Object.assign(new EventTarget(), { ownerDocument: doc, contains: (node: unknown) => node === stop || node === field || node === heading, querySelector: () => heading })
+            // A listener that doesn't capture hears a click after the control's own handler.
+            const listen = pane.addEventListener.bind(pane)
+            pane.addEventListener = (type, listener, options) => listen(type === "click" && !(typeof options === "object" && options.capture) ? "click, later" : type, listener, options)
             const answer = { click: vi.fn(), getBoundingClientRect: () => ({ top: 0, bottom: 1 }) }
             const area = Object.assign(new EventTarget(), { ownerDocument: doc, scrollTop: 0, closest: () => pane, getBoundingClientRect: () => ({ top: 0, bottom: 1 }),
               querySelector: (selector: string) => /data-digit|data-answer/.test(selector) ? answer : selector === ".code-block" ? null : field })
@@ -53,12 +56,14 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
             })
             yield* run(paneOf(page, name), pane, mounted.signal)
             return {
-              doc, body, elsewhere, field, heading, answer, pane, focus, connect,
-              /** Presses Stop, after the event that a key, a finger or a mouse sends first. */
-              press: (first?: { readonly type: string; readonly pointerType?: string; readonly pressure?: number }) => {
-                for (const { type, ...about } of [...(first ? [first] : []), { type: "click" }]) {
-                  pane.dispatchEvent(Object.defineProperty(Object.assign(new Event(type), about), "target", { value: stop }))
-                }
+              doc, body, elsewhere, stop, field, heading, answer, pane, focus, connect,
+              /** Presses Stop, after the event that a key, a finger or a mouse sends first. `does` is Stop's own handler. */
+              press: (first?: { readonly type: string; readonly pointerType?: string; readonly pressure?: number }, does = () => {}) => {
+                const send = ({ type, ...about }: { readonly type: string }) => pane.dispatchEvent(Object.defineProperty(Object.assign(new Event(type), about), "target", { value: stop }))
+                if (first) send(first)
+                send({ type: "click" })
+                does()
+                send({ type: "click, later" })
               },
               /** The turn ends: Stop goes, and the browser gives its focus to the body. */
               end: () => {
@@ -123,6 +128,24 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
           expect(pressed.doc.activeElement, JSON.stringify(presses)).toBe(pressed[to])
           pressed.leave()
         }
+
+        // A tapped control can go at once, by its own handler, as when a recording is tried again.
+        const gone = yield* open("textarea")
+        yield* gone.connect
+        gone.press(finger, gone.end)
+        expect(gone.doc.activeElement).toBe(gone.heading)
+        gone.leave()
+
+        // Escape cancelled a recording while Stop had focus. It pressed nothing, so the next click isn't its own.
+        const cancelled = yield* open("textarea")
+        yield* cancelled.connect
+        cancelled.pane.dispatchEvent(Object.defineProperty(new Event("keydown"), "target", { value: cancelled.stop }))
+        cancelled.doc.dispatchEvent(new Event("keyup"))
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)))
+        cancelled.press()
+        cancelled.end()
+        expect(cancelled.doc.activeElement).toBe(cancelled.heading)
+        cancelled.leave()
 
         // A request takes the message box's place as the tapped Stop goes. Its number answers it, but not from the pane's name.
         const tapped = yield* open("input")
