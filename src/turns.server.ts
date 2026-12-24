@@ -1282,10 +1282,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const get = (id: string) => Option.map(find(id), (run) => summary(id, run))
 
     /** What each helper has merged, oldest first, and into which branch. */
-    const merges = Effect.map(Effect.forEach([...runs], ([thread, run]) => readable(Effect.gen(function* () {
+    const merges = Effect.map(Effect.suspend(() => Effect.forEach([...runs], ([thread, run]) => readable(Effect.gen(function* () {
       const made = (yield* current(run)).entries.flatMap(({ event }) => event._tag === "landed" && event.ok && event.commit !== undefined ? [{ commit: event.commit, base: event.base }] : [])
       return made.length === 0 ? [] : [{ thread, target: yield* worktrees?.target(thread) ?? Effect.succeed(""), made }]
-    }))), (read) => read.flat(2))
+    })))), (read) => read.flat(2))
 
     /** The pulses of the helpers that work or wait for an answer, every two seconds. What an agent does
      * doesn't change the thread list, so the feed that reads that again doesn't tell. */

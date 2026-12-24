@@ -1869,6 +1869,17 @@ const blocksIn = (conversation: HTMLElement, turn: number): ReadonlyArray<Block>
   })
 }
 
+/** What can be folded away in turn `turn`, by a name that stays the same while the turn grows. */
+const foldsIn = (conversation: HTMLElement, turn: number): ReadonlyArray<readonly [string, HTMLDetailsElement]> => {
+  const seen = new Map<string, number>()
+  return turnParts(conversation, turn).flatMap((part) => [...part.querySelectorAll<HTMLDetailsElement>("details.disclosure")]).map((fold) => {
+    const name = fold.className + "/" + (fold.children[1]?.className ?? "")
+    const before = seen.get(name) ?? 0
+    seen.set(name, before + 1)
+    return [name + before, fold]
+  })
+}
+
 const placeKey = (pane: Pane, id: string) => `adeptus-code:place:${pane}:${id}`
 const leftWire = Schema.fromJsonString(Left)
 const decodeLeft = Schema.decodeUnknownOption(leftWire)
@@ -1910,8 +1921,10 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
         if (linked && left.anchor && (link ? left.links.includes(link) : returning)) linked = 0
         /** The place that it is held at. */
         let kept = linked ? undefined : left.anchor
-        // Longer than a log takes to arrive. After that it shows wherever it is.
-        let unseen = kept && element.animate([{ opacity: 0 }, { opacity: 0 }], 1500)
+        // Until its log has arrived, it has only the newest question, which isn't where the reader goes. A
+        // thread that just started has no more than that. This is longer than a log takes: after that it
+        // shows wherever it is. The styles do the same before this runs.
+        let unseen = Number(element.dataset.turns) > 1 || element.dataset.state !== "running" ? element.animate([{ opacity: 0 }, { opacity: 0 }], 1500) : undefined
         let rest: ReturnType<typeof setTimeout> | undefined
         const show = () => {
           clearTimeout(rest)
@@ -1919,6 +1932,13 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           unseen = undefined
         }
         unseen?.addEventListener("finish", show)
+        const arrived = () => past() + 1 >= Number(element.dataset.turns)
+        /** Shows it a moment after the log's last turn came, which can still be about to end. */
+        const showSoon = (ms: number) => {
+          if (!unseen || !arrived()) return
+          if (ended()) return show()
+          rest ??= setTimeout(show, ms)
+        }
         const free = () => {
           if (kept === undefined || unseen) return
           kept = undefined
@@ -1929,6 +1949,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           atEnd = false
           // Another part of the page is in its place, as on a phone.
           if (element.clientHeight === 0) return
+          for (const [name, fold] of foldsIn(element, kept.turn)) if (kept.open?.includes(name)) fold.open = true
           const end = kept.turn > turns ? element.scrollHeight - element.scrollTop : blocksIn(element, kept.turn + 1).find(({ shown }) => shown)?.top ?? element.scrollHeight - element.scrollTop
           const by = scrollFor(kept, blocksIn(element, kept.turn), end)
           const to = by === undefined ? undefined : element.scrollTop + by
@@ -1939,7 +1960,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           if (to !== undefined && Math.abs(placed - Math.max(0, to)) < 2) return show()
           // The rest of the log can still make room below. Once it is all here and nothing more comes, it can't.
           clearTimeout(rest)
-          if (turns + 1 >= Number(element.dataset.turns)) rest = setTimeout(show, 200)
+          if (arrived()) rest = setTimeout(show, 200)
         }
         /** Keeps where the reader is now. */
         const leaveHere = () => {
@@ -1947,16 +1968,19 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           const { top } = element.getBoundingClientRect()
           const exchanges = [...element.querySelector(":scope > .history")?.children ?? []]
           const at = exchanges.findIndex((exchange) => exchange.getBoundingClientRect().bottom > top)
-          leave({ anchor: atEnd ? undefined : anchorAt(at < 0 ? exchanges.length + 1 : at + 1, blocksIn(element, at < 0 ? exchanges.length + 1 : at + 1)) })
+          const turn = at < 0 ? exchanges.length + 1 : at + 1
+          const anchor = atEnd ? undefined : anchorAt(turn, blocksIn(element, turn))
+          leave({ anchor: anchor && { ...anchor, open: foldsIn(element, turn).filter(([, fold]) => fold.open).map(([name]) => name) } })
         }
         const toLinked = () => {
           turns = past()
           const [part] = turnParts(element, linked)
           // The newest turn that has arrived is another one's, until the log has come to it.
-          const turn = (location.hash === "#goals" ? element.querySelector(".all-goals") : null) ?? (linked <= turns || turns + 1 >= Number(element.dataset.turns) ? part : undefined)
+          const turn = (location.hash === "#goals" ? element.querySelector(".all-goals") : null) ?? (linked <= turns || arrived() ? part : undefined)
           if (turn) element.scrollTop += turn.getBoundingClientRect().top - element.getBoundingClientRect().top - 16
           placed = element.scrollTop
           atEnd = false
+          showSoon(100)
           if (!turn) return
           leaveHere()
           if (link && !left.links.includes(link)) leave({ links: [...left.links, link].slice(-20) })
@@ -1981,6 +2005,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
             ? element.scrollTop + answer.getBoundingClientRect().top - element.getBoundingClientRect().top - 16
             : element.scrollHeight
           placed = element.scrollTop
+          showSoon(100)
           if (left.anchor) leave({ anchor: undefined })
         }
         // A scroll is the reader's when it follows their wheel, touch, key or pointer, or when the
@@ -2007,6 +2032,10 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           byReader = false
           height = element.scrollHeight
         }
+        // What the reader unfolds is part of where they are.
+        const onToggle = () => {
+          if (!kept && !unseen && !linked && !atEnd) leaveHere()
+        }
         const inputs = [
           ["wheel", reader],
           ["touchmove", reader],
@@ -2025,6 +2054,8 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           toEnd()
         })
         element.addEventListener("scroll", onScroll, { passive: true })
+        // It doesn't bubble.
+        element.addEventListener("toggle", onToggle, { capture: true })
         for (const [name, listener] of inputs) element.addEventListener(name, listener, { passive: true })
         // What the reader writes takes them to it, as any new turn does unless it is held.
         const section = element.closest("section.thread")
@@ -2049,6 +2080,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           resized.disconnect()
           section?.removeEventListener("submit", free)
           element.removeEventListener("scroll", onScroll)
+          element.removeEventListener("toggle", onToggle, { capture: true })
           for (const [name, listener] of inputs) element.removeEventListener(name, listener)
         }
       }),
@@ -2553,8 +2585,8 @@ const changesPanel = (ui: Page.TemplateUI, at: PanelPlace, { shown, shared, chec
         body(
           ...(merged && files.length && worktree?.state !== "merged" ? [ui.el("p", { key: "earlier" }, "It has nothing new. This is what it merged earlier.")] : []),
           ...(lost ? [ui.el("p", { key: "lost" }, files.length ? "Git no longer knows what some of its merges changed." : "Git no longer knows what this merge changed.")] : []),
-          files.length === 0 ? ui.el("p", { key: "none" }, unread ? "Reading its changes…" : "No changes") : merged ? MergedFiles(ui, { key: "merged " + id, at, thread: id, commit: merged, files })
-            : fileList(ui, at, files)),
+          ...(files.length === 0 ? lost ? [] : [ui.el("p", { key: "none" }, unread ? "Reading its changes…" : "No changes")]
+            : merged ? [MergedFiles(ui, { key: "merged " + id, at, thread: id, commit: merged, files })] : [fileList(ui, at, files)])),
         worktree ? mergeStatus(ui, worktree) : ui.el("div", { class: "commit" }, notice(ui, "It only tests. Nothing it changes in its worktree is merged.", { tone: "note", class: "merge-said" })),
       ]
     }),
@@ -2604,7 +2636,7 @@ const commitForm = (place: PanelPlace) =>
         { method: "post", class: "commit" },
         TextField(ui, { id: `${place}-commit-field`, class: "commit-field", name: "message", label: "Commit message", look: props.phone ? "boxed" : "flat",
           error: issues.issues.map((issue) => issue.message).join(" "), attrs: { value: typed, required: true, autocomplete: "off", placeholder: "Commit message" } }),
-        ...(props.phone ? [] : [ui.el("small", { key: "count" }, props.files === 0 ? "Nothing to commit" : "All " + plural(props.files, "file"))]),
+        ...(props.phone ? [] : [ui.el("small", { key: "count" }, props.files === 0 ? "Nothing to commit" : (props.files > 1 ? "All " : "") + plural(props.files, "file"))]),
         // Only a clean tree has nothing to commit; the server still says so if another tab got there first.
         Button(ui, {
           id: `${place}-commit`, submit: true, look: props.phone ? "main" : "plain", wide: props.phone, icon: "gitCommit", busy: pending || props.files === 0,
@@ -3768,7 +3800,7 @@ const SidePane = (
       ...(lead && { lead: leadLink(ui, lead, props.main === null || props.main === lead.id ? threadHref(lead.id) : pairHref(props.main, lead.id)) }), open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }),
     ui.el(
       "div",
-      { class: "conversation", "data-turns": String(thread.turns), ref: followNewest({ id: thread.id, pane: "side" }) },
+      { class: "conversation", "data-turns": String(thread.turns), "data-state": thread.state, ref: followNewest({ id: thread.id, pane: "side" }) },
       History(ui, { ...props.links, known: knownOf(thread), target: thread.worktree?.target }),
       Asked(ui, { pane: "side", thread }),
       ui.el("div", { class: "agent-message" }, Trace(ui, { ...props.links, crewed: lead !== undefined }), Reply(ui, { pane: "side" }), NewestEnd(ui, { pane: "side" })),
@@ -4047,7 +4079,7 @@ export const threadPage = Page.define({
       // The styles hide it where the crew view takes its place, which isn't so on a phone.
       ui.el(
         "div",
-        { class: "conversation", key: "conversation", "data-turns": String(page.data.turns), ref: followNewest({ id: page.params.id, pane: "main" }) },
+        { class: "conversation", key: "conversation", "data-turns": String(page.data.turns), "data-state": page.data.state, ref: followNewest({ id: page.params.id, pane: "main" }) },
         History(ui, { ...links("main"), known: knownOf(page.data), target: page.data.worktree?.target }),
         Asked(ui, { pane: "main", thread: page.data }),
         ui.el(
