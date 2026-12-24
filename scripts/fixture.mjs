@@ -1,5 +1,6 @@
-// The app with the threads of the redesign's boards: `node scripts/fixture.mjs [port] [boards|cases|many|empty] [branches]`.
-// `cases` adds long titles, a crew of one and of ten, a long command and work that was held back. `many` adds 72 older ones, for 80 conversations. `empty` has no threads. With `branches`, each new
+// The app with the threads of the redesign's boards: `node scripts/fixture.mjs [port] [boards|cases|many|empty|main|main40] [branches]`.
+// `cases` adds long titles, a crew of one and of ten, a long command and work that was held back. `many` adds 72 older ones, for 80 conversations. `empty` has no threads. `main` has the conversations of the
+// boards about the main branch, each with real commits and a remote that doesn't have today's, and `main40` has 40 of them: use these two with `branches`. With `branches`, each new
 // conversation gets its own worktree and branch, as with ADEPTUS_CODE_BRANCHES=1, and npm test passes at once. A Claude
 // thread told to "commit notes.txt" commits that file, and one told to "give work" has a helper do so. It copies this
 // checkout to a temporary folder and runs a dev server there, so your threads, files and Git history
@@ -17,7 +18,8 @@ const set = process.argv[3] ?? "boards"
 const home = join(tmpdir(), "adeptus-code-fixture-" + port)
 const root = join(home, "adeptus-code")
 const bin = join(home, "bin")
-const threads = join(home, "threads")
+// Where the app looks by itself, so a server that loads its code again after an edit still finds them.
+const threads = join(root, ".adeptus-code/threads")
 // Another fixture on this port still serves from that folder.
 await new Promise((resolve, reject) => {
   const probe = connect(Number(port), "localhost")
@@ -238,8 +240,131 @@ if (set === "cases") {
     [20, { _tag: "ask", question: "This deploys.", command, recommended: "Yes, run it once", others: ["No, don't run it"] }],
     ...say(24, "It needs your approval."), ...done(25)]))
 }
-if (set === "empty") for (const file of readdirSync(threads)) rmSync(join(threads, file))
+const onMain = set === "main" || set === "main40"
+if (set === "empty" || onMain) for (const file of readdirSync(threads)) rmSync(join(threads, file))
 
+if (onMain) {
+  const midnight = new Date().setHours(0, 0, 0, 0)
+  // Early in the day, the boards' morning hasn't been yet.
+  const late = Math.max(0, 11.6 - (now - midnight) / 3_600_000)
+  /** How many minutes ago it was `clock` o'clock, `days` before today. */
+  const since = (clock, days = 0) => {
+    const [hours, mins] = clock.split(":").map(Number)
+    return (now - midnight) / 60_000 - hours * 60 - mins + days * 1440 + late * 60
+  }
+  const lines = (from, count, words) => Array.from({ length: count }, (_, i) => `// ${words} ${from + i}\n`).join("")
+  const preferences = [`export const KEY = "adeptus-preferences"\n\nexport const load = () => JSON.parse(localStorage.getItem(KEY) ?? "")\n` + lines(1, 3, "To do"),
+    `export const KEY = "adeptus-preferences"\n\nexport const load = (): Preferences =>\n  parse(localStorage.getItem(KEY)) ?? defaults\n\nexport interface Preferences { readonly theme: string }\nexport const defaults: Preferences = { theme: "system" }\nexport const parse = (text: string | null): Preferences | undefined => text ? JSON.parse(text) : undefined\n` + lines(1, 25, "What a preference means")]
+  /** Each conversation: when it began and was done, the files of its helpers, and what became of it. A file is
+   * `[path, added, removed]`. */
+  const all = [
+    { n: 401, title: "Tidy the test helpers", at: ["15:02", "15:48"], days: 1, crew: [["Test helpers", ["src/kept/helpers.ts", 40, 22]]], merged: "15:50" },
+    { n: 402, title: "Shorter build output", at: ["16:10", "16:31"], days: 1, own: ["src/kept/output.ts", 12, 30], merged: "16:33" },
+    { n: 403, title: "Faster first load", at: ["08:55", "09:45"], crew: [["Split the bundle", ["src/kept/load.ts", 60, 40]], ["Preload fonts", ["src/kept/fonts.ts", 30, 27]], ["Cache the list", ["src/kept/cache.ts", 32, 20]], ["Measure it", ["src/kept/measure.ts", 20, 10]]], merged: "09:47" },
+    { n: 404, title: "Keyboard order in search", at: ["10:20", "10:56"], own: ["src/kept/search.ts", 38, 6], merged: "10:58" },
+    { n: 405, title: "Shared design system", at: ["09:50", "11:04"], crew: [["Tokens", ["src/kept/tokens.ts", 180, 151]], ["Buttons", ["src/kept/buttons.ts", 236, 200]], ["Menus", ["src/kept/menus.ts", 100, 100]]], merged: "11:06" },
+    { n: 411, title: "Speed up the diff panel", at: ["17:55", "18:40"], days: 1, crew: [["Draw only the open file", ["src/diff.ts", 64, 12]]], conflict: "src/diff.ts" },
+    { n: 412, title: "Route Codex inbox replies", at: ["10:52", "11:25"], crew: [["Keep the sender", ["src/kept/route.ts", 30, 4]], ["Test the route", ["src/kept/route.check.ts", 15, 2]]], ready: true },
+    { n: 413, title: "Migrate inbox store to SQLite", at: ["10:40", "11:19"], crew: [["The new store", ["src/kept/store.ts", 150, 38]], ["Move the messages", ["src/kept/move.ts", 60, 0]], ["Test the move", undefined]], ask: "Keep the old JSON files?" },
+    ...["Compare two test runners", "Why the log grows", "Read the new API", "Check the contrast", "Test on a phone"].map((title, i) => ({ n: 421 + i, title, at: ["10:0" + i, "10:1" + i] })),
+    ...(set === "main40" ? Array.from({ length: 26 }, (_, i) => ({ n: 440 + i, title: `Conversation number ${i + 1} of many`, at: ["07:" + (10 + i), "08:" + (10 + i)], days: i % 6, own: [`src/kept/many-${i}.ts`, 10 + i, i], ...(i % 3 === 0 ? { ready: true } : i % 3 === 1 ? { merged: "08:" + (11 + i) } : { stopped: true }) })) : []),
+  ]
+  const settings = { title: "Ship the settings page", n: 1, crew: [
+    ["Settings form", ["src/settings/form.tsx", 84, 6], ["src/settings/schema.ts", 28, 2]], ["Saved preferences", ["src/preferences.ts", 31, 4]],
+    ["Theme switch", ["src/theme.ts", 26, 3]], ["Settings tests", ["tests/settings.test.ts", 48, 0]]] }
+  const filesOf = ({ own, crew = [] }) => [...(own ? [own] : []), ...crew.flatMap(([, ...files]) => files.filter(Boolean))]
+  const put = (cwd, path, text) => { mkdirSync(dirname(join(cwd, path)), { recursive: true }); writeFileSync(join(cwd, path), text) }
+  // What the conversations take away is there first.
+  for (const [path, , removed] of [...all, settings].flatMap(filesOf)) if (removed > 0) put(root, path, path === "src/preferences.ts" ? preferences[0] : lines(1, removed, "Before"))
+  git(root, "add", "-A")
+  git(root, "commit", "-q", "-m", "What there was before")
+  const change = (cwd, [path, added]) => {
+    put(cwd, path, path === "src/preferences.ts" ? preferences[1] : lines(1, added, "After"))
+    git(cwd, "add", "-A")
+    git(cwd, "commit", "-q", "-m", "Change " + path)
+  }
+  const place = (thread) => join(root, ".adeptus-code/worktrees", thread)
+  const open = (thread, name, target, leads) => {
+    git(root, "worktree", "add", "-q", "--no-track", "-b", name, place(thread), target)
+    git(root, "config", `branch.${name}.target`, target)
+    if (leads) git(root, "config", `branch.${name}.thread`, thread)
+    execFileSync("ln", ["-s", join(root, "node_modules"), join(place(thread), "node_modules")])
+  }
+  /** A merge as the server makes it, and the event that tells of it. */
+  const land = (cwd, name, target) => {
+    const base = git(cwd, "rev-parse", "HEAD")
+    git(cwd, "merge", "-q", "--no-ff", "-m", `Merge branch '${name}' into ${target}`, name)
+    return { _tag: "landed", ok: true, commit: git(cwd, "rev-parse", "--short=7", "HEAD"), base }
+  }
+  const slug = (title) => title.toLowerCase().match(/[a-z0-9]+/g).join("-")
+  const make = ({ n, title, at: [from, to] = ["00:00", "00:00"], days = 0, own, crew = [], merged, conflict, ready, ask, stopped }, ago = since(from, days)) => {
+    const thread = id(n), branch = slug(title), long = Math.max(1, (since(from, days) - since(to, days)) * 60)
+    open(thread, branch, "main", true)
+    const cwd = place(thread)
+    if (own) change(cwd, own)
+    const helpers = crew.map(([name, ...files], i) => {
+      const child = n === 1 ? id(2 + i) : id(n * 10 + i)
+      const part = { ...helper, parent: thread, conversation: branch, from: [{ thread, turn: 1, at: minutes(ago) + 5000 + i, text: name + ".", goals: ["It is done"], step: name }] }
+      const makes = files.filter(Boolean)
+      if (makes.length === 0) {
+        write(child, name, turn(ago - 1, job(name + ".", thread), opus, [...read(2, "package.json"), [40, { _tag: "halted", by: "person" }], [40, { _tag: "failed", reason: "Stopped." }]], part))
+        return child
+      }
+      const mine = "builder/" + child.slice(0, 8)
+      open(child, mine, branch, false)
+      for (const file of makes) change(place(child), file)
+      const event = land(cwd, mine, branch)
+      if (n !== 1) git(root, "worktree", "remove", "--force", place(child))
+      write(child, name, turn(ago - 1, job(name + ".", thread), n !== 1 && i % 2 ? astra : opus, [...makes.flatMap(([path], i) => edit(5 + i, path, "a", "b")), ...say(long - 90, "It is done."), ...done(long - 80), [long - 75, { _tag: "goal", goal: 1, done: true }], [long - 70, event]], part))
+      return child
+    })
+    const results = helpers.map((thread) => ({ thread, turn: 1 }))
+    const say2 = ask ? "One choice is left." : stopped ? "I began with it." : "All of it is done."
+    const turns = [turn(ago, title + ".", opus, [
+      ...helpers.map((thread, i) => [5 + i, { _tag: "child", thread }]),
+      ...(crew.length ? [...say(20, "I started a helper for each part."), ...done(22)] : stopped ? [...say(20, say2), [long, { _tag: "halted", by: "person" }], [long, { _tag: "failed", reason: "Stopped." }]]
+        : [...say(long - 5, say2), ...done(long)])], { conversation: branch })]
+    if (n === 1) return write(thread, title, ...turns)
+    if (crew.length) turns.push(turn(ago - long / 60 + 1, "Results from the threads you gave work to.", opus, [
+      ...say(50, say2), ...(ask ? [[55, { _tag: "ask", question: ask, recommended: "Keep them for a week", others: ["Delete them now"] }]] : []), ...done(60)], { forwarded: true, results }))
+    const last = turns.at(-1), end = last.at(-1).at
+    const head = git(cwd, "rev-parse", "HEAD"), main = git(root, "rev-parse", "main")
+    const more = (at, event) => last.push({ at, event })
+    if (merged || ready) more(end + 30, { _tag: "checked", ok: true, head, main })
+    if (merged) {
+      const base = git(root, "rev-parse", "HEAD")
+      git(root, "merge", "-q", "--no-ff", "-m", `Merge branch '${branch}'`, branch)
+      const files = filesOf({ own, crew })
+      const sum = (at) => files.reduce((total, file) => total + file[at], 0)
+      const entry = { head, main: base, commit: git(root, "rev-parse", "HEAD") }
+      const at = (ago - since(merged, days)) * 60 - (crew.length ? long - 60 : 0)
+      for (const state of ["asked", "started", "done"]) more(at, { _tag: "merge", state, ...entry, ...(state === "done" && { added: sum(1), removed: sum(2) }) })
+      git(root, "worktree", "remove", "--force", cwd)
+    }
+    // Three times, after which the server waits for the person.
+    if (conflict) {
+      const failed = { _tag: "checked", ok: false, head, main, reason: `It conflicts with main in ${conflict}. The conflict markers are in its worktree: resolve them, then git add and git commit.` }
+      more(end + 1, failed)
+      for (const more of [2, 1]) turns.push(turn(since(to, days) + more / 10, "The conversation can't be merged yet.", opus, [...say(1, "I couldn't resolve it."), ...done(2), [3, failed]], { forwarded: true, check: true }))
+    }
+    write(thread, title, ...turns)
+  }
+  const before = all.filter(({ days, merged }) => days && merged)
+  for (const each of before) make(each)
+  // Everything up to yesterday is pushed.
+  const remote = join(home, "remote.git")
+  git(home, "init", "-q", "--bare", remote)
+  git(root, "remote", "add", "origin", remote)
+  git(root, "push", "-q", "origin", "main")
+  // One starts before the others arrive, and another changes the same file.
+  const early = all.filter(({ conflict }) => conflict)
+  for (const each of early) make(each)
+  for (const each of all.filter((each) => each.merged && !before.includes(each))) make(each)
+  make(settings, 24)
+  put(root, "src/diff.ts", lines(1, 12, "Someone else's"))
+  git(root, "commit", "-qam", "Change src/diff.ts")
+  for (const each of all.filter((each) => !each.merged && !each.conflict)) make(each)
+} else {
 // The helper whose merge was held back has its work on its own branch.
 const branch = "builder/" + saved.slice(0, 8)
 const worktree = join(root, ".adeptus-code/worktrees", saved)
@@ -254,6 +379,7 @@ git(worktree, "commit", "-q", "-m", "Save the preferences")
 mkdirSync(join(root, "docs"), { recursive: true })
 writeFileSync(join(root, "docs/settings.md"), "# Settings\n\nPreferences are saved in this browser and survive a reload.\n")
 appendFileSync(join(root, "README.md"), "\n## Settings\n\nOpen Settings from the project menu.\n")
+}
 
 // ---------------------------------------------------------------- The agents
 
@@ -261,7 +387,7 @@ const agent = (provider) => `#!${process.execPath}
 const provider = ${JSON.stringify(provider)}, args = process.argv.slice(2)
 ${codex.toString()}
 ${standIn.toString()}
-standIn(provider, args, ${JSON.stringify({ theme, tests })})
+standIn(provider, args, ${JSON.stringify({ theme, tests, ...(onMain && { circles: saved }) })})
 `
 /** Codex's app-server for one turn. Asked to fix held-back work, it commits a change to it. */
 async function codex(out) {
@@ -312,10 +438,10 @@ async function standIn(provider, args, ids) {
     out({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "text", text: "" } } })
     out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } })
   }
-  const use = (name, input, output) => {
+  const use = (name, input, output, failed = false) => {
     const id = "live_" + process.pid + "_" + ++calls
     out({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } })
-    if (output !== undefined) out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: output }] } })
+    if (output !== undefined) out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: output, ...(failed && { is_error: true }) }] } })
   }
   const finish = () => out({ type: "result", is_error: false, duration_ms: 2000, num_turns: 1, usage: { input_tokens: 900, output_tokens: 100 }, total_cost_usd: 0.01 })
   const callTool = async (name, input) => {
@@ -360,6 +486,7 @@ async function standIn(provider, args, ids) {
     use("Read", { file_path: "src/threads.ts" }, "1\tcontents")
     await send(ids.theme, "Apply the theme before the first paint.")
     await send(ids.tests, "Test a reload, once the saved preferences are in.")
+    if (ids.circles) await send(ids.circles, "The type check fails. Fix the type.")
     say("The form is merged. The saved preferences failed the type check, so I'm looking at that error before I send the work back.")
     use("Bash", { command: "npm run typecheck", description: "Running the type check" })
     return forever()
@@ -372,6 +499,13 @@ async function standIn(provider, args, ids) {
       out({ type: "assistant", message: { id: "call_" + call, content: [], usage: { input_tokens: 900, cache_read_input_tokens: 40_000 + call * 1000, output_tokens: 100 } } })
       await pause(3000)
     }
+  }
+  if (prompt.includes("The type check fails. Fix the type.")) {
+    for (let i = 0; i < 4; i++) {
+      use("Bash", { command: "npm run typecheck" }, "src/preferences.ts(9,7): error TS2322: Type 'string' is not assignable to type 'Theme'.", true)
+      await pause(500)
+    }
+    return forever()
   }
   if (prompt.includes("Test a reload")) {
     out({ type: "system", subtype: "background_tasks_changed", tasks: [{ id: "1" }] })
@@ -425,7 +559,7 @@ for (let tries = 0; tries < 60; tries++) {
   await new Promise((resolve) => setTimeout(resolve, 500))
   if ((await fetch(origin, { headers: { accept: "text/html" } }).catch(() => undefined))?.ok) break
 }
-if (set !== "empty") await fetch(origin + "/", {
+if (set !== "empty" && !onMain) await fetch(origin + "/", {
   method: "POST",
   headers: { origin, "content-type": "application/x-www-form-urlencoded" },
   redirect: "manual",

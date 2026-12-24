@@ -95,6 +95,11 @@ live("knows the branch of each checkout, and follows a switch and a detached HEA
     yield* becomes("", { own: false, commit })
     git("-C", ".adeptus-code/worktrees/one", "switch", "-q", "--detach")
     yield* becomes("one", { own: true, commit })
+    // A push or a fetch moves a branch too, but only the remote's.
+    yield* Effect.sleep("500 millis")
+    const before = yield* tree.placed
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    yield* tree.placed.pipe(Effect.delay("20 millis"), Effect.repeat({ until: (now) => now > before }), Effect.timeout("15 seconds"))
   }), 60_000)
 
 live("commits every change, untracked files included, and refuses a clean tree or a failing hook", () =>

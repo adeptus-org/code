@@ -8,6 +8,8 @@ interface SearchProps {
   readonly threads: ReadonlyArray<{ thread: ThreadSummary; href: string; beside?: string }>
   readonly paths: readonly string[]
   readonly newHref: string
+  /** The view of the main branch, once a conversation has a branch of its own. */
+  readonly main?: { readonly href: string; readonly name: string } | undefined
   readonly layout: Layout
 }
 
@@ -96,6 +98,7 @@ export const Palette = Page.component({
             .map(path => ({ value: "@" + path, label: path, hint: "@mention" }))),
           ...rows("Commands", picking || query.startsWith("@") ? [] : [
             { value: props.newHref, label: "New thread", hint: "" },
+            ...(props.main ? [{ value: props.main.href, label: "What is on " + props.main.name, hint: "" }] : []),
             { value: "focus", label: "Focus prompt", hint: "" },
             // A phone has one layout.
             ...(globalThis.matchMedia?.("(max-width: 760px)").matches ? [] : [{ value: "layout", label: props.layout === "sides" ? "Show the sidebar" : "Hide the sidebar", hint: props.layout === "sides" ? "" : "New layout" }]),

@@ -4,13 +4,14 @@ import { CurrentRequest } from "@adeptus/core/server"
 import { Accounts, installed } from "./accounts.server"
 import { makeGit } from "./git.server"
 import { WorkingTree } from "./tree.server"
-import { Turns } from "./turns.server"
+import { Turns, type Made } from "./turns.server"
 import { branchOf, mergeRanges, openWorktrees, worktreesDir } from "./worktree.server"
-import { Actions, layoutIn, Merged, Plans, Thread, Workspace, type DiffLine, type FileChange, type HelperChanges, type Place } from "./threads"
+import { Actions, layoutIn, Merged, Plans, Thread, Workspace, type DiffLine, type FileChange, type HelperChanges, type MainBranch, type Piece, type Place, type ThreadSummary } from "./threads"
 
 // A git failure here is the server's fault, not the reader's, so it fails as a defect (a 500).
+// Only looks, so it never locks the index, which would make an agent's commit fail.
 const gitIn = (cwd: string) => Effect.map(makeGit, (git) => (...args: ReadonlyArray<string>) =>
-  Effect.flatMap(git(cwd, args), ({ ok, out, err }) => ok ? Effect.succeed(out) : Effect.die(new Error(`git ${args[0]} failed: ${err}`))))
+  Effect.flatMap(git(cwd, ["--no-optional-locks", ...args]), ({ ok, out, err }) => ok ? Effect.succeed(out) : Effect.die(new Error(`git ${args[0]} failed: ${err}`))))
 
 /** How many lines of one file's diff the panel shows. */
 const lineLimit = 400
@@ -82,10 +83,14 @@ export const joined = (merges: ReadonlyArray<{ readonly commit: string; readonly
   return byPath([...all.values()])
 }
 
-/** Reads what `ranges` changed, in the repository of the main checkout. */
+/** Reads what each of `ranges` changed, in the repository of the main checkout. */
 const readRanges = (ranges: Effect.Success<ReturnType<typeof mergeRanges>>, lines: boolean) =>
   Effect.map(Effect.forEach(ranges, ({ commit, from }) => from === undefined ? Effect.succeed([])
-    : Effect.map(tracked(process.cwd(), from, { to: commit, lines }), (files) => [{ commit, files }])), (read) => joined(read.flat()))
+    : Effect.map(tracked(process.cwd(), from, { to: commit, lines }), (files) => [{ commit, files }])), (read) => read.flat())
+
+/** A commit as short as the logs of helpers keep it. */
+const short = (commit: string) => commit.slice(0, 7)
+const commitsIn = (out: string) => new Set(out.split("\n").filter(Boolean).map(short))
 
 const untracked = Effect.fnUntraced(function* (cwd: string) {
   const git = yield* gitIn(cwd)
@@ -122,23 +127,25 @@ const byPath = (files: ReadonlyArray<FileChange>) => [...files].sort((a, b) => a
  * merged them, so `readMerges` first makes that known: its helper never seems to have changed nothing. */
 const followBuilders = Effect.fnUntraced(function* (readMerges: Effect.Effect<void>) {
   const tree = yield* WorkingTree
-  const known = new Map<string, { readonly from: string; readonly files: ReadonlyArray<FileChange> }>()
+  /** `commits` are those of a conversation's branch that its files are counted from. */
+  const known = new Map<string, { readonly from: string; readonly files: ReadonlyArray<FileChange>; readonly commits?: ReadonlySet<string> }>()
   let read = false
   const refresh = Effect.gen(function* () {
     const open = yield* openWorktrees()
     for (const id of known.keys()) if (!open.some((worktree) => worktree.id === id)) known.delete(id)
     const stale = open.map((worktree) => ({ ...worktree, from: worktree.base + " " + tree.edited(worktree.id) }))
       .filter(({ id, from }) => known.get(id)?.from !== from)
-    for (const { id, cwd, base, from } of stale) {
+    yield* Effect.forEach(stale, ({ id, cwd, base, from, leads }) => Effect.gen(function* () {
       const files = yield* Effect.all([tracked(cwd, base), untracked(cwd)]).pipe(
         Effect.map(([changed, added]) => byPath([...changed, ...added])),
         // Its worktree can be removed while it is read.
         Effect.catchCause(() => Effect.succeed([])),
       )
       if (files.length === 0 && known.get(id)?.files.length) yield* readMerges
-      known.set(id, { from, files })
+      const commits = leads ? yield* Effect.catchCause(Effect.flatMap(gitIn(cwd), (git) => Effect.map(git("rev-list", base + "..HEAD"), commitsIn)), () => Effect.succeed(new Set<string>())) : undefined
+      known.set(id, { from, files, ...(commits && { commits }) })
       yield* tree.touch
-    }
+    }), { concurrency: 8, discard: true })
     if (read) return
     read = true
     yield* tree.touch
@@ -152,17 +159,17 @@ const followBuilders = Effect.fnUntraced(function* (readMerges: Effect.Effect<vo
 const followMerges = Effect.gen(function* () {
   const turns = yield* Turns
   const tree = yield* WorkingTree
-  const known = new Map<string, HelperChanges & { readonly from: string }>()
+  const known = new Map<string, HelperChanges & { readonly from: string; readonly parts: Effect.Success<ReturnType<typeof readRanges>>; readonly made: ReadonlyArray<Made> }>()
   let read = false
   const refresh = Effect.gen(function* () {
     const all = yield* turns.merges
     for (const id of known.keys()) if (!all.some(({ thread }) => thread === id)) known.delete(id)
     const fresh = all.map((merges) => ({ ...merges, from: merges.made.map(({ commit }) => commit).join(" ") })).filter(({ thread, from }) => known.get(thread)?.from !== from)
-    for (const { thread, target, made, from } of fresh) {
+    yield* Effect.forEach(fresh, ({ thread, target, made, from }) => Effect.gen(function* () {
       const ranges = yield* mergeRanges(made, target)
-      const files = yield* Effect.catchCause(readRanges(ranges, false), () => Effect.succeed([]))
-      known.set(thread, { thread, files, from, merged: made.at(-1)!.commit, ...(ranges.some(({ from }) => from === undefined) && { lost: true }) })
-    }
+      const parts = yield* Effect.catchCause(readRanges(ranges, false), () => Effect.succeed([]))
+      known.set(thread, { thread, files: joined(parts), parts, made, from, merged: made.at(-1)!.commit, ...(ranges.some(({ from }) => from === undefined) && { lost: true }) })
+    }), { concurrency: 8, discard: true })
     if (fresh.length > 0 || !read) {
       read = true
       yield* tree.touch
@@ -177,8 +184,53 @@ const followMerges = Effect.gen(function* () {
 const followConversations = Effect.gen(function* () {
   const turns = yield* Turns
   const tree = yield* WorkingTree
+  let read = false
   yield* Stream.merge(tree.builders, turns.changes).pipe(
-    Stream.buffer({ capacity: 1, strategy: "sliding" }), Stream.runForEach(() => turns.refresh(tree.edited)), Effect.forkScoped)
+    Stream.buffer({ capacity: 1, strategy: "sliding" }), Stream.runForEach(() => Effect.andThen(turns.refresh(tree.edited), Effect.suspend(() => {
+      if (read) return Effect.void
+      read = true
+      return tree.touch
+    }))), Effect.forkScoped)
+  return { read: () => read }
+})
+
+/** Keeps which commits the main branch has, and which of them its remote doesn't. Git is asked for them only
+ * once one of the two has moved. The app never fetches, so the remote's side is as old as the last fetch or push. */
+const followMain = Effect.gen(function* () {
+  const tree = yield* WorkingTree
+  const git = yield* makeGit
+  const ask = (...args: ReadonlyArray<string>) => Effect.map(git(process.cwd(), args), ({ ok, out }) => ok ? out.trim() : "")
+  let known: { readonly key: string; readonly name: string; readonly commits: ReadonlySet<string>; readonly unpushed: ReadonlySet<string> | undefined } | undefined
+  const refresh = Effect.gen(function* () {
+    const config = (yield* ask("config", "--get-regexp", "^branch\\..*\\.(target|thread)$")).split("\n").flatMap((line) => {
+      const [, branch, field, value] = /^branch\.(.*)\.(target|thread) (.*)$/.exec(line) ?? []
+      return branch === undefined ? [] : [{ branch, field, value: value! }]
+    })
+    // A helper of a conversation goes to that one's branch, which isn't the main one.
+    const led = new Set(config.filter(({ field }) => field === "thread").map(({ branch }) => branch))
+    const targets = config.filter(({ field, value }) => field === "target" && !led.has(value)).map(({ value }) => value)
+    const here = tree.place("")?.branch
+    // The person can have the main folder on another branch for a while.
+    const name = here !== undefined && (targets.length === 0 || targets.includes(here)) ? here : targets.at(-1) ?? "main"
+    const ours = "refs/heads/" + name
+    const refs = (yield* ask("for-each-ref", "--format=%(refname) %(objectname) %(upstream)", ours, "refs/remotes")).split("\n").map((line) => line.split(" "))
+    const tipOf = (ref: string | undefined) => refs.find(([found]) => found === ref)?.[1]
+    const remotes = (yield* ask("remote")).split("\n").filter(Boolean)
+    // `git push origin main` alone doesn't record what the branch follows.
+    const remote = remotes.includes("origin") ? "origin" : remotes[0]
+    const head = tipOf(ours)
+    const theirs = tipOf(refs.find(([found]) => found === ours)?.[2]) ?? (remote && tipOf(`refs/remotes/${remote}/${name}`))
+    const key = [name, head, theirs, remote].join(" ")
+    if (known?.key === key) return
+    known = {
+      key, name, commits: head === undefined ? new Set() : commitsIn(yield* ask("rev-list", head)),
+      // One that was never pushed has nothing there.
+      unpushed: head === undefined || remote === undefined ? undefined : commitsIn(yield* ask("rev-list", head, ...(theirs ? ["^" + theirs] : []))),
+    }
+    yield* tree.touch
+  })
+  yield* tree.moves.pipe(Stream.buffer({ capacity: 1, strategy: "sliding" }), Stream.runForEach(() => refresh), Effect.forkScoped)
+  return { known: () => known }
 })
 
 const snapshot = Effect.gen(function* () {
@@ -196,15 +248,43 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
   const turns = yield* Turns
   const tree = yield* WorkingTree
   const accounts = yield* Accounts
-  yield* followConversations
+  const conversations = yield* followConversations
+  const main = yield* followMain
   const merges = yield* followMerges
   const builders = yield* followBuilders(merges.refresh)
   // What isn't merged yet comes first: that is what a helper does now.
   const helpers = () => [...new Set([...builders.known.keys(), ...merges.known.keys()])].map((thread): HelperChanges => {
-    const files = builders.known.get(thread)?.files ?? []
-    const { from: _, ...merged } = merges.known.get(thread) ?? { from: "", thread, files }
-    return files.length > 0 ? { thread, files } : merged
+    const { files = [], commits } = builders.known.get(thread) ?? {}
+    const { from: _, parts: __, made, ...merged } = merges.known.get(thread) ?? { from: "", thread, files }
+    const pieces = made && { pieces: piecesOf(thread) }
+    return files.length > 0 ? { thread, files, ...pieces, ...(commits && { by: helpersOf(commits, files) }) } : { ...merged, ...pieces }
   })
+  /** What helper `thread` merged. One merge can be too old for git to know what it changed. */
+  const piecesOf = (thread: string) => {
+    const { made = [], parts = [] } = merges.known.get(thread) ?? {}
+    return made.map(({ commit, at }): Piece => {
+      const files = parts.find((part) => part.commit === commit)?.files ?? []
+      return { commit: short(commit), at, on: main.known()?.commits.has(short(commit)) === true, added: files.reduce((sum, { added }) => sum + added, 0), removed: files.reduce((sum, { removed }) => sum + removed, 0) }
+    })
+  }
+  /** Which helpers changed each of `files`, by their merges among `commits`. */
+  const helpersOf = (commits: ReadonlySet<string>, files: ReadonlyArray<FileChange>) => {
+    const by: Record<string, Array<string>> = {}
+    const shown = new Set(files.map(({ path }) => path))
+    for (const { thread, parts } of merges.known.values()) for (const part of parts) if (commits.has(short(part.commit)))
+      for (const { path } of part.files) if (shown.has(path) && !by[path]?.includes(thread)) (by[path] ??= []).push(thread)
+    return by
+  }
+  const mainOf = (threads: ReadonlyArray<ThreadSummary>): MainBranch | undefined => {
+    const now = main.known()
+    if (now === undefined) return undefined
+    const { name, commits, unpushed } = now
+    // The merges of a conversation's helpers go into its branch, and only that one's own merge counts.
+    const helping = new Set(threads.flatMap(({ id, parent }) => threads.some((lead) => lead.id === parent && lead.conversation) ? [id] : []))
+    const made = new Set([...threads.flatMap(({ conversation }) => conversation?.merges ?? []).map(({ commit }) => commit),
+      ...[...merges.known.values()].flatMap(({ thread, made }) => helping.has(thread) ? [] : made.map(({ commit }) => commit))].map(short).filter((commit) => commits.has(commit)))
+    return { name, read: builders.read() && merges.read() && conversations.read(), ...(unpushed && { unpushed: { commits: unpushed.size, merges: [...made].filter((commit) => unpushed.has(commit)).length } }) }
+  }
   const snapshots = yield* Cache.makeWith((_version: number) => snapshot, {
     capacity: 1,
     timeToLive: (exit) => Exit.isSuccess(exit) ? "1 minute" : 0,
@@ -215,7 +295,8 @@ const workspace = Layer.unwrap(Effect.gen(function* () {
     const gitState = yield* Cache.get(snapshots, tree.edited(""))
     const picked = yield* layout
     const threads = yield* turns.list
-    return { ...repository, layout: picked, versions, ...gitState, checkout: placeOf(tree, "", false), plans: yield* accounts.known, builders: helpers(), read: builders.read() && merges.read(), threads, ...(picked === "sides" && { older: yield* turns.older(threads) }) }
+    const older = picked === "sides" ? yield* turns.older(threads) : undefined
+    return { ...repository, layout: picked, versions, ...gitState, checkout: placeOf(tree, "", false), plans: yield* accounts.known, builders: helpers(), read: builders.read() && merges.read(), main: mainOf([...threads, ...older ?? []]), threads, ...(older && { older }) }
   }))
 }))
 
@@ -235,7 +316,7 @@ export const threadServices = Layer.mergeAll(
       const found = (yield* turns.merges).find((merges) => merges.thread === thread)
       if (found === undefined) return []
       const made = found.made.slice(0, found.made.findIndex((merge) => merge.commit === commit) + 1)
-      return yield* Effect.flatMap(mergeRanges(made, found.target), (ranges) => readRanges(ranges, true))
+      return yield* Effect.flatMap(mergeRanges(made, found.target), (ranges) => Effect.map(readRanges(ranges, true), joined))
     }).pipe(Effect.provideContext(git)))
   })),
   Thread.toLayer(({ id, with: other }) =>

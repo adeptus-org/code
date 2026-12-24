@@ -28,6 +28,45 @@ it("lists a commander's helpers that changed files, and gives a helper its own",
   expect(changesOf("a1", { ...all, threads: [thread] })).toEqual({ of: "checkout" })
 })
 
+const branched: ThreadSummary = { ...thread, apart: true, conversation: { branch: "ship-it", target: "main", state: "ready", head: "abc", ahead: 2, behind: 0, tries: 0, merges: [], left: [] } }
+const branch = { threads: [branched, helper("w1"), helper("w2"), helper("r1", { apart: undefined, shares: "a1" })], read: true,
+  builders: [{ thread: "a1", files: [file("a.ts", 3), file("b.ts"), file("mine.ts")], by: { "a.ts": ["w1"], "b.ts": ["w1", "w2"] } }, { thread: "w1", files: [file("a.ts", 9)] }] }
+
+it("gives a conversation with a branch all that is on it, and a helper that shares its folder nothing", () => {
+  const shown = changesOf("a1", branch)
+  expect(shown.of === "conversation" && Object.entries(shown.by).map(([path, by]) => [path, by.map(({ id }) => id)])).toEqual([["a.ts", ["w1"]], ["b.ts", ["w1", "w2"]]])
+  // The helpers' own counts would add the same lines again.
+  expect(countedIn(shown).reduce((sum, { added }) => sum + added, 0)).toBe(5)
+  expect(changesOf("w1", branch)).toMatchObject({ of: "helper", changes: { files: [{ added: 9 }] } })
+  const shares = changesOf("r1", branch)
+  expect(shares).toMatchObject({ of: "shares", lead: { id: "a1" } })
+  expect(countedIn(shares)).toEqual([])
+})
+
+it.effect("draws a conversation's branch with its merge, and who changed each file", () =>
+  Effect.gen(function* () {
+    const read = (id: string, conversation = branched.conversation) => Effect.gen(function* () {
+      const threads = branch.threads.map((thread) => thread.id === "a1" ? { ...branched, conversation } : thread)
+      const server = yield* Testing.server(app, { ...options, services: fakeThreads(new Set(), threads.find((thread) => thread.id === id), () => false, { layout: "sidebar", threads, builders: branch.builders }) })
+      const html = yield* Effect.flatMap(server.fetch(`/t/${id}?panel=changes`), (response) => Effect.promise(() => response.text()))
+      return /<aside[^>]*class="changes".*?<\/aside>/s.exec(html)![0]
+    })
+    const button = (html: string) => /<button[^>]*value="merge"[^>]*>/.exec(html)![0]
+    const ready = yield* read("a1")
+    expect(ready).toContain("2 commits ahead of main")
+    expect([...ready.matchAll(/class="by"[^>]*>([^<]+)</g)].map(([, by]) => by)).toEqual(["Helper w1", "2 helpers", "Helper w1"])
+    expect(ready).toMatch(/name="thread" value="a1".*name="head" value="abc"/s)
+    expect(button(ready)).not.toMatch(/ (aria-)?disabled/)
+    // The main folder's files are nobody's here.
+    expect(ready).not.toMatch(/value="commit"|uncommitted|src\/app\.ts/)
+    const held = yield* read("a1", { ...branched.conversation!, state: "held", why: "It conflicts with main in a.ts." })
+    expect(button(held)).toMatch(/ aria-disabled="true"/)
+    expect(held).toContain("Conflict with main in a.ts.")
+    const shares = yield* read("r1")
+    expect(shares).toContain("works in its commander's folder")
+    expect(shares).not.toMatch(/value="(commit|merge)"|src\/app\.ts/)
+  }))
+
 it("adds up what several merges changed in one file", () => {
   const line = { sign: "+" as const, code: "x" }
   const [a, b] = joined([{ commit: "one", files: [{ ...file("a"), lines: [line], created: true }] }, { commit: "two", files: [{ ...file("a", 4), lines: [line] }, file("b")] }])

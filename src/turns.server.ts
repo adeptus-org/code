@@ -59,6 +59,8 @@ interface Run {
   halting?: StoppedBy | undefined
   /** What git last said of the conversation that it leads, and of which commits and edits. */
   facts?: Facts
+  /** The merges that git was asked about for that. */
+  asked?: ReadonlyArray<string>
   read?: string
   /** The checks of that conversation, and the merge after them. Whatever starts in its crew ends them. */
   checking?: { fiber?: Fiber.Fiber<void> } | undefined
@@ -209,12 +211,16 @@ const landedNote = (entries: ReadonlyArray<Entry>) => {
   return `\n\nIts work was NOT merged. ${landed.reason ?? ""}\nTo have it fixed, send it back with send_message.`
 }
 
+/** A merge of a helper, as its log keeps it. */
+export type Made = { readonly commit: string; readonly base: string | undefined; readonly at?: number }
+
 /** How often a conversation may turn out not to be ready before the server waits for the person. */
 const maxTries = 3
 /** What the log of the thread that leads a conversation says of its way to the main branch. */
 const mergingOf = (entries: ReadonlyArray<Entry>) => {
   let began = 0
   let checked: Extract<TurnEvent, { _tag: "checked" }> | undefined
+  let checkedAt: number | undefined
   // Whether its commander has had a turn since the checks failed.
   let told = true
   let tries = 0
@@ -237,6 +243,7 @@ const mergingOf = (entries: ReadonlyArray<Entry>) => {
     }),
     Match.tag("checked", (now) => {
       checked = now
+      checkedAt = began + at * 1000
       told = now.ok
       tries = now.ok ? 0 : tries + 1
       if (!now.ok) pending = undefined
@@ -252,7 +259,7 @@ const mergingOf = (entries: ReadonlyArray<Entry>) => {
     Match.tag("away", (now) => { away = now.away }),
     Match.orElse(() => undefined),
   )
-  return { checked, told, tries, pending, refused, away, over, merges }
+  return { checked, checkedAt, told, tries, pending, refused, away, over, merges }
 }
 
 /** A commander's newest plan and report. */
@@ -1096,9 +1103,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const look = Effect.fnUntraced(function* (id: string, run: Run) {
       const { entries } = yield* current(run)
       const builders = (yield* childrenOf(entries)).flatMap(({ id, log }) => promptsOf(log.entries)[0]?.worktree && !briefOf(log.entries)?.testsOnly ? [id] : [])
-      const facts = yield* worktrees!.conversations!.facts(id, conversationIn(entries)!, mergingOf(entries).merges.map(({ commit }) => commit), builders)
+      const merges = mergingOf(entries).merges.map(({ commit }) => commit)
+      const facts = yield* worktrees!.conversations!.facts(id, conversationIn(entries)!, merges, builders)
       const same = JSON.stringify(facts) === JSON.stringify(run.facts)
       run.facts = facts
+      run.asked = merges
       if (!same) yield* changed
       return facts
     })
@@ -1235,14 +1244,17 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const all = yield* conversing
       if (all.length === 0 || worktrees?.conversations === undefined) return
       const heads = yield* worktrees.conversations.heads
-      for (const { id, run, entries, branch } of all) {
+      // Git is only asked here, so several at once, or forty conversations would take a minute after a start.
+      const seen = yield* Effect.forEach(all, ({ id, run, entries, branch }) => Effect.gen(function* () {
         const crew = (yield* childrenOf(entries)).map(({ id }) => heads.get(branchOf(id)))
-        const read = [heads.get(branch), run.facts && heads.get(run.facts.target), edited(id), mergingOf(entries).merges.length, ...crew].join(" ")
-        if (run.facts && run.read === read) continue
+        const now = () => [heads.get(branch), run.facts && heads.get(run.facts.target), edited(id), mergingOf(entries).merges.length, ...crew].join(" ")
+        if (run.facts && run.read === now()) return []
         const facts = yield* Effect.option(look(id, run))
-        run.read = [heads.get(branch), run.facts && heads.get(run.facts.target), edited(id), mergingOf(entries).merges.length, ...crew].join(" ")
-        yield* consider(id, true, Option.getOrUndefined(facts))
-      }
+        run.read = now()
+        return [{ id, facts: Option.getOrUndefined(facts) }]
+      }), { concurrency: 8 })
+      // What follows from it can start checks and move the main branch, so one after the other.
+      for (const { id, facts } of seen.flat()) yield* consider(id, true, facts)
     })
 
     /** Merges the conversation that thread `id` leads into the main branch, as one commit, if its branch is still
@@ -1312,7 +1324,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       const { entries } = log
       const branch = conversationIn(entries)
       if (leadOf(entries, id) !== id || branch === undefined) return undefined
-      const { checked, tries, pending, refused, away, over, merges } = mergingOf(entries)
+      const { checked, checkedAt, tries, pending, refused, away, over, merges } = mergingOf(entries)
       const { facts } = run
       const crew = yield* crewState(id, run)
       const nothing = facts === undefined ? over : facts.ahead === 0 && facts.clean
@@ -1337,8 +1349,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
       )
       return {
         branch, target: facts?.target, state: now, why, refused, head: facts?.head, ahead: facts?.ahead, behind: facts?.behind, added: facts?.added, removed: facts?.removed,
-        tries, checks: now === "held" && checked?.ok === false ? checked.checks : undefined,
-        merges: merges.map((merge) => ({ ...merge, on: facts?.landed.includes(merge.commit) })), left: facts?.left ?? [], away: away || undefined,
+        tries, checkedAt, checks: now === "held" && checked?.ok === false ? checked.checks : undefined,
+        merges: merges.map((merge) => ({ ...merge, on: run.asked?.includes(merge.commit) ? facts?.landed.includes(merge.commit) : undefined })), left: facts?.left ?? [], away: away || undefined,
       } satisfies Conversation
     })
 
@@ -1654,7 +1666,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
 
     /** What each helper has merged, oldest first, and into which branch. */
     const merges = Effect.map(Effect.suspend(() => Effect.forEach([...runs], ([thread, run]) => readable(Effect.gen(function* () {
-      const made = (yield* current(run)).entries.flatMap(({ event }) => event._tag === "landed" && event.ok && event.commit !== undefined ? [{ commit: event.commit, base: event.base }] : [])
+      let since: number | undefined
+      const made = (yield* current(run)).entries.flatMap(({ at, began, event }): Array<Made> => {
+        since = began ?? since
+        return event._tag === "landed" && event.ok && event.commit !== undefined ? [{ commit: event.commit, base: event.base, ...(since !== undefined && { at: since + at * 1000 }) }] : []
+      })
       return made.length === 0 ? [] : [{ thread, target: yield* worktrees?.target(thread) ?? Effect.succeed(""), made }]
     })))), (read) => read.flat(2))
 

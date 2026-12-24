@@ -25,8 +25,9 @@ const makeTools = Effect.gen(function* () {
   const run = yield* makeGit
   const files = yield* FileSystem.FileSystem
   return {
+    // Without the flag a mere look, such as `status`, locks the index for a moment, and an agent's commit then fails.
     git: (cwd: string, ...args: ReadonlyArray<string>) =>
-      Effect.map(run(cwd, args), ({ ok, out, err }): Answer => ({ ok, out: out.trim(), err: err.trim() })),
+      Effect.map(run(cwd, ["--no-optional-locks", ...args]), ({ ok, out, err }): Answer => ({ ok, out: out.trim(), err: err.trim() })),
     files,
     exists: (path: string) => Effect.orElseSucceed(files.exists(path), () => false),
   }
@@ -99,7 +100,7 @@ export const mergeRanges = Effect.fnUntraced(function* (made: ReadonlyArray<{ re
   }))
 })
 
-/** The worktrees on disk, each with the commit its changes are counted from. */
+/** The worktrees on disk, each with the commit its changes are counted from, and whether it is a conversation's. */
 export const openWorktrees = (root = process.cwd()) =>
   Effect.gen(function* () {
     const tools = yield* makeTools
@@ -113,8 +114,8 @@ export const openWorktrees = (root = process.cwd()) =>
         // While it resolves a conflict, its files also hold the target's changes, which aren't its own.
         const merging = yield* git(cwd, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")
         const base = merging.ok ? merging : yield* git(cwd, "merge-base", "HEAD", yield* targetOf(tools, root, branches.get(id) ?? branchOf(id)))
-        return base.ok ? [{ id, cwd, base: base.out }] : []
-      }))
+        return base.ok ? [{ id, cwd, base: base.out, leads: branches.has(id) }] : []
+      }), { concurrency: 8 })
     return found.flat()
   })
 
@@ -465,14 +466,28 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       })
     }
 
+    /** Commits what a deleted thread left in `cwd`. Its agent was just stopped, and git leaves its lock behind when
+     * it is ended in the middle of a commit. A lock that is still there once the agent must be gone is nobody's. */
+    const save = Effect.fnUntraced(function* (cwd: string) {
+      const once = Effect.gen(function* () {
+        const added = yield* git(cwd, "add", "-A")
+        return added.ok ? yield* git(cwd, "commit", "--no-verify", "-m", "Unfinished work of a deleted thread") : added
+      })
+      const locked = ({ ok, err }: Answer) => !ok && err.includes("index.lock")
+      const saved = yield* once.pipe(Effect.repeat({ while: locked, times: 40, schedule: Schedule.spaced("100 millis") }))
+      if (!locked(saved)) return saved
+      const lock = yield* git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index.lock")
+      if (lock.ok) yield* Effect.ignore(files.remove(lock.out, { force: true }))
+      return yield* once
+    })
+
     /** Removes builder `id`'s worktree. Work that was never merged stays on its branch. */
     const remove = Effect.fn("Worktrees.remove")(function* (id: string) {
       const cwd = path(id)
       const branch = branchOf(id)
       if (yield* exists(join(cwd, ".git"))) {
         if (!(yield* clean(cwd))) {
-          yield* git(cwd, "add", "-A")
-          const saved = yield* git(cwd, "commit", "--no-verify", "-m", "Unfinished work of a deleted thread")
+          const saved = yield* save(cwd)
           // Better a leftover folder than lost work.
           if (!saved.ok) return yield* Effect.logWarning(`Kept ${cwd}: its changes could not be saved.`, said(saved))
         }
@@ -554,8 +569,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       const cwd = path(id)
       if (yield* exists(join(cwd, ".git"))) {
         if (!(yield* clean(cwd)) || (yield* midMerge(cwd))) {
-          yield* git(cwd, "add", "-A")
-          const saved = yield* git(cwd, "commit", "--no-verify", "-m", "Unfinished work of a deleted thread")
+          const saved = yield* save(cwd)
           if (!saved.ok) return yield* Effect.logWarning(`Kept ${cwd}: its changes could not be saved.`, said(saved))
         }
         // A commit on no branch, or on another one, can't be found again once the folder is gone.

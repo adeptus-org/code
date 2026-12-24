@@ -128,8 +128,9 @@ echo started >> '${join(dir, "log")}'
 exec /bin/sleep 60
 `))
     yield* Effect.promise(() => chmod(join(dir, "codex"), 0o755))
+    // Each try is long enough for the script to start: a new file can take over 3 seconds on a busy computer.
     const events = yield* Stream.runCollect(codexTurn("review", { mode: "plan", model: "gpt-6.2-sol", effort: "high" }, Option.none(),
-      { url: "http://localhost/api/mcp", token: "fixture", env: { PATH: dir } }, undefined, 0, undefined, undefined, ["2 seconds", "2 seconds"]))
+      { url: "http://localhost/api/mcp", token: "fixture", env: { PATH: dir } }, undefined, 0, undefined, undefined, ["8 seconds", "8 seconds"]))
     expect(events).toEqual([{ _tag: "failed", reason: expect.stringContaining("Codex didn't answer") }])
     expect(yield* Effect.promise(() => readFile(join(dir, "log"), "utf8"))).toBe("started\nstarted\n")
   }), 30_000)
