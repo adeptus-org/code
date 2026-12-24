@@ -57,8 +57,9 @@
     /* The first page starts with the open tab in sight, or without one the newest, before any script. A browser that can't do that holds
      * the tab at the right edge until the script has scrolled to it, in the same place: these count from
      * inside the strip's padding. Afterwards it is off: until someone scrolls the strip, Chrome would scroll again to each tab
-     * that opens, also to one in sight. It puts the tab near the left edge, so for the second it would cut the first, though both fit. */
-    nav:not([data-measured]) :is(.tab[data-open]:nth-child(n + 3), .tab-strip:not(:has([data-open])) > :last-child) { scroll-initial-target: nearest; }
+     * that opens, also to one in sight. It puts the tab near the left edge, so for the second it would cut the first, though both fit. With the
+     * main branch's before them, that goes for the third. */
+    nav:not([data-measured]) :is(.tab[data-open]:nth-child(n + 4), .tab:first-child:not(.tab-main) + .tab + .tab[data-open], .tab-strip:not(:has([data-open])) > :last-child) { scroll-initial-target: nearest; }
     @supports not (scroll-initial-target: nearest) {
       nav:not([data-measured]) .tab[data-open] { position: sticky; right: 60px; }
       nav:not([data-measured]) .tab[data-open]:last-child { right: 0; }
@@ -110,18 +111,34 @@
     .tab-link small { color: var(--text3); font-size: 11px; font-weight: 400; }
     /* New thread's name always shows whole. */
     .tab.tab-fresh { flex-shrink: 0; }
-    .tab-link:has(+ .tab-close) { padding-right: 34px; }
-    .tab-close { position: absolute; top: 8px; right: 8px; min-width: 20px; height: 20px; border-radius: 6px; }
+    /* The main branch's tab always shows all of itself. Its count has its place before it is known. */
+    .tab.tab-main { flex: none; max-width: none; }
+    .tab-main [data-unread] { visibility: hidden; }
+    /* Holds the place of a closed tab until the pointer leaves the bar. */
+    .tab-gap { flex: none; }
+    :is(.tab[data-open][data-closes], .tab-fresh) .tab-link { padding-right: 34px; }
+    .tab-close { position: absolute; top: 8px; right: 8px; min-width: 20px; width: 20px; height: 20px; padding: 0; border-radius: 6px; }
+    /* On a resting tab it takes the place of the state, over the end of the name. The tab keeps its width. Were it hidden by
+     * `visibility`, the Tab key couldn't go to it: the focus leaves the link first. */
+    .tab[data-closes]:not([data-open], :hover, :has(:focus-visible)) > .tab-close { opacity: 0; pointer-events: none; }
+    .tab[data-closes]:not([data-open]):is(:hover, :has(:focus-visible)) .tab-link { & > small { visibility: hidden; } &::after { content: ""; position: absolute; top: 6px; right: 4px; bottom: 7px; width: 38px; border-radius: 6px; background: linear-gradient(to right, transparent, var(--raised) 12px); } }
     .tab-close::after { content: ""; position: absolute; inset: -4px; }
+    /* In a narrow tab that would leave too little to open it with. */
+    .tab:not([data-open]) > .tab-close::after { inset: 0; }
     .tab > .tab-close:hover { color: var(--text); background: var(--sunken); }
 
-    .bar-top > :is(.tab-new, .plans-link) { flex: none; }
+    .bar-top > :is(.tab-new, .tab-menu, .plans-link) { flex: none; }
+    .tab-menu { margin-left: -4px; }
+    .tab-menu > summary { min-width: 20px; }
+    /* The tabs can push it to the right edge. */
+    .tab-menu > .menu { right: 0; left: auto; }
     .plans-link[aria-current] { color: var(--text); background: var(--plain); }
     .tab-card { display: grid; gap: 10px; width: 340px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 62px); padding: 14px 16px; overflow-y: auto; color: var(--text2); overflow-wrap: anywhere; }
     .tab-card strong { display: block; color: var(--text); font-weight: 600; }
     .tab-card p { margin-top: 2px; }
     .tab-card .preview { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
     .tab-card small { font-size: 11px; line-height: 16px; }
+    .tab-card .stands { display: block; margin-top: 2px; }
     .tab-card > .tab-name { margin-bottom: -6px; color: var(--text3); }
     .bar-top > .part-switch { display: none; flex: none; }
     .part-switch .picker .tile { margin-block: -2px; }

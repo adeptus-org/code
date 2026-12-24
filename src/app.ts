@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Match, Option, Queue, Schema, Stream, SubscriptionRef } from "effect"
+import { Context, Effect, Layer, Match, Option, Queue, Schema, Semaphore, Stream, SubscriptionRef } from "effect"
 import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, NavigationStatus, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
@@ -17,6 +17,7 @@ import {
   defaultEffort,
   defaultOpus,
   branchIn,
+  closeTabs,
   type Conversation,
   type ConversationMerge,
   Effort,
@@ -3435,7 +3436,7 @@ export const edgesOf = ({ left, right, before, after }: { readonly left: number;
   return { left: { more: back, needs: past.length, nearest: past.at(-1)?.id }, right: { more: on, needs: ahead.length, nearest: ahead[0]?.id } }
 }
 
-/** The width of each tab by its thread, and the room of the closed one, which holds a strip that has scrolled. */
+/** The width of each tab by its thread, and the room of New thread's closed one, which holds a strip that has scrolled. */
 interface Kept { readonly widths: Readonly<Record<string, number>>; readonly room: number }
 
 /** What the tabs of the layout without a sidebar show beside the threads themselves. */
@@ -3448,8 +3449,14 @@ class Tabs extends Context.Service<Tabs, {
   readonly measure: (strip: HTMLElement) => Effect.Effect<void>
   /** The tab that has the focus, which is the strip's one stop for the Tab key meanwhile. */
   readonly held: SubscriptionRef.SubscriptionRef<string | undefined>
-  /** The widths of the tabs since New thread's was closed with the pointer, until it leaves the bar. */
+  /** The widths of the tabs since one was closed with the pointer, until it leaves the bar. */
   readonly kept: SubscriptionRef.SubscriptionRef<Kept | undefined>
+  /** The tabs that were closed here, until the server has said so too. */
+  readonly shut: SubscriptionRef.SubscriptionRef<ReadonlyArray<string>>
+  /** Closes the tabs of `threads` at once, and tells the server after. One that it doesn't close is back then. */
+  readonly close: (threads: ReadonlyArray<string>, to: "closed" | "over") => Effect.Effect<void>
+  /** The person opened a conversation, so its tab is no longer closed. */
+  readonly opened: (thread: string, closed: boolean) => Effect.Effect<void>
   /** No navigation, for a bar that has no use for the real one: following that draws every tab three more times on each. */
   readonly still: SubscriptionRef.SubscriptionRef<NavigationStatus>
 }>()("harness/Tabs") {
@@ -3457,8 +3464,25 @@ class Tabs extends Context.Service<Tabs, {
     const reports = yield* SubscriptionRef.make<Readonly<Record<string, string>>>({})
     const edges = yield* SubscriptionRef.make<Edges | undefined>(undefined)
     const read = (id: string) => Thread.get({ id })
-    const reads = yield* Effect.context<Effect.Services<ReturnType<typeof read>>>()
+    const readAll = Effect.ignore(Workspace.invalidate({}))
+    const reads = yield* Effect.context<Effect.Services<ReturnType<typeof read>> | Effect.Services<typeof readAll>>()
+    const scope = yield* Effect.scope
+    const shut = yield* SubscriptionRef.make<ReadonlyArray<string>>([])
+    // One after the other, so that the last word is the person's.
+    const line = yield* Semaphore.make(1)
+    // ADEPTUS-WORKAROUND: Only a form in the page can run a FormAction. Its run belongs to the page and its contract, so a
+    // navigation at the same moment or a second tab closed would take its place. This posts the same fields by itself.
+    const tell = (threads: ReadonlyArray<string>, to: "closed" | "over" | "back") => Effect.tryPromise(() =>
+      fetch("/", { method: "POST", body: new URLSearchParams({ intent: "closeTabs", threads: threads.join(" "), to }), redirect: "manual", keepalive: true })).pipe(
+      Effect.andThen(readAll), Effect.ignore, line.withPermits(1), Effect.provideContext(reads))
+    const without = (threads: ReadonlyArray<string>) => SubscriptionRef.update(shut, (all) => all.filter((id) => !threads.includes(id)))
     return {
+      shut,
+      close: (threads, to) => threads.length === 0 ? Effect.void : Effect.andThen(
+        SubscriptionRef.update(shut, (all) => [...new Set([...all, ...threads])]),
+        Effect.asVoid(Effect.forkIn(Effect.ensuring(tell(threads, to), without(threads)), scope))),
+      opened: (thread, closed) => Effect.flatMap(SubscriptionRef.get(shut), (all) => !closed && !all.includes(thread) ? Effect.void
+        : Effect.andThen(without([thread]), Effect.asVoid(Effect.forkIn(tell([thread], "back"), scope)))),
       held: yield* SubscriptionRef.make<string | undefined>(undefined),
       kept: yield* SubscriptionRef.make<Kept | undefined>(undefined),
       still: yield* SubscriptionRef.make<NavigationStatus>({ _tag: "Idle" }),
@@ -3474,6 +3498,10 @@ class Tabs extends Context.Service<Tabs, {
     }
   }))
 }
+/** Brings back the closed tab of the conversation that opens. Only when another one opens: closed in a second browser, it
+ * stays closed there while it is open here. */
+const reopen = Page.ref<HTMLElement, { readonly open: string }>()((bar, { open }) => Effect.flatMap(Tabs, ({ opened }) => Effect.suspend(() =>
+  open === "" ? Effect.void : opened(open, bar.querySelector(".tab[data-open]")?.hasAttribute("data-closed") === true))))
 /** What `strip` hides now. */
 const edgesIn = (strip: HTMLElement): Edges => {
   const { left, right } = strip.getBoundingClientRect()
@@ -3571,7 +3599,7 @@ const edgeButton = (ui: Page.TemplateUI, side: "left" | "right", { needs }: Edge
 
 type TabCrew = Crew<ThreadsProps["threads"][number]>
 /** What the thread of a tab asks, with the whole command, or what it last said, and its commander's report. */
-const tabCard = (ui: Page.TemplateUI, { lead: { thread }, from, need }: TabCrew, report: string) => {
+const tabCard = (ui: Page.TemplateUI, { lead: { thread }, from, need }: TabCrew, report: string, stands: Stands | undefined) => {
   const helper = from.id === thread.id ? undefined : titleOf(from.title)
   const [head, line = "", code] = Match.value(need).pipe(
     Match.withReturnType<readonly [string, string?, string?]>(),
@@ -3591,7 +3619,7 @@ const tabCard = (ui: Page.TemplateUI, { lead: { thread }, from, need }: TabCrew,
   return [
     // A tab that is short of room cuts its name.
     ...(need ? [ui.el("small", { class: "tab-name" }, titleOf(thread.title))] : []),
-    ui.el("div", {}, ui.el("strong", {}, head), ...(line ? [ui.el("p", { ...(!need && { class: "preview" }) }, line)] : [])),
+    ui.el("div", {}, ui.el("strong", {}, head), ...(stands && !need ? [ui.el("small", { class: "stands" }, stands.words)] : []), ...(line ? [ui.el("p", { ...(!need && { class: "preview" }) }, line)] : [])),
     ...(code ? [codeBlock(ui, need === "approval" ? unbroken(ui, code) : code)] : []),
     ...(report ? [ui.el("small", {}, report)] : []),
   ]
@@ -3600,16 +3628,17 @@ const tabCard = (ui: Page.TemplateUI, { lead: { thread }, from, need }: TabCrew,
 /** The tab that the pointer moved on. A tab that scrolls under a resting pointer isn't pointed at. */
 let pointed: string | undefined
 /** One conversation's tab: its name and state, and a card about it unless it is open. `stop` is whether the
- * Tab key stops at it. It can't be closed: that would put the conversation away, and there is no such thing yet. */
+ * Tab key stops at it. Where `stands` is known, its mark takes the icon's place. The strip hears the press on Close, since a
+ * component for each of these buttons would make every switch slower. A tab that needs the person has none. */
 const ThreadTab = Page.component(
   { uses: { tabs: Tabs, room: Room }, follows: ({ tabs, room }) => ({ reports: tabs.reports, room }), state: (): "closed" | "waits" | "open" => "closed" },
-  ({ crew, words, current, stop, width }: { readonly crew: TabCrew; readonly words: string; readonly current: boolean; readonly stop: boolean; readonly width: number | undefined }, { tabs }, ui, { reports, room }) => {
+  ({ crew, words, stands, current, stop, width }: { readonly crew: TabCrew; readonly words: string; readonly stands: Stands | undefined; readonly current: boolean; readonly stop: boolean; readonly width: number | undefined }, { tabs }, ui, { reports, room }) => {
     const { lead: { thread, href }, need, group, helpers } = crew
     const title = titleOf(thread.title)
     const works = group === "working" || [thread, ...helpers.map(({ thread }) => thread)].some(({ state }) => state === "running")
     // Already when the pointer comes, so that the card doesn't grow.
     const read = () => current || helpers.length === 0 ? Effect.void : tabs.readReport(thread.id)
-    return ui.el("li", { class: "tab", "data-thread": thread.id, ...(current ? { "data-open": "" } : need && { "data-state": "need" }), ...(width !== undefined && { style: `flex: none; width: ${width}px; min-width: 0` }), ...(!works && !need && { "data-resting": "" }) },
+    return ui.el("li", { class: "tab", "data-thread": thread.id, ...(thread.closed && { "data-closed": "" }), ...(!need && { "data-closes": "" }), ...(current ? { "data-open": "" } : need && { "data-state": "need" }), ...(width !== undefined && { style: `flex: none; width: ${width}px; min-width: 0` }), ...(!works && !need && { "data-resting": "" }) },
       HoverCard(ui, {
         id: "tab-card-" + thread.id, class: "tab-card", side: "bottom", open: ui.state.value === "open" && !current, disabled: current || room === "phone",
         onOpenChange: (next, details) => Effect.suspend(() => {
@@ -3624,17 +3653,24 @@ const ThreadTab = Page.component(
           pointermove: ({ movementX, movementY }: PointerEvent) => Effect.suspend(() => { if (movementX === 0 && movementY === 0) return Effect.void; pointed = thread.id; return ui.state.value === "waits" ? ui.state.set("open") : Effect.void }),
         } },
         words: [
-          glyph(ui, { model: thread.model, state: works ? "running" : "done" }),
-          ui.el("span", { class: "title" }, title),
+          stands ? markBeside(ui, stands.mark, 0.94, 16) : glyph(ui, { model: thread.model, state: works ? "running" : "done" }),
+          ui.el("span", { class: "title" }, title), ...(stands ? [unseen(ui, ", " + stands.words)] : []),
           // The page of the open one says the state already.
           ...(current ? [] : need ? [stateTile(ui, need, true)] : words ? [ui.el("small", {}, words)] : [])],
-        content: tabCard(ui, crew, reports[thread.id] ?? ""),
-      }))
+        content: tabCard(ui, crew, reports[thread.id] ?? "", stands),
+      }),
+      ...(need ? [] : [ui.el("button", { type: "button", class: "icon-button tab-close", "aria-label": "Close the tab of " + title, title: "Close tab", ...(!stop && { tabindex: "-1" }) }, icon(ui, "x", { size: 12, alone: true }))]))
   },
 )
 
 /** The arrow keys, Home and End go from tab to tab, so that the Tab key needs one press to pass them all. */
 const stepTabs = (event: KeyboardEvent) => Effect.sync(() => {
+  const tab = event.target as HTMLElement
+  if ((event.key === "Delete" || event.key === "Backspace") && tab.matches(".tab-link")) {
+    event.preventDefault()
+    tab.closest(".tab")?.querySelector<HTMLElement>(".tab-close")?.click()
+    return
+  }
   const links = Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(".tab-link"))
   const at = links.indexOf(event.target as HTMLElement)
   if (at < 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
@@ -3645,47 +3681,99 @@ const stepTabs = (event: KeyboardEvent) => Effect.sync(() => {
   links[to]?.focus({ preventScroll: true })
 })
 
-/** The top of the window in the layout without a sidebar: a tab for each conversation, and on a narrow window
+/** The tab of the main branch, before those of the threads, and how many conversations aren't on it. Until git has said
+ * it, the place of that count is kept free, so that no other tab moves. */
+const mainTab = (ui: Page.TemplateUI, { href, name, count, read, current }: MainTab, stop: boolean, width: number | undefined) =>
+  ui.el("li", { key: "main", class: "tab tab-main", "data-thread": "main", ...(current && { "data-open": "" }), ...(width !== undefined && { style: `width: ${width}px` }) },
+    ui.el("a", { class: "tab-link", href, ...(!stop && { tabindex: "-1" }), ...(current && { "aria-current": "page" as const }) }, icon(ui, "gitBranch"), ui.el("span", { class: "title" }, name),
+      ...(count ? [ui.el("small", { ...(!read && { "data-unread": "", "aria-hidden": "true" }) }, `${count} not on it`)] : [])))
+interface MainTab {
+  readonly href: string
+  readonly name: string
+  readonly count: number
+  /** Whether git has said enough to count. */
+  readonly read: boolean
+  readonly current: boolean
+}
+
+/** The top of the window in the layout without a sidebar: a tab for the main branch and one for each conversation, and on a narrow window
  * which of the two parts shows. `fresh` while New thread is open, which then has the last tab. */
 const TopBar = Page.component(
-  { uses: { feed: LiveFeed, tabs: Tabs, nav: Navigator, router: RouterStatus }, follows: ({ feed, tabs, router }, { fresh }: { readonly fresh: boolean }) => ({ live: feed.pulses, edges: tabs.edges, held: tabs.held, kept: tabs.kept, started: router.form(start), going: fresh ? router.navigation : tabs.still }) },
-  ({ threads, newHref, plans, parts, shown, ...props }: Pick<ThreadsProps, "threads" | "newHref"> & {
+  { uses: { feed: LiveFeed, tabs: Tabs, nav: Navigator, router: RouterStatus }, follows: ({ feed, tabs, router }, { fresh }: { readonly fresh: boolean }) => ({ live: feed.pulses, edges: tabs.edges, held: tabs.held, kept: tabs.kept, shut: tabs.shut, started: router.form(start), going: fresh ? router.navigation : tabs.still }) },
+  ({ threads, newHref, plans, parts, shown, main, ...props }: Pick<ThreadsProps, "threads" | "newHref"> & {
     /** The page that connects the plans, and whether it is open. */
     readonly plans: { readonly href: string; readonly current: boolean }
+    /** Only once a conversation has a branch of its own. */
+    readonly main: MainTab | undefined
     readonly open: string | undefined
     readonly fresh: boolean
     readonly parts: { readonly left: string; readonly right: string; readonly crew: boolean } | undefined
     readonly shown: "left" | "right"
-  }, { tabs: { measure, held: hold, kept: keep }, nav }, ui, { live, edges, held, kept, started, going }) => {
-    const crews = tabsOf(threads)
+  }, { tabs: { measure, held: hold, kept: keep, close }, nav }, ui, { live, edges, held, kept, shut, started, going }) => {
+    const every = tabsOf(threads)
     // The thread that New thread just started has its tab a moment before its page shows. New thread's becomes it at once,
     // but only on the way there: the start is still known when New thread opens again.
-    const begun = props.fresh && started._tag === "Succeeded" && going._tag === "Pending" && going.href.includes(started.result) && crews.some(({ lead }) => lead.thread.id === started.result) ? started.result : undefined
+    const begun = props.fresh && started._tag === "Succeeded" && going._tag === "Pending" && going.href.includes(started.result) && every.some(({ lead }) => lead.thread.id === started.result) ? started.result : undefined
     const [open, fresh] = begun === undefined ? [props.open, props.fresh] : [begun, false]
-    const ids = crews.map(({ lead }) => lead.thread.id)
+    const crews = every.filter((crew) => !shut.includes(crew.lead.thread.id) && isShown(crew, isIn(crew, open)))
+    const ids = [...(main ? ["main"] : []), ...crews.map(({ lead }) => lead.thread.id)]
     const own = crews.find((crew) => isIn(crew, open))
+    const at = fresh ? "new" : main?.current ? "main" : own?.lead.thread.id
+    const standings = new Map(crews.flatMap((crew) => { const stands = standsOf(crew, main?.name ?? "main"); return stands ? [[crew.lead.thread.id, stands] as const] : [] }))
+    const over = crews.filter(({ lead, need }) => need === undefined && standings.get(lead.thread.id)?.mark === "done").map(({ lead }) => lead.thread.id)
     const asks = own?.need !== undefined && own.need !== "held"
     const last = crews.at(-1)?.lead
     // The Tab key stops at one tab: the one with the focus, or else the open one, or else the newest.
-    const stop = [held, fresh ? "new" : own?.lead.thread.id].find((id) => id !== undefined && (ids.includes(id) || (fresh && id === "new"))) ?? last?.thread.id
+    const stop = [held, at].find((id) => id !== undefined && (ids.includes(id) || (fresh && id === "new"))) ?? last?.thread.id ?? ids[0]
     /** Closes New thread. The newest conversation shows, and takes the focus of a button that was pressed with a key.
      * Under a mouse the other tabs stay where they are. A finger never leaves the bar, so it keeps nothing. */
     const leave = (event: MouseEvent) => Effect.suspend(() => {
       const keyed = document.activeElement?.matches(".tab-close:focus-visible")
       const strip = (event.currentTarget as HTMLElement).closest<HTMLElement>(".tab-strip")!
-      const widthOf = (tab: Element) => tab.getBoundingClientRect().width
-      const keeps = event.detail > 0 && matchMedia("(hover: hover)").matches && !("pointerType" in event && event.pointerType === "touch")
-      return Effect.andThen(!keeps ? Effect.void : SubscriptionRef.set(keep, {
-        widths: Object.fromEntries(Array.from(strip.querySelectorAll<HTMLElement>("[data-thread]"), (tab) => [tab.dataset.thread!, widthOf(tab)])),
-        room: strip.scrollLeft > 0 ? widthOf(strip.lastElementChild!) : 0,
-      }), Effect.andThen(nav.go(last!.href), !keyed ? Effect.void : Effect.andThen(Effect.sleep(0),
-        Effect.sync(() => document.querySelector<HTMLElement>(`.tab[data-thread="${CSS.escape(last!.thread.id)}"] .tab-link`)?.focus()))))
+      return Effect.andThen(keepWidths(event, strip, strip.scrollLeft > 0 ? strip.lastElementChild!.getBoundingClientRect().width : 0),
+        Effect.andThen(nav.go(last!.href), !keyed ? Effect.void : Effect.andThen(Effect.sleep(0), focusTab(last!.thread.id))))
     })
-    return ui.el("header", { class: "bar-top", on: { pointerleave: () => SubscriptionRef.set(keep, undefined) } },
+    /** Under a mouse no tab moves until it leaves the bar: each keeps its width, and a closed one its place. */
+    const keepWidths = (event: MouseEvent, strip: HTMLElement, room = 0) =>
+      event.detail === 0 || !matchMedia("(hover: hover)").matches || ("pointerType" in event && event.pointerType === "touch") ? Effect.void
+        : SubscriptionRef.update(keep, (was) => ({
+          widths: { ...was?.widths, ...Object.fromEntries(Array.from(strip.querySelectorAll<HTMLElement>("[data-thread]"), (tab) => [tab.dataset.thread!, tab.getBoundingClientRect().width])) },
+          room: room || (was?.room ?? 0),
+        }))
+    const focusTab = (id: string) => Effect.sync(() => document.querySelector<HTMLElement>(id === "new" ? ".tab-fresh .tab-link" : `.tab[data-thread="${CSS.escape(id)}"] .tab-link`)?.focus({ preventScroll: true }))
+    /** Closes the tabs of `closing`. If the open one is among them, the next one opens, or else the one before. With the
+     * keyboard, the focus goes there too. */
+    const shutTabs = (event: MouseEvent, closing: ReadonlyArray<string>, to: "closed" | "over") => Effect.suspend(() => {
+      if (closing.length === 0) return Effect.void
+      const strip = (event.currentTarget as HTMLElement).closest("nav, .bar-top")!.querySelector<HTMLElement>(".tab-strip") ?? event.currentTarget as HTMLElement
+      const from = crews.findIndex(({ lead }) => lead.thread.id === (at !== undefined && closing.includes(at) ? at : closing[0]))
+      const stays = ({ lead }: TabCrew) => !closing.includes(lead.thread.id)
+      const next = (crews.slice(from).find(stays) ?? crews.slice(0, from).findLast(stays))?.lead
+      const goes = next ? { id: next.thread.id, href: next.href } : main ? { id: "main", href: main.href } : { id: "new", href: newHref }
+      const leaves = at !== undefined && closing.includes(at)
+      const focus = event.detail === 0 && to === "closed" ? focusTab(goes.id) : Effect.void
+      return Effect.andThen(keepWidths(event, strip), leaves
+        ? Effect.andThen(nav.go(goes.href), Effect.andThen(close(closing, to), Effect.andThen(Effect.sleep(0), focus)))
+        // First the focus, which would be lost with the tab.
+        : Effect.andThen(focus, close(closing, to)))
+    })
+    const tabFor = (crew: TabCrew) => {
+      const { id } = crew.lead.thread
+      const stands = standings.get(id)
+      // A mark says how one stands that nobody works on. Before it is known, no word stands in its place, which would go again.
+      const { words } = crew.lead.thread.conversation && crew.group !== "working" ? { words: "" } : tabState(crew, (thread) => newest(thread, live)?.health.word)
+      return ThreadTab(ui, { key: id, crew, words, stands, current: crew === own, stop: id === stop, width: kept?.widths[id] })
+    }
+    const place = (width: number | undefined, id: string) => width === undefined ? [] : [ui.el("li", { key: "gap " + id, class: "tab-gap", "aria-hidden": "true", style: `width: ${width}px` })]
+    return ui.el("header", { class: "bar-top", ref: reopen({ open: own?.lead.thread.id ?? "" }), on: { pointerleave: () => SubscriptionRef.set(keep, undefined) } },
       ui.el("nav", { "aria-label": "Threads", ...(edges && { "data-measured": "" }), ...(edges?.left.more && { "data-before": edges.left.needs ? "needs" : "more" }), ...(edges?.right.more && { "data-after": edges.right.needs ? "needs" : "more" }),
         ref: watchEdges({ tabs: ids.join(".") + (fresh ? ".new" : ""), needs: crews.map((crew) => crew === own ? "open" : crew.need ?? "").join(".") }) },
         ...(edges?.left.needs ? [edgeButton(ui, "left", edges.left)] : []),
-        ui.el("ul", { class: "tab-strip", key: "strip", ...(kept?.room && !fresh && { style: `--kept: ${kept.room}px` }), ref: showTab({ open: fresh ? "new" : own?.lead.thread.id ?? "" }), on: {
+        ui.el("ul", { class: "tab-strip", key: "strip", ...(kept?.room && !fresh && { style: `--kept: ${kept.room}px` }), ref: showTab({ open: at ?? "" }), on: {
+          click: (event: MouseEvent) => Effect.suspend(() => {
+            const tab = (event.target as Element).closest(".tab-close")?.closest<HTMLElement>(".tab")
+            return tab?.dataset.thread === undefined ? Effect.void : shutTabs(event, [tab.dataset.thread], "closed")
+          }),
           scroll: ({ currentTarget }: Event) => measure(currentTarget as HTMLElement),
           keydown: stepTabs,
           focusout: () => SubscriptionRef.set(hold, undefined),
@@ -3701,12 +3789,15 @@ const TopBar = Page.component(
               })
             })),
         } },
-          ...crews.map((crew) => ThreadTab(ui, { key: crew.lead.thread.id, crew, words: tabState(crew, (thread) => newest(thread, live)?.health.word).words, current: crew === own, stop: crew.lead.thread.id === stop, width: kept?.widths[crew.lead.thread.id] })),
+          ...(main ? [mainTab(ui, main, stop === "main", kept?.widths.main)] : []),
+          ...every.flatMap((crew): ReadonlyArray<ReturnType<typeof tabFor> | Page.TemplateNode> => crews.includes(crew) ? [tabFor(crew)] : place(kept?.widths[crew.lead.thread.id], crew.lead.thread.id)),
           ...(fresh ? [ui.el("li", { key: "new", class: "tab tab-fresh", "data-open": "" },
             ui.el("a", { class: "tab-link", href: newHref, "aria-current": "page", ...(stop !== "new" && { tabindex: "-1" }) }, icon(ui, "pencil"), ui.el("span", { class: "title" }, "New thread")),
             ...(last ? [IconButton(ui, { id: "tab-close-new", class: "tab-close", icon: "x", size: 12, label: "Close the tab of New thread", attrs: { title: "Close tab", on: { click: leave } } })] : []))] : [])),
         ...(edges?.right.needs ? [edgeButton(ui, "right", edges.right)] : [])),
       iconLink(ui, { class: "tab-new", href: newHref, icon: "plus", label: "New thread", attrs: { title: "New thread" } }),
+      ...(main ? [actions(ui, { class: "tab-menu", label: "More for the tabs", icon: "chevronDown", size: 12 },
+        Press(ui, { id: "close-over", content: ["Close the ones that are over"], disabled: over.length === 0, attrs: { on: { click: (event: MouseEvent) => shutTabs(event, over, "over") } } }))] : []),
       spacer(ui),
       ...(parts ? [tabs(ui, { label: "Shown part", class: "part-switch", items: [
         { href: parts.left, text: parts.crew ? "Commander" : "Thread", current: shown === "left", end: asks && shown === "right" ? [stateTile(ui, own!.need!, true)] : [] },
@@ -4599,7 +4690,7 @@ export const shell = App.layout({
     ? { links: ["Regular", "Medium"].map((weight) => ({ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: `/fonts/allo/Allo-${weight}.woff2` })) } : {},
   provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Tabs.layer, Dictation.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
-  actions: { commit, merge, putAway },
+  actions: { commit, merge, putAway, closeTabs },
   pages: [newThread, connectPage, inboxPage, mainPage, threadPage],
   view: (page, ui) => {
     const every = everyThread(page.data)
@@ -4628,6 +4719,8 @@ export const shell = App.layout({
     const sides = page.data.layout === "sides"
     // Without a conversation that has a branch of its own, nothing leads there.
     const main = every.some(({ conversation }) => conversation) ? { href: page.href(mainPage), name: page.data.main?.name ?? "main" } : undefined
+    // Counted as the headline of its page does.
+    const above = main && sides ? mainView({ threads: every, builders: page.data.builders, main: main.name, now: Date.now() }) : undefined
     // Without a sidebar, the thread on the right is the one whose changes the right part shows.
     const side = sides ? page.url.searchParams.get("with") ?? undefined : undefined
     const of = side ?? open
@@ -4659,7 +4752,7 @@ export const shell = App.layout({
       Palette(ui, { ...threads, paths: page.data.paths, main }),
       ui.el("span", { hidden: true, ref: tellPlan({ state: page.data.plans.codex }) }),
       ...(sides ? [
-        TopBar(ui, { threads: threads.threads, newHref: threads.newHref, plans: { href: page.href(connectPage), current: page.url.pathname === "/connect" }, open, fresh: page.url.pathname === "/", shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : crewed ? partTabs[0]![1] : partTabs[2]![1], crew: crewed } : undefined }),
+        TopBar(ui, { main: main && above && { ...main, count: above.waiting.length + above.going.length, read: page.data.main?.read === true, current: page.url.pathname === main.href }, threads: threads.threads, newHref: threads.newHref, plans: { href: page.href(connectPage), current: page.url.pathname === "/connect" }, open, fresh: page.url.pathname === "/", shown: right ? "right" : "left", parts: works ? { left, right: side !== undefined ? closed : crewed ? partTabs[0]![1] : partTabs[2]![1], crew: crewed } : undefined }),
       ] : []),
       ui.el("nav", { class: "sidebar", "aria-label": "Threads", ref: rememberCrews() }, Brand(ui, threads),
         ThreadList(ui, { ...threads, threads: threads.threads.slice(0, page.data.threads.length) }, ui.el("div", { class: "home-links" },

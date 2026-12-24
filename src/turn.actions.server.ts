@@ -58,6 +58,7 @@ export default [
       }),
     merge: ({ input }) => Effect.flatMap(Turns, (turns) => turns.merge(input.thread, input.head)),
     putAway: ({ input }) => Effect.flatMap(Turns, (turns) => turns.putAway(input.thread, input.to === "away")),
+    closeTabs: ({ input }) => Effect.flatMap(Turns, (turns) => turns.closeTabs(input.threads.split(" "), input.to)),
   }, {
     // Without JavaScript a refusal draws the page again; this keeps the message typed.
     commit: { fields: ["message"] },
