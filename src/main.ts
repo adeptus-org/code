@@ -11,13 +11,41 @@ const list = (names: ReadonlyArray<string>) => names.length < 2 ? names.join("")
 
 /** Why nothing more is known of a conversation for a moment, between its last turn and its checks. */
 export const unchecked = "It hasn't been checked yet."
+/** Whose work isn't in the conversation, and the branches that have it, if that is why it is held back. */
+const leftOutOf = (why = "") => {
+  const [, whose, on] = /^The work of (.+) isn't in this conversation\. It is on (.+?)\. Ask for it here/.exec(why) ?? []
+  return whose === undefined || on === undefined ? undefined : { whose, on }
+}
 /** Why a conversation isn't ready, in a few words. `line` is what a failed check said. */
 export const holdOf = (why = "It isn't ready"): { readonly why: string; readonly line?: string | undefined } => {
   // A path has dots of its own, so the sentence ends where one is followed by a space.
   const conflict = /^It conflicts with (\S+) in (.*?)\.(?:\s|$)/.exec(why)
   if (conflict) return { why: `Conflict with ${conflict[1]} in ${conflict[2]}` }
+  const left = leftOutOf(why)
+  if (left) return { why: "A helper's work isn't in it", line: `On ${left.on}: ${left.whose}` }
   const { why: words, line } = heldReason(why)
   return { why: words, line }
+}
+
+const checkNames: Record<string, string> = { "npm run typecheck": "the type check", "npm test": "the tests" }
+/** Why a conversation that can be checked again was held back, as sentences. What the server said is from then: by
+ * now the person can have mended it. */
+export const heldBefore = (why = ""): string => {
+  const { command, line } = heldReason(why)
+  const first = why.split(/\.(?:\s|$)|\n/)[0]!
+  const conflict = /^It conflicts with (\S+) in (.*?)\.(?:\s|$)/.exec(why)
+  if (command !== undefined) return `Last time ${checkNames[command] ?? command} ${/^`[^`]+` failed/.test(why) ? "failed" : "didn't finish"}.${line ? " " + line : ""}`
+  if (conflict) return `Last time it conflicted with ${conflict[1]} in ${conflict[2]}.`
+  return Match.value(first).pipe(
+    Match.when("It has changes that aren't committed", () => "Last time it had changes that weren't committed."),
+    Match.when("It has a merge that isn't finished", () => "Last time it had a merge that wasn't finished."),
+    Match.when((first) => first.startsWith("Its worktree isn't on its own branch"), () => "Last time its worktree wasn't on its own branch."),
+    Match.when((first) => first.startsWith("The work of "), () => "Last time a helper's work wasn't in it."),
+    // Its own words say what happened: it was stopped, its last turn failed, or it wasn't checked.
+    Match.when((first) => /^(It was stopped|Its last turn failed|It hasn't been checked yet)$/.test(first), (first) => first + "."),
+    Match.when("", () => "It wasn't ready before."),
+    Match.orElse((first) => `This held it back: ${first}.`),
+  )
 }
 
 /** How far a branch is from the main one, or nothing until git has said it. */
@@ -40,6 +68,7 @@ export const checksAgain = ({ state, tries, checkedAt }: Conversation) => state 
 export const mergeWords = (conversation: Conversation, main: string, { files, crewed, left, again = false }: { readonly files: number; readonly crewed: boolean; readonly left: ReadonlyArray<string>; readonly again?: boolean }): string => {
   const { state, why, ahead, away, clean } = conversation
   const hold = holdOf(why)
+  const waits = state === "held" ? leftOutOf(why) : undefined
   const held = `${hold.why}.${hold.line ? " " + hold.line : ""}`
   // Its reason can be from before the edits that are in the way now.
   const edits = clean === false && !/^It (conflicts|has) /.test(why ?? "") ? " Its worktree also has changes that aren't committed." : ""
@@ -48,14 +77,14 @@ export const mergeWords = (conversation: Conversation, main: string, { files, cr
     Match.when("checking", () => "The checks are running on its branch. You can merge once they pass."),
     Match.when("ready", () => "The checks passed on its branch."),
     Match.when("merging", () => checksAgain(conversation) ? "The checks are running on its branch again. It is merged once they pass." : `It is being merged. If ${main} has moved, the checks run again first.`),
-    Match.when("held", () => again ? `The checks run again, and it is merged if they pass. It was held back: ${held}` : `You can't merge it yet. ${held}${edits}`),
+    Match.when("held", () => again ? `The checks run again, and it is merged if they pass. ${heldBefore(why)}` : waits !== undefined ? `You can't merge it yet. ${why}` : `You can't merge it yet. ${held}${edits}`),
     Match.when("merged", () => `Everything it changed is on ${main}.`),
     Match.when("unchanged", () => "There is nothing to merge."),
     Match.exhaustive,
   )
   return [
     ...(files ? [`${plural(files, "file")} changed by this conversation.`] : []), next,
-    ...(left.length ? [`Not in it: the work of ${list(left)}.`] : []),
+    ...(left.length && waits === undefined ? [`Not in it: the work of ${list(left)}.`] : []),
     ...(away ? ["You put it away."] : []),
   ].join(" ")
 }
@@ -84,8 +113,10 @@ export const standsOf = ({ lead: { thread }, helpers, need, group }: Crew<{ read
   if (conversation.state === "held") return why === unchecked ? undefined : { mark: "fault", words: holdOf(why).why }
   if (!over || loose === undefined) return undefined
   if (loose.length > 0) return { mark: "fault", words: "Not merged" }
-  // Someone took a merge away, so what it brought is on no branch that the app knows.
-  if (ahead > 0 || merges.some(({ on }) => on !== true)) return undefined
+  const newest = merges.at(-1)
+  // Someone took its newest merge away, so what that brought is on no branch that the app knows. An earlier one
+  // doesn't count: whatever was merged again after that is on the main branch.
+  if (ahead > 0 || (newest !== undefined && newest.on !== true)) return undefined
   return { mark: "done", words: merges.length > 0 ? `On ${main}` : "Done, without changes" }
 }
 
@@ -195,7 +226,7 @@ export const mainView = ({ threads, builders, main, now, own = false, healthOf =
     const asks = crew.need === "question" || crew.need === "approval" ? crew.need : undefined
     // In a conversation without a branch, each helper merges by itself, and what its commander commits is nobody's.
     const left = [...conversation ? [] : [thread], ...helpers].filter((helper) => unmerged(helper).length > 0)
-    const lost = conversation?.merges.some(({ on }) => on === false) === true
+    const lost = conversation?.merges.at(-1)?.on === false
     const done = helpers.filter((helper) => helper.state === "done" && helper.worktree?.state !== "held" && helper.ask === undefined).length
     const worked = helpers.filter(({ id }) => changes.get(id)?.pieces?.some(({ on }) => !on)).length
 
