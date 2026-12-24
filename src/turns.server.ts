@@ -506,9 +506,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     const scope = yield* Scope.make()
     let retired = false
     const over = yield* Deferred.make<void>()
+    // Whoever asks for it while it goes on waits too: a merge that is about to move main can't be interrupted.
     const retire = Effect.suspend(() => {
+      if (retired) return Deferred.await(over)
       retired = true
-      return Effect.andThen(Scope.close(scope, Exit.void), Deferred.succeed(over, undefined))
+      return Effect.asVoid(Effect.uninterruptible(Effect.andThen(Scope.close(scope, Exit.void), Deferred.succeed(over, undefined))))
     })
     const runs = new Map<string, Run>()
     // Each running turn's token, which its CLI sends to the messaging tools, and its thread.
@@ -556,10 +558,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
     // on disk before this one reads them, and only one turn runs at a time.
     if (dir !== undefined) {
       const owners: Map<string, Effect.Effect<void>> = ((globalThis as any)[ownersKey] ??= new Map())
-      const previous = owners.get(dir)
-      if (previous !== undefined) yield* previous
-      owners.set(dir, retire)
-      yield* Effect.addFinalizer(() => Effect.sync(() => owners.get(dir) === retire && owners.delete(dir)))
+      const previous = owners.get(dir) ?? Effect.void
+      // Known at once, so that others that start meanwhile retire this one too, and wait for the one before it.
+      const both = Effect.andThen(previous, retire)
+      owners.set(dir, both)
+      yield* Effect.addFinalizer(() => Effect.sync(() => (owners.get(dir) === both || owners.get(dir) === retire) && owners.delete(dir)))
+      yield* previous
+      if (owners.get(dir) === both) owners.set(dir, retire)
     }
     // Runs before the finalizer above, so the folder is free only once its turns have ended.
     yield* Effect.addFinalizer(() => retire)
@@ -1193,6 +1198,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
         const now = yield* look(id, run)
         const { entries } = yield* current(run)
         let { checked } = mergingOf(entries)
+        // Before main is brought in again, which would hide that.
+        const there = merge && (yield* conversations.already(now.target, [merge.head, ...(now.head ? [now.head] : [])]))
+        if (there) {
+          const at = { head: now.head ?? "", main: now.main ?? "" }
+          yield* there.ok ? append(id, run, { _tag: "merge", state: "done", ...at, ...there.made! }) : refuse(there.reason!, at)
+          break
+        }
         if (!checked?.ok || checked.head !== now.head || (yield* waitingFor(entries)).length > 0 || (merge && checked.main !== now.main)) {
           const reason = (yield* conversations.unready(id, branch)) ?? (yield* takeIn(entries, restore))
           const { ok, head, main, ...why } = reason === undefined ? yield* conversations.check(id, branch, restore) : { ok: false, head: now.head ?? "", main: now.main ?? "", reason }
@@ -1201,16 +1213,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, messag
           if (!ok) break
         }
         if (!merge) break
-        const made = yield* Effect.result(conversations.prepare(branch, nameOf(entries), checked))
-        if (made._tag === "Failure") {
-          yield* refuse(made.failure, checked)
-          break
-        }
         const { head, main } = checked
-        const started = { _tag: "merge" as const, head, main, ...made.success }
-        yield* append(id, run, { ...started, state: "started" })
-        const arrived = yield* conversations.arrive(now.target, started.commit)
-        if (arrived.ok) yield* append(id, run, { ...started, state: "done" })
+        const arrived = yield* conversations.deliver(now.target, branch, nameOf(entries), checked, (made) => append(id, run, { _tag: "merge", state: "started", head, main, ...made }))
+        if (arrived.ok) yield* append(id, run, { _tag: "merge", state: "done", head, main, ...arrived.made! })
         else if (!arrived.moved || tries === 2) yield* refuse(arrived.reason ?? `${now.target} kept changing while the checks ran. Try again.`, checked)
         if (arrived.ok || !arrived.moved) break
       }

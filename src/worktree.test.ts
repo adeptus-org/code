@@ -1393,6 +1393,40 @@ live("ends a merge in one state, wherever a restart cut it", () =>
     yield* seven.shutdown
   }))
 
+live("merges a conversation once when new services start while the old ones are about to", () =>
+  Effect.gen(function* () {
+    const { dir, git, write, start, gate } = yield* conversing
+    const one = yield* start()
+    const id = yield* one.turns.start(`Ship it now\n${commits("a.txt", "mine")}`, build)
+    yield* reach(one.turns, id, stands("ready"))
+    yield* Effect.promise(() => write(dir, "c.txt", "c\n"))
+    const main = git(dir, "rev-parse", "main")
+    yield* Effect.promise(() => writeFile(gate, ""))
+    yield* press(one.turns, id)
+    yield* reach(one.turns, id, stands("merging"))
+    yield* Effect.sync(() => git(dir, "merge-base", main, "ship-it-now")).pipe(Effect.delay("20 millis"), Effect.repeat({ until: (base) => base === main }), Effect.timeout("30 seconds"))
+    yield* Effect.sleep("500 millis")
+    // Git takes its time once the checks have passed, when the merge can't be interrupted any more.
+    const [slow, asked] = [join(dir, ".adeptus-code", "slow"), join(dir, ".adeptus-code", "asked")]
+    yield* Effect.promise(() => writeFile(slow, `#!/bin/sh\ntouch '${asked}'\nsleep 0.5\nexit 1\n`, { mode: 0o755 }))
+    git(dir, "config", "core.fsmonitor", slow)
+    yield* Effect.promise(() => rm(gate))
+    yield* Effect.sync(() => existsSync(asked)).pipe(Effect.delay("5 millis"), Effect.repeat({ until: (there) => there }), Effect.timeout("30 seconds"))
+    // As a dev server does after an edit of a server file.
+    const log = text(join(dir, ".adeptus-code/threads"), id + ".jsonl")
+    const [, [two, before]] = yield* Effect.all([one.shutdown, Effect.flatMap(start(), (two) => Effect.map(log, (before) => [two, before] as const))], { concurrency: 2 })
+    git(dir, "config", "--unset", "core.fsmonitor")
+    // They begin with all that the old ones wrote.
+    expect(before).toContain('"state":"done"')
+    yield* reach(two.turns, id, landed)
+    yield* Effect.sleep("1 second")
+    expect(git(dir, "log", "--first-parent", "--format=%s", main + "..main")).toBe("Ship it now")
+    yield* two.shutdown
+    const last = yield* start()
+    expect((yield* reach(last.turns, id, landed)).conversation?.merges).toHaveLength(1)
+    yield* last.shutdown
+  }))
+
 live("merges only into the branch that a conversation began from, whatever its agent renames", () =>
   Effect.gen(function* () {
     const { dir, git, start } = yield* conversing
@@ -1695,6 +1729,20 @@ live("leaves main to whoever merged first when two copies of the app merge at on
       expect(git(dir, "status", "--porcelain")).toBe("")
     }
     expect(existsSync(join(dir, ".git/adeptus-code-merge.lock"))).toBe(false)
+
+    // Two copies that merge the same conversation make one commit of it.
+    git(dir, "reset", "-q", "--hard", base)
+    let begun = 0
+    const both = yield* Effect.all([one, two].map(({ conversations }) =>
+      conversations.deliver("main", first, "One", checked[0]!, () => Effect.sync(() => { begun++ }))), { concurrency: 2 })
+    expect(both.map(({ ok, made }) => [ok, made?.commit])).toEqual([[true, git(dir, "rev-parse", "main")], [true, git(dir, "rev-parse", "main")]])
+    expect(begun).toBe(1)
+    expect(git(dir, "log", "--first-parent", "--format=%s", base + "..main")).toBe("One")
+    // One that was checked with an older main isn't merged, and leaves nothing behind.
+    expect(yield* two.conversations.deliver("main", second, "Two", checked[1]!, () => Effect.die("begun"))).toEqual({ ok: false, moved: true })
+    // What is on main by another way has no merge to show.
+    git(dir, "reset", "-q", "--hard", checked[0]!.head)
+    expect(yield* one.conversations.deliver("main", first, "One", checked[0]!, () => Effect.die("begun"))).toMatchObject({ ok: false, reason: expect.stringContaining("already on main") })
   }))
 
 live("keeps the folder of a merged conversation while anything in it is nowhere else", () =>

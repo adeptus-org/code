@@ -345,6 +345,12 @@ export interface WorktreesOptions {
   readonly checks?: ReadonlyArray<ReadonlyArray<string>>
 }
 
+/** The merge commit of a conversation, and what it changes. */
+interface Merged { readonly commit: string; readonly added: number; readonly removed: number; readonly packages: boolean }
+/** Whether the target has it now, or else why not: `moved` when the target went on meanwhile. */
+interface Arrived { readonly ok: boolean; readonly moved?: boolean; readonly reason?: string }
+interface Delivered extends Arrived { readonly made?: Merged }
+
 export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "typecheck"], ["npm", "test"]] }: WorktreesOptions = {}) =>
   Effect.gen(function* () {
     const tools = yield* makeTools
@@ -638,11 +644,12 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       return yield* use.pipe(Effect.ensuring(Effect.andThen(Fiber.interrupt(renewing), Effect.ignore(files.remove(lock)))))
     }).pipe(Effect.uninterruptible)
 
+    const forward = (cwd: string, commit: string) => onto(cwd, commit, "merge", "--ff-only", "--no-autostash", commit).pipe(
+      Effect.repeat({ schedule: Schedule.spaced("250 millis"), times: 20, while: ({ ok, err }) => !ok && /index\.lock|cannot lock ref/i.test(err) }))
     /** Moves the checkout at `cwd` on to `commit`, which contains what it is on. Git refuses instead of
      * overwriting an edit or an ignored file there, and instead of leaving out a commit that arrived meanwhile. An
      * agent or a person can be running git there at the same moment. */
-    const advance = (cwd: string, commit: string) => alone(cwd, onto(cwd, commit, "merge", "--ff-only", "--no-autostash", commit).pipe(
-      Effect.repeat({ schedule: Schedule.spaced("250 millis"), times: 20, while: ({ ok, err }) => !ok && /index\.lock|cannot lock ref/i.test(err) })))
+    const advance = (cwd: string, commit: string) => alone(cwd, forward(cwd, commit))
 
     /** Merges builder `id`'s commits into the branch it started from, once they pass the checks
      * together with everything already there. The target is left alone unless all of it works.
@@ -1025,20 +1032,51 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     const prepare = Effect.fn("Conversations.prepare")(function* (branch: string, title: string, { head, main }: Pick<Checked, "head" | "main">) {
       const made = yield* git(root, "commit-tree", head + "^{tree}", "-p", main, "-p", head, "-m", title, "-m", `Merge branch '${branch}'`)
       if (!made.ok) return yield* Effect.fail("Git could not make the merge commit: " + said(made))
-      const { added, removed, names } = linesOf(yield* git(root, "diff", "--no-renames", "--numstat", "-z", main, made.out))
-      return { commit: made.out, added, removed, packages: names.some((name) => packageFiles.test(name)) }
+      return yield* describe(main, made.out)
     }, Effect.uninterruptible)
+    const describe = Effect.fnUntraced(function* (main: string, commit: string) {
+      const { added, removed, names } = linesOf(yield* git(root, "diff", "--no-renames", "--numstat", "-z", main, commit))
+      return { commit, added, removed, packages: names.some((name) => packageFiles.test(name)) }
+    })
 
     /** Moves the target to `commit` in the main folder, unless something is in the way there, or the target has
      * `moved` on from what `commit` was made of. */
-    const arrive = Effect.fn("Conversations.arrive")(function* (target: string, commit: string): Effect.fn.Return<{ readonly ok: boolean; readonly moved?: boolean; readonly reason?: string }> {
+    const arrive = (target: string, commit: string) => alone(root, enterMain(target, commit))
+    const enterMain = Effect.fn("Conversations.arrive")(function* (target: string, commit: string): Effect.fn.Return<Arrived> {
       const reason = yield* away(target)
       if (reason !== undefined) return { ok: false, reason }
-      const moved = yield* advance(root, commit)
+      const moved = yield* forward(root, commit)
       if (moved.ok) return { ok: true }
       if (!(yield* contains(root, "refs/heads/" + target, commit))) return { ok: false, moved: true }
       return { ok: false, reason: `The main folder has edits in the way: ${said(moved)}` }
     }, Effect.uninterruptible)
+    /** What became of the merge of a conversation when the target has all of one of `heads`, its newest commits: the
+     * commit that brought that. Another copy of the app, or an older one that was just ending, can have made it. */
+    const already = Effect.fn("Conversations.already")(function* (target: string, heads: ReadonlyArray<string>): Effect.fn.Return<Delivered | undefined> {
+      const ref = "refs/heads/" + target
+      for (const head of heads) {
+        if (!(yield* contains(root, head, ref))) continue
+        const { out } = yield* git(root, "rev-list", "--merges", "--parents", ref, "^" + head)
+        const [commit, main] = out.split("\n").map((line) => line.split(" ")).find(([, , second]) => second === head) ?? []
+        if (commit !== undefined && main !== undefined) return { ok: true, made: yield* describe(main, commit) }
+      }
+      const newest = heads.at(-1)
+      return newest !== undefined && (yield* contains(root, newest, ref)) ? { ok: false, reason: `All of this conversation is already on ${target}.` } : undefined
+    })
+    /** Merges what was checked into the target, as one commit, unless it is there already or the target has `moved`
+     * since. All of it in one go, so that no other copy of the app can do the same meanwhile. `begin` records the
+     * commit before the target gets it. */
+    const deliver = Effect.fn("Conversations.deliver")(function* <E, R>(target: string, branch: string, title: string, { head, main }: Pick<Checked, "head" | "main">, begin: (made: Merged) => Effect.Effect<void, E, R>) {
+      return yield* alone(root, Effect.gen(function* (): Effect.fn.Return<Delivered, E, R> {
+        const there = yield* already(target, [head])
+        if (there !== undefined) return there
+        if ((yield* commitOf(root, "refs/heads/" + target)) !== main) return { ok: false, moved: true }
+        const made = yield* Effect.result(prepare(branch, title, { head, main }))
+        if (Result.isFailure(made)) return { ok: false, reason: made.failure }
+        yield* begin(made.success)
+        return { ...(yield* enterMain(target, made.success.commit)), made: made.success }
+      }))
+    })
     /** Why nothing can be merged into the target now, if the main folder is on something else. */
     const away = (target: string) => Effect.map(branchAt(root), (now) =>
       now === target ? undefined : `The main folder isn't on ${target}. Switch it back, then merge again.`)
@@ -1059,7 +1097,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       if ((yield* git(root, "worktree", "remove", cwd)).ok) yield* git(root, "config", "--unset", `branch.${branch}.port`)
     }, Effect.uninterruptible)
 
-    const conversations = { adopt, begin, reopen, home, discard, survey, facts, unready, check, prepare, away, arrive, arrived, retire }
+    const conversations = { adopt, begin, reopen, home, discard, survey, facts, unready, check, prepare, deliver, already, away, arrive, arrived, retire }
     /** Runs `use`, which changes the main folder, while no merge does. */
     const still = <A, E, R>(use: Effect.Effect<A, E, R>) => alone(root, use)
     return { path, modules, still, open, unfinishedMerge, land, remove, target, checks: checks.map((check) => check.join(" ")), conversations }
