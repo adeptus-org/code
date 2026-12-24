@@ -17,6 +17,7 @@ import {
   defaultOpus,
   branchIn,
   Effort,
+  merge,
   mergedEndpoint,
   Model,
   needsYou,
@@ -26,6 +27,7 @@ import {
   plansEndpoint,
   Provider,
   providerOf,
+  putAway,
   Thread,
   threadEndpoint,
   Workspace,
@@ -4359,7 +4361,7 @@ export const shell = App.layout({
     ? { links: ["Regular", "Medium"].map((weight) => ({ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: `/fonts/allo/Allo-${weight}.woff2` })) } : {},
   provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Tabs.layer, Dictation.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
-  actions: { commit },
+  actions: { commit, merge, putAway },
   pages: [newThread, connectPage, inboxPage, threadPage],
   view: (page, ui) => {
     const every = everyThread(page.data)

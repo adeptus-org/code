@@ -1,12 +1,16 @@
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Option } from "effect"
 import { expect, it } from "@effect/vitest"
 import { ServerActions } from "@adeptus/core/server"
 import { Testing } from "@adeptus/core/testing"
+import { Accounts } from "./accounts.server"
 import { options } from "./app.server"
 import { App, Page } from "@adeptus/core/web"
 import { app, missingContent, Posted, stop, stopBeside, threadPage } from "./app"
 import { checkout, fakeThreads, thread } from "./threads.fake"
 import { Thread, Workspace, type CrewEvent, type Pulse, type ThreadSummary } from "./threads"
+import { WorkingTree } from "./tree.server"
+import actions from "./turn.actions.server"
+import { Turns } from "./turns.server"
 
 it.effect("says why a Stop was refused, above the message box of the pane it was pressed in", () =>
   Effect.gen(function* () {
@@ -158,6 +162,37 @@ it.effect("leads a helper to its commander without a sidebar, but never a form p
     const posting = yield* Testing.server(app, { ...options, services: Layer.merge(services, Layer.succeed(Posted, true)), actions })
     yield* posting.submit("/t/b2", "stop", {})
     expect(stopped).toEqual(["b2"])
+  }),
+)
+
+it.effect("merges a conversation and puts it away and back, from whichever page the person is on", () =>
+  Effect.gen(function* () {
+    const asked: Array<ReadonlyArray<unknown>> = []
+    const server = yield* Testing.server(app, {
+      ...options,
+      services: Layer.mergeAll(
+        fakeThreads(),
+        Layer.mock(Turns, {
+          merge: (id, head) => head === "old" ? Effect.fail("It has changed since.") : Effect.sync(() => { asked.push(["merge", id, head]); return "abc1234" }),
+          putAway: (id, away) => Effect.sync(() => void asked.push(["putAway", id, away])),
+          read: Option.none, get: Option.none, open: Option.none,
+        }),
+        Layer.mock(Accounts, {}),
+        Layer.mock(WorkingTree, { edited: () => 0, place: () => undefined }),
+      ),
+      actions,
+    })
+    for (const page of ["/", "/t/b2", "/inbox"]) {
+      expect((yield* server.submit(page, "merge", { thread: "a1", head: "new" })).status).toBe(303)
+      expect((yield* server.submit(page, "putAway", { thread: "a1", to: "away" })).status).toBe(303)
+      expect((yield* server.submit(page, "putAway", { thread: "a1", to: "back" })).status).toBe(303)
+      expect(asked.splice(0)).toEqual([["merge", "a1", "new"], ["putAway", "a1", true], ["putAway", "a1", false]])
+    }
+    expect((yield* server.submit("/", "merge", { thread: "a1", head: "old" })).status).toBe(422)
+    // What the page has to say is there, or nothing happens.
+    expect((yield* server.submit("/", "merge", { thread: "a1" })).status).toBe(422)
+    expect((yield* server.submit("/", "putAway", { thread: "a1", to: "elsewhere" })).status).toBe(422)
+    expect(asked).toEqual([])
   }),
 )
 
