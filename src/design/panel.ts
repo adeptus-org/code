@@ -1,5 +1,5 @@
 import type { Page } from "@adeptus/core/web"
-import { buttonLink, type ButtonWords } from "./button"
+import { buttonClass, buttonContent, buttonLink, type ButtonWords } from "./button"
 
 /** Takes up the room between what stands at the start of a row and what stands at its end. */
 export const spacer = (ui: Page.TemplateUI) => ui.el("span", { class: "spacer" })
@@ -14,7 +14,8 @@ export const panelHead = (ui: Page.TemplateUI, start: ReadonlyArray<Page.Templat
   ui.el("div", { class: "panel-head" }, ...start, spacer(ui), ...end)
 
 export interface Tab extends Pick<ButtonWords, "end"> {
-  readonly href: string
+  /** Without one there is nothing to show yet, so it is off. A screen reader hears that too. */
+  readonly href: string | undefined
   readonly text: string
   /** Whether it shows now. */
   readonly current: boolean
@@ -23,4 +24,6 @@ export interface Tab extends Pick<ButtonWords, "end"> {
 /** Links between the views of one place. Each has a URL, so these aren't the ARIA tabs of `@adeptus/ui`. */
 export const tabs = (ui: Page.TemplateUI, { label, class: own, items }: { readonly label: string; readonly class?: string; readonly items: ReadonlyArray<Tab> }) =>
   ui.el("nav", { class: own === undefined ? "tabs" : "tabs " + own, "aria-label": label },
-    ...items.map(({ current, attrs, ...item }) => buttonLink(ui, { look: "flat", ...item, attrs: { ...attrs, ...(current && { "aria-current": "true" }) } })))
+    ...items.map(({ href, current, attrs, ...item }) => href === undefined
+      ? ui.el("a", { ...attrs, class: buttonClass({ look: "flat" }), role: "link", "aria-disabled": "true" }, ...buttonContent(ui, item))
+      : buttonLink(ui, { look: "flat", href, ...item, attrs: { ...attrs, ...(current && { "aria-current": "true" }) } })))

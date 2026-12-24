@@ -11,6 +11,7 @@
 .tabs { display: flex; flex: none; gap: 2px; }
 /* The raised color hardly differs from the page, and not at all from a sheet. */
 .tabs [aria-current] { color: var(--text); background-color: var(--line); }
+.tabs [aria-disabled="true"] { color: var(--text3); background: none; }
 
 @media (max-width: 760px) {
   .sheet .panel-head { height: 52px; padding: 4px 8px 4px 16px; }
