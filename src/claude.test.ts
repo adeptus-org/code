@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import * as NodeServices from "@effect/platform-node/NodeServices"
@@ -76,6 +76,40 @@ it("reads how full the thread's own context is, and what its model can hold", ()
   // Claude Code plans on Sonnet when it is asked for Haiku.
   expect(limit("claude-haiku-5-5")).toMatchObject({ limit: 1000 })
 })
+
+it.live("starts no turn without a yes to the plan, and tells silence from a no", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(Effect.promise(() => mkdtemp(join(tmpdir(), "signin-"))), (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })))
+    const log = join(dir, "log")
+    // It writes down each start with its key. `answers` has what it says each time it is asked about the plan. A shell
+    // script, since Node can take seconds to start on a busy computer.
+    const run = (...answers: ReadonlyArray<object | undefined>) => Effect.gen(function* () {
+      yield* Effect.promise(() => writeFile(log, ""))
+      const says = answers.map((answer, index) => `${index + 1}) ${answer ? `echo '${JSON.stringify(answer)}'` : "exec /bin/sleep 60"} ;;`)
+      yield* Effect.promise(() => writeFile(join(dir, "claude"), `#!/bin/sh
+if [ "$1" != auth ]; then
+  echo "turn $ANTHROPIC_API_KEY" >> '${log}'
+  echo '{"type":"result","is_error":false,"duration_ms":1}'
+  exit
+fi
+echo "asked $ANTHROPIC_API_KEY" >> '${log}'
+case $(($(/usr/bin/wc -l < '${log}'))) in ${says.join(" ")} esac
+`))
+      yield* Effect.promise(() => chmod(join(dir, "claude"), 0o755))
+      const events = yield* Stream.runCollect(claudeTurn("hello", process.cwd(), ["claude"], 0, undefined, { PATH: dir, ANTHROPIC_API_KEY: "never" }, ["4 seconds", "4 seconds"]))
+      return { last: events.at(-1), log: (yield* Effect.promise(() => readFile(log, "utf8"))).trim().split("\n").map((line) => line.trim()) }
+    })
+    const yes = { loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty" }
+    const [asked, turn] = ["asked", "turn"]
+    expect(yield* run(yes)).toMatchObject({ last: { _tag: "done", ok: true }, log: [asked, turn] })
+    expect(yield* run(undefined, yes)).toMatchObject({ last: { _tag: "done", ok: true }, log: [asked, asked, turn] })
+    const silent = yield* run(undefined, undefined)
+    expect(silent).toMatchObject({ last: { _tag: "failed", reason: expect.stringContaining("Claude Code didn't answer") }, log: [asked, asked] })
+    expect(JSON.stringify(silent.last)).not.toMatch(/isn't connected|Connect your plans/)
+    // A no is asked once. An API key is a no too.
+    for (const no of [{ loggedIn: false, authMethod: "none" }, { ...yes, authMethod: "api_key" }])
+      expect(yield* run(no)).toMatchObject({ last: { _tag: "failed", reason: expect.stringContaining("Claude isn't connected to your plan") }, log: [asked] })
+  }), 60_000)
 
 // A stand-in for the CLI: a Node script that reads the prompt and acts as told.
 // "--" hands the arguments the server adds, such as --resume, to the script instead of Node.

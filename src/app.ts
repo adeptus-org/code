@@ -3,7 +3,7 @@ import { FormAction, Route, type QueryContext } from "@adeptus/core"
 import { App, Form, NavigationStatus, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { type Line, type Mark, railOf, type Row, tallyOf } from "./events"
 import { byHealth, fixable, foldedOf, groupsOf, heldReason, isIn, requestsOf, spentBy, tabsOf, tabState, tokenCount, tokenWords, took, troubleOf, untilNext, workedBy, workTime, type Crew, type Group, type Need, type Spent } from "./groups"
-import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
+import { actions, Button, buttonLink, choice, choices, codeBlock, ConfirmDialog, Dialog, dialogForm, disclosure, Drawer, hint, HoverCard, icon, IconButton, iconLink, type IconName, keycap, menuGroup, nothingOpen, notice, notMerged, panelHead, Press, radio, spacer, split, tabs, TextField, TextInput, tile, type TileWords, toolbar, Tooltip, unseen } from "./design"
 import { firstSentence, markdown } from "./markdown"
 import { goalsNow, isRun, stepNames, stepsOf, type PlannedStep } from "./plan"
 import { Palette, PickBeside } from "./palette"
@@ -52,7 +52,7 @@ import {
   type Worktree,
 } from "./threads"
 import { Dictation, tellPlan, VoiceBar, VoiceButton } from "./voice"
-import { type Anchor, anchorAt, type Block, Left, nowhere, scrollFor } from "./place"
+import { type Anchor, anchorAt, type Block, foldsAfter, isOpen, Left, nowhere, scrollFor } from "./place"
 
 /** The reads the browser fetches from the server; the generated entries wire them. */
 export const queries = [workspaceEndpoint, threadEndpoint, plansEndpoint, actionsEndpoint, mergedEndpoint] as const
@@ -459,8 +459,9 @@ const Composer = Page.component(
         "div",
         { class: "controls", key: "controls" },
         modelPicker(ui, { at: props.at, model, effort, providers: props.providers, onModel: choose.model, onEffort: choose.effort }),
-        // They go to a next line together.
-        ui.el("div", { class: "ends", key: "ends" }, microphone, ...(props.stop !== undefined ? [
+        // They go to a next line together. The microphone is last: what stands before it changes when a turn
+        // ends or words arrive, and it must stay under the pointer that is about to press it again.
+        ui.el("div", { class: "ends", key: "ends" }, ...(props.stop !== undefined ? [
           ui.el("input", { key: "mode", type: "hidden", name: "mode", value: mode }),
           // Only once there is something to send.
           Button(ui, { ...send, key: "send", look: "text", text: [pending ? "Sending…" : "Send", hint(ui, "↵")], attrs: props.intent }),
@@ -469,7 +470,7 @@ const Composer = Page.component(
             Button(ui, { ...send, look: "split", icon: mark, text: label, end: [hint(ui, "↵", true)],
               attrs: { "aria-label": pending ? "Starting" : `Send in ${label} mode`, ...props.intent } }),
             choices(ui, { look: "split", label: "Change mode", group: "Mode" }, ...modeOptions.map(({ value, label, icon, about }) =>
-              choice(ui, { id: props.at + "mode", name: "mode", value, label, about, icon, chosen: value === mode, onChoose: choose.mode }))))])),
+              choice(ui, { id: props.at + "mode", name: "mode", value, label, about, icon, chosen: value === mode, onChoose: choose.mode }))))]), microphone),
       ), said]),
     )
   },
@@ -1819,9 +1820,59 @@ const droppedIn = (turn: TurnState, doc: Document) => {
 /** Calls `look` whenever elements of `area` come or go. */
 const whenChanged = (area: Element, look: () => void, signal: AbortSignal) => {
   const changed = new MutationObserver(look)
-  changed.observe(area, { childList: true, subtree: true })
+  changed.observe(area, { childList: true, subtree: true, characterData: true })
   signal.addEventListener("abort", () => changed.disconnect())
 }
+
+/** How long, in milliseconds, an answer has to stand in its place before it can be given. */
+const moment = 600
+/** Marks a button that answers a request or starts work, for `holdEarly`. */
+const answering = { "data-answer": "" }
+/** What is said when it holds a press back. */
+const heldPress = "This only just appeared here, so nothing was sent. Press again."
+/** When the finger or mouse button that is making a click went down. */
+const pressIn = new WeakMap<Document, { at?: number | undefined }>()
+const pressOf = (doc: Document) => {
+  const known = pressIn.get(doc)
+  if (known) return known
+  const press: { at?: number | undefined } = {}
+  const forget = () => { press.at = undefined }
+  // They stay as long as the document: a press can begin before what it ends on is there.
+  doc.addEventListener("pointerdown", ({ timeStamp }) => { press.at = timeStamp }, { capture: true })
+  doc.addEventListener("pointercancel", forget)
+  doc.addEventListener("click", forget)
+  pressIn.set(doc, press)
+  return press
+}
+/** Holds back a press on an answer of `area` that came to its place a moment ago, or after the press
+ * began: it was meant for what stood there before. An answer also comes to a place when `list`, which
+ * scrolls in `scroller`, changes around it. Redrawing it where it is doesn't count. Answers with what
+ * to call when the area shows again. */
+const holdEarly = (area: HTMLElement, list: Element, scroller: Element, signal: AbortSignal) => {
+  const press = pressOf(area.ownerDocument)
+  const place = () => {
+    const answer = area.querySelector("[data-answer]")
+    return answer ? answer.getBoundingClientRect().top + scroller.scrollTop : undefined
+  }
+  let [since, placed] = [performance.now(), place()]
+  const renew = () => { since = performance.now() }
+  whenChanged(list, () => {
+    const now = place()
+    if (now !== undefined && (placed === undefined || Math.abs(now - placed) > 1)) renew()
+    placed = now
+  }, signal)
+  area.addEventListener("click", (event) => {
+    if (!(event.target as Element).closest("[data-answer]")) return
+    // A key's click, and most screen readers', has no pointer behind it.
+    const at = event.detail > 0 ? press.at ?? event.timeStamp : event.timeStamp
+    if (at - since < moment) event.preventDefault()
+  }, { capture: true, signal })
+  return renew
+}
+/** The presses that `holdEarly` held back. */
+const heldPresses = (area: HTMLElement) => Stream.fromEventListener<MouseEvent>(area, "click").pipe(
+  Stream.filter((event) => event.defaultPrevented && (event.target as Element).closest("[data-answer]") !== null))
+
 export const trackPaneFocus = (element: HTMLElement, turn: TurnState, signal: AbortSignal) => {
   const remember = () => {
     const active = element.ownerDocument.activeElement
@@ -1837,15 +1888,22 @@ export const trackPaneFocus = (element: HTMLElement, turn: TurnState, signal: Ab
     press = event
     typedAt.set(turn, performance.now())
   }, { signal })
+  // A key can also press nothing here, such as the Escape that cancels a recording. Space makes its click
+  // right after this event.
+  element.ownerDocument.addEventListener("keyup", () => setTimeout(() => { if (press?.type === "keydown") press = undefined }), { signal })
   element.addEventListener("pointerdown", (event) => { press = event }, { signal })
+  // Before the control's own handler, which can take it away at once.
   element.addEventListener("click", ({ target }) => {
+    // A press makes one click. The next click can come without any.
+    const by = press
+    press = undefined
     const control = (target as Element).closest("button, a")
     if (!control) return
     // TalkBack can press as a mouse does, but without pressure.
-    const plain = press && control.contains(press.target as Node) && (!("pointerType" in press) || press.pointerType === "mouse" && press.pressure > 0)
+    const plain = by && control.contains(by.target as Node) && (!("pointerType" in by) || by.pointerType === "mouse" && by.pressure > 0)
     if (plain) touched.delete(control)
     else touched.add(control)
-  }, { signal })
+  }, { capture: true, signal })
   // Some browsers blur a node as it is removed. Distinguish that from leaving it voluntarily.
   element.addEventListener("focusout", () => queueMicrotask(() => {
     if (focused.get(turn)?.isConnected) remember()
@@ -1944,11 +2002,15 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
         }
         unseen?.addEventListener("finish", show)
         const arrived = () => past() + 1 >= Number(element.dataset.turns)
-        /** Shows it a moment after the log's last turn came, which can still be about to end. */
-        const showSoon = (ms: number) => {
-          if (!unseen || !arrived()) return
-          if (ended()) return show()
-          rest ??= setTimeout(show, ms)
+        /** Shows it in a moment, given whether it is at its place. The log's last turn can still be about to end. Once
+         * it has, nothing may have changed for a moment: as a turn goes into the history, the newest is
+         * still drawn as that one for a frame. */
+        const showSoon = (there: boolean) => {
+          if (!unseen) return
+          if (there && !(arrived() && ended())) return void (rest ??= setTimeout(show, 100))
+          // The rest of the log can still make room below. Once it is all here and nothing more comes, it can't.
+          clearTimeout(rest)
+          rest = arrived() ? setTimeout(show, there ? 30 : 200) : undefined
         }
         const free = () => {
           if (kept === undefined || unseen) return
@@ -1960,18 +2022,13 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           atEnd = false
           // Another part of the page is in its place, as on a phone.
           if (element.clientHeight === 0) return
-          for (const [name, fold] of foldsIn(element, kept.turn)) if (kept.open?.includes(name)) fold.open = true
           const end = kept.turn > turns ? element.scrollHeight - element.scrollTop : blocksIn(element, kept.turn + 1).find(({ shown }) => shown)?.top ?? element.scrollHeight - element.scrollTop
           const by = scrollFor(kept, blocksIn(element, kept.turn), end)
           const to = by === undefined ? undefined : element.scrollTop + by
           if (to !== undefined) element.scrollTop = to
           placed = element.scrollTop
           height = element.scrollHeight
-          if (!unseen) return
-          if (to !== undefined && Math.abs(placed - Math.max(0, to)) < 2) return show()
-          // The rest of the log can still make room below. Once it is all here and nothing more comes, it can't.
-          clearTimeout(rest)
-          if (arrived()) rest = setTimeout(show, 200)
+          showSoon(to !== undefined && Math.abs(placed - Math.max(0, to)) < 2)
         }
         /** Keeps where the reader is now. */
         const leaveHere = () => {
@@ -1980,8 +2037,19 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           const exchanges = [...element.querySelector(":scope > .history")?.children ?? []]
           const at = exchanges.findIndex((exchange) => exchange.getBoundingClientRect().bottom > top)
           const turn = at < 0 ? exchanges.length + 1 : at + 1
-          const anchor = atEnd ? undefined : anchorAt(turn, blocksIn(element, turn))
-          leave({ anchor: anchor && { ...anchor, open: foldsIn(element, turn).filter(([, fold]) => fold.open).map(([name]) => name) } })
+          leave({ anchor: atEnd ? undefined : anchorAt(turn, blocksIn(element, turn)) })
+        }
+        /** What each fold on the page was when it was last set to how the reader had it. A turn is drawn anew
+         * as it goes into the history, and an element can be used again for the next turn. */
+        const set = new WeakMap<HTMLDetailsElement, string>()
+        const unfold = () => {
+          for (const turn of new Set([...(left.folds ?? []).map(({ turn }) => turn), past() + 1])) for (const [name, fold] of foldsIn(element, turn)) {
+            const [was, is] = [set.get(fold), turn + "/" + name]
+            if (was === is) continue
+            set.set(fold, is)
+            const open = isOpen(left.folds, { turn, name })
+            if (open || was !== undefined) fold.open = open
+          }
         }
         const toLinked = () => {
           turns = past()
@@ -1991,7 +2059,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           if (turn) element.scrollTop += turn.getBoundingClientRect().top - element.getBoundingClientRect().top - 16
           placed = element.scrollTop
           atEnd = false
-          showSoon(100)
+          if (arrived()) showSoon(true)
           if (!turn) return
           leaveHere()
           if (link && !left.links.includes(link)) leave({ links: [...left.links, link].slice(-20) })
@@ -2016,7 +2084,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
             ? element.scrollTop + answer.getBoundingClientRect().top - element.getBoundingClientRect().top - 16
             : element.scrollHeight
           placed = element.scrollTop
-          showSoon(100)
+          if (arrived()) showSoon(true)
           if (left.anchor) leave({ anchor: undefined })
         }
         // A scroll is the reader's when it follows their wheel, touch, key or pointer, or when the
@@ -2032,20 +2100,33 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           holding = down
           if (down) free()
         }
+        /** The reader went to where they are now, or changed what is there. */
+        const stay = () => {
+          atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 80
+          linked = 0
+          leaveHere()
+          leave({ read: ended() ? past() + 1 : 0 })
+        }
         const onScroll = () => {
           if (Math.abs(element.scrollTop - placed) > 1 && !unseen && element.clientHeight > 0 && (byReader || holding || element.scrollHeight === height)) {
             free()
-            atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 80
-            linked = 0
-            leaveHere()
-            leave({ read: ended() ? past() + 1 : 0 })
+            stay()
           }
           byReader = false
           height = element.scrollHeight
         }
-        // What the reader unfolds is part of where they are.
-        const onToggle = () => {
-          if (!kept && !unseen && !linked && !atEnd) leaveHere()
+        // What the reader unfolds is part of where they are. What the page unfolded for them is as they had it.
+        const onToggle = ({ target }: Event) => {
+          if (!(target instanceof HTMLDetailsElement)) return
+          const exchange = target.closest(".exchange")
+          const turn = exchange ? [...exchange.parentElement!.children].indexOf(exchange) + 1 : past() + 1
+          const name = foldsIn(element, turn).find(([, fold]) => fold === target)?.[0]
+          if (name === undefined || isOpen(left.folds, { turn, name }) === target.open) return
+          set.set(target, turn + "/" + name)
+          leave({ folds: foldsAfter(left.folds, { turn, name }, target.open) })
+          if (unseen || element.clientHeight === 0) return
+          free()
+          stay()
         }
         const inputs = [
           ["wheel", reader],
@@ -2055,7 +2136,10 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           ["pointerup", hold(false)],
           ["pointercancel", hold(false)],
         ] as const
-        const grown = new MutationObserver(toEnd)
+        const grown = new MutationObserver(() => {
+          unfold()
+          toEnd()
+        })
         // Also when the pane is shown, such as the phone's Beside tab: while hidden it had no height.
         let hidden = element.clientHeight === 0
         const resized = new ResizeObserver(() => {
@@ -2082,6 +2166,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           followLink()
         }
         window.navigation?.addEventListener("currententrychange", followEntry)
+        unfold()
         toEnd()
         return () => {
           show()
@@ -2102,15 +2187,19 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
 
 // ---------------------------------------------------------------- Dock
 
-/** Whether nothing else is open that a key would be meant for. */
-const nothingOpen = (doc: Document) =>
-  Array.from(doc.querySelectorAll("details[open] > .menu, .hover-card, .tooltip, [role='dialog'], [role='alertdialog']")).every((element) => element.getClientRects().length === 0 || element.closest("[inert]"))
+interface DockState {
+  /** What the dock asked when it held back an Enter or a press, so that it says so until that is answered. */
+  readonly asks: string
+  readonly by: "key" | "press"
+  /** Whether the number keys answer nothing, since the pane's name has the focus of a touched control. */
+  readonly quiet: boolean
+}
 
 /** The dock's keys, and its focus. Escape stops the turn, and a number presses the answer it marks.
  * `shows` changes with what the dock asks: when a control that had focus went away with the last one,
  * focus moves to the new text field, where a key that is being typed can't approve anything. After a
  * touch it moves to the pane's name instead, which opens no keyboard, and a number approves nothing there. */
-const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: string; readonly hold: (shows: string) => Effect.Effect<void> }>()((dock, { pane, shows, hold }, _, signal) =>
+const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: string; readonly update: (change: (state: DockState) => DockState) => Effect.Effect<void> }>()((dock, { pane, shows, update }, _, signal) =>
   Effect.gen(function* () {
     const turn = yield* turnIn(pane)
     const doc = dock.ownerDocument
@@ -2132,6 +2221,16 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
     whenChanged(dock, () => {
       if (field?.isConnected !== false) refocus()
     }, signal)
+    const renew = holdEarly(dock, dock, dock, signal)
+    // On a phone, a tab shows a pane whose request may have come long before.
+    let seen = true
+    const shown = new IntersectionObserver((entries) => {
+      const now = entries.at(-1)!.isIntersecting
+      if (now && !seen) renew()
+      seen = now
+    })
+    shown.observe(dock)
+    signal.addEventListener("abort", () => shown.disconnect())
     let since = performance.now()
     // Someone may still be typing a message when a request takes its place. Until they pause, the first
     // Enter doesn't send the rest of it as the answer. The dock then says so, and the next one does.
@@ -2154,11 +2253,13 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
       const active = doc.activeElement
       // An answer needs a moment without any key, whatever that key was. Someone who presses the same
       // one again and again hasn't read it, and in "V1" or "16px" the "1" is no answer.
-      const rested = performance.now() - since > 600
+      const rested = performance.now() - since > moment
       since = performance.now()
       // With two threads on screen, a key is for the one that has focus.
       const mine = section.contains(active) || (active?.contains(section) && !doc.querySelector(".panes[data-split]"))
       if (!mine || event.defaultPrevented || event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !nothingOpen(doc)) return
+      // The first Escape cancels a recording, wherever it is. See `Dictation`.
+      if (event.key === "Escape" && doc.querySelector(".voice-cancel")) return
       if (event.key === "Escape") return dock.querySelector<HTMLButtonElement>("button:is(.stop, .halt)")?.click()
       if (active && (parked.has(active) || active.matches("input:not([type='hidden']), textarea, select, [contenteditable]"))) return
       const answer = dock.querySelector<HTMLButtonElement>(`button[data-digit="${CSS.escape(event.key)}"]`)
@@ -2166,14 +2267,20 @@ const dockKeys = Page.ref<HTMLElement, { readonly pane: Pane; readonly shows: st
       // The answer was on screen long enough to be read, and all of what it approves is.
       if (answer && rested && inView(answer) && (command === null || inView(command))) answer.click()
     }, { signal })
-    if (field?.matches("input")) yield* Stream.fromEventListener<KeyboardEvent>(field, "keydown").pipe(
-      Stream.filter((event) => event.key === "Enter" && event.defaultPrevented),
-      Stream.runForEach(() => hold(shows)))
+    const enters = field?.matches("input") ? Stream.fromEventListener<KeyboardEvent>(field, "keydown").pipe(
+      Stream.filter((event) => event.key === "Enter" && event.defaultPrevented)) : Stream.empty
+    const hold = (by: DockState["by"]) => () => update((state) => ({ ...state, asks: shows, by }))
+    const quieted = Stream.mergeAll([Stream.succeed(null), Stream.fromEventListener(doc, "focusin"), Stream.fromEventListener(doc, "focusout")], { concurrency: "unbounded" }).pipe(
+      Stream.map(() => doc.activeElement !== null && parked.has(doc.activeElement)),
+      Stream.changes,
+      Stream.map((quiet) => update((state) => state.quiet === quiet ? state : { ...state, quiet })))
+    yield* Stream.mergeAll([Stream.map(enters, hold("key")), Stream.map(heldPresses(dock), hold("press")), quieted], { concurrency: "unbounded" }).pipe(
+      Stream.runForEach((change) => change))
   }),
 )
 
-/** The key that presses an answer. */
-const pressedBy = (digit: number) => ({ "data-digit": String(digit), "aria-keyshortcuts": String(digit) })
+/** The key that presses an answer. While the keys are `quiet`, no screen reader names it. */
+const pressedBy = (digit: number, quiet: boolean) => ({ "data-digit": String(digit), ...(!quiet && { "aria-keyshortcuts": String(digit) }) })
 
 /** The dock's last row: words of one's own. */
 const ownWords = (ui: Page.TemplateUI, { id, placeholder, busy, intent }: { readonly id: string; readonly placeholder: string; readonly busy: boolean; readonly intent: Intent<"answer" | "reply" | "replyBeside"> }) =>
@@ -2237,11 +2344,15 @@ interface Asking {
   readonly strip: ReadonlyArray<Page.TemplateNode>
   readonly busy: boolean
   readonly said: string
+  /** What it says of a press that it held back. That stands above the answers: below them, it would push
+   * them up under the finger that presses again. */
+  readonly early: string
+  readonly quiet: boolean
 }
 
 /** A question, or a command that was held back, with its answers. Every control posts `answer`, which
  * names what it answers and the thread that asked. */
-const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: ThreadSummary, ask: Ask, { helper, more, strip, busy, said }: Asking) => {
+const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: ThreadSummary, ask: Ask, { helper, more, strip, busy, said, early, quiet }: Asking) => {
   const { question, recommended, others, command } = ask
   const [title, about] = parted(question)
   const waiting = more ? [ui.el("small", { class: "more" }, `${more} more ${more === 1 ? "waits" : "wait"}`)] : []
@@ -2252,18 +2363,19 @@ const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: Threa
   const answers = [recommended, ...others].map((text, index) =>
 {
     const key = keycap(ui, String(index + 1))
-    const button = { id: `${pane}-answer-${index}`, submit: true, busy, attrs: { ...answer, ...pressedBy(index + 1) } }
+    const button = { id: `${pane}-answer-${index}`, submit: true, busy, attrs: { ...answer, ...answering, ...pressedBy(index + 1, quiet) } }
     return form(String(index), ui.el("input", { type: "hidden", name: "prompt", value: text }), command !== undefined
       ? Button(ui, { ...button, wide: true, text: index === 0 ? "Approve" : "Don't run it", end: [key] })
       : Press(ui, { ...button, attrs: { ...button.attrs, class: index === 0 ? "option main" : "option" },
         content: [key, ui.el("span", { class: "words" }, text), ...(index === 0 ? [ui.el("small", {}, "Recommended")] : [])] }))
   })
   // Keyed by the request, so that words written for one never stand in the next one's field.
-  return ui.el("section", { class: "dock", key: `ask-${thread.id}-${thread.askedAt}`, "aria-label": command === undefined ? "Question" : "Approval" },
+  return ui.el("section", { class: "dock", key: `ask-${thread.id}-${thread.askedAt}`, "aria-label": command === undefined ? "Question" : "Approval", ...(quiet && { "data-quiet": "" }) },
     ...strip,
     command === undefined ? dockHead(ui, "question", title, [helper && helper + " asks this.", about].filter(Boolean).join(" "), ...waiting)
       : dockHead(ui, "approval", helper ? `Run this command for ${helper}?` : "Run this command?", question, ...waiting),
     ...(command === undefined ? [] : [codeBlock(ui, unbroken(ui, command))]),
+    notice(ui, early, { tone: "note", class: "early" }),
     ui.el("div", { class: command === undefined ? "options" : "decide" }, ...answers),
     // Nothing failed: it only asks for one more Enter.
     notice(ui, said, said === heldEnter ? { tone: "note" } : {}),
@@ -2273,7 +2385,7 @@ const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: Threa
 /** A turn that failed: try again, on another model if this one ran out, or say something else. */
 const FailedDock = Page.component(
   { state: () => ({ model: null as Model | null, effort: null as Effort | null }) },
-  ({ reason, busy, said, ...props }: DockProps & { readonly reason: string; readonly busy: boolean; readonly said: string }, _services, ui) => {
+  ({ reason, busy, said, early, ...props }: DockProps & { readonly reason: string; readonly busy: boolean; readonly said: string; readonly early: string }, _services, ui) => {
     const { pane, thread } = props
     const model = pinnedModel(ui.state.value.model ?? thread.model)
     const effort = effortOn(model, ui.state.value.effort ?? thread.effort ?? defaultEffort)
@@ -2284,8 +2396,9 @@ const FailedDock = Page.component(
       ui.el("form", { method: "post" },
         threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "mode", value: thread.mode }),
         ui.el("input", { type: "hidden", name: "model", value: model }), ui.el("input", { type: "hidden", name: "effort", value: effort }),
+        notice(ui, early, { tone: "note", class: "early" }),
         ui.el("div", { class: "dock-acts" },
-          Button(ui, { id: pane + "-retry", submit: true, icon: "sync", text: "Try again", busy, attrs: { ...props.retry, form: pane + "-retry-form" } }),
+          Button(ui, { id: pane + "-retry", submit: true, icon: "sync", text: "Try again", busy, attrs: { ...props.retry, ...answering, form: pane + "-retry-form" } }),
           modelPicker(ui, {
             at: pane + "-failed-", form: pane + "-retry-form", model, effort, providers: props.providers,
             onModel: (model) => ui.state.update((s) => ({ ...s, model })),
@@ -2375,7 +2488,7 @@ const HelperEnd = Page.component(
   },
 )
 
-const heldDock = (ui: Page.TemplateUI, { pane, thread, retry, reply, changes }: DockProps, busy: boolean, said: string) => {
+const heldDock = (ui: Page.TemplateUI, { pane, thread, retry, reply, changes }: DockProps, busy: boolean, said: string, early: string) => {
   const { detail = "" } = thread.worktree ?? {}
   const { checked, about } = heldBy(thread.worktree ?? {})
   return ui.el("section", { class: "dock", key: "held", "aria-label": "Merge" },
@@ -2385,8 +2498,9 @@ const heldDock = (ui: Page.TemplateUI, { pane, thread, retry, reply, changes }: 
     ui.el("form", { method: "post" },
       threadField(ui, thread.id),
       ...(["mode", "model", "effort"] as const).map((name) => ui.el("input", { type: "hidden", name, value: thread[name] ?? defaultEffort })),
+      notice(ui, early, { tone: "note", class: "early" }),
       ui.el("div", { class: "dock-acts" },
-        Button(ui, { id: pane + "-fix", submit: true, look: "main", text: fixable(detail) ? "Fix it and merge" : "Try the merge again", busy, attrs: { ...retry, form: pane + "-retry-form" } }),
+        Button(ui, { id: pane + "-fix", submit: true, look: "main", text: fixable(detail) ? "Fix it and merge" : "Try the merge again", busy, attrs: { ...retry, ...answering, form: pane + "-retry-form" } }),
         buttonLink(ui, { href: changes, text: "View changes" })),
       notice(ui, said),
       ownWords(ui, { id: pane + "-own-fix", placeholder: "Or say what to do instead", busy, intent: reply })))
@@ -2434,8 +2548,7 @@ const Dock = Page.component(
       replied: services.router.form(pane === "main" ? reply : replyBeside),
       stopped: services.router.form(pane === "main" ? stop : stopBeside),
     }),
-    // What the dock asked when it held back an Enter.
-    state: () => "",
+    state: (): DockState => ({ asks: "", by: "key", quiet: false }),
   },
   (props: DockProps, _services, ui, { prompt, status, steps, elapsed, answered, retried, replied, stopped }) => {
     const { pane, thread } = props
@@ -2469,8 +2582,10 @@ const Dock = Page.component(
     // A helper can also wait for someone's answer, which would start it again.
     const waits = props.lead !== undefined && !running && thread.state !== "running" && thread.pulse?.health.word === "Waiting"
     const stoppable = running || waiting !== "" || merging || waits
-    const asks = shows === "ask" ? request!.id + JSON.stringify(request!.ask) : shows + thread.turns + (shows === "bar" && stoppable ? "stop" : "")
-    const said = [ui.state.value === asks && !busy ? heldEnter : "", answers ? refusalOf(answered) : "", mine(retried) ? refusalOf(retried) : ""].filter(Boolean).join(" ")
+    const asks = shows === "ask" ? request!.id + request!.askedAt + JSON.stringify(request!.ask) : shows + thread.turns + (shows === "bar" && stoppable ? "stop" : "")
+    const held = ui.state.value.asks === asks && !busy ? ui.state.value.by : undefined
+    const early = held === "press" ? heldPress : ""
+    const said = [held === "key" ? heldEnter : "", answers ? refusalOf(answered) : "", mine(retried) ? refusalOf(retried) : ""].filter(Boolean).join(" ")
     const otherStop = "input" in stopped && ((stopped.input.thread !== undefined && stopped.input.thread !== thread.id)
       || (stopped.input.turns !== undefined && stopped.input.turns !== String(thread.turns)))
     const notStopped = stoppable && !otherStop ? refusalOf(stopped) : ""
@@ -2494,7 +2609,7 @@ const Dock = Page.component(
       : thread.worktree?.state === "merged" ? [ui.el("div", { class: "strip", key: "strip", "data-tone": "merged" }, icon(ui, "gitMerge"),
         ui.el("strong", {}, thread.worktree.target ? "Merged into " + thread.worktree.target : "Merged"), spacer(ui), ui.el("code", {}, thread.worktree.detail ?? ""))]
       : []
-    return ui.el("div", { class: "composer-area", ref: dockKeys({ pane, shows: asks, hold: ui.state.set }) },
+    return ui.el("div", { class: "composer-area", ref: dockKeys({ pane, shows: asks, update: ui.state.update }) },
       unseen(ui, announced, true),
       ui.el("form", { id: stopping.form, method: "post", hidden: true }, ...(pane === "side" ? [threadField(ui, thread.id)] : []),
         ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) })),
@@ -2503,12 +2618,12 @@ const Dock = Page.component(
         Match.when("bar", () => HelperBar(ui, { key: "bar", thread, lead: props.lead!, asks: trouble === "question" || trouble === "approval",
           stop: stoppable ? stopButton("plain", "halt") : undefined })),
         Match.when("ask", () => askDock(ui, props, request!, request!.ask!, {
-          helper: request!.id === thread.id ? undefined : titleOf(request!.title), more: requests.length - 1, busy, said, strip: running || waiting ? strip : [],
+          helper: request!.id === thread.id ? undefined : titleOf(request!.title), more: requests.length - 1, busy, said, early, quiet: ui.state.value.quiet, strip: running || waiting ? strip : [],
         })),
-        Match.when("failed", () => FailedDock(ui, { ...props, key: "failed" + thread.turns, reason: problem(status) || thread.failure || "", busy, said: said || (own ? refusalOf(replied) : "") })),
+        Match.when("failed", () => FailedDock(ui, { ...props, key: "failed" + thread.turns, reason: problem(status) || thread.failure || "", busy, early, said: said || (own ? refusalOf(replied) : "") })),
         Match.when("checking", () => ui.el("section", { class: "dock", key: "checking", "aria-label": "Merge" },
           dockHead(ui, "checking", "Checking and merging", "", stopButton("text", "stop")), mergeSteps(ui, mergingOf(thread), true))),
-        Match.when("held", () => heldDock(ui, props, busy, said || (own ? refusalOf(replied) : ""))),
+        Match.when("held", () => heldDock(ui, props, busy, said || (own ? refusalOf(replied) : ""), early)),
         Match.when("message", () => ui.el("form", { method: "post", class: "dock", key: "message" },
           ...(pane === "side" ? [threadField(ui, thread.id)] : []),
           ...(!writing ? []
@@ -2725,11 +2840,16 @@ const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "lates
     const saved = Option.getOrUndefined(Option.flatMap(readStored(key), decodeDraft))
     let submitted = refused ? undefined : saved?.submitted
     if (saved?.submitted !== submitted) saveStored(key, JSON.stringify({ ...saved, submitted }))
-    // A start leaves New thread before its message box hears that it worked.
+    // A start can leave New thread before its message box hears that it worked. If the box hears first, it
+    // is empty by now, and `Dictation` knows what it sent.
     if (id !== newDraft) {
       const begun = Option.getOrUndefined(Option.flatMap(readStored("adeptus-code:draft:" + newDraft), decodeDraft))
       const left = begun && leftOf(begun, { turns, latest })
-      if (left !== undefined) saveStored("adeptus-code:draft:" + newDraft, left && JSON.stringify({ ...begun, text: left, submitted: undefined }))
+      if (left !== undefined) {
+        saveStored("adeptus-code:draft:" + newDraft, left && JSON.stringify({ ...begun, text: left, submitted: undefined }))
+        // What was being said there was for this thread.
+        yield* Effect.flatMap(Dictation, ({ move }) => move(newDraft, id))
+      } else if (turns === 1) yield* Effect.flatMap(Dictation, ({ began }) => began(newDraft, id, latest))
     }
     let known = saved?.known
     const write = () => {
@@ -2744,6 +2864,7 @@ const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "lates
     if (submitted && saved?.turns !== undefined && (waits || accepted?.trim() === submitted.trim() || (turns > saved.turns && latest === submitted.trim()))) {
       if (!field.value) field.value = saved.text
       if (field.value.startsWith(submitted)) field.setRangeText("", 0, submitted.length, "preserve")
+      if (id === newDraft) yield* Effect.flatMap(Dictation, ({ starts }) => starts(submitted!))
       submitted = undefined
       write()
       field.dispatchEvent(new Event("input", { bubbles: true }))
@@ -2870,6 +2991,7 @@ const planCard = (provider: Provider) =>
         Match.when("missing", () => [ui.el("p", {}, `${tool} runs ${name} and isn't installed on this computer. `, ui.el("a", { href: install, target: "_blank", rel: "noreferrer" }, "Install " + tool), ", then restart this app.")]),
         Match.when("connected", () => [ui.el("p", {}, `${name} models run on your plan.`)]),
         Match.when("disconnected", () => [ui.el("p", {}, `Sign in with the account that has your ${name} plan.`), start("Connect " + name)]),
+        Match.when("unanswered", () => [ui.el("p", {}, `${tool} didn't say whether it is signed in. This computer may be busy. Reload the page to ask again.`), start("Connect " + name)]),
         Match.when("connecting", () => [
           ...(account.url === undefined ? [ui.el("p", {}, "Getting the sign-in link… ", ui.el("a", { class: "no-js-only", href: "/connect" }, "Show it"))] : [
             ui.el("p", {}, ui.el("a", { href: account.url, target: "_blank", rel: "noreferrer" }, `Open the ${name} sign-in page`),
@@ -2887,7 +3009,7 @@ const planCard = (provider: Provider) =>
       )
       return ui.el("section", { class: "plan", ref: keepFocus(), "data-state": account.state, "aria-labelledby": provider + "-plan" },
         ui.el("h2", { id: provider + "-plan", tabindex: "-1" }, name, ui.el("span", { class: "plan-state", role: "status" },
-          { missing: "Not installed", disconnected: "Not connected", connecting: "Waiting for you", connected: "Connected" }[account.state])),
+          { missing: "Not installed", disconnected: "Not connected", unanswered: "No answer", connecting: "Waiting for you", connected: "Connected" }[account.state])),
         ...steps,
         notice(ui, refusal || unsent || account.error || ""),
       )
@@ -2913,11 +3035,19 @@ export const connectPage = Page.define({
   },
 })
 
+/** The presses of an inbox item that come too early. The list closes up when one above it is answered. */
+const inboxPresses = Page.ref<HTMLElement, { readonly asks: string; readonly hold: (asks: string) => Effect.Effect<void> }>()((item, { asks, hold }, _, signal) => {
+  holdEarly(item, item.closest(".inbox")!, item.closest(".fresh")!, signal)
+  return heldPresses(item).pipe(Stream.runForEach(() => hold(asks)))
+})
+
 /** One thread that waits for the user, with the answers its agent offers. */
 const InboxItem = Page.component(
   {
     uses: { status: RouterStatus },
     follows: ({ status }) => ({ run: status.form(answer) }),
+    // What it asked when it held back a press.
+    state: () => "",
   },
   ({ thread, href, intent }: { readonly thread: ThreadSummary; readonly href: string; readonly intent: Intent<"answer"> }, _services, ui, { run }) => {
     const { question, recommended, others, command } = thread.ask ?? { question: "", recommended: "Try again from where you stopped.", others: [], command: undefined }
@@ -2926,13 +3056,15 @@ const InboxItem = Page.component(
       : run._tag === "Invalid" ? run.issues.map(({ message }) => message).join(" ") : ""
     // An answer starts a turn, and a thread runs one at a time.
     const busy = thread.state === "running" || (mine && run._tag === "Pending")
+    const asks = `${thread.turns} ${thread.askedAt} ${JSON.stringify(thread.ask)}`
+    const early = !said && !busy && ui.state.value === asks
     const form = (key: string, ...controls: ReadonlyArray<Page.TemplateNode>) =>
       ui.el("form", { key, method: "post", class: "answer" }, threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "question", value: question }),
         ...(command === undefined ? [] : [ui.el("input", { type: "hidden", name: "command", value: command })]), ...controls)
-    const button = (key: string, look: "main" | "plain", text: string) => Button(ui, { id: `answer-${thread.id}-${key}`, submit: true, look, text, disabled: busy, attrs: intent })
+    const button = (key: string, look: "main" | "plain", text: string, attrs = {}) => Button(ui, { id: `answer-${thread.id}-${key}`, submit: true, look, text, disabled: busy, attrs: { ...intent, ...attrs } })
     const offer = (key: string, look: "main" | "plain", text: string) =>
-      form(key, ui.el("input", { type: "hidden", name: "prompt", value: text }), button(key, look, text))
-    return ui.el("section", { class: "plan ask", "aria-labelledby": "ask-" + thread.id },
+      form(key, ui.el("input", { type: "hidden", name: "prompt", value: text }), button(key, look, text, answering))
+    return ui.el("section", { class: "plan ask", "aria-labelledby": "ask-" + thread.id, ref: inboxPresses({ asks, hold: ui.state.set }) },
       ui.el("h2", { id: "ask-" + thread.id }, ui.el("a", { href }, titleOf(thread.title)), ui.el("span", { class: "plan-state" }, command !== undefined ? "Approval" : thread.ask ? "Question" : "Turn failed")),
       ui.el("p", { class: "ask-text" }, question || thread.preview || "The agent stopped with an error. Open the thread to see it."),
       ...(command === undefined ? [] : [codeBlock(ui, command)]),
@@ -2948,7 +3080,7 @@ const InboxItem = Page.component(
           placeholder: command === undefined ? "Or write your own" : "Or say what to do",
         } }),
         button("send", "plain", "Send")),
-      notice(ui, said),
+      notice(ui, early ? heldPress : said, early ? { tone: "note" } : {}),
     )
   },
 )

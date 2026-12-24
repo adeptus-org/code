@@ -611,6 +611,15 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 
 .welcome .reopen { justify-self: start; margin-top: 8px; }
 
+/* Near the middle, but by its lower edge: what the message box gains goes up, so its buttons stay under
+ * the pointer. When the window is low, the words above give way. */
+@media (min-width: 761px) {
+  .app[data-layout="sidebar"] .start { justify-content: flex-end; }
+  .app[data-layout="sidebar"] .start::after { flex: 0 0 max(0px, calc(50% - 132px)); content: ""; }
+  .app[data-layout="sidebar"] .start > .welcome { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+  .app[data-layout="sidebar"] .start > .composer-area { flex: none; }
+}
+
 .composer-area {
   width: min(760px, 100%);
   margin-inline: auto;
@@ -650,6 +659,8 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .composer:has(textarea:placeholder-shown) .ends > .send { display: none; }
 .composer [data-slot="field-error"] { padding: 0 16px 8px; }
 .dock .notice { padding: 0 16px 8px; }
+.dock .notice.early { padding: 10px 16px 0; }
+[aria-label="Approval"] > .notice.early { padding: 0 16px 10px; }
 .composer-area > .notice { padding: 0 2px 8px; }
 /* In a narrow thread the send button goes below the model, so both keep all of their words. */
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 8px 8px; }
@@ -665,7 +676,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .voice-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 @media (prefers-reduced-motion: no-preference) { .voice-dot { animation: voice-dot 1.6s ease-in-out infinite; } }
 @keyframes voice-dot { 50% { opacity: 0.3; } }
-.controls .voice-button { margin-right: 4px; }
+.controls .voice-button { margin-left: 4px; }
 .voice-button[data-on], .voice-button[data-on]:hover { color: var(--accent-text); background: var(--accent-soft); }
 .voice-button[aria-disabled="true"] { opacity: 0.55; cursor: default; }
 
@@ -701,6 +712,8 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 .option.main small { font-weight: 400; }
 .option.main .key { border-color: transparent; color: var(--accent-text); }
 .option[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+/* The number keys answer nothing now. The room stays, so that no word moves. */
+.dock[data-quiet] .key { visibility: hidden; }
 /* All of the command, since approving it approves every line. */
 .dock > .code-block { margin: 12px 16px; }
 /* Side by side while both answers fit beside their keys. */
@@ -775,7 +788,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 @media (max-width: 760px), (pointer: coarse) {
   .composer textarea { min-height: 48px; padding: 14px 18px 10px; line-height: 24px; }
   .controls { padding-top: 0; }
-  .controls .voice-button { margin-right: 0; }
+  .controls .voice-button { margin-left: 0; }
   .about { padding-top: 14px; }
   .about .helper-chip { height: 24px; }
   .about .helper-chip a { position: relative; }

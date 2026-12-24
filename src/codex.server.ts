@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline"
-import { Effect, Option, Queue, Schema, Stream } from "effect"
+import { type Duration, Effect, Option, Queue, Schema, Stream } from "effect"
 import type { Home } from "./worktree.server"
 import { agentProcess, clip, resultBlocks, standingInstructions, toolsFor } from "./agent.server"
 import { codexBrowser } from "./browser.server"
@@ -85,7 +85,8 @@ const hello = { clientInfo: { name: "adeptus_code", version: "1" } }
 const guardIn = (rpc: Option.Option.Value<ReturnType<typeof decode>>) =>
   rpc.result?.data?.flatMap(({ hooks = [] }) => hooks).find(({ key, enabled }) => key === codexGuardKey && enabled)
 
-/** The hash that this version of Codex wants for the hook, or nothing if it doesn't say. The hook
+/** The hash that this version of Codex wants for the hook. It is empty if Codex has none, and `None` if it
+ * didn't answer in time. The hook
  * must be trusted when Codex starts, so this asks a first one, which gets no prompt. */
 const guardHash = (cwd: string, env: NodeJS.ProcessEnv) => Effect.scoped(Effect.gen(function* () {
   const child = yield* agentProcess(["codex", ...codexGuard(), "app-server", "--listen", "stdio://"], cwd, 0, env)
@@ -103,7 +104,7 @@ const guardHash = (cwd: string, env: NodeJS.ProcessEnv) => Effect.scoped(Effect.
     })
     send("initialize", 1, hello)
   })
-})).pipe(Effect.timeoutOption("15 seconds"), Effect.map(Option.getOrUndefined))
+}))
 
 /** What a turn may do, as Codex is asked for it, and the sandbox it must confirm. Nobody is there to
  * approve anything, so in Build Codex's own reviewer decides what may leave the sandbox. The sandbox
@@ -118,11 +119,22 @@ const permissions = {
 export const codexTurn = (
   prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; helper?: boolean; home?: Home | undefined; replyTo?: ReadonlyArray<string>; env: Readonly<Record<string, string>> } | undefined,
   command?: ReadonlyArray<string>, grace?: number, cwd = process.cwd(), browser?: string,
+  /** How long Codex may take to tell the hash of the hook, at each try. */
+  tries: ReadonlyArray<Duration.Input> = ["15 seconds", "30 seconds"],
 ): Stream.Stream<TurnEvent> => Stream.callback<TurnEvent>(Effect.fnUntraced(function* (queue) {
   const env: NodeJS.ProcessEnv = { ...process.env, ...messaging?.env }
   delete env.OPENAI_API_KEY
   delete env.CODEX_API_KEY
-  const guard = command === undefined && messaging ? codexGuard(yield* guardHash(cwd, env)) : []
+  let guard: ReadonlyArray<string> = []
+  if (command === undefined && messaging) {
+    let hash = Option.none<string | undefined>()
+    for (const patience of tries) if (Option.isNone(hash)) hash = yield* Effect.timeoutOption(guardHash(cwd, env), patience)
+    if (Option.isNone(hash)) {
+      Queue.offerUnsafe(queue, { _tag: "failed", reason: "Codex didn't answer, so this turn did not start. This computer may be busy. Try again." })
+      return void Queue.endUnsafe(queue)
+    }
+    guard = codexGuard(hash.value)
+  }
   const available = toolsFor(choice.mode, messaging?.helper ?? false)
   const tools = available.has
   const child = yield* agentProcess(command ?? appServer(choice, cwd, guard, messaging !== undefined && tools.includes("create_thread")), cwd, grace, env)
@@ -147,7 +159,7 @@ export const codexTurn = (
   }
   const fail = (reason: string) => emit({ _tag: "failed", reason: messaging ? reason.replaceAll(messaging.token, "[redacted]") : reason })
   yield* Effect.forkScoped(Effect.delay(Effect.sync(() => {
-    if (!accepted) fail("Codex did not start the turn within 45 seconds. Check your CLI version and login.")
+    if (!accepted) fail("Codex did not start the turn within 45 seconds. This computer may be busy. Try again.")
   }), "45 seconds"))
   child.stderr.resume()
   child.on("error", () => fail("Could not start Codex. Install the Codex CLI and sign in with ChatGPT."))

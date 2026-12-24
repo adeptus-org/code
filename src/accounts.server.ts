@@ -2,14 +2,14 @@ import { execFile, type ChildProcess } from "node:child_process"
 import { accessSync, constants } from "node:fs"
 import { delimiter, join } from "node:path"
 import { createInterface } from "node:readline"
-import { Clock, Context, Effect, FiberMap, Layer, Match, Option, Schema, SubscriptionRef } from "effect"
+import { Clock, Context, type Duration, Effect, FiberMap, Layer, Match, Option, Schema, SubscriptionRef } from "effect"
 import { agentProcess } from "./agent.server"
 import type { Account, Provider } from "./threads"
 
 // Signing in runs each agent's own official login, which keeps its own credentials. This server
 // passes on the link and the code, and never sees a password or a token.
 
-export const installed = (name: string) => process.env.PATH?.split(delimiter).some((dir) => {
+export const installed = (name: string, path = process.env.PATH) => path?.split(delimiter).some((dir) => {
   try {
     accessSync(join(dir, name), constants.X_OK)
     return true
@@ -19,7 +19,7 @@ export const installed = (name: string) => process.env.PATH?.split(delimiter).so
 }) ?? false
 
 const claudeStatus = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
-  loggedIn: Schema.Literal(true), authMethod: Schema.Literal("claude.ai"), apiProvider: Schema.Literal("firstParty"),
+  loggedIn: Schema.Boolean, authMethod: Schema.optional(Schema.String), apiProvider: Schema.optional(Schema.String),
 })))
 const codexLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   id: Schema.optional(Schema.Number),
@@ -35,14 +35,37 @@ export const planEnv = () => {
   return env
 }
 
+interface Asked { readonly cwd?: string; readonly env: NodeJS.ProcessEnv; readonly patience: Duration.Input }
+/** What a program prints, or nothing when it didn't answer: it took longer than `patience`, didn't start
+ * or was killed. */
+const answerOf = ([file, ...args]: ReadonlyArray<string>, { patience, ...options }: Asked) =>
+  Effect.callback<{ readonly ok: boolean; readonly out: string; readonly err: string } | undefined>((resume) => {
+    const child = execFile(file!, args, options, (error, out, err) =>
+      resume(Effect.succeed(error !== null && typeof error.code !== "number" ? undefined : { ok: error === null, out, err })))
+    return Effect.sync(() => { child.kill() })
+  }).pipe(Effect.timeoutOption(patience), Effect.map(Option.getOrUndefined))
+
+/** Whether Claude Code is signed in to a plan, or nothing when it didn't say. That isn't a no. */
+export const claudeConnected = (command: ReadonlyArray<string>, asked: Asked) =>
+  Effect.map(answerOf([...command, "auth", "status", "--json"], asked), (answer) => Option.getOrUndefined(Option.map(claudeStatus(answer?.out ?? ""),
+    ({ loggedIn, authMethod, apiProvider }) => loggedIn && authMethod === "claude.ai" && apiProvider === "firstParty")))
+/** The same of Codex, which answers in words. */
+const codexConnected = (command: ReadonlyArray<string>, asked: Asked) =>
+  Effect.map(answerOf([...command, "login", "status"], asked), (answer) => {
+    const said = answer ? answer.out + answer.err : ""
+    return /logged in/i.test(said) ? answer!.ok && said.includes("ChatGPT") : undefined
+  })
+
 export interface AccountsOptions {
   /** The programs to run, for tests. */
   readonly commands?: Readonly<Record<Provider, ReadonlyArray<string>>>
   /** How long an answer about the plans stands before `known` asks again, in milliseconds. */
   readonly fresh?: number
+  /** How long an agent may take to answer. */
+  readonly patience?: Duration.Input
 }
 
-export const makeAccounts = ({ commands, fresh = 60_000 }: AccountsOptions = {}) =>
+export const makeAccounts = ({ commands, fresh = 60_000, patience = "15 seconds" }: AccountsOptions = {}) =>
   Effect.gen(function* () {
     const programs = commands ?? { claude: ["claude"], codex: ["codex"] }
     /** The logins in progress, and why the last one failed. */
@@ -60,23 +83,8 @@ export const makeAccounts = ({ commands, fresh = 60_000 }: AccountsOptions = {})
         SubscriptionRef.update(version, (n) => n + 1),
       )
 
-    const answer = (provider: Provider, ...args: ReadonlyArray<string>) =>
-      Effect.callback<{ readonly ok: boolean; readonly out: string; readonly late: boolean }>((resume) => {
-        const [file, ...rest] = programs[provider]
-        const child = execFile(file!, [...rest, ...args], { env: planEnv(), timeout: 15_000 }, (error, out, err) =>
-          resume(Effect.succeed({
-            ok: error === null, out: out + err,
-            // It gave no answer: it took too long, or didn't start.
-            late: error !== null && typeof error.code !== "number",
-          })))
-        return Effect.sync(() => { child.kill() })
-      })
     /** Whether the agent is signed in, or nothing when it didn't answer. */
-    const connected = (provider: Provider) => Match.value(provider).pipe(
-      Match.when("claude", () => Effect.map(answer("claude", "auth", "status", "--json"), ({ out, late }) => late ? undefined : Option.isSome(claudeStatus(out)))),
-      Match.when("codex", () => Effect.map(answer("codex", "login", "status"), ({ ok, out, late }) => late ? undefined : ok && out.includes("ChatGPT"))),
-      Match.exhaustive,
-    )
+    const connected = (provider: Provider) => (provider === "claude" ? claudeConnected : codexConnected)(programs[provider], { env: planEnv(), patience })
     /** Keeps what an agent said. */
     const learn = (provider: Provider, state: Account["state"]) => Effect.suspend(() => {
       if (states.get(provider) === state) return Effect.void
@@ -93,7 +101,8 @@ export const makeAccounts = ({ commands, fresh = 60_000 }: AccountsOptions = {})
         const now = yield* connected(provider)
         if (now !== undefined) yield* learn(provider, now ? "connected" : "disconnected")
         if (now) return { state: "connected" } satisfies Account
-        return login ?? ({ state: "disconnected" } satisfies Account)
+        // Without an answer, what it said last still stands.
+        return login ?? ({ state: now === undefined ? states.get(provider) ?? "unanswered" : "disconnected" } satisfies Account)
       })
     const check = Effect.all([read("claude"), read("codex")], { concurrency: 2, discard: true })
 
@@ -161,6 +170,8 @@ export const makeAccounts = ({ commands, fresh = 60_000 }: AccountsOptions = {})
       })).pipe(
         Effect.timeoutOption("15 minutes"),
         Effect.map(Option.getOrElse((): string | undefined => "Nobody finished the sign-in in 15 minutes.")),
+        // After a sign-in, what the agent said before no longer stands.
+        Effect.tap((error) => Effect.sync(() => { if (error === undefined) states.delete(provider) })),
         Effect.flatMap((error) => show(provider, error === undefined ? undefined : { state: "disconnected", error })),
         // New thread asks for a plan until its agent says that it is connected.
         Effect.andThen(read(provider)),

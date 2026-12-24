@@ -1,3 +1,6 @@
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { expect, it } from "@effect/vitest"
 import { Effect, Option, Stream } from "effect"
 import { codexTurn } from "./codex.server"
@@ -116,3 +119,17 @@ it.live("refuses non-plan accounts and sandbox changes, and preserves usage erro
     expect((yield* run("limit")).at(-1)).toEqual({ _tag: "failed", reason: "Usage limit reached" })
   }),
 )
+
+it.live("says that Codex didn't answer when it is too slow, after a second try", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(Effect.promise(() => mkdtemp(join(tmpdir(), "slow-codex-"))), (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })))
+    yield* Effect.promise(() => writeFile(join(dir, "codex"), `#!/bin/sh
+echo started >> '${join(dir, "log")}'
+exec /bin/sleep 60
+`))
+    yield* Effect.promise(() => chmod(join(dir, "codex"), 0o755))
+    const events = yield* Stream.runCollect(codexTurn("review", { mode: "plan", model: "gpt-6.2-sol", effort: "high" }, Option.none(),
+      { url: "http://localhost/api/mcp", token: "fixture", env: { PATH: dir } }, undefined, 0, undefined, undefined, ["2 seconds", "2 seconds"]))
+    expect(events).toEqual([{ _tag: "failed", reason: expect.stringContaining("Codex didn't answer") }])
+    expect(yield* Effect.promise(() => readFile(join(dir, "log"), "utf8"))).toBe("started\nstarted\n")
+  }), 30_000)
