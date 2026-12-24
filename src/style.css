@@ -679,6 +679,9 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
 @media (prefers-reduced-motion: no-preference) { .voice-dot { animation: voice-dot 1.6s ease-in-out infinite; } }
 @keyframes voice-dot { 50% { opacity: 0.3; } }
 .controls .voice-button { margin-left: 4px; }
+span.voice-button { visibility: hidden; }
+/* Stop keeps its place, so nothing moves under a pointer. It stands above the text meanwhile. */
+.composer:has(.voice-cancel) .stop { visibility: hidden; }
 .voice-button[data-on], .voice-button[data-on]:hover { color: var(--accent-text); background: var(--accent-soft); }
 .voice-button[aria-disabled="true"] { opacity: 0.55; cursor: default; }
 
@@ -791,6 +794,7 @@ a.step[aria-current="true"][data-state="failed"] { background: var(--fault-soft)
   .composer textarea { min-height: 48px; padding: 14px 18px 10px; line-height: 24px; }
   .controls { padding-top: 0; }
   .controls .voice-button { margin-left: 0; }
+  .controls .stop + .voice-button { margin-left: 8px; }
   .about { padding-top: 14px; }
   .about .helper-chip { height: 24px; }
   .about .helper-chip a { position: relative; }
@@ -874,6 +878,13 @@ button.goals:hover { color: var(--text); background: var(--raised); }
 .all-goals { display: grid; gap: 8px; }
 .crew-top .health { max-width: 60%; text-align: end; }
 .crew-top .health small { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+
+/* A phone's new thread has buttons of its own, which the page draws once it knows the width. The others
+   don't show before that, unless it takes too long. */
+@media (max-width: 760px) and (scripting: enabled) {
+  .start .composer:not(:has(.setup)) .controls { animation: unsure 1.5s step-end; }
+}
+@keyframes unsure { from { visibility: hidden; } }
 
 /* The crew view. It takes the conversation's place, and the dock stays below it. A phone has it in a
    sheet over the conversation. */

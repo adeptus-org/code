@@ -55,7 +55,7 @@ import {
   type Versions,
   type Worktree,
 } from "./threads"
-import { Dictation, tellPlan, VoiceBar, VoiceButton } from "./voice"
+import { Dictation, StopWhileRecording, tellPlan, VoiceBar, VoiceButton } from "./voice"
 import { type Anchor, anchorAt, type Block, foldsAfter, isOpen, Left, nowhere, scrollFor } from "./place"
 
 /** The reads the browser fetches from the server; the generated entries wire them. */
@@ -2359,7 +2359,7 @@ interface Asking {
   readonly helper: string | undefined
   /** How many more wait after this one. */
   readonly more: number
-  readonly strip: ReadonlyArray<Page.TemplateNode>
+  readonly strip: ReadonlyArray<Page.TemplateNode<Dictation>>
   readonly busy: boolean
   readonly said: string
   /** What it says of a press that it held back. That stands above the answers: below them, it would push
@@ -2621,8 +2621,9 @@ const Dock = Page.component(
     const strip = running
       ? [ui.el("div", { class: "strip", key: "strip" }, glyph(ui, { ...thread, state: "running", waiting: left !== "" }),
         ui.el("strong", {}, left ? "Waiting for " + left : step?.state === "running" ? doing(step.name) : "Working"), ...(step?.state === "running" ? [ui.el("code", {}, describeStep(step).detail)] : []),
-        // The message box has its own.
-        ...(shows === "ask" ? [spacer(ui), stopButton("text", "stop")] : []))]
+        // The message box has its own, except while it records.
+        ...(shows === "ask" ? [spacer(ui), stopButton("text", "stop")]
+          : shows === "message" ? [spacer(ui), StopWhileRecording(ui, { key: "stop", id: pane + "-stop-turn", box: thread.id, attrs: stopping })] : []))]
       : waiting ? [ui.el("div", { class: "strip", key: "strip" }, icon(ui, "hourglass"), ui.el("strong", {}, waiting), spacer(ui), stopButton("text", "stop"))]
       : thread.worktree?.state === "merged" ? [ui.el("div", { class: "strip", key: "strip", "data-tone": "merged" }, icon(ui, "gitMerge"),
         ui.el("strong", {}, thread.worktree.target ? "Merged into " + thread.worktree.target : "Merged"), spacer(ui), ui.el("code", {}, thread.worktree.detail ?? ""))]
