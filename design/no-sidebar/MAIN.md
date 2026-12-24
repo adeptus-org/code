@@ -36,7 +36,7 @@ Felipe's idea is A. The design's recommendation is B, with one shortcut: helpers
 
 **The line.** The branch's name and a 2px `accent` line cross the page. **Above the line is not on main, below it is.** At its end: "3 merges not pushed", or nothing when there are none or the branch has no remote.
 
-**Above the line**, one row per conversation with changes, in two groups:
+**Above the line**, one row per conversation with changes, or where somebody works or asks and nothing is changed yet, in two groups:
 1. *Not on main, and waiting for you.* Ready to merge, asks something, stopped, or held back with nobody on it. Ready ones first, then the oldest. Nothing in this group moves by itself.
 2. *On its way.* Somebody works on it, or waits for another helper.
 

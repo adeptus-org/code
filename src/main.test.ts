@@ -173,6 +173,20 @@ it("has one whose turn just ended on its way, never as something to pick up", ()
   expect(headline).toBe("3 conversations aren't on main, and 1 of them waits for you.")
 })
 
+it("lists a new conversation from its first moment, before it changed anything", () => {
+  const threads = [
+    lead("new", "working", gone, { state: "running" }), lead("asks", "unchanged", gone, { ask, askedAt: at(11) }),
+    lead("crew", "unchanged", gone), helper("h", "crew", { state: "running" }), lead("more", "working", { ...gone, merges: [{ commit: "c", at: at(9), on: true }] }, { state: "running" }),
+    lead("over", "unchanged", gone), thread("old", { state: "running" }),
+  ]
+  const { headline, waiting, going, none, today } = view(threads)
+  expect(going.map(({ thread, state, action }) => [thread.id, state, action])).toEqual([["new", "Working", undefined], ["crew", "Working", undefined], ["more", "Working", undefined]])
+  expect(waiting).toMatchObject([{ about: "Done at 11:05", state: "Keep it?", action: "answer" }])
+  expect(headline).toBe("4 conversations aren't on main, and 1 of them waits for you.")
+  expect(none.map(({ id }) => id)).toEqual(["over"])
+  expect(ids(today)).toEqual(["more"])
+})
+
 it("keeps every row in its place under the pointer, whatever becomes of it", () => {
   const all = (states: Readonly<Record<string, Conversation["state"]>>, more: Readonly<Record<string, Partial<Conversation>>> = {}) => {
     started = 0

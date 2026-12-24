@@ -3618,6 +3618,8 @@ class Tabs extends Context.Service<Tabs, {
   readonly kept: SubscriptionRef.SubscriptionRef<Kept | undefined>
   /** The tabs that were closed here, until the server has said so too. */
   readonly shut: SubscriptionRef.SubscriptionRef<ReadonlyArray<string>>
+  /** Takes the tabs of `threads` away without telling the server, for a moment before `close` does. */
+  readonly hide: (threads: ReadonlyArray<string>) => Effect.Effect<void>
   /** Closes the tabs of `threads` at once, and tells the server after. One that it doesn't close is back then. */
   readonly close: (threads: ReadonlyArray<string>, to: "closed" | "over") => Effect.Effect<void>
   /** The person opened a conversation, so its tab is no longer closed. */
@@ -3629,7 +3631,8 @@ class Tabs extends Context.Service<Tabs, {
     const reports = yield* SubscriptionRef.make<Readonly<Record<string, string>>>({})
     const edges = yield* SubscriptionRef.make<Edges | undefined>(undefined)
     const read = (id: string) => Thread.get({ id })
-    const readAll = Effect.ignore(Workspace.invalidate({}))
+    // Until the threads are read again, the page draws the old ones, with a tab that was just closed.
+    const readAll = Effect.ignore(Effect.andThen(Workspace.invalidate({}), Workspace.get({})))
     const reads = yield* Effect.context<Effect.Services<ReturnType<typeof read>> | Effect.Services<typeof readAll>>()
     const scope = yield* Effect.scope
     const shut = yield* SubscriptionRef.make<ReadonlyArray<string>>([])
@@ -3641,10 +3644,12 @@ class Tabs extends Context.Service<Tabs, {
       fetch("/", { method: "POST", body: new URLSearchParams({ intent: "closeTabs", threads: threads.join(" "), to }), redirect: "manual", keepalive: true })).pipe(
       Effect.andThen(readAll), Effect.ignore, line.withPermits(1), Effect.provideContext(reads))
     const without = (threads: ReadonlyArray<string>) => SubscriptionRef.update(shut, (all) => all.filter((id) => !threads.includes(id)))
+    const hide = (threads: ReadonlyArray<string>) => SubscriptionRef.update(shut, (all) => [...new Set([...all, ...threads])])
     return {
       shut,
+      hide,
       close: (threads, to) => threads.length === 0 ? Effect.void : Effect.andThen(
-        SubscriptionRef.update(shut, (all) => [...new Set([...all, ...threads])]),
+        hide(threads),
         Effect.asVoid(Effect.forkIn(Effect.ensuring(tell(threads, to), without(threads)), scope))),
       opened: (thread, closed) => Effect.flatMap(SubscriptionRef.get(shut), (all) => !closed && !all.includes(thread) ? Effect.void
         : Effect.andThen(without([thread]), Effect.asVoid(Effect.forkIn(tell([thread], "back"), scope)))),
@@ -3874,7 +3879,7 @@ const TopBar = Page.component(
     readonly fresh: boolean
     readonly parts: { readonly left: string; readonly right: string; readonly crew: boolean } | undefined
     readonly shown: "left" | "right"
-  }, { tabs: { measure, held: hold, kept: keep, close }, nav }, ui, { live, edges, held, kept, shut, started, going }) => {
+  }, { tabs: { measure, held: hold, kept: keep, hide, close }, nav }, ui, { live, edges, held, kept, shut, started, going }) => {
     const every = tabsOf(threads)
     // The thread that New thread just started has its tab a moment before its page shows. New thread's becomes it at once,
     // but only on the way there: the start is still known when New thread opens again.
@@ -3917,10 +3922,12 @@ const TopBar = Page.component(
       const goes = next ? { id: next.thread.id, href: next.href } : main ? { id: "main", href: main.href } : { id: "new", href: newHref }
       const leaves = at !== undefined && closing.includes(at)
       const focus = event.detail === 0 && to === "closed" ? focusTab(goes.id) : Effect.void
-      return Effect.andThen(keepWidths(event, strip), leaves
-        ? Effect.andThen(nav.go(goes.href), Effect.andThen(close(closing, to), Effect.andThen(Effect.sleep(0), focus)))
-        // First the focus, which would be lost with the tab.
-        : Effect.andThen(focus, close(closing, to)))
+      // First the focus, which would be lost with the tab.
+      return Effect.andThen(keepWidths(event, strip), Effect.andThen(focus, leaves
+        // The tab doesn't wait for the next page to load. The server hears of it only after that: a tab that it has closed
+        // while its page still shows would come back.
+        ? Effect.andThen(hide(closing), Effect.andThen(Effect.ensuring(nav.go(goes.href), close(closing, to)), Effect.andThen(Effect.sleep(0), focus)))
+        : close(closing, to)))
     })
     const tabFor = (crew: TabCrew) => {
       const { id } = crew.lead.thread
