@@ -182,3 +182,42 @@ live("lets the commander decide when the plan of a job isn't connected, and asks
     expect(yield* Effect.flip(turns.create(leading.token, { title: "Test", job: "tester", brief: "Test it" }))).toMatch(/set sonnet for the job Tester.*ask_user.*in Crew/)
     yield* release(leading)
   }), 120_000)
+
+live("takes the question about a plan back once the plan is back and the helper goes on, and no other question", () =>
+  Effect.gen(function* () {
+    const { start, call, release, runOut } = yield* conversing
+    const { turns, shutdown } = yield* start()
+    const lead = yield* turns.start("Lead it\nHOLD", build)
+    const leading = yield* call("Lead it")
+    yield* runOut(["sonnet"], yield* inSeconds(12), "seven_day_sonnet")
+    const one = yield* turns.create(leading.token, { title: "One", job: "builder", model: "sonnet", brief: commits("one.txt") + "\nBuild one" })
+    yield* reach(turns, one.id, isCut)
+    const two = yield* turns.create(leading.token, { title: "Two", job: "builder", model: "sonnet", brief: commits("two.txt") + "\nBuild two" })
+    expect(two.note).toContain("ask_user")
+    yield* turns.ask(leading.token, { question: "The Claude plan ran out. How do they go on?", recommended: "Wait until it is back", others: ["Use Haiku"] })
+    expect((yield* of(turns, lead)).ask?.question).toContain("ran out")
+    yield* release(leading)
+    yield* reach(turns, lead, done)
+    // Also when the server restarts in between.
+    yield* shutdown
+    yield* runOut()
+    const again = (yield* start()).turns
+    expect((yield* of(again, lead)).ask).toBeDefined()
+    yield* reach(again, one.id, done)
+    yield* reach(again, lead, ({ ask }) => ask === undefined)
+    yield* reach(again, two.id, done)
+    yield* reach(again, lead, stands("ready"))
+
+    // One about something else stays, though a helper waits for a plan.
+    yield* again.reply(lead, "One more\nHOLD", build)
+    const more = yield* call("One more")
+    yield* runOut(["sonnet"], yield* inSeconds(6), "seven_day_sonnet")
+    const three = yield* again.create(more.token, { title: "Three", job: "builder", model: "sonnet", mode: "plan", brief: "Read three" })
+    yield* reach(again, three.id, isCut)
+    yield* runOut()
+    yield* again.ask(more.token, { question: "Which color?", recommended: "Green", others: [] })
+    yield* release(more)
+    yield* reach(again, three.id, done)
+    yield* Effect.sleep("2500 millis")
+    expect((yield* of(again, lead)).ask?.question).toBe("Which color?")
+  }), 120_000)

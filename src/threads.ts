@@ -456,6 +456,8 @@ export const OpenThread = Schema.Struct({
   exchanges: Schema.Array(Exchange),
   asking: Schema.Array(ThreadSummary),
   crewed: Schema.Array(HelperName),
+  /** Who is first in the line of its crew, and whom that one waits for. */
+  line: Schema.Array(ThreadSummary),
   passed: Schema.Array(Passed),
   /** The jobs of its conversation's crew, which a helper shares with its commander. `usual` is whether new
    * conversations start with the same. */

@@ -46,11 +46,12 @@ export interface Called {
  * that starts with "SH ", where it works, and with "HOLD" it goes on until `release`. The checks write their
  * names to `ran`, and fail while a file named "broken" exists. A builder that gets its work back runs the command in `mend`.
  * A turn on one of the models that `runOut` names ends as the plan runs out, once it ran its commands.
- * With "HOLD AGAIN", the turn that goes on after that holds too. */
+ * With "HOLD AGAIN", the turn that goes on after that holds too. One that goes on after a restart runs `mend`, and holds while
+ * the file `stay` is there. With "SAYS" a turn says something, so that its session is worth going on with. */
 export const conversing = Effect.gen(function* () {
   const { dir, git, write } = yield* repository
   const kept = join(dir, ".adeptus-code")
-  const [calls, ran, gate, mend, out] = [join(kept, "calls"), join(kept, "ran"), join(kept, "gate"), join(kept, "mend"), join(kept, "out")]
+  const [calls, ran, gate, mend, out, stay] = [join(kept, "calls"), join(kept, "ran"), join(kept, "gate"), join(kept, "mend"), join(kept, "out"), join(kept, "stay")]
   yield* Effect.promise(async () => {
     await mkdir(join(kept, "threads"), { recursive: true })
     await writeFile(calls, "")
@@ -94,7 +95,9 @@ export const conversing = Effect.gen(function* () {
       // A thread that a test set up wrongly works in the folder of the tests, which is a real checkout.
       if (commands.length && !process.cwd().startsWith(fs.realpathSync(${JSON.stringify(dir)}))) throw new Error("Not in the test's repository: " + process.cwd())
       for (const [, command] of commands) execSync(command, { stdio: "pipe" })
-      if (last.includes("Note from the server: your work isn't finished yet") && fs.existsSync(${JSON.stringify(mend)})) execSync(fs.readFileSync(${JSON.stringify(mend)}, "utf8"), { stdio: "pipe" })
+      const back = last.includes("Note from the server: it restarted")
+      if (last.includes("SAYS")) say({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "On it." } } })
+      if ((back || last.includes("Note from the server: your work isn't finished yet")) && fs.existsSync(${JSON.stringify(mend)})) execSync(fs.readFileSync(${JSON.stringify(mend)}, "utf8"), { stdio: "pipe" })
       fs.appendFileSync(calls, JSON.stringify({ token, prompt, cwd: process.cwd(), args: process.argv.slice(1) }) + "\\n")
       const limit = outFor(process.argv[process.argv.indexOf("--model") + 1])
       if (limit) {
@@ -102,7 +105,7 @@ export const conversing = Effect.gen(function* () {
         return say({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: "You've hit your session limit", duration_ms: 1, num_turns: 1 })
       }
       const end = () => say({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 })
-      if (results || !(last.includes("HOLD") || (last.includes("Note from the server: your plan ran out") && prompt.includes("HOLD AGAIN")))) return end()
+      if (results || !((back && fs.existsSync(${JSON.stringify(stay)})) || last.includes("HOLD") || (last.includes("Note from the server: your plan ran out") && prompt.includes("HOLD AGAIN")))) return end()
       const timer = setInterval(() => { if (fs.existsSync(calls + token)) { clearInterval(timer); end() } }, 10)
     })
     }
@@ -127,7 +130,7 @@ export const conversing = Effect.gen(function* () {
   /** Until `until`, in seconds by the clock, or until this is called without models. */
   const runOut = (models: ReadonlyArray<string> = [], until?: number, window?: string) => Effect.promise(() => writeFile(out, JSON.stringify({ models, until, window })))
   const branchAt = (cwd: string) => git(cwd, "branch", "--show-current")
-  return { dir, git, write, start, received, call, release, runOut, branchAt, gate, mend, ran: text(kept, "ran") }
+  return { dir, git, write, start, received, call, release, runOut, branchAt, gate, mend, stay, ran: text(kept, "ran") }
 })
 export type Turns = Effect.Success<ReturnType<typeof makeTurns>>
 /** A thread's summary, once `until` holds for it. */

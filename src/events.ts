@@ -52,7 +52,7 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
       fell = false
       if (id !== lead && !halted && !asking && !waiting && (acted || !wrote.has(`${id} ${turn}`))) add(at, { kind: "finished", ...ended(at), text: lastSentence(text) })
     }
-    for (const { at, began: start, event } of entries) Match.value(event).pipe(
+    for (const [index, { at, began: start, event }] of entries.entries()) Match.value(event).pipe(
       Match.tag("prompt", (prompt) => {
         began = start
         opened = 0
@@ -92,12 +92,19 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
         offered = others
         add(at, { kind: command === undefined ? "asks" : "wants", ...ended(at), text: command ?? question })
       }),
+      Match.tag("unasked", () => {
+        asking = false
+        found.splice(found.findLastIndex(({ kind }) => kind === "asks"), 1)
+      }),
       Match.tag("done", ({ ok }) => {
         if (!ok) add(at, { kind: "failed", ...ended(at) })
         else if (!lands) finish(at)
         fell ||= !ok
       }),
       Match.tag("failed", ({ reason }) => {
+        // Cut off by a restart, it goes on in its next turn.
+        const next = entries.slice(index).find(({ event }) => event._tag === "prompt")?.event
+        if (next?._tag === "prompt" && next.resumes?.restart) return
         fell = true
         if (halted) return
         add(at, reason.startsWith("Stopped") ? { kind: "stopped", ...ended(at) } : { kind: "failed", ...ended(at), text: reason })

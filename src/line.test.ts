@@ -6,7 +6,8 @@ import { Effect, Option } from "effect"
 import { expect } from "@effect/vitest"
 import { builtInJobs } from "./crew"
 import { live } from "./live.fake"
-import type { ThreadSummary } from "./threads"
+import { stillWords } from "./main"
+import type { Job, ThreadSummary } from "./threads"
 import { build, commits, conversing, reach, rests, stands, text, type Turns } from "./worktree.fake"
 
 // The line of helpers that need the files of their conversation's worktree to stay still.
@@ -239,41 +240,104 @@ live("says that a tester moved the branch or checked out something else", () =>
     expect(part("Leaves")).toMatch(/isn't as it was before\. \S+/)
   }), 120_000)
 
-live("keeps the line and its order over a restart, with the place of the one that it cut short", () =>
+live("has the one that a restart cut off go on by itself in its place, and keeps the others in their order", () =>
   Effect.gen(function* () {
-    const { start, call, received, release, git } = yield* conversing
+    const { start, call, received, git, mend } = yield* conversing
     const one = yield* start()
     const lead = yield* one.turns.start("Lead it\nHOLD", build)
     const leading = yield* call("Lead it")
     yield* one.turns.setPlan(leading.token, ["A", "B", "C"].map((title) => ({ title, done: false, based_on: [] })))
-    const a = yield* one.turns.create(leading.token, { title: "A", job: "builder", step: 1, brief: "SH echo half > half.txt\nBuild a\nHOLD" })
+    const a = yield* one.turns.create(leading.token, { title: "A", job: "builder", step: 1, brief: "SH echo half > half.txt\nSAYS\nBuild a\nHOLD" })
     yield* call("Build a")
     const c = yield* one.turns.create(leading.token, { title: "C", job: "builder", step: 3, brief: commits("c.txt") + "\nBuild c" })
     const b = yield* one.turns.create(leading.token, { title: "B", job: "builder", step: 2, brief: commits("b.txt") + "\nBuild b" })
+    yield* reach(one.turns, a.id, ({ preview }) => preview === "On it.")
+    yield* one.shutdown
+    expect((yield* received).filter(({ prompt }) => /Build b|Build c/.test(prompt))).toEqual([])
+    // What it left uncommitted is still there for it to finish.
+    yield* Effect.promise(() => writeFile(mend, "grep -q half half.txt && git add -A && git commit -qm half"))
+
+    const { turns } = yield* start()
+    const back = yield* call("it restarted and cut your turn off")
+    // In its own session, which knows the job.
+    expect(back.args[back.args.indexOf("--resume") + 1]).toBe("s")
+    expect(back.prompt).not.toContain("Build a")
+    yield* reach(turns, c.id, rests)
+    expect(subjects(leading.cwd)).toEqual(["half", "b.txt", "c.txt"])
+    expect(git(leading.cwd, "status", "--porcelain")).toBe("")
+    expect((yield* of(turns, a.id)).turns).toBe(2)
+    expect((yield* of(turns, b.id)).turns).toBe(1)
+    yield* reach(turns, lead, stands("ready"))
+    // It was no try, and its commander only hears how it ended.
+    const prompts = (yield* received).map(({ prompt }) => prompt)
+    expect(prompts.some((prompt) => /isn't finished yet|did not finish|cut off by a restart/.test(prompt))).toBe(false)
+    expect(prompts.filter((prompt) => prompt.includes('"A" (thread'))).toHaveLength(1)
+  }), 120_000)
+
+const axe: Job = { id: "axe", name: "Design check", does: "Looks at the design.", on: true, may: "read", starts: "builders" }
+for (const job of ["tester", "axe"]) live(`has a helper with the job ${job} go on after a restart, with the files that it left`, () =>
+  Effect.gen(function* () {
+    const { start, call, received, release, stay } = yield* conversing
+    const jobs = [...builtInJobs.map((each) => ({ ...each, on: each.id === "builder" || each.id === job })), ...(job === "axe" ? [axe] : [])]
+    const one = yield* start(true, undefined, jobs)
+    const lead = yield* one.turns.start("Lead it\nHOLD", build)
+    const leading = yield* call("Lead it")
+    yield* one.turns.create(leading.token, { title: "One", job: "builder", brief: commits("one.txt") + "\nBuild one" })
+    const test = yield* one.turns.create(leading.token, { title: "Test", job, brief: "SH echo found > found.txt\nSAYS\nTry it\nHOLD" })
+    yield* call("Try it")
+    yield* reach(one.turns, test.id, ({ preview }) => preview === "On it.")
+    yield* Effect.promise(() => writeFile(stay, ""))
+    yield* one.shutdown
+
+    const { turns } = yield* start(true, undefined, jobs)
+    const back = yield* call("it restarted and cut your turn off")
+    expect(back.args).toContain("--resume")
+    expect(yield* of(turns, test.id)).toMatchObject({ state: "running", turns: 2, inLine: undefined })
+    yield* turns.verdict(back.token, true, "It works")
+    yield* release(back)
+    yield* reach(turns, test.id, ended(2))
+    const told = yield* call("Verdict: it passes")
+    expect(told.prompt).toContain("Files that differ: found.txt")
+    expect((yield* received).filter(({ prompt }) => /did not finish|NO verdict/.test(prompt))).toEqual([])
+    yield* reach(turns, lead, rests)
+  }), 120_000)
+
+live("leaves one that restarts cut off again and again to its commander, says why the line stands still, and starts nobody that was stopped", () =>
+  Effect.gen(function* () {
+    const { start, call, received, release, stay } = yield* conversing
+    yield* Effect.promise(() => writeFile(stay, ""))
+    const one = yield* start()
+    const lead = yield* one.turns.start("Lead it\nHOLD", build)
+    const leading = yield* call("Lead it")
+    const plans = yield* one.turns.create(leading.token, { title: "Plans", job: "builder", mode: "plan", brief: "Plan it\nHOLD" })
+    yield* call("Plan it")
+    yield* one.turns.stopHelper(leading.token, plans.id)
+    const a = yield* one.turns.create(leading.token, { title: "A", job: "builder", brief: "Build a\nHOLD" })
+    yield* call("Build a")
+    const b = yield* one.turns.create(leading.token, { title: "B", job: "builder", brief: commits("b.txt") + "\nBuild b" })
     yield* one.shutdown
 
     const two = yield* start()
-    const { turns } = two
-    // Its commander hears that it was cut short, and the others still wait.
-    const told = yield* call("Results from the threads")
-    expect(told.prompt).toContain("set_aside")
-    yield* reach(turns, lead, rests)
-    yield* Effect.sleep("1 second")
-    expect(yield* of(turns, a.id)).toMatchObject({ stuck: true })
-    expect(yield* of(turns, b.id)).toMatchObject({ state: "running", inLine: { place: 1, thread: a.id, why: "stuck" } })
-    expect(yield* of(turns, c.id)).toMatchObject({ state: "running", inLine: { place: 2, thread: b.id, why: "waits" } })
-    expect((yield* received).filter(({ prompt }) => /Build b|Build c/.test(prompt))).toEqual([])
-    // Another restart changes nothing about that.
+    yield* call("it restarted and cut your turn off")
+    expect(stillWords(Option.getOrThrow(yield* two.turns.crew(lead)))).toBe("")
     yield* two.shutdown
-    const three = yield* start()
-    expect((yield* of(three.turns, c.id)).inLine?.place).toBe(2)
-    yield* three.turns.reply(lead, "Finish it\nHOLD", build)
+    const { turns } = yield* start()
+    const told = yield* call("2 times in a row")
+    expect(told.prompt).toContain("set_aside")
+    yield* reach(turns, lead, stands("held"))
+    expect(yield* of(turns, a.id)).toMatchObject({ stuck: true, turns: 2 })
+    expect(yield* of(turns, b.id)).toMatchObject({ state: "running", inLine: { place: 1, thread: a.id, why: "stuck" } })
+    expect(stillWords(Option.getOrThrow(yield* turns.crew(lead)))).toBe("Nobody can start, because the work of “A” isn't finished. Tell the commander to have it go on, or to set that work aside.")
+    // The pages of the commander and of those that wait say it too.
+    for (const id of [lead, b.id]) expect((yield* turns.open(id).pipe(Option.getOrThrow)).line.map(({ id }) => id)).toEqual([b.id, a.id])
+    expect(yield* of(turns, plans.id)).toMatchObject({ state: "stopped", turns: 1 })
+    expect((yield* received).filter(({ prompt }) => /^Note from the server: it restarted/m.test(prompt))).toHaveLength(1)
+
+    yield* turns.reply(lead, "Finish it\nHOLD", build)
     const again = yield* call("Finish it")
-    yield* three.turns.message(again.token, a.id, "SH git add -A && git commit -qm half")
-    yield* reach(three.turns, c.id, rests)
-    expect(subjects(leading.cwd)).toEqual(["half", "b.txt", "c.txt"])
-    expect(git(leading.cwd, "status", "--porcelain")).toBe("")
+    yield* turns.message(again.token, a.id, commits("a.txt"))
+    yield* reach(turns, b.id, rests)
+    expect(subjects(leading.cwd)).toEqual(["a.txt", "b.txt"])
     yield* release(again)
-    yield* reach(three.turns, lead, stands("ready"))
-    yield* three.shutdown
+    yield* reach(turns, lead, stands("ready"))
   }), 120_000)

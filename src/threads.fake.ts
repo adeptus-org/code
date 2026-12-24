@@ -8,7 +8,7 @@ import { Actions, Merged, Plans, Thread, Workspace, type Layout, type HelperChan
 export const thread: ThreadSummary = { id: "a1", prompt: "What does src/app.ts do?\nKeep it short.", title: "What does src/app.ts do?\nKeep it short.", latest: "What does src/app.ts do?\nKeep it short.", turns: 1, state: "done", mode: "build", model: "sonnet", effort: "high" }
 
 export const checkout: Place = { path: "/demo", branch: "main", own: false }
-const open = (thread: ThreadSummary) => ({ ...thread, place: thread.apart ? { path: "/demo/w/" + thread.id, branch: "builder/" + thread.id, own: true } : checkout, asked: { _tag: "Words" as const, text: thread.latest }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] })
+const open = (thread: ThreadSummary) => ({ ...thread, place: thread.apart ? { path: "/demo/w/" + thread.id, branch: "builder/" + thread.id, own: true } : checkout, asked: { _tag: "Words" as const, text: thread.latest }, others: [], exchanges: [], asking: [], crewed: [], line: [], passed: [], queued: [] })
 /** A log that ends as the thread's summary says. */
 export const logOf = ({ prompt, state, turns, mode, model, effort }: ThreadSummary): ReadonlyArray<Entry> => Array.from({ length: turns }, (_, turn): ReadonlyArray<Entry> => [
   { at: 0, event: { _tag: "prompt", text: prompt, mode, model, effort } },

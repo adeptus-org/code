@@ -69,7 +69,8 @@ export const TurnEvent = Schema.Union([
     // On the first turn of a thread that leads a conversation: the jobs before the merge count from its start. In one from
     // before that, they count once a builder starts that is newer.
     gated: Schema.optional(Schema.Boolean),
-    // Set when this turn goes on with one that was cut off because its plan ran out: on `model`, if the person picked another.
+    // Set when this turn goes on with one that was cut off because its plan ran out, on `model` if the person picked another, or
+    // by a restart of the server.
     resumes: Schema.optional(Resumes),
     // True when the person knows that the plan of its model ran out, and wants it tried all the same.
     anyway: Schema.optional(Schema.Boolean),
@@ -147,7 +148,10 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("child", { thread: Schema.String }),
   // A question for the user, which the inbox shows.
   // `job` is one that failed too often, if that led to it: turning that job off takes the question back.
-  Schema.TaggedStruct("ask", { ...Ask.fields, job: Schema.optional(Schema.String) }),
+  // `waits` are the helpers that waited for a plan that ran out, if the question is about that.
+  Schema.TaggedStruct("ask", { ...Ask.fields, job: Schema.optional(Schema.String), waits: Schema.optional(Schema.Array(Schema.String)) }),
+  // The server took that question back: the plan is back, so there is nothing left to decide.
+  Schema.TaggedStruct("unasked", {}),
   // What a commander sent to a helper from the person's message about it. The helper's log has it only
   // once it is read, which a Stop or a restart can prevent.
   Schema.TaggedStruct("passed", { thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String }),
@@ -171,7 +175,7 @@ export const TurnEvent = Schema.Union([
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew", "begun", "worked", "aside", "verdict", "out"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew", "begun", "worked", "aside", "verdict", "out", "unasked"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */

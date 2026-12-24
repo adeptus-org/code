@@ -136,6 +136,8 @@ const isWaiting = (entries: ReadonlyArray<Entry>) => {
   const turn = entries.slice(Math.max(0, entries.findLastIndex(({ event }) => event._tag === "prompt")))
   return turn[0]?.event._tag === "prompt" && turn[0].event.lined === true && !turn.some(({ event }) => event._tag === "begun" || event._tag === "failed" || event._tag === "done")
 }
+/** Whether the newest turn goes on with one that a restart of the server cut off. */
+const cutOff = (entries: ReadonlyArray<Entry>) => promptsOf(entries).at(-1)?.resumes?.restart === true
 /** Where the branch was when the newest turn got the worktree, until it is known what that left there. */
 const openedAt = (entries: ReadonlyArray<Entry>) => {
   const event = isShared(entries) ? entries.findLast(({ event }) => event._tag === "begun" || event._tag === "worked")?.event : undefined
@@ -186,7 +188,8 @@ const askOf = (entries: ReadonlyArray<Entry>): Ask | undefined => {
   // Stopping a helper takes back what it asked.
   const withdrawn = parentOf(entries) !== undefined && entries.slice(index + 1).some(({ event }) => event._tag === "halted" && event.by !== "commander")
   const off = event?._tag === "ask" && event.job !== undefined && entries.slice(index + 1).some((later) => later.event._tag === "crew" && !later.event.jobs.some(({ id, on }) => id === event.job && on))
-  return event?._tag === "ask" && !answered && !withdrawn && !off ? { question: event.question, recommended: event.recommended, others: event.others, command: event.command } : undefined
+  const unasked = entries.slice(index + 1).some(({ event }) => event._tag === "unasked")
+  return event?._tag === "ask" && !answered && !withdrawn && !off && !unasked ? { question: event.question, recommended: event.recommended, others: event.others, command: event.command } : undefined
 }
 const askedAtOf = (entries: ReadonlyArray<Entry>) => {
   const index = entries.findLastIndex(({ event }) => event._tag === "ask")
@@ -195,7 +198,7 @@ const askedAtOf = (entries: ReadonlyArray<Entry>) => {
 }
 
 /** The newest entry of a turn, past any rename, what became of its work and a question, which the server can ask after it. */
-const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed" && event._tag !== "queued" && event._tag !== "passed" && event._tag !== "goal" && event._tag !== "halted" && event._tag !== "spent" && event._tag !== "checked" && event._tag !== "merge" && event._tag !== "away" && event._tag !== "closed" && event._tag !== "crew" && event._tag !== "begun" && event._tag !== "worked" && event._tag !== "aside" && event._tag !== "verdict" && event._tag !== "ask" && event._tag !== "out")
+const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed" && event._tag !== "queued" && event._tag !== "passed" && event._tag !== "goal" && event._tag !== "halted" && event._tag !== "spent" && event._tag !== "checked" && event._tag !== "merge" && event._tag !== "away" && event._tag !== "closed" && event._tag !== "crew" && event._tag !== "begun" && event._tag !== "worked" && event._tag !== "aside" && event._tag !== "verdict" && event._tag !== "ask" && event._tag !== "out" && event._tag !== "unasked")
 
 /** What a thread's agent worked and used over all its turns, as `ThreadSummary` tells it. */
 const effortOf = (entries: ReadonlyArray<Entry>): Pick<ThreadSummary, "worked" | "workingSince" | "tokens" | "cached"> => {
@@ -290,21 +293,55 @@ const resumption = (asked: Prompt, how: Partial<Choice> = {}, leads = false): Pi
   choice: { mode: asked.mode, model: how.model ?? asked.model, effort: how.effort ?? asked.effort ?? defaultEffort },
   forwarded: true, unready: asked.unready, resumes: { ...(how.model !== undefined && { model: how.model }) }, ...(how.model !== undefined && { anyway: true }),
 })
+/** The same for one that `asked` began and a restart of the server cut off. */
+const afterRestart = (asked: Prompt): Pick<Request, "prompt" | "choice" | "forwarded" | "unready" | "resumes" | "anyway"> => ({
+  prompt: "Note from the server: it restarted and cut your turn off, so you go on now. What you did is kept, also what isn't committed. Look at where you stopped first, with git status and git log, then finish what you were asked.",
+  choice: { mode: asked.mode, model: asked.model, effort: asked.effort ?? defaultEffort },
+  forwarded: true, unready: asked.unready, resumes: { restart: true }, anyway: asked.anyway,
+})
+/** So often in a row a restart may cut a helper off before the commander sees to it, though it worked in between. A turn that
+ * ends the server itself would else do that for ever. */
+const maxRestarts = 5
+/** The newest turn of a helper in a conversation with a branch if a restart of the server cut it off, and `times`: how often in a
+ * row, without a commit or a goal in between. It `rests` once that is no use any more: it did nothing between two of them, or
+ * it was cut off too often. As in `cutOf`, what other helpers asked doesn't count, and someone who stopped it ends it. */
+const restartOf = (entries: ReadonlyArray<Entry>) => {
+  const lead = parentOf(entries)
+  if (lead === undefined || conversationIn(entries) === undefined) return undefined
+  const turns = turnsOf(entries).filter((turn) => !isAside(promptsOf(turn)[0]!, lead))
+  const last = turns.at(-1)
+  if (last === undefined || reasonOf(last) !== restarted) return undefined
+  if (entries.slice(entries.indexOf(last[0]!)).some(({ event }) => event._tag === "halted" || event._tag === "aside")) return undefined
+  const lasting = (turn: ReadonlyArray<Entry>) => turn.some(({ event }) => (event._tag === "worked" && event.from !== event.to) || (event._tag === "goal" && event.done))
+  let times = 1
+  while (promptsOf(turns.at(-times)!)[0]!.resumes?.restart && !lasting(turns.at(-times)!)) times++
+  const idle = !last.some(({ event }) => event._tag === "text" || event._tag === "tool-done")
+  return { prompt: promptsOf(last)[0]!, times, rests: (times > 1 && idle) || times >= maxRestarts }
+}
+/** Whether a helper that a restart cut off goes on by itself. */
+const isBack = (entries: ReadonlyArray<Entry>) => restartOf(entries)?.rests === false
+/** The entries up to the end of the newest turn, from the first of those that it goes on with after a restart. */
+const sinceCut = (entries: ReadonlyArray<Entry>) => {
+  const turns = turnsOf(entries)
+  let first = turns.length - 1
+  while (first > 0 && promptsOf(turns[first]!)[0]?.resumes?.restart) first--
+  return turns.slice(Math.max(0, first)).flat()
+}
 /** What a commander does about work that waits for a plan. */
 const limitNote = (limit: Limit, now: number) => {
   const back = whenBack(limit, now)
   return `The user's ${planOut(limit)}. ${back === undefined ? "Nobody knows when it is back." : `It is ${back} (${Intl.DateTimeFormat().resolvedOptions().timeZone}).`} Nothing that was done is lost, and the helper keeps its place. ` +
     `The user decides how it goes on, so call ask_user now, once for all of your helpers that wait for this plan, which list_threads shows: ${back === undefined ? "try again now" : "wait until then"}, or go on with another model. Name both, and which you recommend. ` +
     (back === undefined ? "To try again, call change_model with the model that it has. " : "If they want to wait, do nothing: the server has it go on by itself then. ") +
-    "If they pick a model, call change_model with it for each of them. Until they answer, don't give this work to another helper and don't do it yourself. Go on with what doesn't depend on it."
+    "If they pick a model, call change_model with it for each of them. If the plan is back before they answer, the server takes your question back. Until then, don't give this work to another helper and don't do it yourself. Go on with what doesn't depend on it."
 }
 /** Why a builder that shares the worktree gets its work back by itself, if it does, and how many times in a row it
  * failed. It doesn't while it waits for an answer, or once it had its tries. */
 const givenBack = (entries: ReadonlyArray<Entry>) => {
   const landed = landedOf(entries)
   if (landed?.ok !== false || !isShared(entries) || haltOf(entries) !== undefined || askOf(entries) !== undefined || waitsOf(entries).length > 0) return undefined
-  // One that was cut off because its plan ran out is no try.
-  const turns = turnsOf(entries).filter((turn) => outOf(turn) === undefined)
+  // One that was cut off because its plan ran out, or by a restart, is no try.
+  const turns = turnsOf(entries).filter((turn) => outOf(turn) === undefined && reasonOf(turn) !== restarted)
   let tries = 1
   while (promptsOf(turns.at(-tries) ?? [])[0]?.unready !== undefined) tries++
   return tries >= maxTries ? undefined : { reason: landed.reason ?? "", tries }
@@ -447,7 +484,7 @@ const isAside = ({ from = [] }: Pick<Prompt, "from">, lead: string) =>
 const verdictOf = (entries: ReadonlyArray<Entry>, turn: ReadonlyArray<Entry>): Result["verdict"] => {
   const brief = briefOf(entries)
   if (!onlyReads(brief) || promptsOf(turn)[0]?.lined !== true) return undefined
-  const said = turn.findLast(({ event }) => event._tag === "verdict")?.event
+  const said = sinceCut(entries.slice(0, entries.indexOf(turn.at(-1)!) + 1)).findLast(({ event }) => event._tag === "verdict")?.event
   const last = lastTurnEntry(turn)?.event
   if (last?._tag !== "done" || !last.ok) return undefined
   if (said?._tag === "verdict") return { ok: said.ok, text: said.text }
@@ -458,11 +495,13 @@ const verdictOf = (entries: ReadonlyArray<Entry>, turn: ReadonlyArray<Entry>): R
   return before === undefined || before.outcome === "silent" ? {} : { ok: before.outcome === "pass", text: before.text }
 }
 
-/** What a turn that only reads and runs changed in the worktree all the same. */
-const leftNote = (turn: ReadonlyArray<Entry>) => {
-  const event = turn.findLast(({ event }) => event._tag === "worked")?.event
-  if (event?._tag !== "worked" || !(event.files?.length || event.moved)) return ""
-  return `\n\nIt only reads and runs, but your worktree isn't as it was before.${event.moved ? " " + event.moved : ""}${event.files?.length ? ` Files that differ: ${event.files.join(", ")}.` : ""} ` +
+/** What the newest turn of `entries` changed in the worktree, though it only reads and runs. */
+const leftNote = (entries: ReadonlyArray<Entry>) => {
+  const left = sinceCut(entries).flatMap(({ event }) => event._tag === "worked" ? [event] : [])
+  const files = [...new Set(left.flatMap(({ files = [] }) => files))]
+  const moved = [...new Set(left.flatMap(({ moved }) => moved ?? []))].join(" ")
+  if (files.length === 0 && moved === "") return ""
+  return `\n\nIt only reads and runs, but your worktree isn't as it was before.${moved ? " " + moved : ""}${files.length ? ` Files that differ: ${files.join(", ")}.` : ""} ` +
     "The server deleted and restored nothing, so look at this and put it right. No other helper starts there before that is done."
 }
 
@@ -476,7 +515,7 @@ const jobNote = (entries: ReadonlyArray<Entry>, turn: ReadonlyArray<Entry>) => {
   return (goals.length === 0 ? "" : missing.length === 0 ? `\n\nIt marked all ${goals.length} of its goals as done.` : `\n\nIt marked ${goals.length - missing.length} of ${goals.length} goals as done. Not done:\n${missing.join("\n")}`) +
     (strayed.length ? `\n\nIt changed files that its job doesn't name: ${strayed.join(", ")}.` : "") +
     (waits ? "\n\nIt asked another thread something and waits for the answer. It goes on by itself once that comes." : "") +
-    leftNote(turn) +
+    leftNote(entries.slice(0, entries.indexOf(turn.at(-1)!) + 1)) +
     (turn.at(-1) === entries.at(-1) && unfinishedSince(entries) !== undefined && outOf(turn) === undefined ? `\n\nThe line waits for it. ${unblock}` : "") +
     (haltOf(turn)?.by === "crew" ? "\n\nThe user then stopped it with the rest of the crew. send_message starts it again." : "")
 }
@@ -824,8 +863,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       yield* keepOuts(withLimit(outs, { provider: providerOf(model), since: now, ...limit }))
       return { ...event, limit }
     })
-    /** The threads that were cut off because their plan ran out, which `watchHelpers` has go on. */
+    /** The threads that were cut off, because their plan ran out or by a restart, which `watchHelpers` has go on. */
     const parked = new Set<string>()
+    /** The commanders that asked the person about a plan that ran out. */
+    const askers = new Set<string>()
+    /** Whether a helper with `entries` waits for a plan. */
+    const waitsForPlan = (entries: ReadonlyArray<Entry>) => isParked(entries) ? Effect.succeed(true)
+      : isWaiting(entries) ? Effect.map(heldBy(promptsOf(entries).at(-1)!), (out) => out !== undefined) : Effect.succeed(false)
     /** What a thread that was cut off waits for, as it is known now, or as its log says. */
     const limitOf = (entries: ReadonlyArray<Entry>) => Effect.map(Clock.currentTimeMillis, (now): Limit | undefined => {
       const cut = cutOf(entries)
@@ -866,6 +910,42 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       return entries
     }, Effect.uninterruptible)
 
+    /** The helpers that wait for a plan, if a question of the commander with `entries` is about that: it heard of it in this
+     * turn, and says so. */
+    const planWaits = Effect.fnUntraced(function* (entries: ReadonlyArray<Entry>, said: string) {
+      const asked = entries.findLast(({ event }) => event._tag === "prompt")
+      if (asked?.event._tag !== "prompt" || !/\bplans?\b|\b(ran|runs?) out\b|\blimits?\b/i.test(said)) return undefined
+      const { results = [], line } = asked.event
+      const began = asked.began ?? 0
+      const waits: Array<string> = []
+      let told = line?.plan === true || results.some(({ cut }) => cut)
+      for (const { id, log } of yield* childrenOf(entries)) {
+        if (!(yield* waitsForPlan(log.entries))) continue
+        waits.push(id)
+        const prompt = log.entries.findLastIndex(({ event }) => event._tag === "prompt")
+        const out = log.entries.slice(prompt).findLast(({ event }) => event._tag === "out")
+        told ||= out !== undefined && (log.entries[prompt]!.began ?? 0) + out.at * 1000 >= began
+      }
+      return told && waits.length > 0 ? waits : undefined
+    })
+    /** Takes such a question back once none of those helpers waits any more. */
+    const unask = Effect.fnUntraced(function* (id: string) {
+      const run = runs.get(id)
+      if (run === undefined) return askers.delete(id)
+      const { entries } = yield* current(run)
+      const asked = entries.findLast(({ event }) => event._tag === "ask")?.event
+      if (asked?._tag !== "ask" || asked.waits === undefined || askOf(entries) === undefined) return askers.delete(id)
+      for (const helper of asked.waits) {
+        const other = runs.get(helper)
+        if (other && (yield* waitsForPlan((yield* current(other)).entries))) return
+      }
+      askers.delete(id)
+      yield* append(id, run, { _tag: "unasked" })
+      yield* changed
+      yield* wake(id)
+      yield* considerSoon(entries, id)
+    }, (work) => Effect.ignore(work))
+
     /** Puts a question from thread `id`'s agent in the user's inbox. A helper's goes to its lead,
      * which gets it with the reply. Answers whether it replaced an open one. */
     const putQuestion = Effect.fnUntraced(function* (id: string, run: Run, { question, recommended, others }: Ask) {
@@ -874,7 +954,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       // The approval would be lost, and an answer to a question doesn't let a command through.
       if (askOf(entries)?.command !== undefined) return yield* Effect.fail("A command of yours already waits for the user's approval in their inbox. Put the question in your final reply.")
       if (lead !== undefined && runs.has(lead)) return yield* Effect.fail("The thread that gave you this job decides, not the user. Put the question in your final reply.")
-      yield* append(id, run, { _tag: "ask", question, recommended, others, job: (yield* failing(run, entries))?.job.id })
+      yield* append(id, run, { _tag: "ask", question, recommended, others, job: (yield* failing(run, entries))?.job.id, waits: yield* planWaits(entries, [question, recommended, ...others].join(" ")) })
+      askers.add(id)
       yield* changed
       return askOf(entries) !== undefined
     }, Semaphore.withPermit(asking))
@@ -993,11 +1074,14 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
           // One whose plan ran out is worth a word only while someone can decide something about it.
           const out = outOf(turn) && asked && limitFor(asked.model, outs, now)
           const goesOn = outOf(turn) !== undefined && asked !== undefined && (out === undefined || index + 1 < all.length || run.claimed === true || isAside(asked, id) || turn.some(({ event }) => event._tag === "out"))
-          const due = asked?.parent === id && state !== "running" && !goesOn && !open && !back && !quiet && !isCut(turn) && (given.get(key(thread, index + 1)) ?? 0) < 2
+          // One that a restart cut off goes on by itself, so only the end of it counts.
+          const again = reasonOf(turn) === restarted && (index + 1 < all.length ? promptsOf(all[index + 1]!)[0]?.resumes?.restart === true : isBack(log.entries))
+          const cuts = index + 1 === all.length ? restartOf(log.entries) : undefined
+          const due = asked?.parent === id && state !== "running" && !goesOn && !again && !open && !back && !quiet && !isCut(turn) && (given.get(key(thread, index + 1)) ?? 0) < 2
           if (!due) return []
           const last = lastTurnEntry(turn)?.event
           const left = last?._tag === "done" && last.left ? `. It ended with ${backgroundCommands(last.left)} still running, which the server stopped.` : ""
-          const outcome = out ? "was cut off, because its plan ran out." : state === "done" ? "finished" + left : reasonOf(turn) === stopped ? "did not finish: the user stopped it." : "did not finish: " + (reasonOf(turn) ?? "the agent reported an error.")
+          const outcome = out ? "was cut off, because its plan ran out." : state === "done" ? "finished" + left : reasonOf(turn) === stopped ? "did not finish: the user stopped it." : cuts?.rests ? `was cut off by a restart of the server ${cuts.times} times in a row, so it doesn't go on by itself any more. If a command of its own ends the server, tell it not to run that. send_message has it go on.` : "did not finish: " + (reasonOf(turn) ?? "the agent reported an error.")
           const reply = clip(lastReply({ entries: turn, over: true })) || "(It wrote no reply.)"
           const verdict = verdictOf(log.entries, turn)
           const result: Result = {
@@ -1031,7 +1115,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         const halt = haltOf(entries)
         return {
           id, name: nameOf(entries), job: jobOf(briefOf(entries)), ...pastOf(entries),
-          busy: run.claimed === true || run.halting !== undefined || stateOf(log) === "running" || unfinishedSince(entries) !== undefined || isParked(entries) || askOf(entries) !== undefined || (!isStopped(entries) && waitsOf(entries).length > 0),
+          busy: run.claimed === true || run.halting !== undefined || stateOf(log) === "running" || unfinishedSince(entries) !== undefined || isParked(entries) || isBack(entries) || askOf(entries) !== undefined || (!isStopped(entries) && waitsOf(entries).length > 0),
           barred: halt?.by === "person" && halt.at >= written,
         }
       })
@@ -1211,8 +1295,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const isIt = (message: Message) => message.thread === id && message.at === at
       if ([...(other.inbox ?? []), ...(other.unread ?? [])].some(({ message }) => isIt(message))) return []
       const { entries } = yield* current(other)
-      const index = turnsOf(entries).findIndex((turn) => promptsOf(turn)[0]?.from?.some(isIt))
+      let index = turnsOf(entries).findIndex((turn) => promptsOf(turn)[0]?.from?.some(isIt))
+      // After a restart it goes on in its next turn, which can still answer.
+      while (index >= 0 && promptsOf(turnsOf(entries)[index + 1] ?? [])[0]?.resumes?.restart) index++
       const turn = turnsOf(entries)[index]
+      if (turn !== undefined && index === turnsOf(entries).length - 1 && isBack(entries)) return []
       if (turn === undefined && at < started) return [{ ...none, thread, at, missed: true, text: "The server restarted before it read the question." }]
       // A busy thread can be about to read it.
       if (turn === undefined) return other.claimed || other.halting ? [] : [{ ...none, thread, at, missed: true, text: "It was stopped before it read the question." }]
@@ -1317,20 +1404,22 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const cut = cutOf((yield* current(run)).entries)
       return cut !== undefined && (yield* heldBy({ model: cut.prompt.model })) !== undefined
     })
-    /** The turn that goes on with one that was cut off because its plan ran out. */
+    /** The turn that goes on with one that was cut off, because its plan ran out or the server restarted. */
     const goOnTurn = Effect.fnUntraced(function* (_: string, run: Run) {
       const { entries } = yield* current(run)
       const cut = cutOf(entries)
-      if (cut === undefined || !isParked(entries)) return Option.none<Request>()
+      const back = isBack(entries) ? restartOf(entries) : undefined
+      const asked = back?.prompt ?? (isParked(entries) ? cut?.prompt : undefined)
+      if (asked === undefined) return Option.none<Request>()
       const lead = parentOf(entries)
       const leader = lead === undefined ? undefined : runs.get(lead)
       if (lead !== undefined && leader === undefined) return Option.none<Request>()
       // Those that wait in the line see to that themselves.
-      if (leader && !cut.prompt.lined && Option.isNone(yield* Effect.option(refuseFull((yield* current(leader)).entries, "")))) return Option.none<Request>()
-      return Option.some<Request>({ ...resumption(cut.prompt, {}, lead === undefined), hops: run.hops ?? 0, parent: lead })
+      if (leader && !asked.lined && Option.isNone(yield* Effect.option(refuseFull((yield* current(leader)).entries, "")))) return Option.none<Request>()
+      return Option.some<Request>({ ...(back ? afterRestart(asked) : resumption(asked, {}, lead === undefined)), hops: run.hops ?? 0, parent: lead })
     })
 
-    /** What agents owe thread `id`: whether it goes on where its plan ran out, then which helpers to leave alone, then results, then why it can't be merged yet, then why its line waits, then what has to pass next, then answers that don't
+    /** What agents owe thread `id`: whether it goes on where it was cut off, then which helpers to leave alone, then results, then why it can't be merged yet, then why its line waits, then what has to pass next, then answers that don't
      * come, then news of helpers in trouble. */
     const news = (id: string, run: Run) => Effect.flatMap(outNow(run), (out) => out ? Effect.succeedNone : newsOf(id, run))
     const newsOf = (id: string, run: Run) => [goOnTurn, fixTurn, stopTurn, delivery, checkTurn, lineTurn, failsAsked, dueTurn, unansweredTurn, noticeTurn].reduce<Effect.Effect<Option.Option<Request>, string>>(
@@ -1569,7 +1658,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const work = Effect.matchEffect(opened, {
         onFailure: (reason) => append(id, run, { _tag: "failed", reason }),
         onSuccess: (notes) => Effect.flatMap(into ? worktrees!.conversations!.home(place, into, home && branchOf(id)) : Effect.succeed(undefined), (around) =>
-          Stream.runForEach(streamOf(continuation(before, provider, [...notes, ...crewNote, ...named, prompt].join("\n\n")), around), (event) => event._tag === "ask" ? Effect.ignore(putQuestion(id, run, event)) : Effect.flatMap(learnPlan(event, choice.model, began), (event) => append(id, run, event)))),
+          Stream.runForEach(streamOf(continuation(before, provider, [...notes, ...crewNote, ...named, prompt].join("\n\n"), resumes?.restart), around), (event) => event._tag === "ask" ? Effect.ignore(putQuestion(id, run, event)) : Effect.flatMap(learnPlan(event, choice.model, began), (event) => append(id, run, event)))),
       })
       // Whatever a person asks for is tried. What waits in the line is held there.
       const out = lined || !forwarded ? undefined : yield* heldBy({ model: choice.model, anyway })
@@ -1629,7 +1718,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         const moment = ["commander", "builders", "merge"].indexOf(starts)
         const again = moment === 0 && may === "change" && entries.some(({ event }) => event._tag === "begun")
         // Of those after the builders, what changes code comes first, so that the others look at that too.
-        return [{ ...helper, order: [helper.id === stuck?.id ? 0 : again ? 1 : 2, moment, moment > 0 && may === "read" ? 1 : 0, step < 0 ? steps.length : step, index] }]
+        // One that a restart cut off had its turn already.
+        return [{ ...helper, order: [helper.id === stuck?.id ? 0 : cutOff(entries) ? 1 : again ? 2 : 3, moment, moment > 0 && may === "read" ? 1 : 0, step < 0 ? steps.length : step, index] }]
       }).sort((a, b) => a.order.map((part, index) => part - b.order[index]!).find((difference) => difference !== 0) ?? 0)
       const next = works !== undefined || (stuck !== undefined && waiting[0]?.id !== stuck.id) ? undefined : waiting[0]
       const beside = crew.filter(({ id, log }) => id !== works?.id && stateOf(log) === "running" && !isWaiting(log.entries))
@@ -1654,8 +1744,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         // Without its folder, the turn itself says what is wrong.
         yield* Effect.ignore(conversations.reopen(lead, branch, false))
         const { head, wrong } = yield* conversations.spot(lead, branch)
-        // What is there is its own unfinished work. One that has a worktree of its own only needs the branch to stay still.
-        if (wrong !== undefined && stuck?.id !== next.id && isShared(next.log.entries)) return { why: "edits" as const, reason: wrong }
+        // What is there is its own unfinished work, or what it left there when a restart cut it off. One that has a worktree of its own only needs the branch to stay still.
+        if (wrong !== undefined && stuck?.id !== next.id && !cutOff(next.log.entries) && isShared(next.log.entries)) return { why: "edits" as const, reason: wrong }
         yield* append(next.id, next.run, { _tag: "begun", head })
         if (next.run.place) yield* Deferred.succeed(next.run.place, undefined)
         yield* changed
@@ -1725,9 +1815,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
     const lockedFor = Effect.fnUntraced(function* (id: string, entries: ReadonlyArray<Entry>, mends = false) {
       const run = runs.get(id)
       if (run === undefined || conversationIn(entries) === undefined || parentOf(entries) !== undefined) return undefined
-      const { works, stuck } = yield* lineOf(entries)
+      const { works, stuck, waiting } = yield* lineOf(entries)
+      const back = waiting.find(({ log }) => cutOff(log.entries))
       const name = (helper: { readonly log: Log }) => `"${nameOf(helper.log.entries)}"`
       if (works) return `${name(works)} works in this worktree now, and a change of yours would end up in its commits or be lost. Leave the files alone until its result has come, or call stop_helper for it.`
+      if (back) return `${name(back)} goes on in this worktree soon: a restart of the server cut it off. Leave the files alone until its result has come, or call stop_helper for it.`
       return stuck && !mends ? `The work of ${name(stuck)} (thread ${stuck.id}) in this worktree isn't finished, and a change of yours would get mixed up with it. ${unblockFor(stuck.log.entries)}` : undefined
     }, (look, id) => inLining(id)(look))
 
@@ -1889,7 +1981,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       if (crew.some(({ run, log }) => isWaiting(log.entries) ? run.halting : run.claimed || run.halting || turnState(log) === "running" || (!isStopped(log.entries) && waitsOf(log.entries).length > 0))) return "works"
       const out = yield* outNow(run)
       if (!out && !isStopped(entries) && (isParked(entries) || waitsOf(entries).length > 0 || (yield* owed(id, entries)).length > 0)) return "works"
-      // Those whose plan is back are about to go on.
+      // Those that a restart cut off are about to go on, and so are those whose plan is back.
+      if (crew.some(({ log }) => isBack(log.entries))) return "works"
       const cut = crew.filter(({ log }) => isParked(log.entries))
       for (const { run } of cut) if (!(yield* outNow(run))) return "works"
       if (askOf(entries) !== undefined) return "asks"
@@ -2420,7 +2513,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       if (run === undefined) return yield* Effect.fail("This turn is not on the server any more.")
       const { entries } = yield* current(run)
       // At work, or at rest until an answer comes that would start it again.
-      const active = (run: Run, log: Log) => run.claimed === true || run.checking !== undefined || turnState(log) === "running" || isParked(log.entries) ||
+      const active = (run: Run, log: Log) => run.claimed === true || run.checking !== undefined || turnState(log) === "running" || isParked(log.entries) || isBack(log.entries) ||
         (!isStopped(log.entries) && (waitsOf(log.entries).length > 0 || (parentOf(log.entries) !== undefined && askOf(log.entries) !== undefined)))
       const busy = Effect.map(childrenOf(entries), (crew) => crew.filter(({ run, log }) => active(run, log)))
       // A page can be behind, and what has ended needs no stop. A result on its way does.
@@ -2667,14 +2760,18 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const others = yield* Effect.forEach([...named].flatMap((other) => Option.toArray(get(other))), readable)
       const asked = new Map([[id, prompts]])
       const leader = (yield* helps(id)) ? runs.get(parentOf(entries)!) : run
-      const jobs = yield* jobsOf(leader === undefined ? entries : (yield* current(leader)).entries)
+      const led = leader === undefined || leader === run ? entries : (yield* current(leader)).entries
+      const jobs = yield* jobsOf(led)
+      const waiting = (yield* Effect.forEach((leader === run ? children : yield* childrenOf(led)).filter(({ log }) => isWaiting(log.entries)), ({ id, run }) => readable(summary(id, run)))).flat()
+      const first = waiting.find(({ inLine }) => inLine?.place === 1)
+      const line = first === undefined ? [] : [first, ...(yield* Effect.forEach(Option.toArray(get(first.inLine!.thread)), readable)).flat()]
       for (const { id: other } of others.flat()) for (const { entries } of yield* readable(current(runs.get(other)!))) asked.set(other, promptsOf(entries))
       return {
         ...(yield* summary(id, run)), asked: readPrompt(prompts.at(-1) ?? { text: "" }), others: others.flat(),
         exchanges: exchangesOf(id, (thread) => asked.get(thread) ?? [], entries.flatMap(({ event }) => event._tag === "asked" ? [event] : [])),
         asking: requestsOf(helpers.flat()),
         jobs: { list: jobs, usual: sameJobs(jobs, yield* usualJobs) },
-        crewed, passed, queued: queuedOf(entries).map(({ id, text, about }) => ({ id, text, about })),
+        crewed, line, passed, queued: queuedOf(entries).map(({ id, text, about }) => ({ id, text, about })),
       }
     }))
 
@@ -3232,9 +3329,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         const cut = log && cutOf(log.entries)
         if (cut && (yield* heldBy({ model: cut.prompt.model }))) continue
         // One that finds no room goes on later. What the person asked for waits for them, but not what came for it meanwhile.
-        if (cut?.prompt.forwarded !== true) parked.delete(id)
+        if (cut?.prompt.forwarded !== true && !(log && isBack(log.entries))) parked.delete(id)
         yield* wake(id)
       }
+      yield* Effect.forEach([...askers], unask, { discard: true })
       const busy = yield* Effect.forEach([...runs.values()].filter(({ claimed }) => claimed), (run) => readable(Effect.map(current(run), ({ entries }) => parentOf(entries))))
       for (const id of new Set(busy.flat())) {
         const run = id === undefined ? undefined : runs.get(id)
@@ -3250,10 +3348,18 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         const crews = (yield* Effect.forEach(all, ({ entries }) => childrenOf(entries))).flat()
         for (const { id, run, log } of crews) if (!run.claimed && !isWaiting(log.entries) && !unlanded(log.entries)) yield* Effect.ignore(closeBook(id, run))
         for (const { id, log } of crews) if (unlanded(log.entries)) yield* reland(id)
+        // Those that were at work go before those that waited.
+        for (const { id, log } of crews) if (isBack(log.entries)) {
+          parked.add(id)
+          yield* wake(id)
+        }
         for (const { id } of crews) yield* rejoin(id)
       }))
       const park = Effect.forEach([...runs], ([id, run], index) => index < runs.size - recent ? Effect.void :
-        Effect.map(readable(current(run)), ([log]) => { if (log && cutOf(log.entries)) parked.add(id) }), { discard: true })
+        Effect.map(readable(current(run)), ([log]) => {
+          if (log && cutOf(log.entries)) parked.add(id)
+          if (log && askOf(log.entries)) askers.add(id)
+        }), { discard: true })
       return Effect.andThen(Effect.andThen(Effect.andThen(adopt, park), lines), Effect.forEach([...runs.keys()].slice(-recent), (id) => Effect.andThen(reland(id), wake(id)), { discard: true })).pipe(
         Effect.andThen(Effect.flatMap(conversing, (all) => all.length === 0 || worktrees?.conversations === undefined ? Effect.void
           : Effect.suspend(() => {

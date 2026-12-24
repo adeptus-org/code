@@ -1,4 +1,4 @@
-import { jobOf } from "./crew"
+import { isOwn, jobOf } from "./crew"
 import { briefOf } from "./health"
 import type { Message } from "./prompt"
 import type { Job, Jobs } from "./threads"
@@ -44,7 +44,11 @@ export const looksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Look> => {
   for (const { at: seconds, began: start, event } of entries) {
     began = start ?? began
     const at = began + seconds * 1000
-    if (event._tag === "prompt") begun = said = undefined
+    if (event._tag === "prompt") {
+      begun = undefined
+      // One that a restart cut short goes on with what it said.
+      if (event.resumes?.restart !== true) said = undefined
+    }
     else if (event._tag === "begun") begun = { at, head: event.head }
     else if (event._tag === "worked" && !reads && begun) begun = { ...begun, head: event.to }
     else if (event._tag === "verdict") said = event
@@ -144,7 +148,7 @@ export const gateWords = (gate: Gate) => {
   const { job, state, helper, text, fails } = gate
   const { done, noun } = look(gate)
   const says = job.may === "change" ? `${job.name} hasn't done its part yet.`
-    : state === "failed" ? `Its ${noun} failed${fails >= maxFails ? ` ${fails} times in a row` : ""}. ${sentence(text)}`.trim()
+    : state === "failed" ? `${isOwn(job.id) ? job.name : `Its ${noun}`} failed${fails >= maxFails ? ` ${fails} times in a row` : ""}. ${sentence(text)}`.trim()
     : `Not ${done} yet.` + (state === "silent" && helper ? ` "${helper.name}" ended without saying whether it passes.` : "")
   return `${says} To go on without it, turn off ${job.name} in Crew.`
 }

@@ -213,7 +213,7 @@ it.effect("draws what each helper and all of them worked and used, by the server
     ]
     const crew = { now, lead: { ...thread, worked: 9e9, tokens: 9e9 }, helpers, doing: {}, events: [], plan: [] }
     const { layout, project, providers } = { layout: "sidebar" as const, project: "demo", providers: { claude: true, codex: false } }
-    const read = Thread.toLayer(() => Effect.succeed({ layout, project, providers, beside: null, crew, ...thread, place: checkout, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
+    const read = Thread.toLayer(() => Effect.succeed({ layout, project, providers, beside: null, crew, ...thread, place: checkout, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], line: [], passed: [], queued: [] }))
     const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(), read) })
     for (const panel of ["now", "crew"]) {
       const html = yield* Effect.flatMap(server.fetch("/t/a1?panel=" + panel), (response) => Effect.promise(() => response.text()))
@@ -282,7 +282,7 @@ it.effect("has a Crew tab without a sidebar, where a form sets each job and none
       ServerActions.bind(threadPage, "keepCrew", keepCrew, ({ input }) => Effect.sync(() => void changed.push(input)), { fields: ["thread"] }),
     ]
     const opened = Effect.fnUntraced(function* (helpers: ReadonlyArray<ThreadSummary>, jobs: { readonly list: Jobs; readonly usual: boolean }, layout: "sides" | "sidebar" = "sides") {
-      const read = Thread.toLayer(() => Effect.succeed({ layout, project: "demo", providers: { claude: true, codex: false }, beside: null, jobs, crew: helpers.length ? { now: 0, lead: thread, helpers, doing: {}, events: [], plan: [] } : null, ...thread, place: checkout, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
+      const read = Thread.toLayer(() => Effect.succeed({ layout, project: "demo", providers: { claude: true, codex: false }, beside: null, jobs, crew: helpers.length ? { now: 0, lead: thread, helpers, doing: {}, events: [], plan: [] } : null, ...thread, place: checkout, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], line: [], passed: [], queued: [] }))
       const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(new Set(), thread, () => false, { layout, threads: [thread] }), read), actions })
       return { server, html: yield* Effect.flatMap(server.fetch("/t/a1?panel=crew"), (response) => Effect.promise(() => response.text())) }
     })
@@ -316,7 +316,7 @@ it.effect("opens the form of a job by its address, and keeps what was typed afte
         { redirect: (id: string) => `/t/${id}?panel=crew`, fields: ["thread", "job", "name", "does", "may", "starts", "model", "effort"] }),
       ServerActions.bind(threadPage, "dropJob", dropJob, ({ input }) => Effect.sync(() => { changed.push(input); return "a1" }), { redirect: (id: string) => `/t/${id}?panel=crew`, fields: ["thread", "job"] }),
     ]
-    const read = Thread.toLayer(() => Effect.succeed({ layout: "sides" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, jobs: { list: [...builtInJobs, own], usual: false }, crew: null, ...thread, place: checkout, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
+    const read = Thread.toLayer(() => Effect.succeed({ layout: "sides" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, jobs: { list: [...builtInJobs, own], usual: false }, crew: null, ...thread, place: checkout, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], line: [], passed: [], queued: [] }))
     const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(new Set(), thread, () => false, { layout: "sides", threads: [thread] }), read), actions })
     const at = (path: string) => Effect.flatMap(server.fetch(path), (response) => Effect.promise(() => response.text()))
     const list = yield* at("/t/a1?panel=crew")
@@ -369,7 +369,7 @@ it.effect("opens a new conversation at its crew without a sidebar, whose jobs go
     expect(sent).toEqual([undefined, crew, crew])
     expect((yield* opened("/?new=1", "sidebar")).html).not.toMatch(/Who works on this|New conversation|What should they build/)
 
-    const read = Thread.toLayer(() => Effect.succeed({ layout: "sides" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, jobs: { list: builtInJobs, usual: true }, crew: null, ...thread, place: checkout, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
+    const read = Thread.toLayer(() => Effect.succeed({ layout: "sides" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, jobs: { list: builtInJobs, usual: true }, crew: null, ...thread, place: checkout, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], line: [], passed: [], queued: [] }))
     const after = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(new Set(), thread, () => false, { layout: "sides", threads: [thread] }), read) })
     const pageOf = (path: string) => Effect.flatMap(after.fetch(path), (response) => Effect.promise(() => response.text()))
     const now = yield* pageOf("/t/a1")
@@ -388,7 +388,7 @@ it.effect("tells in History who works, and says each outcome in words beside its
     const at = { at: now - 180_000, open: { thread: "a1", turn: 1 } }
     const events = [{ ...at, kind: "started" as const, by: "a1", to: ["works", "checked", "fell"] }, { ...at, kind: "held" as const, by: "fell", to: [], text: "Tests failed", times: 3 }]
     const historyOf = Effect.fnUntraced(function* (standing: ReadonlyArray<ThreadSummary>, happened: ReadonlyArray<CrewEvent> = events) {
-      const read = Thread.toLayer(() => Effect.succeed({ layout: "sides" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, crew: { now, lead: thread, helpers: standing, doing: { works: "Running npm test" }, events: happened, plan: [] }, ...thread, place: checkout, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], passed: [], queued: [] }))
+      const read = Thread.toLayer(() => Effect.succeed({ layout: "sides" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, crew: { now, lead: thread, helpers: standing, doing: { works: "Running npm test" }, events: happened, plan: [] }, ...thread, place: checkout, asked: { _tag: "Words" as const, text: "" }, others: [], exchanges: [], asking: [], crewed: [], line: [], passed: [], queued: [] }))
       const server = yield* Testing.server(app, { ...options, services: Layer.merge(fakeThreads(), read) })
       const html = yield* Effect.flatMap(server.fetch("/t/a1?panel=history"), (response) => Effect.promise(() => response.text()))
       const history = /<section[^>]*aria-label="Crew history".*?<\/section>/s.exec(html)![0]

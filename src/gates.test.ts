@@ -62,6 +62,9 @@ it("knows a job by when it starts and what it may do, never by its name", () => 
   expect(at([], { reviews: false }).merge).toEqual([])
   expect(gateWords(at([]).builders[0]!)).toBe("Not tested yet. To go on without it, turn off Accessibility in Crew.")
   expect(gateWords(at([]).merge[0]!)).toBe("Docs hasn't done its part yet. To go on without it, turn off Docs in Crew.")
+  expect(gateWords({ job: tester, state: "failed", fails: 1, text: "It leaks." })).toMatch(/^Its test failed\. /)
+  // The person's own is known by its name.
+  expect(gateWords({ job: own, state: "failed", fails: 1, text: "It leaks." })).toBe("Accessibility failed. It leaks. To go on without it, turn off Accessibility in Crew.")
   expect(gateWords({ job: reviewer, state: "failed", fails: 3, text: "It leaks." })).toBe("Its review failed 3 times in a row. It leaks. To go on without it, turn off Reviewer in Crew.")
 })
 

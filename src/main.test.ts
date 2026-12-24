@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { tabsOf } from "./groups"
-import { changedBy, distance, canCheckAgain, firstOf, headlineOf, heldBefore, holdOf, mainView, mergeWords, placed, standsOf, unchecked, unpushedWords } from "./main"
+import { changedBy, distance, canCheckAgain, firstOf, headlineOf, heldBefore, holdOf, mainView, mergeWords, placed, standsOf, resultFor, sinceOf, stillWords, unchecked, unpushedWords } from "./main"
 import { thread as plain } from "./threads.fake"
 import type { Conversation, FileChange, HelperChanges, Piece, ThreadSummary } from "./threads"
 
@@ -88,6 +88,7 @@ it("marks a conversation that nobody works on, and never says that one is over w
   expect(needs("Not tested yet. To go on without it, turn off Tester in Crew.")).toBe("waits: Not tested yet")
   expect(needs("Release 2.0 notes hasn't done its part yet. To go on without it, turn off Release 2.0 notes in Crew.")).toBe("waits: Release 2.0 notes hasn't done its part yet")
   expect(needs("Its test failed. It overlaps. To go on without it, turn off Tester in Crew.")).toBe("fault: Its test failed")
+  expect(needs("Release 2.0 notes failed 2 times in a row. The doc hasn't done its part yet. To go on without it, turn off Release 2.0 notes in Crew.")).toBe("fault: Release 2.0 notes failed 2 times in a row")
   expect(mark({ state: "held", why: "It was stopped." }, { state: "stopped" })).toBe("stopped: Stopped")
   expect(mark({ state: "ready" }, { state: "failed" })).toBe("fault: Its last turn failed")
   // What is left of its work.
@@ -287,4 +288,28 @@ it("only waits when a plan ran out, and says when it is back", () => {
   expect(standsOf(tabsOf([{ thread: lead }])[0]!, "main", until)).toEqual({ mark: "waits", words: "The Claude plan ran out. It is back now" })
   expect(mainView({ threads: [lead], builders: [], main: "main", now }).waiting).toMatchObject([{ mark: "ready", state: "The Claude plan ran out, back at 16:40", fault: false }])
   expect(mergeWords(held, "main", { files: 0, crewed: true, left: [] })).toContain("You can't merge it yet. The Claude plan ran out, back on 5 Jan at 16:40.")
+})
+
+it("finds what came of a job that had to pass in the turns after it", () => {
+  const result = (thread: string, more: object = {}) => ({ thread, turn: 1, ok: true, ...more })
+  const helpers = [{ ...plain, id: "t", job: { id: "tester", name: "Tester" } }, { ...plain, id: "r", job: { id: "reviewer", name: "Reviewer" } }]
+  const since = sinceOf([{ _tag: "Results", results: [result("t")] }, { _tag: "Results", results: [result("r", { cut: true })] }, { _tag: "Results", results: [result("r", { verdict: { ok: true, text: "Fine" } })] }], 5, [{ at: 4 }])
+  expect(resultFor("reviewer", since, helpers)?.verdict?.ok).toBe(true)
+  expect(resultFor("axe", since, helpers)).toBeUndefined()
+  expect([since.merged, sinceOf([], 5, [{ at: 6 }]).merged]).toEqual([false, true])
+  expect(resultFor("reviewer", sinceOf([], 5, []), helpers)).toBeUndefined()
+})
+
+it("says why nobody in the line can start, and what to do, only while nobody sees to it", () => {
+  const waits = (why: "stuck" | "edits" | "plan" | "works", more: Partial<ThreadSummary> = {}): ThreadSummary => ({ ...plain, id: "b", state: "running", inLine: { place: 1, thread: "a", name: "Form", why }, ...more })
+  const words = (helpers: ReadonlyArray<ThreadSummary>, more: Partial<Conversation> = {}, lead: Partial<ThreadSummary> = {}) => stillWords({ lead: { conversation: conversation({ state: "held", ...more }), ...lead }, helpers }, 0)
+  const ask = { question: "Which?", recommended: "A", others: [] }
+  expect(words([waits("stuck")])).toContain("because the work of “Form” isn't finished. Tell the commander to have it go on")
+  expect(words([waits("stuck")], { state: "working" })).toBe("")
+  expect(words([waits("works")])).toBe("")
+  expect(words([])).toBe("")
+  expect(words([waits("edits")], { why: "Its helpers can't start: it has changes that aren't committed: a.txt." })).toBe("Nobody can start: it has changes that aren't committed: a.txt. Tell the commander to put that right.")
+  expect(words([waits("stuck")], {}, { ask })).toBe("The commander asks you something. The helpers that wait go on once you have answered.")
+  expect(words([waits("stuck"), { ...plain, id: "a", title: "Form", ask }])).toMatch(/^“Form” asks you something/)
+  expect(words([waits("stuck"), { ...plain, id: "a", limit: { provider: "claude", since: 0 } }])).toBe("The Claude plan ran out. Tell the commander to try again, or which other model to use.")
 })

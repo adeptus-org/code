@@ -78,8 +78,9 @@ export type Stopped = typeof Stopped.Type
 export const LineNotice = Schema.Struct({ thread: Schema.String, reason: Schema.String, plan: Schema.optional(Schema.Boolean), until: Schema.optional(Schema.Number) })
 export type LineNotice = typeof LineNotice.Type
 
-/** A turn that goes on with one that was cut off because its plan ran out, on `model` if the person picked another. */
-export const Resumes = Schema.Struct({ model: Schema.optional(Schema.String) })
+/** A turn that goes on with one that was cut off: by a `restart` of the server, or else because its plan ran out, and then on
+ * `model` if the person picked another. */
+export const Resumes = Schema.Struct({ model: Schema.optional(Schema.String), restart: Schema.optional(Schema.Boolean) })
 export type Resumes = typeof Resumes.Type
 
 /** The jobs that have to pass next, such as a test once the builders are done, and the commit that is to pass. */
