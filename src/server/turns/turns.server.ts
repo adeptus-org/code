@@ -1285,6 +1285,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
     })
     /** What `refresh` was last told of the edits in each checkout. */
     let editedOf: (id: string) => number = () => 0
+    /** Where this server answers, once its first request said so. What git's changes start has no request of its own. */
+    let here: string | undefined
     let silent = false
     let asksAgain = false
     /** Asks git again until it answers, less often the longer that takes. */
@@ -1541,7 +1543,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         return [{ id, decided, ended, facts: facts.value }]
       }), { concurrency: 8 })
       // What follows from it can start checks and move the main branch, so one after the other.
-      for (const { id, decided, ended, facts } of seen.flat()) yield* Effect.ensuring(consider(id, !ended, facts), decided)
+      for (const { id, decided, ended, facts } of seen.flat()) yield* Effect.ensuring(
+        // Before that, no turn could reach the server. The first request looks at all of them.
+        here === undefined ? Effect.void : Effect.provideService(consider(id, !ended, facts), ServerOrigin, here), decided)
     })
 
     /** Why a conversation with nothing of its own to merge isn't over: its helpers have work that it doesn't have. */
@@ -2659,9 +2663,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         if (id !== undefined && run && !run.claimed) yield* wake(id)
       }
     }).pipe(Effect.repeat(Schedule.spaced("2 seconds")))
-    const resume = Effect.suspend(() => {
+    const resume = Effect.flatMap(ServerOrigin, (origin) => {
       if (resumed) return Effect.void
       resumed = true
+      here = origin
       const adopt = Effect.flatMap(conversing, (all) => worktrees?.conversations && all.length > 0 ? worktrees.conversations.adopt(all) : Effect.void)
       // First what those that a kill cut off left behind, since the line goes on from there.
       const lines = Effect.flatMap(conversing, (all) => Effect.gen(function* () {

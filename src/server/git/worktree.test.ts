@@ -14,7 +14,7 @@ import { builtInJobs } from "../../model/crew"
 import { live } from "../../testing/live.fake"
 import { threadServices } from "../turns/threads.server"
 import { makeWorkingTree, WorkingTree } from "./tree.server"
-import { makeTurns, Turns as TurnsService } from "../turns/turns.server"
+import { makeTurns, ServerOrigin, Turns as TurnsService } from "../turns/turns.server"
 import type { ThreadSummary } from "../../model/threads"
 import { build, commits, conversing, landed, older, press, reach, repository, rests, stands, text, type Turns } from "../../testing/worktree.fake"
 import { branchName, branchOf, keptDir, makeWorktrees, mergeRanges, openWorktrees } from "./worktree.server"
@@ -1090,6 +1090,20 @@ live("brings in a main that moved, and checks again only then", () =>
     expect(git(dir, "rev-parse", "main")).toBe(merged!.merges[0]!.commit)
     expect(git(dir, "log", "-1", "--format=%s", "main^1")).toBe("write d.txt")
     expect(git(dir, "ls-files")).toBe(".gitignore\na.txt\nb.txt\nc.txt\nd.txt")
+  }))
+
+live("gives a commander the address of its server also when a commit made by hand starts its turn", () =>
+  Effect.gen(function* () {
+    const { write, start, call } = yield* conversing
+    // The first request says where the server is. What watches git has no request.
+    const { turns } = yield* start().pipe(Effect.provideService(ServerOrigin, "http://localhost:5199"))
+    const id = yield* turns.start(`Change it\n${commits("b.txt")}`, build)
+    const { cwd } = yield* call("Change it")
+    yield* reach(turns, id, stands("ready"))
+    yield* Effect.promise(() => write(cwd, "broken", "x\n"))
+    yield* turns.refresh(() => 1)
+    const { args } = yield* call("can't be merged into the main branch yet")
+    expect(/"url":"([^"]+)"/.exec(args.join(" "))?.[1]).toContain("http://localhost:5199/api/mcp")
   }))
 
 live("tells the commander of a conflict or a failed check, and holds it back after three tries", () =>
