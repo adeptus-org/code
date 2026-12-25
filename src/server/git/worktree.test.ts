@@ -520,7 +520,8 @@ live("tells a builder about a conflict at the start of a build turn, and not of 
 
     yield* turns.reply(id, "WRITE both", build)
     // The thread keeps the prompt as it was asked. Only the agent sees the note.
-    expect(yield* ended).toMatchObject({ state: "done", latest: "WRITE both", worktree: { state: "merged" } })
+    expect(yield* ended).toMatchObject({ state: "done", worktree: { state: "merged" } })
+    expect(yield* Option.getOrThrow(turns.open(id))).toMatchObject({ latest: "WRITE both" })
     const told = yield* call("WRITE both")
     const unfinished = "Note from the server: your worktree has an unfinished merge of main, with conflicts in a.txt. As part of your work, resolve the conflict markers, then git add and git commit. Don't run git merge, and don't abort this one."
     expect(told.prompt).toBe(unfinished + "\n\nWRITE both")

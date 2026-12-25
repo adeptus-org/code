@@ -18,7 +18,7 @@ import { checkNote, maxTries, unchecked } from "../../model/main"
 import { lastSentence, previewLine } from "../../model/markdown"
 import { jobLines, standingInstructions } from "../agents/instructions.server"
 import { sameStep } from "../../model/plan"
-import { agentHeader, exchangesOf, namedIn, readPrompt, withOwnWords, type Message, type Notice, type Result } from "../../model/prompt"
+import { agentHeader, exchangesOf, namedIn, readPrompt, withOwnWords, withoutOwnWords, type Message, type Notice, type Result } from "../../model/prompt"
 import { doingNow } from "../../model/step"
 import { backgroundCommands, readOn, terminal, unread, type Choice, type Entry, type TurnEvent } from "../../model/turn"
 import { defaultEffort, Jobs, lesserMode, Limits, pinnedModel, providerOf, type Ask, type Conversation, type CrewView, type HelperName, type InLine, type Limit, type Model, type OpenThread, type Passed, type PlanStates, type PlanStep, type Pulses, type StoppedBy, type ThreadSummary, type Worktree } from "../../model/threads"
@@ -96,6 +96,13 @@ const LimitsFile = Schema.fromJsonString(Limits)
 const decodeUsual = Schema.decodeUnknownOption(UsualCrew)
 
 const fileName = /^([\w-]+)\.jsonl$/
+
+/** The start of what a helper was asked to do in its first prompt, without what the server adds for its agent.
+ * The list has it for every helper and is sent whenever files change, so it is no longer than a card shows. */
+const askedFor = (prompt: Prompt) => {
+  const asked = readPrompt(prompt)
+  return (asked._tag === "Notes" ? withoutOwnWords(asked.notes[0]?.text ?? "") : prompt.text).trim().slice(0, 300)
+}
 
 /** All of `turning`. It is no limit on turns: each takes one, and there are more than can ever run. */
 const everyTurn = Number.MAX_SAFE_INTEGER
@@ -1990,9 +1997,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         const told = prompts.slice(1).flatMap((prompt) => prompt.from ?? []).findLast(({ thread }) => thread === parent)
         return {
           id,
-          prompt: prompts[0]?.text ?? "",
           title: titleOf(log.entries),
-          latest: latest?.text ?? "",
           preview: previewLine(reply),
           inactive: isInactive(state, updated, now),
           created: log.entries.find(({ event }) => event._tag === "prompt")?.began,
@@ -2014,6 +2019,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
             tokens: effort.tokens, cached: effort.cached,
           },
           goals: goalsOf(log.entries),
+          brief: parent === undefined ? undefined : askedFor(prompts[0]!),
           job: parent === undefined ? undefined : { id: jobOf(briefOf(log.entries)).id, name: jobOf(briefOf(log.entries)).name },
           step: briefOf(log.entries)?.step,
           helpers: (yield* working(id, log.entries)).length,
@@ -2067,7 +2073,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
     const older = (listed: ReadonlyArray<ThreadSummary>) => Effect.suspend(() => {
       const known = new Set(listed.map(({ id }) => id))
       return Effect.map(Effect.forEach([...runs].filter(([id]) => !known.has(id)), ([id, run]) => readable(summary(id, run))), (read) =>
-        read.flat().map((thread): ThreadSummary => ({ ...thread, title: thread.title.split("\n")[0]!, prompt: "", latest: "", pulse: undefined, goals: undefined, step: undefined })))
+        read.flat().map((thread): ThreadSummary => ({ ...thread, title: thread.title.split("\n")[0]!, pulse: undefined, goals: undefined, step: undefined, brief: undefined })))
     })
     const get = (id: string) => Option.map(find(id), (run) => summary(id, run))
 
@@ -2133,7 +2139,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const line = first === undefined ? [] : [first, ...(yield* Effect.forEach(Option.toArray(get(first.inLine!.thread)), readable)).flat()]
       for (const { id: other } of others.flat()) for (const { entries } of yield* readable(current(runs.get(other)!))) asked.set(other, promptsOf(entries))
       return {
-        ...(yield* summary(id, run)), asked: readPrompt(prompts.at(-1) ?? { text: "" }), others: others.flat(),
+        ...(yield* summary(id, run)), latest: prompts.at(-1)?.text ?? "", asked: readPrompt(prompts.at(-1) ?? { text: "" }), others: others.flat(),
         exchanges: exchangesOf(id, (thread) => asked.get(thread) ?? [], entries.flatMap(({ event }) => event._tag === "asked" ? [event] : [])),
         asking: requestsOf(helpers.flat()),
         jobs: { list: jobs, usual: sameJobs(jobs, yield* usualJobs) },

@@ -905,9 +905,9 @@ live("keeps threads on disk, and ends a turn the server was running when it stop
     const turns = yield* makeTurns({ command: fake(script), grace: 200, dir })
     // The newest activity is on top. Rewriting the open turn's file kept its time, so it
     // stays below the thread that was active after it.
-    expect((yield* turns.list).map(({ id, prompt, state, turns }) => ({ id, prompt, state, turns }))).toEqual([
-      { id: ended, prompt: "First\nsecond line", state: "done", turns: 1 },
-      { id: open, prompt: "Half done", state: "stopped", turns: 1 },
+    expect((yield* turns.list).map(({ id, title, state, turns }) => ({ id, title, state, turns }))).toEqual([
+      { id: ended, title: "First\nsecond line", state: "done", turns: 1 },
+      { id: open, title: "Half done", state: "stopped", turns: 1 },
     ])
     // Filesystems keep the time at their own precision, and reading it rounds down to a millisecond.
     const kept = (yield* Effect.promise(() => stat(join(dir, open + ".jsonl")))).mtimeMs
@@ -949,7 +949,7 @@ live("keeps the other threads when one's file can't be read, and lists it again 
       await rm(bad, { recursive: true })
       await writeFile(bad, log("bad"))
     })
-    expect((yield* turns.list).map(({ id, prompt }) => id + " " + prompt).sort()).toEqual(["bad bad", "good good"])
+    expect((yield* turns.list).map(({ id, title }) => id + " " + title).sort()).toEqual(["bad bad", "good good"])
   }),
 )
 
@@ -1013,7 +1013,7 @@ live("reopens a Claude bookmark outside the recent 50 and resumes its original s
     const recent = yield* turns.list
     expect(recent).toHaveLength(50)
     expect(recent.some(({ id }) => id === "old")).toBe(false)
-    expect((yield* Option.getOrThrow(turns.get("old"))).prompt).toBe("original")
+    expect((yield* Option.getOrThrow(turns.get("old"))).title).toBe("original")
     yield* turns.reply("old", "continue", { ...plan, model: "haiku" })
     const log = yield* Stream.runCollect(Option.getOrThrow(turns.read("old", 0)))
     expect(log.map(({ entry }) => entry.event).filter((event) => event._tag === "start")).toEqual([
@@ -1022,7 +1022,7 @@ live("reopens a Claude bookmark outside the recent 50 and resumes its original s
     ])
     expect((yield* turns.list)[0]).toMatchObject({ id: "old", model: "haiku", turns: 2 })
     const restarted = yield* makeTurns({ dir, command })
-    expect((yield* Option.getOrThrow(restarted.get(recent.at(-1)!.id))).prompt).toBe("original")
+    expect((yield* Option.getOrThrow(restarted.get(recent.at(-1)!.id))).title).toBe("original")
     expect((yield* Option.getOrThrow(restarted.get("old"))).turns).toBe(2)
   }),
 )
@@ -1149,9 +1149,9 @@ live("renames a thread, keeping its name and place over a restart, and deletes o
       }),
     )
     const turns = yield* makeTurns({ command: quick, grace: 200, dir })
-    expect((yield* turns.list).map(({ id, title, prompt, state }) => ({ id, title, prompt, state }))).toEqual([
-      { id: newer, title: "Second thread", prompt: "Second thread", state: "done" },
-      { id: older, title: "Renamed", prompt: "First thread", state: "done" },
+    expect((yield* turns.list).map(({ id, title, state }) => ({ id, title, state }))).toEqual([
+      { id: newer, title: "Second thread", state: "done" },
+      { id: older, title: "Renamed", state: "done" },
     ])
     // A rename after a turn isn't read as an open turn: nothing was appended on restart.
     const lines = (yield* Effect.promise(() => readFile(join(dir, older + ".jsonl"), "utf8"))).trim().split("\n")

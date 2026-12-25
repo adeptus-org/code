@@ -119,7 +119,7 @@ it("marks a conversation that nobody works on, and never says that one is over w
 const now = new Date(2026, 11, 23, 12, 0).getTime()
 const at = (hour: number, daysBefore = 0) => new Date(2026, 11, 23 - daysBefore, hour, 5).getTime()
 let started = 0
-const thread = (id: string, more: Partial<ThreadSummary> = {}): ThreadSummary => ({ id, prompt: id, title: id, latest: id, turns: 1, state: "done", mode: "build", model: "sonnet", created: ++started, updated: at(11), ...more })
+const thread = (id: string, more: Partial<ThreadSummary> = {}): ThreadSummary => ({ id, title: id, turns: 1, state: "done", mode: "build", model: "sonnet", created: ++started, updated: at(11), ...more })
 const lead = (id: string, state: Conversation["state"], more: Partial<Conversation> = {}, summary: Partial<ThreadSummary> = {}) =>
   thread(id, { conversation: conversation({ state, added: 5, removed: 2, ...more }), ...summary })
 const gone = { ahead: 0, behind: 0, added: 0, removed: 0 }

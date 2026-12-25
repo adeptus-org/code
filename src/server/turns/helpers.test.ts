@@ -684,6 +684,8 @@ live("keeps a commander's plan, its helpers' goals and its report, and stops a h
     const first = yield* turn("Do the form")
     expect(first.prompt).toContain("Goals:\n1. It has labels\n2. It shows errors\n")
     expect(first.prompt).toContain("Change only these files and folders: src/form.ts.")
+    // The list says what it was asked, without what the server adds for its agent.
+    expect((yield* turns.list).find(({ id }) => id === helper.id)?.brief).toBe("Do the form")
 
     // A helper marks its own goals, and nothing else of the crew.
     for (const refused of [turns.setPlan(first.token, plan), turns.report(first.token, "Fine"), turns.stopHelper(first.token, id)])

@@ -5,13 +5,13 @@ import { Log, readOn, unread, type Entry } from "../model/turn"
 import { Actions, Merged, Plans, Thread, Workspace, type Layout, type HelperChanges, type Place, type ThreadSummary } from "../model/threads"
 
 /** The thread screen's reads over fixed data, for tests. They fail while `offline` says so. */
-export const thread: ThreadSummary = { id: "a1", prompt: "What does src/app.ts do?\nKeep it short.", title: "What does src/app.ts do?\nKeep it short.", latest: "What does src/app.ts do?\nKeep it short.", turns: 1, state: "done", mode: "build", model: "sonnet", effort: "high" }
+export const thread: ThreadSummary = { id: "a1", title: "What does src/app.ts do?\nKeep it short.", turns: 1, state: "done", mode: "build", model: "sonnet", effort: "high" }
 
 export const checkout: Place = { path: "/demo", branch: "main", own: false }
-const open = (thread: ThreadSummary) => ({ ...thread, place: thread.apart ? { path: "/demo/w/" + thread.id, branch: "builder/" + thread.id, own: true } : checkout, asked: { _tag: "Words" as const, text: thread.latest }, others: [], exchanges: [], asking: [], crewed: [], line: [], passed: [], queued: [] })
+const open = (thread: ThreadSummary) => ({ ...thread, latest: thread.title, place: thread.apart ? { path: "/demo/w/" + thread.id, branch: "builder/" + thread.id, own: true } : checkout, asked: { _tag: "Words" as const, text: thread.title }, others: [], exchanges: [], asking: [], crewed: [], line: [], passed: [], queued: [] })
 /** A log that ends as the thread's summary says. */
-export const logOf = ({ prompt, state, turns, mode, model, effort }: ThreadSummary): ReadonlyArray<Entry> => Array.from({ length: turns }, (_, turn): ReadonlyArray<Entry> => [
-  { at: 0, event: { _tag: "prompt", text: prompt, mode, model, effort } },
+export const logOf = ({ title, state, turns, mode, model, effort }: ThreadSummary): ReadonlyArray<Entry> => Array.from({ length: turns }, (_, turn): ReadonlyArray<Entry> => [
+  { at: 0, event: { _tag: "prompt", text: title, mode, model, effort } },
   { at: 1, event: { _tag: "text", text: "Reply " + (turn + 1) } },
   ...(turn < turns - 1 || state === "done" ? [{ at: 2, event: { _tag: "done" as const, ok: true, ms: 2000 } }]
     : state === "running" ? [] : [{ at: 2, event: { _tag: "failed" as const, reason: state === "stopped" ? "Stopped." : "It broke." } }]),

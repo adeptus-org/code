@@ -99,7 +99,7 @@ live("reads a deleted thread as missing in its own pane, and never one that is o
     const first = yield* strip
     expect(first.map(({ id }) => id)).toEqual(started)
     expect(first.filter(({ listed }) => !listed).map(({ id }) => id)).toEqual(["old", "n0"])
-    expect(yield* turns.older(yield* turns.list)).toMatchObject([{ id: "old", title: "Title old", prompt: "", latest: "" }, { id: "n0" }])
+    expect(yield* turns.older(yield* turns.list)).toMatchObject([{ id: "old", title: "Title old" }, { id: "n0" }])
     // A new name shows, and doesn't bring the thread into the list.
     yield* turns.rename("old", "Renamed")
     expect((yield* strip)[0]).toEqual({ id: "old", title: "Renamed", listed: false })

@@ -5,7 +5,7 @@ import { firstSentence } from "../../model/markdown"
 import { goalsNow, isRun, type PlannedStep, stepNames, stepsOf } from "../../model/plan"
 import { LiveFeed } from "../../model/turn"
 import type { CrewView, ThreadSummary } from "../../model/threads"
-import { jobName, jobOf } from "../card/card"
+import { jobName } from "../card/card"
 import { type Intent, stopBeside } from "../parts/actions"
 import { refusalOf } from "../parts/forms"
 import { glyph } from "../parts/glyph"
@@ -76,7 +76,7 @@ export const CrewNow = Page.component(
       const basis = number === undefined ? "" : based.length ? "Based on " + stepNames(based) : "Based on your request"
       const name = thread ? titleOf(thread.title) : "Commander"
       const who = [
-        ui.el("b", {}, title ?? (firstSentence(jobOf(thread!)) || name)),
+        ui.el("b", {}, title ?? (firstSentence(thread?.brief ?? "") || name)),
         ui.el("span", {}, glyph(ui, thread ?? { ...crew.lead, state: "done" }), ...(!tabs && thread?.job ? [ui.el("span", { class: "named" }, ui.el("span", { class: "title" }, name), ...jobName(ui, thread),
           ui.el("span", { class: "basis" }, basis && ", " + (based.length ? "based on " + stepNames(based) : "from your request")))] : [ui.el("span", { class: "title" }, name + (!tabs && basis ? ", " + (based.length ? "based on " + stepNames(based) : "from your request") : long && based.length ? ", based on " + stepNames(based) : ""))])),
         ...(tabs && !long && basis ? [ui.el("small", {}, basis)] : []),

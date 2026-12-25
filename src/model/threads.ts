@@ -321,12 +321,9 @@ export type InLine = typeof InLine.Type
 
 export const ThreadSummary = Schema.Struct({
   id: Schema.String,
-  /** The first prompt. */
-  prompt: Schema.String,
   /** The thread's name: the one it was given, or else its first prompt. */
   title: Schema.String,
-  /** The latest prompt, which the newest turn answers. */
-  latest: Schema.String,
+  /** How its newest reply starts. */
   preview: Schema.optional(Schema.String),
   inactive: Schema.optional(Schema.Boolean),
   /** When it was started, and when its newest turn began and last did something. */
@@ -352,6 +349,8 @@ export const ThreadSummary = Schema.Struct({
   parent: Schema.optional(Schema.String),
   /** How many threads are working for this one now. It continues when they finish. */
   helpers: Schema.optional(Schema.Number),
+  /** The start of what a helper was asked to do, which is all that a card shows of it. */
+  brief: Schema.optional(Schema.String),
   /** What a helper was started for. */
   job: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String })),
   /** Only a thread that another one started has these. `step` is the title of the commander's step it
@@ -449,6 +448,8 @@ export type Passed = typeof Passed.Type
  * which it asks. `crewed` are all of its helpers. */
 export const OpenThread = Schema.Struct({
   ...ThreadSummary.fields,
+  /** The latest prompt, which the newest turn answers. */
+  latest: Schema.String,
   place: Place,
   asked: Asked,
   others: Schema.Array(ThreadSummary),
@@ -602,7 +603,7 @@ export class Workspace extends Query.Service<Workspace>()("harness/Workspace", {
     usualJobs: Schema.optional(Jobs),
     threads: Schema.Array(ThreadSummary),
     /** The threads that `threads` leaves out, only in the layout without a sidebar, where each has a tab.
-     * They have no more than that needs: their prompts are empty, and nothing tells how they are doing. */
+     * They have no more than that needs: nothing tells how they are doing. */
     older: Schema.optional(Schema.Array(ThreadSummary)),
     paths: Schema.Array(Schema.String),
     files: Schema.Array(FileChange),

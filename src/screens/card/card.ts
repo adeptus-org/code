@@ -2,7 +2,6 @@ import { Match } from "effect"
 import { Page } from "@adeptus/core/web"
 import { heldReason, troubleOf } from "../../model/groups"
 import { icon, notMerged } from "../../design"
-import { readPrompt, withoutOwnWords } from "../../model/prompt"
 import type { Pulse, ThreadSummary } from "../../model/threads"
 import { modelLabel } from "../composer/models"
 import { changeCount } from "../parts/files"
@@ -46,18 +45,12 @@ const healthEnd = (ui: Page.TemplateUI, thread: ThreadSummary, pulse: Pulse) => 
     ...(pulse.told ? [ui.el("span", {}, "The commander wrote: " + pulse.told.text)] : [])))]
 }
 
-/** What a helper was started for, without what the server adds for its agent. */
-export const jobOf = (thread: ThreadSummary) => {
-  const asked = readPrompt({ text: thread.prompt })
-  return asked._tag === "Notes" ? withoutOwnWords(asked.notes[0]?.text ?? "") : thread.prompt
-}
-
 /** After a helper's own name, the job that it was started for. */
 export const jobName = (ui: Page.TemplateUI, { job }: Pick<ThreadSummary, "job">) => job === undefined ? [] : [ui.el("span", { class: "job-name" }, ", " + job.name)]
 
 /** What the thread runs on, changed and took, and what became of it. `job` also says what a helper was started for. */
 export const threadCard = (ui: Page.TemplateUI, { thread, files }: Pick<ThreadsProps["threads"][number], "thread" | "files">, commander: string | undefined, pulse: Pulse | undefined, job = false) => {
-  const about = pulse ? jobOf(thread) : thread.preview
+  const about = pulse ? thread.brief : thread.preview
   const spent = spentLine(ui, [[thread, pulse]], { look: "card" })
   const fact = (mark: Page.TemplateNode, ...content: ReadonlyArray<Page.TemplateNode | string>) => ui.el("div", { class: "fact" }, mark, ui.el("span", {}, ...content))
   return [
