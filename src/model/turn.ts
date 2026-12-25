@@ -575,6 +575,10 @@ const retryRefreshes = (refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>,
       ), { discard: true })),
   )
 
+/** How long the shell rests after it read edited files. While an agent works, files change several times a second,
+ * and each read has the whole thread list. */
+const editsRest = "2 seconds"
+
 /** How long a load may take before it is taken to hang and is started again, in milliseconds: first, and at most. */
 const patience = { first: 10_000, most: 120_000 }
 
@@ -668,6 +672,9 @@ export class LiveFeed extends Context.Service<LiveFeed, {
       const { ask: readWorkspace, renew: renewWorkspace } = yield* paced(Workspace, Effect.ignore(Workspace.invalidate({})))
       const { ask: readThreads, renew: renewThreads } = yield* paced(Opened, Effect.all([Thread.invalidateAll, Log.invalidateAll, Opened.invalidateAll], { discard: true }))
       const refreshThreads = Effect.andThen(readWorkspace, readThreads)
+      // The first edit shows at once. What comes during the rest is read once after it.
+      const edited = yield* Queue.sliding<void>(1)
+      yield* Queue.take(edited).pipe(Effect.andThen(readWorkspace), Effect.andThen(Effect.sleep(editsRest)), Effect.forever, Effect.forkScoped)
       yield* Deferred.await(started).pipe(
         Effect.flatMap(([versions, refresh]) => Effect.all([
           retryRefreshes(refresh, readWorkspace, readThreads),
@@ -678,7 +685,7 @@ export class LiveFeed extends Context.Service<LiveFeed, {
             Match.value(feed).pipe(
               // The first count after an outage comes before "back".
               Match.when("threads", () => Effect.flatMap(SubscriptionRef.get(lost), (since) => since === undefined ? refreshThreads : Effect.andThen(renewWorkspace, renewThreads))),
-              Match.when("tree", () => readWorkspace),
+              Match.when("tree", () => Queue.offer(edited, undefined)),
               // New thread shows which plan is missing, and a crew which of its models that takes away.
               Match.when("accounts", () => Effect.andThen(Effect.ignore(Plans.invalidate({})), refreshThreads)),
               // A checkout went to another branch, which each thread there shows.

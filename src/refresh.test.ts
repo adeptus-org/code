@@ -82,6 +82,33 @@ for (const href of ["/inbox", "/t/a1?with=b2"]) {
   }))
 }
 
+it.effect("shows the first of many edits at once, then rests between loads, and ends with the last one", () => Effect.gen(function* () {
+  const { server, loads, sources, pass, shown } = yield* opened("/inbox")
+  const edit = Effect.sync(() => {
+    server.change++
+    sources.at(-1)!.dispatchEvent(new MessageEvent("tree", { data: String(server.change) }))
+  })
+  yield* edit
+  yield* pass(750)
+  expect((yield* shown)[0]).toBe(1)
+  // Nine more seconds of edits. A load for each, one after the other, would be 13.
+  for (let i = 0; i < 30; i++) yield* Effect.andThen(edit, pass(300))
+  expect(loads.started).toBeGreaterThanOrEqual(4)
+  expect(loads.started).toBeLessThanOrEqual(6)
+  // A turn that ends in the middle of a rest doesn't wait for its end.
+  yield* pass(3000)
+  yield* edit
+  yield* pass(800)
+  server.change++
+  sources.at(-1)!.dispatchEvent(new MessageEvent("threads", { data: String(server.change) }))
+  yield* pass(750)
+  expect((yield* shown)[0]).toBe(server.change)
+  yield* edit
+  yield* pass(3000)
+  expect((yield* shown)[0]).toBe(server.change)
+  expect(loads.cut).toBe(0)
+}))
+
 it.effect("loads a quiet change at once, and once", () => Effect.gen(function* () {
   const { loads, change, pass, shown } = yield* opened("/inbox")
   yield* change
