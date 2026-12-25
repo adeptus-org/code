@@ -7,13 +7,15 @@ import { networkInterfaces } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { setTimeout as sleep } from "node:timers/promises"
+import { compressed } from "./compress.ts"
 
 /** Serves the build in `release`, keeping its threads in `threads`. */
 const start = async (release, threads, port) => {
   process.env.ADEPTUS_CODE_THREADS = threads
   const { serve } = await import("@adeptus/core/node")
   const entry = await import(pathToFileURL(join(release, "dist/server/entry.server.js")).href)
-  const listen = (host) => serve(entry, { clientDir: join(release, "dist/client"), host, port, shutdownTimeout: 1000 })
+  const clientDir = join(release, "dist/client")
+  const listen = (host) => serve(compressed(entry, clientDir), { clientDir, host, port, shutdownTimeout: 1000 })
   return { entry, listen, server: await listen("127.0.0.1") }
 }
 const openPage = async (port) => {
