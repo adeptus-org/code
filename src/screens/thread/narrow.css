@@ -1,0 +1,21 @@
+/* A narrow thread, on a phone or beside another: each step's label gets the row's full width. */
+@container thread (max-width: 340px) { .hint { display: none; } }
+@container thread (max-width: 460px) {
+  .lead-link .tx { display: none; }
+  .thread-title > .lead-link { flex: none; }
+}
+@container thread (max-width: 600px) {
+  /* From the start of the title, since the button can be near the far edge. */
+  .thread-title:has(> .helper-switch) { position: relative; }
+  .thread-title > .helper-switch { position: static; }
+  .helper-switch > .menu { max-width: min(320px, 100%); }
+  .results li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; row-gap: 1px; }
+  .results li > div { display: contents; }
+  .results li p { grid-column: 2 / -1; grid-row: 2; }
+  .result-end { grid-column: 3; grid-row: 1; }
+  .steps { padding-left: 6px; }
+  .step { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
+  .step .kind { grid-column: 1; }
+  .step .dur { grid-column: 2; grid-row: 1; }
+  .step .label { grid-column: 1 / -1; }
+}

@@ -1,0 +1,13 @@
+.glyph { flex: none; width: 16px; height: 16px; color: var(--accent); }
+.glyph[data-provider="codex"] { color: var(--codex); }
+.gear { display: flex; transform: rotateY(17deg) rotateX(35deg) rotate(11deg); }
+.goggles { display: flex; }
+:is(.gear, .goggles) svg { overflow: visible; }
+[data-resting] .glyph { opacity: 0.55; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-moving] .goggles { animation: look 4s ease-in-out infinite alternate; }
+}
+@keyframes look {
+  from { transform: rotateY(-32deg) rotateX(12deg); }
+  to { transform: rotateY(32deg) rotateX(12deg); }
+}

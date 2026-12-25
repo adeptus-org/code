@@ -2,7 +2,7 @@
 # and list processes, and recording its work, since the sandbox can keep .git read-only. A chain of commands
 # leaves the sandbox only if every part is listed, so what builders chain onto these is here too.
 # Plan mode ignores this file.
-# Claude's list is `checks` in src/claude.server.ts.
+# Claude's list is `checks` in src/server/agents/claude.server.ts.
 prefix_rule(pattern=["npm", "test"], decision="allow")
 prefix_rule(pattern=["npm", "run", "dev"], decision="allow")
 prefix_rule(pattern=["git", "add"], decision="allow")

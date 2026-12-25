@@ -8,9 +8,9 @@ import * as Cache from "@adeptus/core/cache"
 import { Testing } from "@adeptus/core/testing"
 import type { RefreshStatus } from "@adeptus/core/web"
 import { app } from "./app"
-import { drawing, find, paneOf, textOf } from "./page.fake"
-import { fakeThreads } from "./threads.fake"
-import { Log, LiveFeed, readOn, SideTurn, Turn, unread, type Entry, type TurnEvent } from "./turn"
+import { drawing, find, paneOf, textOf } from "./testing/page.fake"
+import { fakeThreads } from "./testing/threads.fake"
+import { Log, LiveFeed, readOn, SideTurn, Turn, unread, type Entry, type TurnEvent } from "./model/turn"
 
 const ask = (text: string): TurnEvent => ({ _tag: "prompt", text, mode: "build", model: "opus", effort: "high" })
 const done: TurnEvent = { _tag: "done", ok: true, ms: 100 }

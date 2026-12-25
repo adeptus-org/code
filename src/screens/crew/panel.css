@@ -1,0 +1,27 @@
+.crew-panel { display: flex; flex: 0 0 372px; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--line); }
+/* The changes button stays in the thread's toolbar, left of the panel. */
+@media (min-width: 1181px) { .app:has(.panes:not([data-split]) > .crew-panel) > .changes-toggle { margin-right: 391px; } }
+.crew-list { margin: 0; padding: 0; list-style: none; }
+.crew-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; margin-inline: -8px; padding: 13px 8px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
+.crew-list li + li, .disclosure > .crew-list { border-top: 1px solid var(--line); }
+.crew-row:is(:hover, :has(> [aria-current])) { background: var(--raised); }
+.crew-top { display: flex; align-items: flex-start; gap: 8px; color: inherit; text-decoration: none; outline: none; }
+/* The whole row opens the helper. */
+.crew-top::after { position: absolute; inset: 0; border-radius: inherit; content: ""; }
+.crew-top:focus-visible::after { border-radius: var(--inner); outline: 2px solid var(--accent); outline-offset: -2px; }
+.crew-row > .bars, .step-pulse > .bars { z-index: 2; }
+/* On a phone it is only a picture, and a tap on it is one on its row. */
+.bars:not(:has(> a)) { pointer-events: none; }
+.crew-top > .glyph { margin-top: 2px; }
+.crew-top .title { flex: 1; min-width: 5em; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.health { min-width: 0; }
+.health :is(b, small) { display: block; }
+.health b { color: var(--text2); font-weight: 600; }
+.health small { overflow-wrap: anywhere; color: var(--text3); font-size: 11px; line-height: 16px; }
+.health:is([data-health="Steady"], [data-health="Running low"]) b { color: var(--text); }
+.health:is([data-health="In circles"], [data-health="Off its brief"], [data-health="Quiet"], [data-health="Failed"], [data-health="Not merged"]) b { color: var(--fault); }
+.health:is([data-health="ahead"]) b { color: var(--text3); }
+.crew-report { padding: 4px 0 18px; border-bottom: 1px solid var(--line); }
+.report-head { display: flex; align-items: center; gap: 8px; color: var(--text3); font-size: 11px; line-height: 16px; }
+.report { overflow-wrap: anywhere; color: var(--text); font-weight: 500; }
+.crew-report .report { margin-top: 8px; font-size: 14px; line-height: 1.4; }

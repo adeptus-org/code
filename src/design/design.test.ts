@@ -16,7 +16,7 @@ it("keeps every color value in the token file", () => {
   const colors = /#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})\b|\b(?:rgba?|hsla?|oklch|lch|lab)\(/i
   const views = files("src").filter((name) => name !== "src/design/tokens.css")
   const found = views.flatMap((name) => readFileSync(name, "utf8").split("\n").flatMap((line, index) => colors.test(line) ? [`${name}:${index + 1} ${line.trim()}`] : []))
-  expect(views).toEqual(expect.arrayContaining(["src/style.css", "src/design/index.ts"]))
+  expect(views).toEqual(expect.arrayContaining(["src/style.css", "src/design/index.ts", "src/screens/thread/thread.ts", "src/screens/thread/thread.css"]))
   expect(found).toEqual([])
 })
 
@@ -35,7 +35,7 @@ it("is used only through its entry", () => {
 it("is where the headless controls get their looks", () => {
   const wrapped = /from "@adeptus\/ui\/(?:button|field|input|dialog|alert-dialog|drawer|tooltip|hover-card)"/
   const around = files("src").filter((file) => !file.startsWith("src/design/") && file.endsWith(".ts"))
-  expect(around).toContain("src/app.ts")
+  expect(around).toEqual(expect.arrayContaining(["src/app.ts", "src/screens/thread/thread.ts"]))
   expect(around.filter((file) => wrapped.test(readFileSync(file, "utf8")))).toEqual([])
 })
 

@@ -1,0 +1,21 @@
+/* On a low screen a request leaves the crew no room, so both scroll as one page. */
+@media (max-height: 480px) {
+  /* What gets the focus stops below the toolbar, which stays on top. */
+  .thread:has(> :is(.crew-now, .crew-history)) { overflow-y: auto; scroll-padding-top: 62px; }
+  .thread > :is(.crew-now, .crew-history) { flex: none; overflow: visible; }
+  .thread:has(> :is(.crew-now, .crew-history)) > .composer-area { flex: none; overflow: visible; }
+  /* The changes button doesn't scroll with the thread, so its toolbar stays below it. */
+  .thread:has(> :is(.crew-now, .crew-history)) > .toolbar { position: sticky; z-index: 3; top: 0; background: var(--bg); }
+}
+@media (max-height: 480px) and (min-width: 761px) and (pointer: coarse) {
+  /* As far down as a finger can hit that button. */
+  .thread:has(> :is(.crew-now, .crew-history)) > .toolbar { min-height: 54px; padding-bottom: 15px; }
+}
+@media (pointer: coarse) {
+  /* Larger than they look, so that the rows keep their height. */
+  button.goals { min-height: 44px; margin-block: -8px; }
+  .goals-box a { padding-block: 12px; margin-block: -11px; }
+  .crew-now[data-long] .steps-done > summary { min-height: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) { .live { animation: pulse 1s ease-in-out infinite alternate; } }
+@keyframes pulse { from { opacity: 0.35; } }

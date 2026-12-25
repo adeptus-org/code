@@ -1,0 +1,36 @@
+/* How many of its goals a helper reached. */
+.goals { display: flex; align-items: center; gap: 9px; min-width: 0; color: var(--text2); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.goal-marks { display: flex; flex: none; gap: 3px; }
+.goal-marks i { width: 14px; height: 6px; border-radius: 3px; background: var(--line); }
+.goal-marks i[data-done] { background: var(--accent); }
+.goal-bar { flex: none; width: 65px; height: 6px; overflow: hidden; border-radius: 3px; background: var(--line); }
+.goal-bar i { display: block; height: 100%; background: var(--accent); }
+/* What a helper worked and used. Its digits keep their width as they change. */
+.spent { min-width: 0; color: var(--text3); font-size: 11px; font-variant-numeric: tabular-nums; line-height: 16px; }
+.spent > span > span { white-space: nowrap; }
+/* Its goals, then what it spent: on one line, or below each other in a column of their own. */
+.progress { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-width: 0; }
+.crew-report > .spent, .crew-now > header > div > .spent { display: block; margin-top: 8px; }
+.crew-report > .spent:first-child { margin-top: 0; }
+.fact:has(> .spent) { align-items: flex-start; padding-top: 2px; }
+.fact > .octicon:has(+ .spent) { margin-top: 2px; }
+.fact > .spent:last-child { color: inherit; font-size: inherit; line-height: 20px; white-space: normal; }
+/* The whole row opens the helper, so this lies above that. */
+button.goals { position: relative; z-index: 2; justify-self: start; min-height: 28px; margin-left: -8px; padding: 0 8px; border: 0; border-radius: var(--inner); background: none; font-family: inherit; cursor: pointer; }
+button.goals:hover { color: var(--text); background: var(--raised); }
+@media (scripting: none) { button.goals { pointer-events: none; } }
+.goals-box { position: relative; z-index: 2; display: grid; grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; margin-top: 12px; padding: 10px 14px; border-radius: var(--inner); background: var(--raised); }
+.goals-box h3 { margin: 0; color: var(--text3); font-size: 11px; font-weight: 400; line-height: 16px; }
+:is(.goals-box ul, .all-goals ol) { margin: 0; padding: 0; list-style: none; }
+:is(.goals-box, .all-goals) li { display: flex; align-items: flex-start; gap: 9px; padding: 1px 0; color: var(--text2); line-height: 20px; }
+:is(.goals-box, .all-goals) li > span { min-width: 0; overflow-wrap: anywhere; }
+:is(.goals-box, .all-goals) li > .octicon { flex: none; margin-top: 3px; color: var(--accent-text); }
+:is(.goals-box, .all-goals) li > i { flex: none; width: 12px; height: 12px; margin: 4px 1px 0; border: 1px solid var(--text3); border-radius: 50%; }
+:is(.goals-box, .all-goals) li[data-state="now"] { color: var(--text); }
+:is(.goals-box, .all-goals) li[data-state="now"] > i { width: 6px; height: 6px; margin: 7px 4px 0; border: 0; background: var(--accent); }
+.goals-box a { display: inline-block; justify-self: start; padding: 1px 0; border-radius: 4px; color: var(--text); font-weight: 500; line-height: 20px; text-decoration: none; }
+.goals-box ul + a { margin-left: 23px; }
+.goals-box a:hover { text-decoration: underline; }
+.all-goals { display: grid; gap: 8px; }
+.crew-top .health { max-width: 60%; text-align: end; }
+.crew-top .health small { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }

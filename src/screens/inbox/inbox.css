@@ -1,0 +1,12 @@
+/* The inbox: what waits for the user, each with the answers its agent offers. */
+.ask h2 { gap: 12px; }
+.ask h2 a { min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.ask .plan-state { flex: none; color: var(--accent-text); }
+.ask .ask-text { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask .ask-label { margin-bottom: -6px; color: var(--text2); font-size: 11px; }
+.answer { display: flex; gap: 8px; }
+/* An answer can be a sentence, so its button grows instead of cutting it. */
+.answer .button { height: auto; min-height: 32px; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 760px), (pointer: coarse) {
+  .answer .button { min-height: 44px; }
+}

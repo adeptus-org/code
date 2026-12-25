@@ -1,0 +1,27 @@
+.thread-card { width: 330px; color: var(--text2); }
+.card-body { display: grid; grid-template-columns: minmax(0, 1fr); padding: 14px 16px 12px; }
+.card-body > strong { color: var(--text); font-size: 14px; font-weight: 600; line-height: 20px; }
+.card-body > :is(strong, p) { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.card-body > p { margin-top: 3px; }
+.card-body > .bars { margin: 12px 0 2px; }
+.card-body > .goals { margin-top: 11px; }
+.card-body > :not(.fact) + .fact { margin-top: 10px; }
+.fact { display: flex; align-items: center; gap: 10px; min-height: 24px; }
+.fact > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fact > .octicon { color: var(--text3); }
+.fact :is(.add, .del) { margin-left: 8px; font: 11px/16px var(--mono); }
+.fact .add + .del { margin-left: 5px; }
+.add { color: var(--accent-text); }
+.del { color: var(--fault); }
+.card-end { display: flex; gap: 10px; padding: 10px 16px; border-top: 1px solid var(--line); }
+.card-end > :first-child:not(:only-child) { flex: none; width: 16px; margin-top: 1px; --behind: var(--raised); }
+.card-end > div { min-width: 0; }
+.card-end strong { display: block; color: var(--text); font-weight: 500; }
+.card-end[data-tone="accent"] > .octicon { color: var(--accent-text); }
+.card-end[data-tone="fault"] :is(strong, .octicon) { color: var(--fault); }
+.card-end div > span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; font-size: 11px; line-height: 16px; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.card-end > div:only-child > span { font-size: inherit; line-height: 1.5; }
+.card-end code { display: block; overflow: hidden; color: var(--text3); font-family: var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.card-actions { display: flex; gap: 2px; padding: 8px; border-top: 1px solid var(--line); }
+.card-actions .picker { font-weight: 400; }
+:is(.card-actions, .changes-button, .crew-button) .ico { color: inherit; }

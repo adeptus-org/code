@@ -5,11 +5,11 @@ import { Testing } from "@adeptus/core/testing"
 import { Store } from "@adeptus/core/advanced"
 import * as Cache from "@adeptus/core/cache"
 import { TestClock } from "effect/testing"
-import { layoutIn, Thread } from "./threads"
+import { layoutIn, Thread } from "./model/threads"
 import { vi } from "vitest"
-import { LiveFeed, Turn } from "./turn"
-import { app, edgesOf, leftOf, noticeFor, trackPaneFocus } from "./app"
-import { fakeThreads, thread } from "./threads.fake"
+import { LiveFeed } from "./model/turn"
+import { app } from "./app"
+import { fakeThreads, thread } from "./testing/threads.fake"
 
 // The router runs without a browser: in-memory history, no session, no cache and
 // nothing drawing the screens. `it.effect` gives the test a Scope and a TestClock.
@@ -173,42 +173,6 @@ it.effect("shows a deletion the feed announced once, whichever of its reads fail
   }),
 )
 
-it.effect("recovers a deleted pane's draft and moves only the focus its removal lost", () =>
-  Effect.gen(function* () {
-    const turn = yield* Turn
-    class Source extends EventTarget { close() {} }
-    const saved = JSON.stringify({ ...thread, text: "Keep this draft" })
-    yield* Effect.acquireRelease(
-      Effect.sync(() => vi.stubGlobal("EventSource", Source).stubGlobal("sessionStorage", {
-        getItem: (key: string) => key === "adeptus-code:draft:a1" ? saved : null,
-      })),
-      () => Effect.sync(() => vi.unstubAllGlobals()),
-    )
-    yield* turn.watch("a1", 1)
-    yield* TestClock.adjust(0)
-    for (const location of ["composer", "elsewhere", "other pane", "blurred"]) {
-      const focus = vi.fn()
-      const field = { isConnected: true, closest: () => null }
-      const body = {}
-      const doc = Object.assign(new EventTarget(), { body, activeElement: location === "elsewhere" ? body : field })
-      const pane = Object.assign(new EventTarget(), {
-        ownerDocument: doc,
-        contains: (node: unknown) => node === field,
-        closest: () => ({ querySelector: () => ({ focus }) }),
-      }) as unknown as HTMLElement
-      const controller = new AbortController()
-      trackPaneFocus(pane, turn, controller.signal)
-      doc.activeElement = location === "other pane" ? {} : body
-      pane.dispatchEvent(new Event("focusout"))
-      if (location === "blurred") yield* Effect.yieldNow
-      field.isConnected = false
-      controller.abort()
-      expect(yield* noticeFor(turn, "a1", pane)).toEqual({ deleted: true, draft: "Keep this draft" })
-      expect(focus).toHaveBeenCalledTimes(location === "composer" ? 1 : 0)
-    }
-  }).pipe(Effect.provide(Turn.layer)),
-)
-
 it.effect("opens a helper beside its commander without a sidebar, and on its own page with one", () =>
   Effect.gen(function* () {
     const threads = [thread, { ...thread, id: "b2", parent: "a1" }, { ...thread, id: "c3", parent: "deleted" }]
@@ -228,27 +192,4 @@ it.effect("opens a helper beside its commander without a sidebar, and on its own
 
 it("keeps the sidebar until the browser picks the other layout", () => {
   expect([null, "", "x=1; adeptus-code-layout=other", "x=1; adeptus-code-layout=sides"].map(layoutIn)).toEqual(["sidebar", "sidebar", "sidebar", "sides"])
-})
-
-it("counts the tabs past each edge of the strip whose sign can't be seen, and finds the nearest", () => {
-  const sign = (id: string, left: number) => ({ id, left, right: left + 24 })
-  const signs = [sign("a", -300), sign("b", 20), sign("c", 500), sign("d", 960), sign("e", 1400)]
-  const strip = { left: 0, right: 1000 }
-  expect(edgesOf({ ...strip, before: 400, after: 600 }, signs)).toEqual({ left: { more: true, needs: 2, nearest: "b" }, right: { more: true, needs: 2, nearest: "d" } })
-  // Nothing fades at an end of the strip, so a sign there is in sight. Less than a pixel is only rounding.
-  expect(edgesOf({ ...strip, before: 0.5, after: 0.5 }, signs.slice(1, 4))).toEqual({ left: { more: false, needs: 0, nearest: undefined }, right: { more: false, needs: 0, nearest: undefined } })
-  // Beside the button of an edge, a sign can still be read.
-  expect(edgesOf({ ...strip, before: 400, after: 600 }, [sign("f", 54), sign("g", 922)])).toMatchObject({ left: { needs: 0 }, right: { needs: 0 } })
-  expect(edgesOf({ ...strip, before: 400, after: 600 }, [])).toMatchObject({ left: { more: true, needs: 0 }, right: { more: true, needs: 0 } })
-})
-
-it("drops New thread's draft only for the thread that it started", () => {
-  const draft = { text: "Build it\n", submitted: "Build it\n" }
-  expect(leftOf(draft, { turns: 1, latest: "Build it" })).toBe("")
-  // Typed on while the thread started.
-  expect(leftOf({ ...draft, text: "Build it\nThen test it" }, { turns: 1, latest: "Build it" })).toBe("Then test it")
-  expect(leftOf(draft, { turns: 1, latest: "Something else" })).toBeUndefined()
-  expect(leftOf(draft, { turns: 2, latest: "Build it" })).toBeUndefined()
-  // Never sent, or refused.
-  expect(leftOf({ text: "Build it", submitted: undefined }, { turns: 1, latest: "Build it" })).toBeUndefined()
 })

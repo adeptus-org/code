@@ -1,0 +1,36 @@
+@media (max-width: 1180px) and (scripting: enabled) {
+  .app > .changes, .crew-panel { display: none; }
+}
+/* A drawer needs JavaScript. Without it, an open panel takes the page's place on a phone. */
+@media (max-width: 760px) and (scripting: none) {
+  .panes:has(> .crew-panel) > :not(.crew-panel), .app:has(> .changes) > [data-router-outlet] { display: none; }
+  .app:has(> .changes) > :is(.sidebar, .search-host) { display: none !important; }
+  .crew-panel { flex: 1; border: 0; }
+  .app > .changes { grid-area: main; width: auto; margin: 0; border: 0; border-radius: 0; }
+  /* The panel has its own way out. */
+  .app:has(.crew-panel, > .changes) > :is(.topbar, .changes-toggle) { display: none !important; }
+  /* Without tabs, the first of two threads starts beside the way back. */
+  .panes[data-split] > [data-pane="main"] > .toolbar { padding-inline: 76px !important; }
+}
+@media (min-width: 761px) and (max-width: 1180px) and (scripting: none) {
+  .app:has(.panes > .crew-panel) > .changes-toggle { margin-right: 391px; }
+}
+
+@media (max-width: 760px) {
+  .app { grid-template: "main" minmax(0, 1fr) / minmax(0, 1fr); background: var(--bg); }
+  .app > .sidebar { display: none; }
+  button.file { min-height: 44px; }
+  .reply-end { margin-left: -15px; }
+  .reply-end .icon-button { margin-right: -8px; }
+  .changes-button { min-width: 44px; justify-content: center; }
+  .pane-tabs button { min-height: 44px; }
+  .app > [data-router-outlet] { margin: 0; border: 0; border-radius: 0; --toggle: 10px; }
+  /* One 16px edge for the title, the messages and the composer. */
+  .panes[data-split] .toolbar { padding-inline: 16px 6px !important; }
+  .panes > [data-pane="side"] > .empty { padding-inline: 16px; }
+  .conversation, .composer-area { padding-inline: 16px; }
+  .conversation { padding-block: 16px; }
+  .welcome { padding-inline: 16px; }
+  /* The home indicator sits over the bottom of the screen on recent iPhones. */
+  .composer-area { padding-inline: 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+}

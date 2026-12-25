@@ -7,8 +7,8 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite, then follow the Calima link. Edit the pages in
-`src/app.ts` and styles in `src/style.css`.
+Open the local URL printed by Vite, then follow the Calima link. Each screen has a
+folder in `src/screens` with its code and its styles. `src/app.ts` and `src/style.css` put them together.
 
 ## Verify a production build
 

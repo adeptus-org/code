@@ -1,10 +1,10 @@
 import { Effect, Layer } from "effect"
 import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
-import { drawing, find, paneOf, run, textOf, type Drawn } from "./page.fake"
-import type { Layout } from "./threads"
-import { fakeThreads, thread } from "./threads.fake"
-import { SideTurn, Turn } from "./turn"
+import { drawing, find, paneOf, run, textOf, type Drawn } from "./testing/page.fake"
+import type { Layout } from "./model/threads"
+import { fakeThreads, thread } from "./testing/threads.fake"
+import { SideTurn, Turn } from "./model/turn"
 
 for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
   it.effect(`keeps saying that a thread was deleted, and catches the focus it had, in the layout "${layout}"`, () =>

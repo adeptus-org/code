@@ -1,0 +1,16 @@
+/* The recording of a message box. It takes no room without one, but its status is always there. */
+.voice { display: flex; flex-wrap: wrap; align-items: center; column-gap: 9px; margin: 0 8px; padding-left: 8px; color: var(--text2); }
+.voice:has(> :not(.visually-hidden, .notice:empty)) { min-height: 34px; }
+.voice > p { padding-block: 7px; }
+.voice .notice { flex: 1; min-width: min(260px, 100%); padding: 7px 0; }
+.voice-acts { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.voice-time { color: var(--text); font-variant-numeric: tabular-nums; }
+.voice-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+@media (prefers-reduced-motion: no-preference) { .voice-dot { animation: voice-dot 1.6s ease-in-out infinite; } }
+@keyframes voice-dot { 50% { opacity: 0.3; } }
+.controls .voice-button { margin-left: 4px; }
+span.voice-button { visibility: hidden; }
+/* Stop keeps its place, so nothing moves under a pointer. It stands above the text meanwhile. */
+.composer:has(.voice-cancel) .stop { visibility: hidden; }
+.voice-button[data-on], .voice-button[data-on]:hover { color: var(--accent-text); background: var(--accent-soft); }
+.voice-button[aria-disabled="true"] { opacity: 0.55; cursor: default; }

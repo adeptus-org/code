@@ -1,0 +1,27 @@
+/* What a helper does now, and what became of its work, at the end of its turn. */
+.helper-end { display: flex; flex-direction: column; gap: 14px; }
+.helper-end:empty { display: none; }
+.now { display: flex; align-items: center; gap: 9px; color: var(--text2); font-weight: 500; overflow-wrap: anywhere; }
+.now > .octicon { flex: none; color: var(--text3); }
+.landed { display: flex; align-items: center; gap: 9px; color: var(--text2); }
+.landed .octicon { color: var(--accent-text); }
+.landed code { color: var(--text3); font: 11px var(--mono); }
+:is(.card-end, .result-end) > .not-merged { width: 16px; height: 16px; }
+.merge-card { border: 1px solid var(--line); border-radius: var(--outer); }
+.merge-card > .dock-head:last-child { padding-bottom: 14px; }
+.merge-card .not-merged { width: 16px; height: 16px; margin: 2px 4px 0; }
+
+.merge-steps { margin: 0; padding: 8px 16px 6px; list-style: none; }
+.merge-steps li { padding: 7px 0; }
+.merge-steps li > div { display: flex; align-items: center; gap: 11px; }
+.merge-steps li > div > :nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.merge-steps small { flex: none; color: var(--text3); font-size: 11px; }
+.merge-steps code { font: 12px/19.5px var(--mono); }
+[aria-label="Merge"] > .merge-steps:last-child { padding-block: 6px 10px; }
+.merge-steps .code-block { margin: 8px 0 0 35px; font-size: 11px; }
+.merge-steps .quiet { color: var(--text3); }
+.step-mark { display: flex; flex: none; justify-content: center; width: 24px; color: var(--accent-text); }
+.step-mark:has(+ .quiet) { color: var(--text3); }
+.step-mark [data-bad] { color: var(--fault); }
+.step-mark .dot { width: 8px; height: 8px; border: 1px solid var(--text3); border-radius: 50%; background: none; }
+.merge-steps + .dock-acts, .merge-steps ~ form .dock-acts { padding-top: 6px; }

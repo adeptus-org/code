@@ -1,0 +1,22 @@
+/* A finger's sizes, on a phone held either way. */
+@media (max-width: 760px), (pointer: coarse) {
+  .composer textarea { min-height: 48px; padding: 14px 18px 10px; line-height: 24px; }
+  .controls { padding-top: 0; }
+  .controls .voice-button { margin-left: 0; }
+  .controls .stop + .voice-button { margin-left: 8px; }
+  .about { padding-top: 14px; }
+  .about .helper-chip { height: 24px; }
+  .about .helper-chip a { position: relative; }
+  .about .helper-chip a::after { position: absolute; inset: -11px; content: ""; }
+  .dock-head > .text-button { margin-block: -10px; }
+  .option { min-height: 48px; padding-inline: 14px; }
+  .dock > .code-block { margin: 12px 8px 8px; }
+  :is(.dock, .merge-steps li) > .code-block { padding: 12px 14px; }
+  .decide { padding: 0 8px 8px; }
+  .own input { height: 44px; }
+  .bar-acts > :is(.main, .halt) { min-height: 44px; }
+}
+/* On a low screen the models and the effort stand side by side, so none is out of sight. */
+@media (max-height: 480px) and (min-width: 700px) {
+  .choices:not(.split > *, [data-split] *) > .menu { display: grid; grid-template-columns: repeat(3, auto); align-items: start; max-width: none; max-height: calc(var(--screen, 100dvh) - 76px); }
+}

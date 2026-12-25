@@ -74,31 +74,78 @@ Run `npm run typecheck` and `npm test` after every change. Run `npm test`, `git 
 
 ## Files
 
-- `src/app.ts`: the pages. `App.define` and `Page.define` from `@adeptus/core/web` declare URLs, data and views.
+Adeptus looks for these at the root of `src`, so they stay there:
+
+- `src/app.ts`: puts the app together, and nothing else: `app` from the shell, and the `queries` that the browser may read.
+- `src/style.css`: only the list of the style sheets, included automatically. Their order decides which of two rules wins.
+- `src/app.server.ts`: server-only `appLayer`, built once for the server, and `services`, a Layer or a function from `Request` to a Layer built for each request.
+
+Everything else has a folder:
+
 - `src/design/`: the design system, the parts that every screen is built from. See below.
-- `src/style.css`: the styles of the screens, included automatically. It imports `src/design/index.css`, then `src/sides.css` for the layout without a sidebar.
+- `src/screens/`: what only the pages draw or use, a folder for each screen or large part. See below.
+- `src/model/`: types and logic that the pages and the server share, such as `threads.ts`, `turn.ts` with the events of a turn, `prompt.ts` and `crew.ts`. It imports nothing from the other folders.
+- `src/server/`: what runs only on the server. Adeptus refuses to load anything in it in the browser. Keep the `.server.ts` suffix too: `src/design/design.test.ts` goes by it.
+  - `agents/`: running Claude Code and Codex, their accounts, instructions and browser, and the guard over their commands.
+  - `git/`: git, the worktrees and the state of the working tree.
+  - `turns/`: the turns and their history, the reads behind the pages, messages between threads, and the form actions in `turn.actions.server.ts`. Adeptus finds `*.actions.server.ts` anywhere in `src`.
+    - `turns.server.ts`: the `Turns` service. `makeTurns` is one closure that owns the threads, their locks and what runs. Only what needs those goes in there.
+    - `log/`: what a thread's log says, in functions that read its entries and nothing else, a file for each subject: `log` for the basics, `asks`, `times`, `work` with the merges, `stops`, `resumes` after a restart or a plan that ran out, `state`, and `crew` with the verdicts.
+    - `run.server.ts`: the type of a thread that the server has in memory. `notes.server.ts`: what the server writes to the agents.
+    - `routes.server.ts`: the event streams at `/api/events` and `/api/turns/:id/events`, and `sameApp`, which keeps other sites out.
+    - Import from the file that defines a name. `log/` imports nothing from the rest of `turns/`.
+  - `voice/`: writing down a recording.
+- `src/testing/`: the stand-ins that tests share, `*.fake.ts`.
+
+A test goes beside what it tests. Those that open pages of the whole app are at the root of `src`:
+
 - `src/app.test.ts`: a navigation test with `Testing.router` from `@adeptus/core/testing`. Add tests next to it.
 - `src/server.test.ts`: the document the server answers, in process, with `Testing.server`.
-- `src/app.server.ts`: server-only `appLayer`, built once for the server, and `services`, a Layer or a function from `Request` to a Layer built for each request.
-- `src/**/*.actions.server.ts`: form action handlers, discovered by the Vite plugin.
+
+Import a file by its relative path. Only `src/design` has an index file, and there are no path aliases.
+
+### The screens
+
+The main file of a folder has its name, such as `inbox/inbox.ts`. Its CSS and its tests are beside it.
+
+| Folder in `src/screens/` | What it has |
+| --- | --- |
+| `shell/` | The layout around every page, with `narrow.css` and `phone.css` for all of the screens |
+| `sidebar/`, `card/` | The list of threads, and a thread's card and its sheet of details |
+| `topbar/`, `sides/` | The bar of tabs, and the styles of the layout without a sidebar |
+| `thread/` | The page of a thread: its head, messages, replies, trace and history, and the thread beside it |
+| `composer/`, `dock/`, `voice/` | The message box, with its models and drafts. What stands around it or takes its place. The recording |
+| `crew/`, `pulse/` | The crew of a conversation: now, history and jobs. The strip of bars of what a helper did |
+| `changes/` | The Changes panel, its files, diffs, merge and commit |
+| `new-thread/`, `inbox/`, `connect/`, `main/` | A page each |
+| `palette/`, `place/` | The search. Where a reader left a conversation |
+| `parts/` | Small things that several screens use, a file for each: the form actions, links, words, times, icons of agents, focus, and the guard against a press on what only just appeared |
+
+- **A new page** gets a folder with its `Page.define`, and its place in `pages` in `shell/shell.ts`. If it has actions, bind them in `src/server/turns/turn.actions.server.ts`.
+- **A new part** goes into the folder of the screen that draws it. Once a second screen needs it, it moves to `parts/`, in a file named after what it does, or to `src/design` if it knows nothing about threads.
+- **Imports go one way:** `parts/`, then the parts of a screen, its page, `shell/`, and `src/app.ts`. Nothing in `src/screens` imports `src/app.ts`, except tests. For a link to a thread use `threadHref` in `parts/links.ts`, not `app.href`, which needs the whole app.
+- **State of a module**, such as a `WeakMap` or a `let`, stays in the one file that writes it.
+- **A new style sheet** needs a line in `src/style.css`, before the ones for narrow windows and phones.
+- `src/screens/screens.test.ts` fails when files import each other in a circle, and when a style sheet isn't listed.
 
 ### The design system
 
-A new screen uses what `src/design` has before it writes its own. Import it only from `./design`, its one entry. Each file has the CSS of the same name beside it.
+A new screen uses what `src/design` has before it writes its own. Import it only from `src/design`, its one entry. Each component has a folder of its own with its code and its CSS, such as `button/button.ts` and `button/button.css`. A new one needs a line in `index.ts` and in `index.css`, where the order counts. What isn't a component stays directly in `src/design`.
 
-| File | What it has |
+| Part | What it has |
 | --- | --- |
 | `tokens.css`, `base.css` | Every color, radius, shadow and font. The page's defaults and the focus ring |
 | `icons.ts` | `icon`, by name. Add a new icon here |
-| `button.ts` | `Button`, `buttonLink`, `IconButton`, `iconLink`, `split`, the key hints, and `Press` for a button that a screen draws itself |
-| `field.ts` | `TextField` with a label and an error, and `TextInput` for one line without an error |
-| `switch.ts` | `Switch`: on or off at once. It sends the form around it, so it works without JavaScript |
-| `menu.ts` | `choices` with `choice` for radio buttons, and `actions` for links and buttons. Both work without JavaScript |
-| `dialog.ts`, `drawer.ts`, `float.ts` | `Dialog`, `ConfirmDialog` and `dialogForm`. `Drawer`, also as a phone's sheet. `Tooltip` and `HoverCard` |
-| `panel.ts` | `toolbar`, `panelHead`, `tabs` for views that each have a URL, and `spacer` |
-| `disclosure.ts` | `disclosure`: content that folds away below a line |
-| `tile.ts` | `tile`, the colored square of a state, and `notMerged` |
-| `text.ts` | `notice` for what became of an action, `codeBlock`, and `unseen` for a screen reader |
+| `keyed.ts` | Gives a control its `id` as its key. Only for the library itself |
+| `button/` | `Button`, `buttonLink`, `IconButton`, `iconLink`, `split`, the key hints, and `Press` for a button that a screen draws itself |
+| `field/` | `TextField` with a label and an error, and `TextInput` for one line without an error |
+| `switch/` | `Switch`: on or off at once. It sends the form around it, so it works without JavaScript |
+| `menu/` | `choices` with `choice` for radio buttons, and `actions` for links and buttons. Both work without JavaScript |
+| `dialog/`, `drawer/`, `float/` | `Dialog`, `ConfirmDialog` and `dialogForm`. `Drawer`, also as a phone's sheet. `Tooltip` and `HoverCard` |
+| `panel/` | `toolbar`, `panelHead`, `tabs` for views that each have a URL, and `spacer` |
+| `disclosure/` | `disclosure`: content that folds away below a line |
+| `tile/` | `tile`, the colored square of a state, and `notMerged` |
+| `text/` | `notice` for what became of an action, `codeBlock`, and `unseen` for a screen reader |
 
 - The library knows nothing about threads, turns, crews or agents. It gets its data and labels as arguments and imports only packages. A part made for one feature stays beside its screen and is built from the library.
 - What a second place needs moves into the library. Don't add a variant that nothing uses.
@@ -122,4 +169,4 @@ Check every change that users can see, and every change to loaders, queries, nav
   5. `invalidate` with `keys` reloads a query on screen, such as `harness/Workspace`.
   6. After any `set_chaos_rule`, call `clear_chaos_rules`, then `release_all_held`.
 - **`get_dom` lists hidden elements too.** Its outline includes elements under `display: none`, such as the narrow-screen top bar at desktop width. Confirm what is on screen with a screenshot at the width you care about.
-- **Threads are kept on disk** in `.adeptus-code/threads/`, one `<id>.jsonl` log each. Editing `src/app.ts` or any server file restarts the server's services: a running turn ends as stopped, and every thread is still listed.
+- **Threads are kept on disk** in `.adeptus-code/threads/`, one `<id>.jsonl` log each. Editing a file that the server loads, such as a screen, `src/app.ts` or any server file, restarts the server's services: a running turn ends as stopped, and every thread is still listed.
