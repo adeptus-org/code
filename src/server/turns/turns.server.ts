@@ -9,6 +9,7 @@ import { fixable, requestsOf, troubleOf } from "../../model/groups"
 import { claudeGuard, guardEnv, mainRiskOf, movesFiles, real, riskOf } from "../agents/guard.server"
 import { choiceArgs, claudeCommand, claudeTurn, noEditArgs, readArgs } from "../agents/claude.server"
 import { codexTurn } from "../agents/codex.server"
+import { askDevtools, claudeDevtools, devtoolsOf } from "../agents/devtools.server"
 import { failsNote, gatesOf, gateWords, maxFails, rangesOf, sentence, unmetIn, verdictNote, type Crewed, type Gate, type Gates } from "../../model/gates"
 import { continuation } from "./history.server"
 import { actsOf, briefOf, goalsOf, limitIn, pulseOf, troublesIn } from "../../model/health"
@@ -974,7 +975,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         Match.when("codex", () => {
           // Past the last hop, only a question that was let through still gets its answer.
           const replyTo = hops === 0 ? undefined : [...new Set([...waiting, ...(hops < maxHops ? senders ?? [] : (senders ?? []).filter((sender) => from?.some(({ thread, asks }) => asks && thread === sender)))])]
-          return codexTurn(input, choice, session, messages ? { url: origin + messagingPath(around !== undefined), token, helper, judges, jobs, replyTo, home: around, env: guardEnv(origin, token) } : undefined, command, grace, cwd, browser)
+          return codexTurn(input, choice, session, messages ? { url: origin + messagingPath(around !== undefined), token, helper, judges, jobs, replyTo, home: around, devtools: run.devtools, env: guardEnv(origin, token) } : undefined, command, grace, cwd, browser)
         }),
         Match.when("claude", () => {
           const toolArgs = messages ? [...messagingArgs(origin, token, tools, around, jobs), ...claudeGuard] : []
@@ -982,7 +983,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
           // So are the browser's screenshots.
           const folders = [...(into ? worktrees?.modules(place, leader) ?? [] : home?.modules(id) ?? []), ...(browser === undefined ? [] : [browser])]
           const resume = Option.match(session, { onNone: () => [], onSome: (id) => ["--resume", id] })
-          return claudeTurn(input, cwd, [...(command ?? claudeCommand), ...choiceArgs(choice), ...(folders.length ? readArgs(folders) : []), ...toolArgs, ...(reads ? noEditArgs : []), ...(browser === undefined ? [] : claudeBrowser(browser)), ...resume], grace, undefined, messages ? guardEnv(origin, token) : {})
+          return claudeTurn(input, cwd, [...(command ?? claudeCommand), ...choiceArgs(choice), ...(folders.length ? readArgs(folders) : []), ...toolArgs, ...(reads ? noEditArgs : []), ...(browser === undefined ? [] : claudeBrowser(browser)), ...(run.devtools === undefined ? [] : claudeDevtools(run.devtools)), ...resume], grace, undefined, messages ? guardEnv(origin, token) : {})
         }),
         Match.exhaustive,
       )
@@ -1036,8 +1037,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         `Note from the server: the user wrote this about your helper "${nameOf(entries)}" (thread ${about}). They can't write to a helper, so you decide what it needs to hear. Pass that on with send_message to that thread in this turn: the user sees what you sent and what comes of it.`)
       const work = Effect.matchEffect(opened, {
         onFailure: (reason) => append(id, run, { _tag: "failed", reason }),
-        onSuccess: (notes) => Effect.flatMap(into ? worktrees!.conversations!.home(place, into, home && branchOf(id)) : Effect.succeed(undefined), (around) =>
-          Stream.runForEach(streamOf(continuation(before, provider, [...notes, ...crewNote, ...named, prompt].join("\n\n"), resumes?.restart), around), (event) => event._tag === "ask" ? Effect.ignore(putQuestion(id, run, event)) : Effect.flatMap(learnPlan(event, choice.model, began), (event) => append(id, run, event)))),
+        onSuccess: (notes) => Effect.flatMap(into ? worktrees!.conversations!.home(place, into, home && branchOf(id)) : Effect.succeed(undefined), Effect.fnUntraced(function* (around) {
+          // They can change a page, so a plan has none. A builder with a worktree of its own has no port for them.
+          run.devtools = !messages || choice.mode === "plan" ? undefined : around?.devtools ?? (home === undefined && !into ? yield* Effect.provideService(devtoolsOf(cwd), FileSystem.FileSystem, files) : undefined)
+          yield* Stream.runForEach(streamOf(continuation(before, provider, [...notes, ...crewNote, ...named, prompt].join("\n\n"), resumes?.restart), around), (event) => event._tag === "ask" ? Effect.ignore(putQuestion(id, run, event)) : Effect.flatMap(learnPlan(event, choice.model, began), (event) => append(id, run, event)))
+        })),
       })
       // Whatever a person asks for is tried. What waits in the line is held there.
       const out = lined || !forwarded ? undefined : yield* heldBy({ model: choice.model, anyway })
@@ -2498,6 +2502,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         "The question is in the user's inbox. Their answer arrives as your next prompt, so finish what doesn't depend on it, then end your turn. Don't wait or poll."
     })
 
+    /** Calls `tool` of the DevTools of the dev server of the running turn that holds `token`, or lists their tools. */
+    const devtools = Effect.fn("Turns.devtools")(function* (token: string, tool?: string, input?: Readonly<Record<string, unknown>>) {
+      const url = runs.get(yield* caller(token))!.devtools
+      return yield* url === undefined ? Effect.fail("This turn has no DevTools.") : askDevtools(url, tool, input)
+    })
+
     /** Lets the running turn that holds `token` run `command`, or holds it back and asks the user,
      * whichever thread it is: a helper's lead can't approve this. */
     const guard = Effect.fn("Turns.guard")(function* (token: string, command: string, cwd?: string) {
@@ -2695,7 +2705,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         Effect.andThen(watchHelpers), Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, soFar, stop, rename, remove, send, forward, message, setPlan, report, goalDone, verdict, reopenGoal, stopHelper, setAside, changeModel, limits: limitsNow, ask, guard, guardEdit, answer, retry, merge, putAway, closeTabs, setJob, saveJob, keepCrew, keepUsual, usualJobs, refresh, others, list, older, merges, get, pulses, acts, open, crew, touch: changed, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, soFar, stop, rename, remove, send, forward, message, setPlan, report, goalDone, devtools, verdict, reopenGoal, stopHelper, setAside, changeModel, limits: limitsNow, ask, guard, guardEdit, answer, retry, merge, putAway, closeTabs, setJob, saveJob, keepCrew, keepUsual, usualJobs, refresh, others, list, older, merges, get, pulses, acts, open, crew, touch: changed, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not

@@ -892,6 +892,11 @@ live("gives a new conversation its own worktree before its first turn, and all o
     expect(told).toContain(`on the branch fix-it-2, made from main`)
     expect(told).toContain(`http://localhost:${ports[1]}/__adeptus/mcp`)
     expect(leading.args.join(" ")).toContain("/api/mcp/conversation")
+    // Its DevTools are those of its own dev server. A plan has none, since they can change a page.
+    const own = `{"mcpServers":{"adeptus":{"type":"http","url":"http://localhost:${ports[1]}/__adeptus/mcp"}}}`
+    expect(leading.args).toContain(own)
+    expect(leading.args).toContain("mcp__adeptus")
+    expect(plan.args.join(" ")).not.toContain("__adeptus/mcp")
     // A new name for the thread leaves the branch as it is.
     yield* turns.rename(lead, "Something else")
 

@@ -189,7 +189,19 @@ const AskUser = Tool.make("ask_user", {
   // It changes no files. Claude Code refuses any tool without this in Plan.
 }).annotate(Tool.Readonly, true)
 
-const messaging = (branched: boolean) => Toolkit.make(SendMessage, createThread(branched), ListThreads, AskUser, SetPlan, Report, StopHelper, SetAside, ChangeModel, GoalDone, Verdict, ReopenGoal)
+const Devtools = Tool.make("devtools", {
+  description:
+    "Call a tool of the Adeptus DevTools, which inspect and drive the app of your dev server in an open browser tab: navigations, loaders, queries, console and bottlenecks. " +
+    "Start the dev server and open its page in your browser first. Call this without `tool` to list the tools and their arguments.",
+  parameters: Schema.Struct({
+    tool: Schema.optionalKey(Schema.String.annotate({ description: "The DevTools tool to call, such as \"list_tabs\" or \"get_bottleneck\"." })),
+    arguments: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown).annotate({ description: "Its arguments, such as {\"href\": \"/\"} for \"navigate\"." })),
+  }),
+  success: Schema.String,
+  ...turnTool,
+})
+
+const messaging = (branched: boolean) => Toolkit.make(SendMessage, createThread(branched), ListThreads, AskUser, SetPlan, Report, StopHelper, SetAside, ChangeModel, GoalDone, Verdict, ReopenGoal, Devtools)
 
 const bearer = /^Bearer (\S+)$/
 
@@ -222,6 +234,7 @@ const handlers = (tools: Messaging) => tools.toLayer(
       report: ({ text }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.report(token, text))),
       goal_done: ({ goal }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.goalDone(token, goal))),
       verdict: ({ pass, text }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.verdict(token, pass, text))),
+      devtools: ({ tool, arguments: input }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.devtools(token, tool, input))),
       reopen_goal: ({ thread, goal }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.reopenGoal(token, thread, goal))),
       stop_helper: ({ thread }) => Effect.flatMap(calling, ({ token, origin }) => Effect.flatMap(Turns, (turns) => turns.stopHelper(token, thread).pipe(Effect.provideService(ServerOrigin, origin)))),
       set_aside: ({ thread }) => Effect.flatMap(calling, ({ token, origin }) => Effect.flatMap(Turns, (turns) => turns.setAside(token, thread).pipe(Effect.provideService(ServerOrigin, origin)))),

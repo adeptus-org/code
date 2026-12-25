@@ -4,6 +4,7 @@ import { connect } from "node:net"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { Effect, Fiber, FileSystem, Option, Result, Schedule, Semaphore } from "effect"
 import { agentProcess } from "../agents/agent.server"
+import { devtoolsOf } from "../agents/devtools.server"
 import { makeGit, type Answer } from "./git.server"
 import { namesError } from "../../model/health"
 import type { Check } from "../../model/threads"
@@ -917,8 +918,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     const home = Effect.fn("Conversations.home")(function* (id: string, { lead, branch }: Into, own = branch) {
       const cwd = path(id)
       const port = Number((yield* git(root, "config", `branch.${own}.port`)).out) || undefined
-      const servers = yield* Effect.orElseSucceed(files.readFileString(join(cwd, ".mcp.json")), () => "")
-      const devtools = port !== undefined && servers.includes("/__adeptus/mcp") ? `http://localhost:${port}/__adeptus/mcp` : undefined
+      const devtools = port === undefined ? undefined : yield* Effect.provideService(devtoolsOf(cwd, port), FileSystem.FileSystem, files)
       return { cwd, root, branch, target: yield* targetFor(lead, branch), port, devtools } satisfies Home
     })
 

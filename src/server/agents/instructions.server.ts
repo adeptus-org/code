@@ -91,7 +91,11 @@ const homeInstructions = ({ has }: ReturnType<typeof toolsFor>, { cwd, root, bra
       ...(port === undefined ? [] : [
         `- Port ${port} is this worktree's own. Start a dev server only there, such as with --port ${port} --strictPort, since the usual port belongs to the main folder. Start it as a command by itself, with nothing chained, piped or set in front, run it with your shell tool's own background option or session, never with nohup or &, and stop it before your turn ends.`,
       ]),
-      ...(devtools === undefined ? [] : [`- The DevTools of your dev server answer at ${devtools}. The adeptus tools in your session belong to the main folder's server and don't show your changes.`]),
+      ...(devtools === undefined || !has.includes("send_message") ? [] : [
+        `- Your dev server on that port has DevTools, at ${devtools}. ` + (has.includes("devtools")
+          ? "Call them with the devtools tool of the adeptus-code server once your dev server runs."
+          : "The adeptus tools in your session are theirs. They connect a few seconds after your dev server starts, so search for them then."),
+      ]),
       "- node_modules is a link to packages that others use too. Before you add, upgrade or remove a package, give the worktree its own copy. The server holds back such a command until then and says how.",
     ].join("\n"),
   ].join("\n")

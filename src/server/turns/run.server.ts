@@ -18,6 +18,8 @@ export interface Run {
   fiber?: Fiber.Fiber<void>
   /** How many messages between threads led to the newest turn: 0 when a person asked for it. */
   hops?: number
+  /** Where the DevTools of the newest turn's dev server answer, if that turn may use them. */
+  devtools?: string | undefined
   /** A command the user approved for the newest turn, until it runs. */
   approved?: string
   /** Exists only while this thread takes messages into its turns. Stop and shutdown cancel pending work. */
