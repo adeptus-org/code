@@ -864,7 +864,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const run = lead === undefined ? undefined : runs.get(lead)
       if (run === undefined) return Effect.void
       run[why] = (run[why] ?? 0) + 1
-      return Effect.suspend(() => (run[why] = run[why]! - 1) === 0 ? changed : Effect.void)
+      return Effect.suspend(() => {
+        if ((run[why] = run[why]! - 1) > 0) return Effect.void
+        // Files change several times a second while an agent works, and mostly nothing else comes of it.
+        if (why === "glancing" && !run.glanced) return Effect.void
+        if (why === "glancing") run.glanced = false
+        return changed
+      })
     }
     /** Frees thread `id` once its turns have ended, then passes on what waited for that. */
     const settle = Effect.fnUntraced(function* (id: string, run: Run) {
@@ -1313,6 +1319,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       }).pipe(Effect.ensuring(Effect.sync(() => { asksAgain = false })), Effect.forkIn(scope), Effect.asVoid)
     })
 
+    /** Set once only the line counts of a conversation changed, until `refresh` says so. */
+    let recounted = false
     interface Taken { readonly git: Survey; readonly of: ReadonlyMap<string, Pick<Run, "stale" | "looks"> & { readonly merges: number }> }
     /** Asks git where the conversation that thread `id` leads stands, and keeps that for the page. `survey` is what
      * git just said of all of them. It counts only if nothing ended here and git wasn't asked again since it was
@@ -1332,12 +1340,14 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         return yield* Effect.fail(noAnswer)
       }
       run.doubt = undefined
-      const same = JSON.stringify(facts) === JSON.stringify(run.facts)
+      const lines = facts.added !== run.facts?.added || facts.removed !== run.facts.removed
+      const same = run.facts !== undefined && JSON.stringify({ ...facts, added: 0, removed: 0 }) === JSON.stringify({ ...run.facts, added: 0, removed: 0 })
       run.facts = facts
       run.asked = merges
       run.looks = (run.looks ?? 0) + 1
       if (run.stale === stale) run.stale = undefined
       if (!same || stale) yield* changed
+      else if (lines) recounted = true
       return facts
     })
 
@@ -1526,17 +1536,19 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const of = new Map(all.map(({ id, run: { stale, looks }, entries }) => [id, { stale, looks, merges: mergingOf(entries).merges.length }]))
       return { of, git: yield* worktrees!.conversations!.survey(all, all.flatMap(({ entries }) => mergingOf(entries).merges.map(({ commit }) => commit))) }
     })
-    /** Asks git again about each conversation whose commits or files changed, as `edited` counts them. */
-    const refresh: (edited: (id: string) => number) => Effect.Effect<void, string> = Effect.fnUntraced(function* (edited: (id: string) => number) {
+    /** Asks git again about each conversation whose commits or files changed, as `edited` counts them. Answers whether
+     * line counts changed that `changes` doesn't tell of: they do with most edits, and only the list shows them. */
+    const refresh: (edited: (id: string) => number) => Effect.Effect<boolean, string> = Effect.fnUntraced(function* (edited: (id: string) => number) {
       editedOf = edited
       const all = yield* conversing
-      if (all.length === 0 || worktrees?.conversations === undefined) return
+      if (all.length === 0 || worktrees?.conversations === undefined) return false
       const survey = yield* surveyOf(all)
       const { heads, doubt } = survey.git
       silent = doubt !== undefined
       if (doubt !== undefined) {
         for (const { run } of all) if (run.stale || !run.facts) yield* doubted(run, doubt)
-        return yield* askAgain
+        yield* askAgain
+        return false
       }
       // Git is only asked here, so several at once, or forty conversations would take a minute after a start.
       const seen = yield* Effect.forEach(all, ({ id, run, entries, branch }) => Effect.gen(function* () {
@@ -1557,6 +1569,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       for (const { id, decided, ended, facts } of seen.flat()) yield* Effect.ensuring(
         // Before that, no turn could reach the server. The first request looks at all of them.
         here === undefined ? Effect.void : Effect.provideService(consider(id, !ended, facts), ServerOrigin, here), decided)
+      const counts = recounted
+      recounted = false
+      return counts
     })
 
     /** Why a conversation with nothing of its own to merge isn't over: its helpers have work that it doesn't have. */
@@ -1722,7 +1737,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         Match.when(() => checked?.ok === false, () => ["held", checked?.reason]),
         Match.when(() => facts?.clean === false, () => ["held", "It has changes that aren't committed."]),
         // What a person commits there by hand is checked at once too.
-        Match.when(() => (run.glancing ?? 0) > 0, () => ["working"]),
+        Match.when(() => (run.glancing ?? 0) > 0, () => {
+          run.glanced = true
+          return ["working"]
+        }),
         Match.when(() => ready && unmet !== undefined, () => ["held", needs]),
         Match.orElse(() => ["held", unchecked]),
       )

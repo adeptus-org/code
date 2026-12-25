@@ -45,6 +45,8 @@ export interface Run {
    * its crew ended, and after files changed. */
   deciding?: number
   glancing?: number
+  /** Whether a page was told that it works only because of `glancing`, so it has to hear when that is over. */
+  glanced?: boolean
   /** The checks of that conversation, and the merge after them. Whatever starts in its crew ends them. */
   checking?: { fiber?: Fiber.Fiber<void>; /** Whether the person asked for the merge. */ readonly merge: boolean } | undefined
   /** Set while a merge that the person asked for just now is looked at, before that work starts. */

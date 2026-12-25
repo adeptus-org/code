@@ -202,11 +202,11 @@ const followConversations = Effect.gen(function* () {
   const tree = yield* WorkingTree
   let read = false
   yield* Stream.merge(tree.builders, turns.changes).pipe(
-    Stream.buffer({ capacity: 1, strategy: "sliding" }), Stream.runForEach(() => Effect.andThen(turns.refresh(tree.edited), Effect.suspend(() => {
-      if (read) return Effect.void
+    Stream.buffer({ capacity: 1, strategy: "sliding" }), Stream.runForEach(() => Effect.flatMap(turns.refresh(tree.edited), (recounted) => {
+      if (read && !recounted) return Effect.void
       read = true
       return tree.touch
-    }))), Effect.forkScoped)
+    })), Effect.forkScoped)
   return { read: () => read }
 })
 

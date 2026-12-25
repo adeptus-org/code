@@ -1547,6 +1547,49 @@ live("never says that a conversation is over while that isn't sure", () =>
     expect(yield* Effect.flip(press(turns, id))).toContain("main, isn't there any more")
   }))
 
+live("tells pages of an edit in a conversation's worktree only when it changes what they show", () =>
+  Effect.gen(function* () {
+    const { git, start } = yield* conversing
+    const { turns, worktrees } = yield* start()
+    const id = yield* turns.start(commits("a.txt", "mine"), build)
+    yield* reach(turns, id, stands("ready"))
+    // Put away, a commit by hand is not checked, so it stays held.
+    yield* turns.putAway(id, true)
+    const cwd = worktrees.path(id)
+    let edits = 100
+    const edited = Effect.suspend(() => turns.refresh(() => ++edits))
+    git(cwd, "commit", "-q", "--allow-empty", "-m", "By hand")
+    yield* edited
+    yield* reach(turns, id, stands("held"))
+    yield* Effect.sleep("300 millis")
+
+    const quiet = yield* turns.version
+    for (let i = 0; i < 5; i++) yield* edited
+    expect(yield* turns.version).toBe(quiet)
+
+    // A page that reads while git is asked is told that it works, so it has to hear that this is over.
+    const asking = yield* Effect.forkChild(edited)
+    yield* Effect.suspend(() => Option.getOrThrow(turns.get(id))).pipe(Effect.delay("1 millis"), Effect.repeat({ until: stands("working") }), Effect.timeout("10 seconds"))
+    const told = yield* turns.version
+    yield* Fiber.join(asking)
+    expect(yield* turns.version).toBeGreaterThan(told)
+    expect((yield* Option.getOrThrow(turns.get(id))).conversation?.state).toBe("held")
+
+    // The first edit makes it unclean, which shows.
+    yield* Effect.promise(() => writeFile(join(cwd, "b.txt"), "new\n"))
+    const clean = yield* turns.version
+    yield* edited
+    expect(yield* turns.version).toBeGreaterThan(clean)
+    expect((yield* Option.getOrThrow(turns.get(id))).conversation).toMatchObject({ clean: false, added: 2 })
+    // More lines only change the counts, which the caller hears instead of every page.
+    yield* Effect.promise(() => writeFile(join(cwd, "b.txt"), "new\nnewer\n"))
+    const counted = yield* turns.version
+    expect(yield* edited).toBe(true)
+    expect(yield* turns.version).toBe(counted)
+    expect((yield* Option.getOrThrow(turns.get(id))).conversation?.added).toBe(3)
+    expect(yield* edited).toBe(false)
+  }))
+
 live("goes straight from working to checking, and back to working while its commander is told", () =>
   Effect.gen(function* () {
     const { start, git, write, dir, call } = yield* conversing
