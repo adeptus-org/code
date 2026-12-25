@@ -1313,7 +1313,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       return Effect.gen(function* () {
         for (let wait = 500; ; wait = Math.min(wait * 1.5, 30_000)) {
           yield* Effect.sleep(wait)
-          yield* Effect.ignore(refresh(editedOf))
+          // Nobody else hears here that line counts changed.
+          yield* Effect.ignore(Effect.flatMap(refresh(editedOf), (recounted) => recounted ? changed : Effect.void))
           if (!silent && ![...runs.values()].some(({ doubt }) => doubt)) return
         }
       }).pipe(Effect.ensuring(Effect.sync(() => { asksAgain = false })), Effect.forkIn(scope), Effect.asVoid)

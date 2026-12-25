@@ -1662,6 +1662,27 @@ exec '${real}' "$@"
   return (pattern: string) => Effect.promise(() => writeFile(fails, pattern))
 })
 
+live("tells pages of line counts that changed while git gave no answer", () =>
+  Effect.gen(function* () {
+    const fail = yield* failingGit
+    const { start } = yield* conversing
+    const { turns, worktrees } = yield* start()
+    const id = yield* turns.start(commits("a.txt", "mine"), build)
+    yield* reach(turns, id, stands("ready"))
+    yield* turns.putAway(id, true)
+    const write = (text: string) => Effect.promise(() => writeFile(join(worktrees.path(id), "b.txt"), text))
+    yield* write("new\n")
+    yield* turns.refresh(() => 101)
+    yield* fail("for-each-ref")
+    yield* write("new\nnewer\n")
+    yield* turns.refresh(() => 102)
+    const told = yield* turns.version
+    yield* fail("")
+    // The server asks again by itself, and nothing else changes.
+    yield* Effect.suspend(() => turns.version).pipe(Effect.delay("20 millis"), Effect.repeat({ until: (now) => now > told }), Effect.timeout("10 seconds"))
+    expect((yield* Option.getOrThrow(turns.get(id))).conversation?.added).toBe(3)
+  }))
+
 live("keeps nothing that a failed git says, and asks it again", () =>
   Effect.gen(function* () {
     const fail = yield* failingGit
