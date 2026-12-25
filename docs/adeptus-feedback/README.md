@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Eighteen findings are open: items 1, 4 and 6 to 21. Items 2, 3 and 5 are fixed in 0.8.0, which this app uses, and item 16 in part. The other open items were found on 0.7.1 and not tried again on 0.8.0.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Nineteen findings are open: items 1, 4 and 6 to 22. Items 2, 3 and 5 are fixed in 0.8.0, which this app uses, and item 16 in part. Items 1, 4, 6 to 15 and 17 to 21 were found on 0.7.1 and not tried again on 0.8.0.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -44,6 +44,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | A `Switch` can't send the form around it | Open, item 19, with a workaround |
 | `app.href` makes files import each other in a circle once a view has its own file | Open, item 20, with a second route tree instead |
 | A hot update of an app that uses `page.href` always loads the page again | Open, item 21 |
+| A page whose read hung once can't be opened any more | Open, item 22 |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -473,6 +474,20 @@ A test that imports only `strip.ts` fails with "Cannot read properties of undefi
 **Where:** no workaround. `page.href` in `src/screens/shell/shell.ts` and `src/screens/thread/thread.ts`, on `@adeptus/core` 0.7.1.
 
 **Suggested change:** let a hot update find a route of the new load by its ID or path, or draw with the new tree.
+
+## 22. A page whose read hung once can't be opened any more
+
+**Expected:** a click on a link whose page is still loading, or was given up on, reads again once the server answers.
+
+**What happened (0.7.1 and 0.8.0):** after a click on a thread whose read hangs, that thread doesn't open any more, also once the server is good again. Another click reads nothing and shows no error. Other threads open.
+
+**Reproduction:** hold `/_data/thread` and `/_data/log` in a proxy, click a thread, let the proxy go on, and click the thread again.
+
+**How it was checked:** by the QA thread, in this app on both versions and in a small app without this app's code. It sent that one to the Adeptus intake thread.
+
+**Where:** every page that loads a query. No workaround. In the small app, a timeout in the query's fetch avoids it.
+
+**Suggested change:** let a new navigation to the same page replace a read that has not answered for some time, or say in the guides that each fetch needs a time limit.
 
 ## What worked
 
