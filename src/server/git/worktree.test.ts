@@ -898,6 +898,7 @@ live("gives a new conversation its own worktree before its first turn, and all o
     expect(leading.args).toContain(own)
     expect(leading.args).toContain("mcp__adeptus")
     expect(plan.args.join(" ")).not.toContain("__adeptus/mcp")
+    expect(plan.args.join(" ")).toContain("adeptus tools in your session belong to the main folder's server")
     // A new name for the thread leaves the branch as it is.
     yield* turns.rename(lead, "Something else")
 

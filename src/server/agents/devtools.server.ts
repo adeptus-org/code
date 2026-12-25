@@ -7,13 +7,13 @@ import { join } from "node:path"
 // starts that dev server in the middle of its turn. Claude Code connects to it whenever it comes up, also
 // after a restart. Codex only tries when the turn starts, so it gets a tool of this server that asks for it.
 
-const registered = /localhost:(\d+)\/__adeptus\/mcp/
+const registered = /\/\/(localhost|127\.0\.0\.1):(\d+)\/__adeptus\/mcp/
 
 /** Where the DevTools of the project in `folder` answer, if it has them: on `port`, or else on the one in its `.mcp.json`. */
 export const devtoolsOf = Effect.fn("devtoolsOf")(function* (folder: string, port?: number) {
   const files = yield* FileSystem.FileSystem
-  const written = registered.exec(yield* Effect.orElseSucceed(files.readFileString(join(folder, ".mcp.json")), () => ""))?.[1]
-  return written === undefined ? undefined : `http://localhost:${port ?? written}/__adeptus/mcp`
+  const [, host, written] = registered.exec(yield* Effect.orElseSucceed(files.readFileString(join(folder, ".mcp.json")), () => "")) ?? []
+  return host === undefined ? undefined : `http://${host}:${port ?? written}/__adeptus/mcp`
 })
 
 /** The DevTools at `url` as Claude Code's flags. They win over the project's own entry of that name. */
@@ -36,5 +36,8 @@ export const askDevtools = (url: string, tool?: string, input: Readonly<Record<s
 }).pipe(
   Effect.provide(McpClient.layerHttp({ name: "adeptus-code", version: "1.0.0", url, protocol: McpProtocol.v2025_06_18, timeout: "10 seconds" })),
   Effect.provide(FetchHttpClient.layer),
-  Effect.catchTag("McpClientError", ({ message }) => Effect.fail(`The DevTools at ${url} didn't answer: ${message}. Is your dev server running on that port?`)),
+  Effect.catchTag("McpClientError", ({ message, cause }) => Effect.fail(
+    // An error with a code is their answer, such as one about the arguments.
+    (cause._tag === "ProtocolError" || cause._tag === "HttpError") && cause.code !== undefined ? cause.description ?? message
+      : `The DevTools at ${url} didn't answer: ${message}. Is your dev server running on that port?`)),
 )

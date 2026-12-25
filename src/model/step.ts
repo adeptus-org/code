@@ -1,7 +1,9 @@
 import { Match, Option, Schema } from "effect"
 import type { Step } from "./turn"
 
-const fields = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
+const Fields = Schema.Record(Schema.String, Schema.Unknown)
+const isFields = Schema.is(Fields)
+const fields = Schema.decodeUnknownOption(Schema.fromJsonString(Fields))
 const patches = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Struct({ path: Schema.String, diff: Schema.String }))))
 
 /** Only show edits recorded in this turn. The current working tree may already have changed. */
@@ -25,10 +27,13 @@ export const shellCommand = (command: string) => command.replace(/^\/(?:usr\/)?b
 
 export const describeStep = (step: Step) => {
   const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(step.name) ?? []
-  const name = tool ? readable(tool) : step.name === "ToolSearch" ? "Load tools" : step.name
-  const input = Option.getOrElse(fields(step.input), (): Record<string, unknown> => ({}))
+  const given = Option.getOrElse(fields(step.input), (): Record<string, unknown> => ({}))
+  // Codex reaches all of the DevTools through one tool, so what it called there says more.
+  const inner = step.name === "mcp__adeptus-code__devtools" ? typeof given.tool === "string" ? given.tool : "list_tools" : undefined
+  const input = inner === undefined ? given : isFields(given.arguments) ? given.arguments : {}
+  const name = tool ? readable(inner ?? tool) : step.name === "ToolSearch" ? "Load tools" : step.name
   const raw = /^\s*[[{]/.test(step.detail) ? "" : step.detail
-  const subject = raw || [input.description, input.text, input.query, input.path, input.command, input.url, input.pattern, input.file_path]
+  const subject = raw || [input.description, input.text, input.query, input.path, input.command, input.url, input.href, input.pattern, input.file_path]
     .find((s): s is string => typeof s === "string") || ""
   const offset = typeof input.offset === "number" ? Math.max(1, input.offset) : 1
   const range = name !== "Read" ? "" : typeof input.limit === "number"

@@ -29,7 +29,8 @@ const devServer = (label: string, port = 0) => Effect.acquireRelease(
       if (id === undefined) return response.writeHead(202).end()
       if (method === "tools/list") return answer(200, { result: { tools: [{ name: "navigate", description: "Go to a page", inputSchema: { type: "object", properties: { href: { type: "string" } } } }] } })
       const { href } = params.arguments
-      answer(200, { result: { content: [{ type: "text", text: href === undefined ? "Which page?" : `${label} opened ${href}` }], isError: href === undefined } })
+      if (href === undefined) return answer(200, { error: { code: -32602, message: "Missing key at href" } })
+      answer(200, { result: { content: [{ type: "text", text: href === "/none" ? "No such page" : `${label} opened ${href}` }], isError: href === "/none" } })
     })
     server.listen(port, "localhost", () => {
       const { port } = server.address() as AddressInfo
@@ -43,7 +44,9 @@ it.live("reaches the DevTools of a dev server that starts and restarts during a 
   const first = yield* devServer("first")
   expect(yield* askDevtools(first.url)).toContain("Go to a page")
   expect(yield* askDevtools(first.url, "navigate", { href: "/inbox" })).toBe("first opened /inbox")
-  expect(yield* Effect.flip(askDevtools(first.url, "navigate"))).toBe("Which page?")
+  // Neither sounds as if the dev server were down.
+  expect(yield* Effect.flip(askDevtools(first.url, "navigate"))).toBe("Missing key at href")
+  expect(yield* Effect.flip(askDevtools(first.url, "navigate", { href: "/none" }))).toBe("No such page")
   expect(yield* Effect.flip(askDevtools(first.url, "navigte"))).toContain("They have navigate.")
   first.close()
   expect(yield* Effect.flip(askDevtools(first.url, "navigate", { href: "/" }))).toContain("Is your dev server running")
@@ -60,4 +63,6 @@ it.live("finds the DevTools that a project registers, and only on this computer"
   yield* registers("http://localhost:5173/__adeptus/mcp")
   expect(yield* devtoolsOf(folder)).toBe("http://localhost:5173/__adeptus/mcp")
   expect(yield* devtoolsOf(folder, 5300)).toBe("http://localhost:5300/__adeptus/mcp")
+  yield* registers("http://127.0.0.1:5173/__adeptus/mcp")
+  expect(yield* devtoolsOf(folder, 5300)).toBe("http://127.0.0.1:5300/__adeptus/mcp")
 }).pipe(Effect.provide(NodeServices.layer)))
