@@ -1,7 +1,7 @@
 import { Effect, SubscriptionRef } from "effect"
 import { Page, RouterStatus } from "@adeptus/core/web"
 import { Button, buttonLink, notice, Switch, unseen } from "../../design"
-import { aboutJob, alsoOf, crewLimit, isAway, isOwn, type JobChange, mayDecide } from "../../model/crew"
+import { aboutJob, alsoOf, isAway, isOwn, type JobChange, mayDecide } from "../../model/crew"
 import { defaultEffort, dropJob, Effort, type Job, Jobs, keepCrew, keepJobs, type Limits, Model, type OpenThread, pinnedModel, type PlanStates, type Providers, saveJob, setJob, type ThreadSummary } from "../../model/threads"
 import { backOf, effortLabel, effortOn, modelLabel } from "../composer/models"
 import { Picks, runsNext } from "../composer/picks"
@@ -110,7 +110,7 @@ export const CrewJobs = Page.component(
     return ui.el("section", { class: "crew-jobs", "aria-label": "Who works on this", ref: keepPlace({ at: "jobs " + lead.id, busy: false }) },
       ui.el("header", { ref: keepHeading() },
         ui.el("div", {}, ui.el("h2", { tabindex: "-1" }, "Who works on this"),
-          ui.el("p", {}, fresh ? `The commander starts them when it needs them, up to ${crewLimit} at once.` : helpers.length ? "A change counts for the helpers it starts from now on. Those at work keep their model."
+          ui.el("p", {}, fresh ? "The commander starts them when it needs them." : helpers.length ? "A change counts for the helpers it starts from now on. Those at work keep their model."
             : "The commander works alone until it starts somebody. A change counts from then on.")),
         ...(usual ? fresh ? [ui.el("small", { key: "usual" }, "Your usual crew")] : [] : [ui.el("form", { method: "post", key: "keep" },
           fresh ? ui.el("input", { type: "hidden", name: "crew", value: JSON.stringify(list) }) : threadField(ui, lead.id),

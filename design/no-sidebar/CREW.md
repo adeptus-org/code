@@ -11,15 +11,15 @@ These win over the rest of this file and over the boards.
 - **One worktree for the whole crew, and one writer at a time.** In a conversation with a branch of its own, every helper works in the conversation's worktree, and no helper gets a second one. The row of the builder says "Writes the code."
 - **Builders queue in the order of the plan.** Each starts from the finished work of the one before. The server holds the others back and starts the next one by itself. Parts that should run in parallel become conversations of their own, each with its commander, branch and tab.
 - **A builder's work is committed before the next one starts**, so that each one's work can be seen, sent back or undone by itself. The server then runs the type check and the automatic tests. If they fail, the builder gets it back before the line moves on.
-- **Helpers in Plan mode don't queue.** They only read, such as one that researches the code, and run beside a builder. A waiting helper doesn't count as one of the 3 at work.
+- **Helpers in Plan mode don't queue.** They only read, such as one that researches the code, and run beside a builder. Any number of them can work at once.
 - **A builder that is stuck** holds up the line. The commander first tries to unblock it. If it can't, it commits the unfinished work and reverts it, so that the branch's history keeps it. It lets the next one go if that doesn't depend on it, and tells the person.
 - **The tester runs once, when all the builders are done**, and not after each one. It takes a turn in the line too, since it needs files that stay still. This replaces "After each builder" everywhere, also as a choice for a job of your own: the choice is "After the builders". What the tester finds goes back to the builder, and the tester then checks only the fix.
 - **The steps of the builders count as done** once that test has passed. The reviewer comes after it, before the merge.
 - **Older conversations**, which work in the main folder, keep a worktree for each builder, so nothing unfinished lands on main.
-- **The tester's model is always the one in the Crew tab.** Its menu has no "Commander decides", and a commander can't name another. At first it is Sonnet at medium effort.
+- **The tester's model is always the one in the Crew tab.** Its menu has no "Commander decides", and a commander can't name another. At first it is Sonnet 5.6 at medium effort.
 - **A model set for another job wins too** over one that the commander names. The helper starts on the set one, and the commander is told.
 - **"Read and run" isn't Plan mode**, which has no browser and, for Codex, a read-only sandbox. The turn is in Build mode, without Claude's edit tools. For both agents the server compares the worktree before and after, and tells the commander which files changed. It deletes nothing.
-- **At most 3 helpers at once** is new. The server enforces it.
+- **Any number of helpers can work at once.** Felipe removed the limit of 3 on December 24, 2026.
 - **The usual crew** is in `crew.json` beside the threads folder. A conversation's crew is in its own log.
 
 ## Boards
@@ -34,7 +34,7 @@ These win over the rest of this file and over the boards.
 
 - **A job is a rule for the commander.** It starts only helpers whose job is on, and each with the model and effort set here. The server enforces it when a helper is started. Words in a prompt aren't enough.
 - **The person doesn't have to do anything here.** The usual crew is filled in, and the focus starts in the message box, so writing and pressing Enter is still all it takes.
-- **The commander still decides** how many helpers it starts and what each one does. At most 3 work at once, as today.
+- **The commander still decides** how many helpers it starts and what each one does.
 - **A helper keeps its job name** beside its own name in Now, its card and its thread: "Settings form, Builder".
 
 ## The jobs

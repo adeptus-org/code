@@ -51,7 +51,7 @@ export interface Run {
   place?: Deferred.Deferred<void>
   /** For a thread that leads a conversation: why the line didn't move when it was last looked at, though nobody works
    * in the worktree. */
-  hold?: { readonly why: "edits" | "room" | "plan"; readonly reason: string; /** The plan that ran out. */ readonly limit?: Limit } | undefined
+  hold?: { readonly why: "edits" | "plan"; readonly reason: string; /** The plan that ran out. */ readonly limit?: Limit } | undefined
   /** True once the thread is being deleted, so nothing starts in it any more. */
   removed?: boolean
   /** Set from the moment a turn is asked for until it ends, so two follow-ups sent at once
@@ -67,7 +67,7 @@ export const askersOf = (entries: ReadonlyArray<Entry>, inbox: Run["inbox"] = []
 export const holdOf = (run: Run, entries: ReadonlyArray<Entry>, next: { readonly id: string; readonly log: Log } | undefined) => {
   const { mode, line } = promptsOf(entries).at(-1) ?? {}
   const { hold } = run
-  if (hold === undefined || hold.why === "room" || next === undefined || mode === "plan") return undefined
+  if (hold === undefined || next === undefined || mode === "plan") return undefined
   if (hold.why === "edits") return line?.thread !== next.id ? { thread: next.id, reason: hold.reason } : undefined
   // Nothing it does changes that a plan ran out, so it hears of it once for each turn that waits.
   const asked = next.log.entries.findLastIndex(({ event }) => event._tag === "prompt")

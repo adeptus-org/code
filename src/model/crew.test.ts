@@ -44,7 +44,7 @@ it("changes only what is given of a job", () => {
   const jobs = "jobs" in set ? set.jobs : []
   expect(jobs[1]).toMatchObject({ on: true, runs: { model: "gpt-6.2-sol", effort: "medium" } })
   expect(sameJobs(jobs, builtInJobs)).toBe(false)
-  const back = changeJob(jobs, "tester", { model: "sonnet" })
+  const back = changeJob(jobs, "tester", { model: "claude-sonnet-5-6" })
   expect("jobs" in back && sameJobs(back.jobs, builtInJobs)).toBe(true)
   expect(changeJob(builtInJobs, "gone", { on: true })).toHaveProperty("refused")
 })
@@ -52,7 +52,7 @@ it("changes only what is given of a job", () => {
 it("tells a commander which jobs are on, and what to do without a builder or a tester", () => {
   const usual = told(builtInJobs)
   expect(usual).toContain('"builder" (Builder)')
-  expect(usual).toContain("The user set its model: sonnet at medium effort.")
+  expect(usual).toContain("The user set its model: claude-sonnet-5-6 at medium effort.")
   expect(usual).toContain("These jobs are off: Reviewer.")
   expect(usual).toContain("Start it once, when all the builders are done")
   expect(usual).toContain("go to one builder each, at the same time")
@@ -95,10 +95,10 @@ it("puts what a person changed over the usual crew, also when that is another on
   expect(jobs.map(({ id, on, runs }) => [id, on, runs])).toEqual([
     ["builder", true, { model: "sonnet", effort: "high" }],
     // A tester's model is always set, so that change can't be.
-    ["tester", true, { model: "sonnet", effort: "medium" }],
+    ["tester", true, { model: "claude-sonnet-5-6", effort: "medium" }],
     ["reviewer", true, undefined],
   ])
   const other = withChanges(builtInJobs, { builder: { on: false, model: "haiku", effort: "low" }, reviewer: { model: "haiku", effort: "low" } })
-  expect(withChanges(other, changes).map(({ on, runs }) => [on, runs?.model])).toEqual([[false, "sonnet"], [true, "sonnet"], [true, "haiku"]])
+  expect(withChanges(other, changes).map(({ on, runs }) => [on, runs?.model])).toEqual([[false, "sonnet"], [true, "claude-sonnet-5-6"], [true, "haiku"]])
   expect(withChanges(other, {})).toEqual(other)
 })

@@ -16,7 +16,7 @@ export type Mode = typeof Mode.Type
 export const lesserMode = (a: Mode, b: Mode): Mode => Mode.literals.find((mode) => mode === a || mode === b)!
 /** The existing default always refers to Claude Code, including in legacy logs. "opus" is
  * kept only so older logs still read; both it and "default" now run as Opus 5.6. */
-export const Model = Schema.Literals(["default", "claude-opus-5-6", "opus", "sonnet", "haiku", "gpt-6.3-astra", "gpt-6.2-sol"])
+export const Model = Schema.Literals(["default", "claude-opus-5-6", "opus", "claude-sonnet-5-6", "sonnet", "haiku", "gpt-6.3-astra", "gpt-6.2-sol"])
 export type Model = typeof Model.Type
 export const providerOf = (model: string) => model.startsWith("gpt-") ? "codex" : "claude"
 export const Provider = Schema.Literals(["claude", "codex"])
@@ -313,9 +313,8 @@ export const InLine = Schema.Struct({
    * - `waits`: that one waits too
    * - `stuck`: that one's work isn't finished, and somebody has to see to it
    * - `edits`: that one is the commander, whose worktree has uncommitted edits or is on something else
-   * - `room`: that one is one of the helpers that only plan, of which as many work as may
    * - `plan`: its own plan ran out, which `limit` tells, and `thread` is the commander */
-  why: Schema.Literals(["works", "waits", "stuck", "edits", "room", "plan"]),
+  why: Schema.Literals(["works", "waits", "stuck", "edits", "plan"]),
   limit: Schema.optional(Limit),
 })
 export type InLine = typeof InLine.Type

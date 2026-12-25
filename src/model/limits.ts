@@ -3,7 +3,7 @@ import { pinnedModel, providerOf, type Limit, type Limits, type Model, type Out,
 // What the app knows and says of a plan that ran out. Every screen, and what an agent is told, take their words from here.
 
 export const planNames: Readonly<Record<Provider, string>> = { claude: "Claude", codex: "ChatGPT" }
-const families: Partial<Record<Model, string>> = { "claude-opus-5-6": "Opus", sonnet: "Sonnet", haiku: "Haiku", "gpt-6.3-astra": "GPT-6.3 Astra", "gpt-6.2-sol": "GPT-6.2 Sol" }
+const families: Partial<Record<Model, string>> = { "claude-opus-5-6": "Opus", "claude-sonnet-5-6": "Sonnet", sonnet: "Sonnet", haiku: "Haiku", "gpt-6.3-astra": "GPT-6.3 Astra", "gpt-6.2-sol": "GPT-6.2 Sol" }
 
 /** Whether what ran out is still out at `now`. Without a time it is until something works again. */
 export const isOut = ({ until }: Out, now: number) => until === undefined || until > now
@@ -24,7 +24,7 @@ export const withoutLimit = (limits: Limits, model: Model, began: number): Limit
 
 /** Whose plan ran out, such as "Claude plan", or for which models only. */
 export const planOut = ({ provider, models }: Pick<Limit, "provider" | "models">) =>
-  `${planNames[provider]} plan ran out${models ? ` of ${models.map((model) => families[model] ?? model).join(" and ")}` : ""}`
+  `${planNames[provider]} plan ran out${models ? ` of ${[...new Set(models.map((model) => families[model] ?? model))].join(" and ")}` : ""}`
 
 /** The end of a turn whose plan ran out. */
 export const ranOut = (provider: Provider, limit: Out) => ({ _tag: "failed" as const, reason: `Your ${planOut({ provider, models: limit.models })}.`, limit })

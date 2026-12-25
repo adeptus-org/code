@@ -22,6 +22,7 @@ export const modeOptions: ReadonlyArray<{ readonly value: Mode; readonly label: 
 ]
 export const modelOptions: ReadonlyArray<{ readonly value: Model; readonly label: string }> = [
   { value: defaultOpus, label: "Opus 5.6" },
+  { value: "claude-sonnet-5-6", label: "Sonnet 5.6" },
   { value: "sonnet", label: "Sonnet 5.5" },
   { value: "haiku", label: "Haiku 5.5" },
   { value: "gpt-6.3-astra", label: "GPT-6.3 Astra" },

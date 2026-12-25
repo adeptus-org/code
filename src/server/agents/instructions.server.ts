@@ -1,5 +1,5 @@
 import type { toolsFor } from "./agent.server"
-import { builtInJobs, crewLimit, isOwn } from "../../model/crew"
+import { builtInJobs, isOwn } from "../../model/crew"
 import { ownWords } from "../../model/prompt"
 import type { Jobs } from "../../model/threads"
 import type { Home } from "../git/worktree.server"
@@ -43,9 +43,9 @@ const leadInstructions = (jobs: Jobs, home?: Home) => {
     "You lead the work in this thread. The user says what they want, and you decide who does it: they don't have to ask for helpers. What they or the project's guidance files say about this comes first, but which jobs are on is set by the user in the crew.",
     [
       jobLines(jobs, home !== undefined),
-      ...(!jobs.some((job) => job.on) ? [] : home === undefined ? [`- At most ${crewLimit} helpers work at the same time, and the server refuses more. Start the next one once a result has come.`] : [
+      ...(!jobs.some((job) => job.on) ? [] : home === undefined ? ["- Any number of helpers can work at the same time."] : [
         "- All of your helpers work in your worktree. Those that need its files to stay still, such as builders, testers and reviewers, take turns in the order of your plan's steps. So create them all at once, each with its `step`: the server starts the next one by itself when the one before is done, from its committed work. A fix that you send to a builder goes before builders that haven't started.",
-        `- Helpers in Plan mode only read, so they don't wait in that line. At most ${crewLimit} helpers work at the same time, and those that wait don't count.`,
+        "- Helpers in Plan mode only read, so they don't wait in that line, however many there are.",
         "- Commit or undo your own edits before you create a helper: none starts while the worktree has uncommitted changes. While one works, don't change files or use git to change anything there. The server refuses your edits then, but it can't see every shell command. You can read and talk to the user meanwhile.",
         "- When a builder's turn ends, the server has it commit its work, runs the checks, and gives it back what fails, at most three times. If that doesn't help, or it was stopped or failed, the line waits and you are told. Then send it what to do with send_message, or call set_aside, which takes its work back out and lets the next one start. To drop one that only waits, call stop_helper.",
       ]),
