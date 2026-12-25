@@ -894,9 +894,10 @@ live("gives a new conversation its own worktree before its first turn, and all o
     expect(told).toContain(`http://localhost:${ports[1]}/__adeptus/mcp`)
     expect(leading.args.join(" ")).toContain("/api/mcp/conversation")
     // Its DevTools are those of its own dev server. A plan has none, since they can change a page.
-    const own = `{"mcpServers":{"adeptus":{"type":"http","url":"http://localhost:${ports[1]}/__adeptus/mcp"}}}`
-    expect(leading.args).toContain(own)
-    expect(leading.args).toContain("mcp__adeptus")
+    const flag = (args: ReadonlyArray<string>, name: string) => args.filter((_, at) => args[at - 1] === name).join(",").split(",")
+    expect(flag(leading.args, "--allowedTools")).toContain("mcp__adeptus-code__devtools")
+    expect(flag(leading.args, "--disallowedTools")).toContain("mcp__adeptus")
+    expect(flag(plan.args, "--disallowedTools")).toContain("mcp__adeptus-code__devtools")
     expect(plan.args.join(" ")).not.toContain("__adeptus/mcp")
     expect(plan.args.join(" ")).toContain("adeptus tools in your session belong to the main folder's server")
     // A new name for the thread leaves the branch as it is.

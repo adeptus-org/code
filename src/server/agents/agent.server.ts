@@ -87,11 +87,11 @@ export const agentProcess = ([file, ...args]: ReadonlyArray<string>, cwd: string
 
 /** The workspace's tools that a turn has. A plan changes nothing. Only a helper has goals to mark, and
  * only another thread can have helpers. One that `judges` says pass or fail of what others built.
- * `devtools` is only for Codex, which adds it: Claude Code connects to the DevTools by itself. */
-export const toolsFor = (mode: Mode, helper: boolean, judges = false) => {
+ * One whose project has `devtools` can call them. */
+export const toolsFor = (mode: Mode, helper: boolean, judges = false, devtools = false) => {
   const acts = mode !== "plan"
   return {
-    has: ["list_threads", "ask_user", ...(helper ? ["goal_done", ...(judges && acts ? ["verdict"] : [])] : ["set_plan", "report"]), ...(acts ? ["send_message", ...(helper ? [] : ["create_thread", "stop_helper", "set_aside", "change_model", "reopen_goal"])] : [])],
-    lacks: [...(helper ? ["set_plan", "report", "create_thread", "stop_helper", "set_aside", "change_model", "reopen_goal"] : ["goal_done"]), ...(judges && acts ? [] : ["verdict"]), "devtools"],
+    has: ["list_threads", "ask_user", ...(helper ? ["goal_done", ...(judges && acts ? ["verdict"] : [])] : ["set_plan", "report"]), ...(acts ? ["send_message", ...(helper ? [] : ["create_thread", "stop_helper", "set_aside", "change_model", "reopen_goal"])] : []), ...(devtools ? ["devtools"] : [])],
+    lacks: [...(helper ? ["set_plan", "report", "create_thread", "stop_helper", "set_aside", "change_model", "reopen_goal"] : ["goal_done"]), ...(judges && acts ? [] : ["verdict"]), ...(devtools ? [] : ["devtools"])],
   }
 }

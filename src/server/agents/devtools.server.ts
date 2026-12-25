@@ -4,8 +4,8 @@ import { FetchHttpClient } from "effect/http"
 import { join } from "node:path"
 
 // A project made with Adeptus has DevTools, which its dev server answers for as an MCP server. An agent
-// starts that dev server in the middle of its turn. Claude Code connects to it whenever it comes up, also
-// after a restart. Codex only tries when the turn starts, so it gets a tool of this server that asks for it.
+// starts that dev server in the middle of its turn, and may restart it. Codex connects to an MCP server only
+// when a turn starts, and Claude Code gives up 8 seconds after that. So both get a tool of this server that asks for them.
 
 const registered = /\/\/(localhost|127\.0\.0\.1):(\d+)\/__adeptus\/mcp/
 
@@ -16,11 +16,8 @@ export const devtoolsOf = Effect.fn("devtoolsOf")(function* (folder: string, por
   return host === undefined ? undefined : `http://${host}:${port ?? written}/__adeptus/mcp`
 })
 
-/** The DevTools at `url` as Claude Code's flags. They win over the project's own entry of that name. */
-export const claudeDevtools = (url: string): ReadonlyArray<string> => [
-  "--mcp-config", JSON.stringify({ mcpServers: { adeptus: { type: "http", url } } }),
-  "--allowedTools", "mcp__adeptus",
-]
+/** The CLI flags that take away the project's own entry for the DevTools, which may be those of the main folder's app. */
+export const noOtherDevtools: ReadonlyArray<string> = ["--disallowedTools", "mcp__adeptus"]
 
 /** Calls `tool` of the DevTools at `url`, or lists their tools without one. Each call connects anew, since the
  * agent may have started its dev server again. */

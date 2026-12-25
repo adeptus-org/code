@@ -9,7 +9,7 @@ import { fixable, requestsOf, troubleOf } from "../../model/groups"
 import { claudeGuard, guardEnv, mainRiskOf, movesFiles, real, riskOf } from "../agents/guard.server"
 import { choiceArgs, claudeCommand, claudeTurn, noEditArgs, readArgs } from "../agents/claude.server"
 import { codexTurn } from "../agents/codex.server"
-import { askDevtools, claudeDevtools, devtoolsOf } from "../agents/devtools.server"
+import { askDevtools, devtoolsOf, noOtherDevtools } from "../agents/devtools.server"
 import { failsNote, gatesOf, gateWords, maxFails, rangesOf, sentence, unmetIn, verdictNote, type Crewed, type Gate, type Gates } from "../../model/gates"
 import { continuation } from "./history.server"
 import { actsOf, briefOf, goalsOf, limitIn, pulseOf, troublesIn } from "../../model/health"
@@ -991,12 +991,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
           return codexTurn(input, choice, session, messages ? { url: origin + messagingPath(around !== undefined), token, helper, judges, jobs, replyTo, home: around, devtools: run.devtools, env: guardEnv(origin, token) } : undefined, command, grace, cwd, browser)
         }),
         Match.when("claude", () => {
-          const toolArgs = messages ? [...messagingArgs(origin, token, tools, around, jobs), ...claudeGuard] : []
+          const toolArgs = messages ? [...messagingArgs(origin, token, toolsFor(choice.mode, helper, judges, run.devtools !== undefined), around, jobs), ...claudeGuard] : []
           // A worktree's dependencies, with the guides AGENTS.md points to, are outside its folder.
           // So are the browser's screenshots.
           const folders = [...(into ? worktrees?.modules(place, leader) ?? [] : home?.modules(id) ?? []), ...(browser === undefined ? [] : [browser])]
           const resume = Option.match(session, { onNone: () => [], onSome: (id) => ["--resume", id] })
-          return claudeTurn(input, cwd, [...(command ?? claudeCommand), ...choiceArgs(choice), ...(folders.length ? readArgs(folders) : []), ...toolArgs, ...(reads ? noEditArgs : []), ...(browser === undefined ? [] : claudeBrowser(browser)), ...(run.devtools === undefined ? [] : claudeDevtools(run.devtools)), ...resume], grace, undefined, messages ? guardEnv(origin, token) : {})
+          return claudeTurn(input, cwd, [...(command ?? claudeCommand), ...choiceArgs(choice), ...(folders.length ? readArgs(folders) : []), ...toolArgs, ...(reads ? noEditArgs : []), ...(browser === undefined ? [] : claudeBrowser(browser)), ...(run.devtools === undefined ? [] : noOtherDevtools), ...resume], grace, undefined, messages ? guardEnv(origin, token) : {})
         }),
         Match.exhaustive,
       )

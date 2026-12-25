@@ -154,8 +154,7 @@ export const codexTurn = (
     }
     guard = codexGuard(hash.value)
   }
-  const usual = toolsFor(choice.mode, messaging?.helper ?? false, messaging?.judges)
-  const available = messaging?.devtools === undefined ? usual : { ...usual, has: [...usual.has, "devtools"] }
+  const available = toolsFor(choice.mode, messaging?.helper ?? false, messaging?.judges, messaging?.devtools !== undefined)
   const tools = available.has
   const child = yield* agentProcess(command ?? appServer(choice, cwd, guard, messaging !== undefined && tools.includes("create_thread")), cwd, grace, env)
   const send = rpcTo(child)
