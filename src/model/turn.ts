@@ -579,7 +579,8 @@ const retryRefreshes = (refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>,
 const patience = { first: 10_000, most: 120_000 }
 
 // ADEPTUS-WORKAROUND: invalidate ends the load that already runs and starts another. While changes come faster than a
-// load takes, none ever finishes, and the page shows none of them.
+// load takes, none ever finishes, and the page shows none of them. The `refresh` of Adeptus 0.8.0 lets that load end, but
+// waits for ever behind one that hangs, so this stays until it has a time limit.
 /** Answers how to `ask` for `query` again, which `invalidate` does. What is asked for during a load is loaded once more
  * after it, so each load is finished and the last change is always read. One that hangs is started again, also when
  * nothing else changes. Each try may take twice as long as the one before, so a slow server gets to answer. After an

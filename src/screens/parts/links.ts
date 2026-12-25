@@ -39,10 +39,7 @@ export const pairHref = (main: string, side: string): string => addresses.href(t
 /** Closes a drawer that the URL opened. It goes Back when the page without it is the entry before, so
  * Back never reopens it, and replaces the URL otherwise, as after opening a shared link. */
 export const closeTo = (nav: Navigator["Service"], closed: string) => Effect.suspend(() => {
-  // ADEPTUS-WORKAROUND: Navigator.urlAt also gives entries of an earlier page load, though it says it
-  // doesn't. Back to one of those loads the page again, which loses the focus. Fixed after 0.7.1, by
-  // Adeptus commit 7b0b5d0d.
-  const before = window.navigation?.entries()[(window.navigation.currentEntry?.index ?? 0) - 1]?.sameDocument === false ? Option.none<URL>() : nav.urlAt(-1)
+  const before = nav.urlAt(-1)
   return Option.isSome(before) && before.value.pathname + before.value.search === closed
     ? nav.back
     : nav.go(closed, { history: "replace" })

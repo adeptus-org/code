@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twenty findings are open: items 1, 2, 3, 4 and 6 to 21. Item 5 is fixed on Adeptus `main` and waits for a release after 0.7.1.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Eighteen findings are open: items 1, 4 and 6 to 21. Items 2, 3 and 5 are fixed in 0.8.0, which this app uses, and item 16 in part. The other open items were found on 0.7.1 and not tried again on 0.8.0.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -24,10 +24,10 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | `Page.ref` arity and `page.href(page, {})` errors pointed nowhere | Fixed in `ffa6b818`: both errors now name the fix |
 | Developing against a linked checkout needs three Vite settings | Open, item 1 |
 | `ui.outlet()` draws a wrapper the guides never mention | Addressed: the core skill's `App.layout` entry names `[data-router-outlet]` |
-| A live feed can't refresh a query without reaching for router internals | No API needed; the guide still lacks the pattern, item 2 |
-| A `Field` around an `Input` loses `invalid` and `disabled` in the server's HTML | Open, item 3 |
+| A live feed can't refresh a query without reaching for router internals | Fixed in 0.8.0, item 2: `live-events.md` has the pattern, with `refresh` |
+| A `Field` around an `Input` loses `invalid` and `disabled` in the server's HTML | Fixed in 0.8.0, item 3 |
 | A drawer's `data-side` ignores the side that `render` gives | Open, item 4, with a workaround |
-| `Navigator.urlAt` gives entries of an earlier page load | Fixed in `7b0b5d0d`, not released yet, item 5, with a workaround |
+| `Navigator.urlAt` gives entries of an earlier page load | Fixed in 0.8.0, item 5. The workaround is gone |
 | A component that returns the wrong kind of node is told that `state` doesn't exist | Open, item 6 |
 | A component around a control can't pass on what its content needs | Open, item 7, with a workaround |
 | A helper that takes children has no documented type | Open, item 8 |
@@ -38,7 +38,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | A keyed component with `state` is always drawn again with its parent | Open, item 13 |
 | An app can't say where the DevTools launcher stands | Open, item 14 |
 | Code can't run a form action without a form in the page | Open, item 15, with a workaround |
-| `invalidate` ends the load that runs, so a busy feed keeps a page from ever refreshing | Open, item 16, with a workaround |
+| `invalidate` ends the load that runs, so a busy feed keeps a page from ever refreshing | Partly fixed in 0.8.0 with `refresh`, item 16. A load that hangs still needs the workaround |
 | `provides` can't start a service from the loaded data | Open, item 17 |
 | A query made from one with `staleTime: 0` is loaded without end | Open, item 18 |
 | A `Switch` can't send the form around it | Open, item 19, with a workaround |
@@ -73,6 +73,8 @@ Items 3 to 11 come from the third round: building the component library in `src/
 **Suggested change:** add this case to `live-events.md`: a feed that refreshes a layout query, in the layout's `provides`, with the listener forked in the layer and started by a ref. The `Deferred` that keeps it closed during server rendering is the part an agent is least likely to find alone; if a layer can tell it runs in the browser, say how.
 
 ## 3. A `Field` around an `Input` loses `invalid` and `disabled` in the server's HTML
+
+**Fixed in 0.8.0.** Checked in this app: an empty message sent without JavaScript comes back with `aria-invalid` and the error in `aria-describedby`. On 0.7.1 it has neither.
 
 **Expected:** `Field`'s documentation says that `Input.Root` can take the place of `Field.Control`, and that "`disabled` and `invalid` apply to either".
 
@@ -116,6 +118,8 @@ d.render({ open, side: "end", onOpenChange }, () => /* Trigger, Backdrop, Viewpo
 **Suggested change:** add `side` to the drawer's `sync` in the SDK. Until then, say in `Drawer`'s documentation that `data-side` follows `local`.
 
 ## 5. `Navigator.urlAt` gives entries of an earlier page load
+
+**Fixed in 0.8.0.** Checked in Chromium without the workaround, with the Changes and Crew drawers at 1000 and 390 pixels: Escape keeps the document, and the focus goes to the button.
 
 **Expected:** nothing for an entry that belongs to an earlier page load, as its documentation says.
 
@@ -342,6 +346,8 @@ Found with `@adeptus/core` 0.7.1.
 **Suggested change:** `Action.run(page, "closeTabs", input)`, an Effect with the action's `success` and `error`, whose lifetime is that of the scope it runs in.
 
 ## 16. `invalidate` ends the load that runs, so a busy feed keeps a page from ever refreshing
+
+**Partly fixed in 0.8.0.** `refresh` and `refreshAll` let the load that runs reach the screen and read once more after it. They wait for ever behind a load that never answers, as `live-events.md` says. Its advice, a timeout in the query's fetch, sets one fixed limit: a short one cuts off a slow server each time, and a long one leaves old data on screen. `paced` doubles its limit with each try, and after an outage it doesn't wait at all, so it stays. **Still suggested:** a time limit for `refresh` that grows with each try.
 
 **Expected:** a layout query that a live feed refreshes, as item 2 and `live-events.md` describe, keeps up with the feed. While changes keep coming, the page is at most about two loads behind.
 
