@@ -32,7 +32,7 @@ When the intake thread reports that a fix has landed, update Adeptus, remove the
 
 ## Visual QA
 
-After a change that users can see, such as a page, layout, style, or copy change, message the QA thread, https://ampcode.com/threads/T-01a28ee4-e080-7640-9a89-42ba8c28ed2b, with send_thread_message. Say what changed, which URLs show it, and your own thread URL. That thread checks it in a browser, fixes visual problems, and keeps `design/harness.pen` in sync. It is an Amp thread: from a thread in Adeptus Code you can't reach it, so skip this and say in your reply what is visible.
+After a change that users can see, such as a page, layout, style, or copy change, message the QA thread, https://ampcode.com/threads/T-01a28ee4-e080-7640-9a89-42ba8c28ed2b, with send_thread_message. Say what changed, which URLs show it, and your own thread URL. That thread checks it in a browser, fixes visual problems, and writes the prompts that keep the design in sync: the Claude Design canvas, https://claude.ai/artifact/HQ7rrpJRLxiw3x7JGGR21a, with a copy in `design/redesign`. It is an Amp thread: from a thread in Adeptus Code you can't reach it, so skip this and say in your reply what is visible.
 
 ## Leading work in Adeptus Code
 
