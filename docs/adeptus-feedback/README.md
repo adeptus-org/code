@@ -40,7 +40,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | Code can't run a form action without a form in the page | Open, item 15, with a workaround |
 | `invalidate` ends the load that runs, so a busy feed keeps a page from ever refreshing | Partly fixed in 0.8.0 with `refresh`, item 16. A load that hangs still needs the workaround |
 | `provides` can't start a service from the loaded data | Open, item 17 |
-| A query made from one with `staleTime: 0` is loaded without end | Open, item 18 |
+| A query made from one with `staleTime: 0` is loaded without end | Fixed on Adeptus `main`, not in 0.8.1, item 18. `Log` keeps its second |
 | A `Switch` can't send the form around it | Fixed on Adeptus `main`, not in 0.8.1, item 19. The workaround stays until this app has it |
 | `app.href` makes files import each other in a circle once a view has its own file | Open, item 20, with a second route tree instead |
 | A hot update of an app that uses `page.href` always loads the page again | Open, item 21 |
@@ -401,7 +401,7 @@ const page = Page.define({
 
 **What happened (0.7.1):** a query is only as fresh as what it reads, so the page's query is old as soon as it is made. After a link within the open page, the router loads both again and again, about every 100 ms, until the page is left. Nothing warns of it, and no guide says that a time passes on from the inner query.
 
-**Reproduction:** seen in this app and its tests. The Adeptus intake thread reproduced it on `main` after 0.8.1: it needs `whenStale: "wait"` on the outer query and a second navigation on the same page. It isn't fixed there yet.
+**Reproduction:** seen in this app and its tests. The Adeptus intake thread reproduced it on `main` after 0.8.1: it needs `whenStale: "wait"` on the outer query and a second navigation on the same page.
 
 ```ts
 const Log = Query.define("Log", { args: { id: Schema.String }, staleTime: 0, success: Schema.String, fetch: readLog })
@@ -415,6 +415,13 @@ const Opened = Query.define("Opened", {
 **What the app does instead:** `Log` in `src/model/turn.ts` has one second. "loads a conversation only for a visit or a change" in `src/opened.test.ts` fails with 0.
 
 **Suggested change:** don't load an entry on screen again only because it was old when it was made, or warn about it in development. The guides should say that a query is never fresher than what it reads.
+
+**Fixed on Adeptus `main`** in [pull request 68](https://github.com/adeptus-org/adeptus/pull/68), after 0.8.1, as its intake thread reports. Until a release has it, `Log` needs its second. Two loops like it remain there, and a `staleTime` of a second avoids both:
+
+- A page or query made from a query whose answer is `no-store`.
+- Two parts of one screen, such as a page's query and one of its resources, that read the same query when it is never fresh (`staleTime: 0` or `no-cache`).
+
+`Log` is neither: its answer can be stored, and only `Opened` reads it, once for each thread. With the IndexedDB cache one gap also remains: after a reload that failed, later changes to the inner query don't reach the page until it is opened again. Its author expects a second to avoid that too, but hasn't tested it.
 
 ## 19. A `Switch` can't send the form around it
 
