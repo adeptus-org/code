@@ -26,7 +26,7 @@ import { Earlier, History } from "./history"
 import { mergedInto, NewestMerges } from "./merges"
 import { Asked, knownOf, NewestPassed, Queued } from "./messages"
 import { turnIn } from "./panes"
-import { NewestEnd, Reply } from "./reply"
+import { Answer, NewestEnd, Reply } from "./reply"
 import { SendBack } from "./send-over"
 import { type StepLinks, Trace } from "./trace"
 
@@ -71,7 +71,7 @@ export const SidePane = (
       History(ui, { ...props.links, log: thread.log, known: knownOf(thread), into: mergedInto(thread), target: thread.worktree?.target, helps: thread.worktree?.helps, shared: thread.worktree?.shared }),
       Asked(ui, { pane: "side", thread }),
       Earlier(ui, { ...props.links, log: thread.log, known: knownOf(thread) }),
-      ui.el("div", { class: "agent-message" }, Trace(ui, { ...props.links, log: thread.log, crewed: lead !== undefined }), Reply(ui, { pane: "side", log: thread.log }), NewestEnd(ui, { pane: "side", log: thread.log })),
+      ui.el("div", { class: "agent-message" }, Answer(ui, { pane: "side", log: thread.log }), Trace(ui, { ...props.links, log: thread.log, crewed: lead !== undefined }), Reply(ui, { pane: "side", log: thread.log }), NewestEnd(ui, { pane: "side", log: thread.log })),
       NewestPassed(ui, { pane: "side", thread }),
       ...(thread.conversation?.merges.length ? [NewestMerges(ui, { key: "merges", pane: "side", thread })] : []),
       ...(lead ? [HelperEnd(ui, { pane: "side", thread })] : crewStill(ui, thread)),

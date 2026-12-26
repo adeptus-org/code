@@ -13,9 +13,28 @@ import { missingContent } from "./screens/thread/missing"
 import { Posted, threadPage } from "./screens/thread/thread"
 import { checkout, fakeThreads, thread } from "./testing/threads.fake"
 import { dropJob, keepCrew, keepJobs, saveJob, setJob, Thread, Workspace, type CrewEvent, type Jobs, type Pulse, type ThreadSummary } from "./model/threads"
+import { Log, readOn, unread, type Entry, type TurnEvent } from "./model/turn"
 import { WorkingTree } from "./server/git/tree.server"
 import actions from "./server/turns/turn.actions.server"
 import { Turns } from "./server/turns/turns.server"
+
+it.effect("keeps the first words after a message right under it, and the steps with what came before each below them", () =>
+  Effect.gen(function* () {
+    const says = (text: string): ReadonlyArray<TurnEvent> => [{ _tag: "text-start" }, { _tag: "text", text }]
+    const tool = (id: string, file: string): ReadonlyArray<TurnEvent> => [{ _tag: "tool", id, name: "Read", detail: file, input: "{}" }, { _tag: "tool-done", id, ok: true, output: "x" }]
+    const events: ReadonlyArray<TurnEvent> = [
+      { _tag: "prompt", text: "Build it", mode: "build", model: "sonnet", effort: "high" }, ...tool("1", "one.ts"), { _tag: "read", id: "m", text: "Mind the tests" },
+      ...tool("2", "two.ts"), ...says("I will mind them."), ...tool("3", "three.ts"), ...says("A remark on the way, " + "which is long. ".repeat(8)), ...tool("4", "four.ts"), ...says("All of it is done. " + "It works. ".repeat(20)), { _tag: "done", ok: true, ms: 9000 },
+    ]
+    const services = Layer.merge(fakeThreads(), Log.toLayer(() => Effect.succeed(events.map((event, at): Entry => ({ at, event })).reduce(readOn, unread("a1")))))
+    const server = yield* Testing.server(app, { ...options, services })
+    const html = yield* Effect.flatMap(server.fetch("/t/a1"), (response) => Effect.promise(() => response.text()))
+    const conversation = html.slice(html.indexOf('class="conversation"'), html.indexOf('class="composer-area"'))
+    const places = ["one.ts", "Mind the tests", "I will mind them.", "two.ts", "I will mind them.", "three.ts", "A remark on the way", "four.ts", "1 note while working", "All of it is done."]
+      .reduce<ReadonlyArray<number>>((found, words) => [...found, conversation.indexOf(words, (found.at(-1) ?? -1) + 1)], [])
+    expect(places).not.toContain(-1)
+  }),
+)
 
 it.effect("says why a Stop was refused, above the message box of the pane it was pressed in", () =>
   Effect.gen(function* () {

@@ -8,7 +8,7 @@ import { returning } from "./back"
 
 /** The parts of a turn that a place in it is told by. They are the same while it runs and after, and none
  * of them is a step, since those fold away. */
-const turnBlocks = ".user-message, .brief > *, .brief .reply > *, .results li, .note, .agent-message > .reply .part > *"
+const turnBlocks = ".user-message, .brief > *, .brief .reply > *, .results li, .note, .agent-message .reply .part > *"
 /** What turn `turn` of a conversation is drawn as. The newest isn't in the history yet. */
 const turnParts = (conversation: HTMLElement, turn: number): ReadonlyArray<Element> => {
   const history = conversation.querySelector(":scope > .history")
@@ -65,7 +65,11 @@ export const followNewest = Page.ref<HTMLElement, { readonly id: string; readonl
         let placed = -1
         let turns = 0
         const past = () => element.querySelector(":scope > .history")?.childElementCount ?? 0
-        const ended = () => element.querySelector(':scope > .agent-message > .reply[aria-busy="false"] > .part')
+        /** The answer of the newest turn, once that has ended. After a message in the middle of it, that can be all it said. */
+        const ended = () => {
+          const reply = element.querySelector(':scope > .agent-message > .reply[aria-busy="false"]')
+          return reply && (reply.querySelector(":scope > .part") ?? element.querySelector(":scope > .agent-message > .answer .part"))
+        }
         // The address changes while the page before is still there, whose turns the link doesn't mean.
         const here = () => (pane === "main" ? location.pathname === threadHref(id) : new URLSearchParams(location.search).get("with") === id)
         /** The turn that the link names. The goals are in the first. */

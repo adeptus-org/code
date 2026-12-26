@@ -6,12 +6,17 @@ import type { Pane, ReadThread } from "../../model/turn"
 import { sentAt } from "../parts/times"
 import { panes } from "./panes"
 
+/** The agent's first words after a message that it read in the middle of a turn. They stay right under it. */
+export const drawAnswer = (ui: Page.TemplateUI, answer: string | undefined) =>
+  ui.el("div", { class: "answer" }, ...(answer?.trim() ? [ui.el("div", { class: "reply" }, ui.el("div", { class: "part" }, ...markdown(ui, answer)))] : []))
+
 // No aria-live on a reply: it would re-announce it on every token. The progress line
 // announces when the turn ends, and aria-busy tells readers the reply is still coming.
-export const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, busy: boolean) => {
+export const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, busy: boolean, goesOn = false) => {
   // Once the turn ends, what the agent said on the way folds away. The answer starts at its longest
   // part, so one followed by a last tool call and a closing line still shows.
-  const answer = busy ? 0 : reply.reduce((best, text, index) => (text.length > reply[best]!.length ? index : best), 0)
+  // With `goesOn` it is only what was said between two messages, so all of it folds.
+  const answer = busy ? 0 : goesOn ? reply.length : reply.reduce((best, text, index) => (text.length > reply[best]!.length ? index : best), 0)
   // Each part of the reply is Markdown, drawn again as it streams in.
   const parts = reply.map((text, index) => ui.el("div", { key: index, class: "part" }, ...markdown(ui, text)))
   const notes = parts.slice(0, answer)
@@ -26,7 +31,13 @@ export const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, bus
 export const Reply = Page.component(
   { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ reply: turns[pane].of(log).reply, said: turns[pane].of(log).said, status: turns[pane].of(log).status }) },
   (_: { readonly pane: Pane; readonly log: ReadThread["log"] }, _services, ui, { reply, said, status }) =>
-    drawReply(ui, reply.slice(said.at(-1)?.parts ?? 0), status._tag === "Running" || status._tag === "Connecting"),
+    drawReply(ui, said.length ? reply.slice(said.at(-1)!.parts + 1) : reply, status._tag === "Running" || status._tag === "Connecting"),
+)
+
+/** The same in the newest turn, for the last message that was read. */
+export const Answer = Page.component(
+  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ reply: turns[pane].of(log).reply, said: turns[pane].of(log).said }) },
+  (_: { readonly pane: Pane; readonly log: ReadThread["log"] }, _services, ui, { reply, said }) => drawAnswer(ui, said.length ? reply[said.at(-1)!.parts] : undefined),
 )
 
 /** Under a reply that has ended: copy it, and when it came. */

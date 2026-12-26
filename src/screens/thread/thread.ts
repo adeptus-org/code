@@ -34,7 +34,7 @@ import { ThreadActions } from "./manage"
 import { mergedInto, NewestMerges } from "./merges"
 import { Asked, knownOf, NewestPassed, Queued } from "./messages"
 import { missingPane, NotLoaded } from "./missing"
-import { NewestEnd, Reply } from "./reply"
+import { Answer, NewestEnd, Reply } from "./reply"
 import { SendBeside } from "./send-over"
 import { PaneTabs, SidePane, takeFocus } from "./side"
 import { StepInspector } from "./step"
@@ -180,6 +180,7 @@ export const threadPage = Page.define({
         ui.el(
           "div",
           { class: "agent-message" },
+          Answer(ui, { pane: "main", log: page.data.log }),
           Trace(ui, { ...links("main"), log: page.data.log, crewed: lead !== undefined }),
           Reply(ui, { pane: "main", log: page.data.log }),
           NewestEnd(ui, { pane: "main", log: page.data.log }),

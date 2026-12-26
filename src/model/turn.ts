@@ -380,10 +380,12 @@ export const readOn = (was: Reading, { at: written, event, began }: Entry): Read
       // The first words after a message that it read are its answer to that.
       const answers = was.said.at(-1)?.parts === was.partsAtTool
       const caption = !answers && was.steps.length && narration.length < 80 && narration ? narration : undefined
+      // Its answer stands above all of the steps since that message, so the step keeps what was said right before it.
+      const spoken = was.said.length && narration ? was.reply.slice(was.partsAtTool).join("\n\n").trim() : undefined
       return {
         ...now, elapsed: at,
         ...(caption ? { reply: was.reply.slice(0, was.partsAtTool) } : { partsAtTool: was.reply.length }),
-        steps: [...was.steps, { id: event.id, name: event.name, ...(event.called ?? calledOf(event)), at, state: "running", caption }],
+        steps: [...was.steps, { id: event.id, name: event.name, ...(event.called ?? calledOf(event)), at, state: "running", caption: caption ?? spoken }],
       }
     }
     case "tool-done":

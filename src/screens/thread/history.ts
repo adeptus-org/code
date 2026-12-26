@@ -6,19 +6,19 @@ import { landedCard } from "../dock/merging"
 import { drawMerges, type MergedInto } from "./merges"
 import { drawPassed, drawPrompt, drawSaid, type Known } from "./messages"
 import { legsOf, panes } from "./panes"
-import { drawReply } from "./reply"
+import { drawAnswer, drawReply } from "./reply"
 import { drawTrace, type StepLinks } from "./trace"
 
 /** What a turn did, with what its agent read in the middle of it where that came. Without its `last` part, it ends with the
  * newest of those messages. */
 const drawLegs = (ui: Page.TemplateUI, turn: Omit<Exchange, "asked" | "landed">, known: Known, links: StepLinks, last = true) => {
   const legs = legsOf(turn)
-  return legs.flatMap(({ said, from, to, steps, reply }, index) => {
+  return legs.flatMap(({ said, from, to, answer, steps, reply }, index) => {
     const goesOn = index < legs.length - 1
     return [
       ...(said ? [drawSaid(ui, said, known, turn.began)] : []),
-      ...(goesOn ? steps.length + reply.length === 0 : !last) ? []
-        : [ui.el("div", { class: "agent-message", key: index }, drawTrace(ui, { ...turn, steps }, links, undefined, { from, to }), drawReply(ui, reply, false))],
+      ...(goesOn ? steps.length + reply.length === 0 && answer === undefined : !last) ? []
+        : [ui.el("div", { class: "agent-message", key: index }, drawAnswer(ui, answer), drawTrace(ui, { ...turn, steps }, links, undefined, { from, to }), drawReply(ui, reply, false, goesOn && said !== undefined))],
     ]
   })
 }

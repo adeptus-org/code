@@ -14,7 +14,7 @@
 .file-name { display: flex; align-items: baseline; gap: 3.5px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .file-name > span { overflow: hidden; font-weight: 500; text-overflow: ellipsis; }
 .file-name small { flex: 0 1000 auto; min-width: 0; overflow: hidden; color: var(--text3); font-size: 11px; text-overflow: ellipsis; }
-.caption { font-size: 13px; font-style: italic; color: var(--text3); margin: 4px 0; overflow-wrap: anywhere; }
+.caption { font-size: 13px; font-style: italic; color: var(--text3); margin: 4px 0; overflow-wrap: anywhere; white-space: pre-line; }
 .step .kind small { display: block; color: var(--text2); overflow: hidden; text-overflow: ellipsis; }
 .steps {
   display: grid;
