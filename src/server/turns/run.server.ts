@@ -4,7 +4,10 @@ import type { Choice, Entry } from "../../model/turn"
 import { lesserMode, type Limit, type StoppedBy } from "../../model/threads"
 import type { Mail } from "../agents/mail.server"
 import type { Facts } from "../git/worktree.server"
-import { type Log, promptsOf, type Request } from "./log/log.server"
+import { onlyReads } from "../../model/crew"
+import { briefOf } from "../../model/health"
+import { conversationIn, type Log, postedOf, promptsOf, type Request } from "./log/log.server"
+import { jobPrompt } from "./notes.server"
 
 // A thread while the server has it: its log, and what isn't kept on disk.
 
@@ -23,7 +26,8 @@ export interface Run {
   devtools?: string | undefined
   /** A command the user approved for the newest turn, until it runs. */
   approved?: string
-  /** Exists only while this thread takes messages into its turns. Stop and shutdown cancel pending work. */
+  /** Exists only while this thread takes messages into its turns. A Stop cancels them. A restart keeps only what its
+   * commander sent, which the log has too. */
   inbox?: Array<{ readonly id: string; prompt: string; message: Message; hops: number; mode: Choice["mode"]; parent?: string }>
   /** How the agent at work, which runs as `choice`, gets what the person writes meanwhile. */
   mail?: { readonly choice: Choice; readonly box: Context.Service.Shape<typeof Mail> } | undefined
@@ -82,6 +86,14 @@ export const holdOf = (run: Run, entries: ReadonlyArray<Entry>, next: { readonly
     event._tag === "prompt" && event.line?.plan === true && event.line.thread === next.id && began >= (next.log.entries[asked]?.began ?? 0))
   return told ? undefined : { thread: next.id, reason: hold.reason, plan: true, ...(hold.limit?.until !== undefined && { until: hold.limit.until }) }
 }
+
+/** What more work from its commander, thread `from`, says to the helper with `entries`. */
+export const moreWork = (entries: ReadonlyArray<Entry>, from: string, text: string, mode: Choice["mode"]) =>
+  jobPrompt(from, text, promptsOf(entries)[0]?.worktree, { testsOnly: onlyReads(briefOf(entries)), plans: mode === "plan" }, conversationIn(entries))
+/** What waits for the helper with `entries` from an earlier turn or server, apart from what its next prompt is `from`. */
+export const kept = (entries: ReadonlyArray<Entry>, from: ReadonlyArray<Message> = []): NonNullable<Run["inbox"]> =>
+  postedOf(entries).filter((posted) => !from.some(({ thread, at }) => thread === posted.from.thread && at === posted.from.at))
+    .map(({ id, from: message, hops, mode }) => ({ id, prompt: moreWork(entries, message.thread, message.text, mode), message, hops, mode, parent: message.thread }))
 
 /** The turn for messages that waited for a thread, which last ran as `choice`. */
 export const together = (batch: NonNullable<Run["inbox"]>, choice: Choice): Request => {

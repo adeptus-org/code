@@ -24,7 +24,7 @@ import { calledOf, doingNow } from "../../model/step"
 import { backgroundCommands, readOn, terminal, unread, type Choice, type Entry, type TurnEvent } from "../../model/turn"
 import { defaultEffort, Jobs, lesserMode, Limits, pinnedModel, providerOf, type Ask, type Conversation, type CrewView, type HelperName, type InLine, type Limit, type Model, type OpenThread, type Passed, type PlanStates, type PlanStep, type Pulses, type StoppedBy, type ThreadSummary, type Worktree } from "../../model/threads"
 import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Survey, type Worktrees } from "../git/worktree.server"
-import { conversationIn, decodeEntry, encodeEntry, givenOf, heardOf, intoOf, isAside, isShared, lastReply, lastTurnEntry, leadOf, type Log, nameOf, ownChoice, parentOf, type Prompt, promptsOf, queuedOf, readsOf, replyParts, type Request, titleOf, turnsOf } from "./log/log.server"
+import { conversationIn, decodeEntry, encodeEntry, givenOf, heardOf, intoOf, isAside, isShared, lastReply, lastTurnEntry, leadOf, type Log, nameOf, ownChoice, parentOf, postedOf, type Prompt, promptsOf, queuedOf, readsOf, replyParts, type Request, titleOf, turnsOf } from "./log/log.server"
 import { askedAtOf, askOf, waitsOf } from "./log/asks.server"
 import { effortOf, isInactive, timesIn, writtenAt } from "./log/times.server"
 import { asideOf, landedOf, type Made, mergingOf, openedAt, standingOf, unfinishedSince, unlanded } from "./log/work.server"
@@ -32,7 +32,7 @@ import { cancelled, cancelledMerge, halted, haltedMerge, haltOf, isCut, isStoppe
 import { afterRestart, cutOf, cutOff, givenBack, isBack, isParked, outOf, restartOf, resumption } from "./log/resumes.server"
 import { closedOf, isWaiting, needIn, stateOf, turnState, workOf } from "./log/state.server"
 import { jobsIn, pastOf, planOf, reportOf, toldJobs, verdictOf } from "./log/crew.server"
-import { askersOf, holdOf, type Run, together } from "./run.server"
+import { askersOf, holdOf, kept, moreWork, type Run, together } from "./run.server"
 import { approvedPrompt, dueOf, heldNote, jobNote, jobPrompt, jobSent, landedNote, leftNote, limitNote, noticeText, steered, steerNote, unblock, unblockFor } from "./notes.server"
 
 /** Limit the sidebar, never the lifetime of a bookmarked conversation. */
@@ -807,10 +807,20 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       return Option.some<Request>({ ...(back ? afterRestart(asked) : resumption(asked, {}, lead === undefined)), hops: run.hops ?? 0, parent: lead })
     })
 
-    /** What agents owe thread `id`: whether it goes on where it was cut off, then which helpers to leave alone, then results, then why it can't be merged yet, then why its line waits, then what has to pass next, then answers that don't
+    /** The turn for what its commander sent a helper that didn't get to read it before the server restarted. While one is at
+     * work, or waits in the line, it reads that there. */
+    const keptTurn = Effect.fnUntraced(function* (_: string, run: Run) {
+      const { entries } = yield* current(run)
+      const lead = parentOf(entries)
+      const letters = run.inbox || run.unread || isWaiting(entries) || unlanded(entries) || lead === undefined || !runs.has(lead) ? [] : kept(entries)
+      const { mode, model, effort = defaultEffort } = promptsOf(entries).at(-1) ?? {}
+      return letters.length === 0 || mode === undefined || model === undefined ? Option.none<Request>() : Option.some(together(letters, { mode, model, effort }))
+    })
+
+    /** What agents owe thread `id`: whether it goes on where it was cut off, then what its commander sent it before a restart, then which helpers to leave alone, then results, then why it can't be merged yet, then why its line waits, then what has to pass next, then answers that don't
      * come, then news of helpers in trouble. */
     const news = (id: string, run: Run) => Effect.flatMap(outNow(run), (out) => out ? Effect.succeedNone : newsOf(id, run))
-    const newsOf = (id: string, run: Run) => [goOnTurn, fixTurn, stopTurn, delivery, checkTurn, lineTurn, failsAsked, dueTurn, unansweredTurn, noticeTurn].reduce<Effect.Effect<Option.Option<Request>, string>>(
+    const newsOf = (id: string, run: Run) => [goOnTurn, keptTurn, fixTurn, stopTurn, delivery, checkTurn, lineTurn, failsAsked, dueTurn, unansweredTurn, noticeTurn].reduce<Effect.Effect<Option.Option<Request>, string>>(
       (before, next) => Effect.flatMap(before, (found) => Option.isSome(found) ? Effect.succeed(found) : next(id, run)), Effect.succeedNone)
 
     /** The turn for what the person wrote first while thread `run` worked. */
@@ -824,7 +834,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         ? [`Note from the server: the user wrote this about your helper with thread ${about}, which was deleted since. It can't get messages any more, so decide what to do with this yourself and tell the user.`] : (yield* readable(current(subject))).map(({ entries }) =>
         `Note from the server: the user wrote this about your helper "${nameOf(entries)}" (thread ${about}). They can't write to a helper, so you decide what it needs to hear. Pass that on with send_message to that thread in this turn: the user sees what you sent and what comes of it.`)
     })
-    /** Gives the agent at work in thread `run` what the person wrote meanwhile. What asks for another mode, model or effort
+    /** Gives the agent at work in thread `run` what the person, or its commander, wrote meanwhile. What asks for another mode, model or effort
      * can only be a turn of its own. The log keeps a message as unread until the agent has it, so none gets lost. */
     const deliver = Effect.fnUntraced(function* (run: Run) {
       const { mail } = run
@@ -833,6 +843,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       for (const { id, text, about, after, ...how } of queuedOf((yield* current(run)).entries)) {
         if (after || mail.box.isPosted(id) || how.mode !== mode || pinnedModel(how.model) !== pinnedModel(model) || how.effort !== effort) continue
         yield* mail.box.post({ event: { _tag: "read", id, text, about }, input: [...(yield* aboutNote(about)), text].join("\n\n") })
+      }
+      // An answer to what a helper asked is a turn of its own. So is what lets it do less than now.
+      for (const { id, message, parent, mode: its } of [...(run.inbox ?? [])]) {
+        if (message.thread !== parent || message.answers !== undefined || its !== mode) continue
+        yield* mail.box.post({ event: { _tag: "heard", id, from: message }, input: steerNote(message.thread, message.text) })
       }
     })
 
@@ -1271,7 +1286,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
     const launch = Effect.fnUntraced(function* (id: string, run: Run, request: Request) {
       const { entries: before } = yield* current(run)
       if ((request.conversation ?? conversationIn(before)) !== undefined) yield* calm((before.length > 0 ? parentOf(before) : undefined) ?? request.parent ?? id)
-      const inbox: NonNullable<Run["inbox"]> = []
+      const inbox = kept(before, request.from)
       run.inbox = inbox
       const apart = worktrees !== undefined && ((request.worktree ?? promptsOf(before)[0]?.worktree) || (request.conversation ?? conversationIn(before)) !== undefined)
       const first = yield* prepare(id, run, request)
@@ -1802,7 +1817,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
           if (run.halting) return Option.none<Request>()
           const written = yield* nextQueued(run)
           if (Option.isSome(written)) return written
-          return isStopped((yield* current(run)).entries) ? Option.none<Request>() : yield* news(id, run)
+          const { entries } = yield* current(run)
+          // Its commander stopped it only to have it read this at once, and then the server restarted.
+          if (haltOf(entries)?.by === "commander") return yield* keptTurn(id, run)
+          return isStopped(entries) ? Option.none<Request>() : yield* news(id, run)
         })
         // Look before claiming, so a thread with nothing waiting never refuses a person's message.
         return Effect.flatMap(waiting, Option.match({
@@ -2191,7 +2209,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         const same = (message: Message) => message.thread === id && message.at === at && message.text === text
         const reading = turnsOf(helper.log.entries).find((turn) => [...(promptsOf(turn)[0]?.from ?? []), ...heardOf(turn)].some(same))
         const state = reading && stateOf({ entries: reading, over: false, brief: briefOf(helper.log.entries) })
-        return [{ thread, turn, at, text, state: reading === undefined || state === undefined ? (helper.run.inbox?.some(({ message }) => same(message)) ? "waiting" : "lost")
+        return [{ thread, turn, at, text, state: reading === undefined || state === undefined ? (postedOf(helper.log.entries).some(({ from }) => same(from)) || helper.run.inbox?.some(({ message }) => same(message)) ? "waiting" : "lost")
           : state !== "running" ? (state === "done" && landedOf(reading)?.ok === false ? "held" : state)
           : reading.some(({ event }) => event._tag === "start") ? "working" : "waiting" }]
       })
@@ -2305,7 +2323,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
           "agent",
           () =>
             job
-              ? jobPrompt(from, text, promptsOf(before)[0]?.worktree, { testsOnly: onlyReads(briefOf(before)), plans: mode === "plan" }, conversationIn(before))
+              ? moreWork(before, from, text, mode)
               : `${agentHeader}${from}\n${beside ? "The sender can't go on without your answer. This turn only reads, so write the answer as your reply: the server gives it to the sender."
                 : asks ? "The sender can't go on without your answer. Send it with send_message, with thread set to the sender ID: your reply alone doesn't reach it."
                 : answers !== undefined ? "This answers what you asked. Go on with your work." + (owes ? " The sender still waits for your answer to its own question: send it with send_message, with thread set to the sender ID." : "")
@@ -2327,14 +2345,15 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const inbox = runs.get(to)?.inbox
       if (by === "agent" && inbox) {
         const id = yield* Effect.sync(() => crypto.randomUUID())
+        const run = runs.get(to)!
         inbox.push({ id, prompt, message, hops, mode, parent })
+        if (job) yield* append(to, run, { _tag: "posted", id, from: message, hops, mode })
         yield* pass
         // It stays in the inbox until the helper has read it, so what comes too late becomes its next turn.
-        const { mail } = runs.get(to)!
-        const steers = job && answers === undefined && mail?.choice.mode === mode
-        if (steers) yield* mail.box.post({ event: { _tag: "heard", id, from: message }, input: steerNote(from, text) })
+        yield* deliver(run)
         yield* changed
-        return steers ? steered : "Queued for the next turn. Stop or server restart cancels queued messages." + (asks ? " " + thenWait : "")
+        if (!run.mail?.box.isPosted(id)) return `Queued for the next turn. ${job ? "A Stop by the user" : "Stop or server restart"} cancels queued messages.` + (asks ? " " + thenWait : "")
+        return isWaiting(before) ? "The helper hasn't begun yet, and reads this once it does. " + (yield* startNote(from, to)) : steered
       }
       const id = yield* follow(to, prompt, { mode, model: receiver.model, effort: receiver.effort ?? defaultEffort }, { hops, forwarded: true, from: [message], parent, senders: job || answers !== undefined ? [] : [from] })
       yield* Effect.andThen(pass, yours ? changed : Effect.void)
@@ -2539,7 +2558,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const unread = run.unread = run.inbox?.splice(0) ?? []
       const again = Effect.suspend(() => begin(id, run, { ...resumption(asked, { model: pinnedModel(model), ...(effort && { effort }) }), hops: lead.run.hops ?? 0, parent: lead.id }))
       yield* (waits ? Effect.andThen(halt(id, run, "commander"), again) : again).pipe(
-        Effect.andThen(Effect.sync(() => { run.inbox?.push(...unread) })), Effect.ensuring(Effect.sync(() => { run.unread = undefined })), Effect.uninterruptible)
+        Effect.andThen(Effect.sync(() => { run.inbox?.push(...unread.filter(({ id }) => !run.inbox!.some((has) => has.id === id))) })), Effect.ensuring(Effect.sync(() => { run.unread = undefined })), Effect.uninterruptible)
       return `"${nameOf(entries)}" goes on with ${pinnedModel(model)}. ` + (yield* startNote(lead.id, id))
     }, Semaphore.withPermit(hiring))
 
@@ -2768,6 +2787,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
           yield* wake(id)
         }
         for (const { id } of crews) yield* rejoin(id)
+        for (const { id, log } of crews) if (postedOf(log.entries).length > 0) yield* wake(id)
       }))
       const park = Effect.forEach([...runs], ([id, run], index) => index < runs.size - recent ? Effect.void :
         Effect.map(readable(current(run)), ([log]) => {

@@ -273,6 +273,43 @@ live("has the one that a restart cut off go on by itself in its place, and keeps
     expect(prompts.filter((prompt) => prompt.includes('"A" (thread'))).toHaveLength(1)
   }), 120_000)
 
+live("keeps what a commander sent a busy helper over a restart, and gives it that once, unless the person stopped it", () =>
+  Effect.gen(function* () {
+    const { start, call, received, release } = yield* conversing
+    const one = yield* start()
+    yield* one.turns.start("Lead it\nHOLD", build)
+    const leading = yield* call("Lead it")
+    const a = yield* one.turns.create(leading.token, { title: "A", job: "builder", brief: "SAYS\nBuild a\nHOLD" })
+    const b = yield* one.turns.create(leading.token, { title: "B", job: "builder", brief: "Build b\nHOLD" })
+    const c = yield* one.turns.create(leading.token, { title: "C", job: "builder", mode: "plan", brief: "Read c\nHOLD" })
+    yield* call("Build a")
+    yield* call("Read c")
+    yield* one.turns.message(leading.token, a.id, "SAYS\nBlue for a\nHOLD")
+    expect(yield* one.turns.message(leading.token, b.id, "Green for b")).toMatch(/reads this once it does\. .*"A" works in the worktree now/)
+    yield* one.turns.message(leading.token, c.id, "Red for c")
+    yield* one.turns.stop(c.id)
+    yield* reach(one.turns, a.id, ({ preview }) => preview === "On it.")
+    yield* one.shutdown
+    expect((yield* received).filter(({ prompt }) => /(Blue|Green|Red) for/.test(prompt))).toEqual([])
+
+    // It goes on where it was, and then does that. A second restart in the middle doesn't give it that again.
+    const two = yield* start()
+    yield* release(yield* call("it restarted and cut your turn off"))
+    yield* release(yield* call("Build b"))
+    yield* call("Blue for a")
+    yield* reach(two.turns, a.id, ({ turns, preview }) => turns === 3 && preview === "On it.")
+    yield* two.shutdown
+    const { turns } = yield* start()
+    yield* call("Green for b")
+    yield* reach(turns, b.id, ended(2))
+    yield* reach(turns, a.id, rests)
+    // An agent without its session gets all that was said before too, ahead of what it is asked now.
+    const asked = (yield* received).map(({ prompt }) => prompt.split("Current request:").at(-1)!)
+    const sent = (text: string) => asked.filter((prompt) => prompt.includes("Do this in your own thread") && prompt.includes(text)).length
+    expect([sent("Blue for a"), sent("Green for b"), sent("Red for c")]).toEqual([1, 1, 0])
+    expect((yield* of(turns, c.id)).state).toBe("stopped")
+  }), 120_000)
+
 const axe: Job = { id: "axe", name: "Design check", does: "Looks at the design.", on: true, may: "read", starts: "builders" }
 for (const job of ["tester", "axe"]) live(`has a helper with the job ${job} go on after a restart, with the files that it left`, () =>
   Effect.gen(function* () {

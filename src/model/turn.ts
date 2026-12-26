@@ -176,13 +176,16 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("queued", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), after: Schema.optional(Schema.Boolean), ...Choice }),
   // The agent read the message `id` of that queue in the middle of its turn, and goes on with both.
   Schema.TaggedStruct("read", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String) }),
+  // What its commander wrote to a helper that was busy. It reads it at its next step, or as its next turn, also after a
+  // restart. `hops` is how many messages between threads led to it.
+  Schema.TaggedStruct("posted", { id: Schema.String, from: Message, hops: Schema.Number, mode: Choice.mode }),
   // A helper read what its commander wrote, in the same way.
   Schema.TaggedStruct("heard", { id: Schema.String, from: Message }),
 ])
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "read", "heard", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew", "begun", "worked", "aside", "verdict", "out", "unasked"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "read", "posted", "heard", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew", "begun", "worked", "aside", "verdict", "out", "unasked"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */

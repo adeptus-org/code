@@ -621,7 +621,12 @@ live("gives an agent at work what the person writes at its next step, and the re
     yield* finish(yield* turn("Stop and do this"), "Fine")
     yield* settled(turns, id, "done")
     expect(late.prompt).toBe("Too late")
+    // None of those turns answered the command either. What the person writes once the thread rests does.
+    expect((yield* view).ask).toMatchObject({ command: "git push --force origin main" })
     expect((yield* received).map(({ prompt }) => prompt.split("\n").at(-1))).toEqual(["Lead", "Once you are done", "Think harder", "Too late", "Stop and do this"])
+    yield* turns.reply(id, "Leave it", build)
+    yield* finish(yield* turn("Leave it"), "Fine")
+    expect((yield* view).ask).toBeUndefined()
   }), 60_000)
 
 live("gives a helper at work what its commander sends at its next step, and only once", () =>

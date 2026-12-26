@@ -71,6 +71,13 @@ export const nameOf = (entries: ReadonlyArray<Entry>) => titleOf(entries).split(
 export const readsOf = (entries: ReadonlyArray<Entry>) => entries.flatMap(({ event }) => (event._tag === "read" ? [event] : []))
 /** What its commander wrote that a helper read in the middle of a turn. */
 export const heardOf = (entries: ReadonlyArray<Entry>) => entries.flatMap(({ event }) => (event._tag === "heard" ? [event.from] : []))
+/** What its commander wrote to a helper that was busy and it hasn't read yet, oldest first. A Stop by the person takes
+ * that back. */
+export const postedOf = (entries: ReadonlyArray<Entry>) => {
+  const read = new Set([...promptsOf(entries).flatMap(({ from = [] }) => from), ...heardOf(entries)].map(({ thread, at }) => `${thread} ${at}`))
+  return entries.slice(entries.findLastIndex(({ event }) => event._tag === "halted" && event.by !== "commander") + 1)
+    .flatMap(({ event }) => (event._tag === "posted" && !read.has(`${event.from.thread} ${event.from.at}`) ? [event] : []))
+}
 /** What the person wrote while the thread worked and it hasn't read yet, oldest first. */
 export const queuedOf = (entries: ReadonlyArray<Entry>) => {
   const read = new Set([...promptsOf(entries).map(({ queued }) => queued), ...readsOf(entries).map(({ id }) => id)])
@@ -78,7 +85,7 @@ export const queuedOf = (entries: ReadonlyArray<Entry>) => {
 }
 
 /** The newest entry of a turn, past any rename, what became of its work and a question, which the server can ask after it. */
-export const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed" && event._tag !== "queued" && event._tag !== "passed" && event._tag !== "goal" && event._tag !== "halted" && event._tag !== "spent" && event._tag !== "checked" && event._tag !== "merge" && event._tag !== "away" && event._tag !== "closed" && event._tag !== "crew" && event._tag !== "begun" && event._tag !== "worked" && event._tag !== "aside" && event._tag !== "verdict" && event._tag !== "ask" && event._tag !== "out" && event._tag !== "unasked")
+export const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed" && event._tag !== "queued" && event._tag !== "posted" && event._tag !== "passed" && event._tag !== "goal" && event._tag !== "halted" && event._tag !== "spent" && event._tag !== "checked" && event._tag !== "merge" && event._tag !== "away" && event._tag !== "closed" && event._tag !== "crew" && event._tag !== "begun" && event._tag !== "worked" && event._tag !== "aside" && event._tag !== "verdict" && event._tag !== "ask" && event._tag !== "out" && event._tag !== "unasked")
 
 /** What the server does for a thread runs as the person last asked it to, not in a mode that another
  * thread's message lowered it to. */

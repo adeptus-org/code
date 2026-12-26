@@ -5,13 +5,13 @@ import { parentOf, promptsOf, readsOf } from "./log.server"
 // What a thread asked, of the person or of other threads, and still waits for.
 
 /** The question that waits for the user. Only their own prompt answers it: a helper's result can
- * start another turn meanwhile. So can what they wrote before it was asked, or about a helper. */
+ * start another turn meanwhile. So can what they wrote before it was asked, or about a helper. A command waits for a yes
+ * or a no, and what they wrote while the agent worked is neither, whether that read it at once or in its next turn. */
 export const askOf = (entries: ReadonlyArray<Entry>): Ask | undefined => {
   const index = entries.findLastIndex(({ event }) => event._tag === "ask")
   const event = entries[index]?.event
   const before = new Set(entries.slice(0, Math.max(0, index)).flatMap(({ event }) => (event._tag === "queued" ? [event.id] : [])))
-  const answered = promptsOf(entries.slice(index + 1)).some(({ forwarded, queued, about }) => !forwarded && about === undefined && !(queued && before.has(queued)))
-    // A command waits for a yes or a no. What the person adds while the agent goes on is neither.
+  const answered = promptsOf(entries.slice(index + 1)).some(({ forwarded, queued, about }) => !forwarded && about === undefined && !(queued && (before.has(queued) || (event?._tag === "ask" && event.command !== undefined))))
     || (event?._tag === "ask" && event.command === undefined && readsOf(entries.slice(index + 1)).some(({ id, about }) => about === undefined && !before.has(id)))
   // Stopping a helper takes back what it asked.
   const withdrawn = parentOf(entries) !== undefined && entries.slice(index + 1).some(({ event }) => event._tag === "halted" && event.by !== "commander")
