@@ -97,21 +97,23 @@ export const describeStep = (step: Pick<Call, "name" | "state" | "detail" | "inp
 export const isRefused = ({ state, answered }: Pick<Step, "state" | "answered">) => state === "failed" && answered?.refused === true
 const refusal = /Adeptus Code did not (?:change|run) this\./
 
-const counted = (edits: ReturnType<typeof editPreviews>) => edits.length === 0 ? {} : { edits: edits.map(({ path, lines }) => {
+const counted = (edits: ReturnType<typeof editPreviews>) => edits.map(({ path, lines }) => {
   const removed = lines.filter((line) => line.startsWith("-")).length
   return { path, added: lines.length - removed, removed }
-}) }
+})
 const files = ["Read", "Edit", "Write", "MultiEdit", "NotebookEdit"]
 export const calledOf = (call: Pick<Call, "name" | "detail" | "input">): typeof Called.Type => {
   const { name: kind, server, detail: label } = describeStep({ ...call, state: "running" })
+  const edits = counted(editPreviews({ ...call, state: "done" }))
   const note = call.name === "Bash" ? Option.getOrUndefined(fields(call.input))?.description : undefined
-  return { kind, ...(server !== undefined && { server }), label, ...(files.includes(call.name) && call.detail && !/^\s*[[{]/.test(call.detail) && { file: call.detail }), ...(typeof note === "string" && note && { note }), ...counted(editPreviews({ ...call, state: "done" })) }
+  return { kind, ...(server !== undefined && { server }), label, ...(files.includes(call.name) && call.detail && !/^\s*[[{]/.test(call.detail) && { file: call.detail }), ...(typeof note === "string" && note && { note }), ...(edits.length > 0 && { edits }) }
 }
 export const answeredOf = (output: string): typeof Answered.Type => {
   const lines = output.match(/^\s*\d+\t/gm)?.length
   return {
     ...(lines && { lines, ...(output.endsWith("… cut short") && { more: true }) }), ...(refusal.test(output) && { refused: true }),
-    ...(output.startsWith("[") ? counted(editPreviews({ name: "Edit", state: "done", detail: "", input: "", output })) : {}),
+    // Also when it lists none: then the edit changed nothing, whatever its input says.
+    ...(output.startsWith("[") && Option.isSome(patches(output)) && { edits: counted(editPreviews({ name: "Edit", state: "done", detail: "", input: "", output })) }),
   }
 }
 /** The files that a step edited. */

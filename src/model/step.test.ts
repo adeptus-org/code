@@ -37,6 +37,7 @@ it("counts what an edit changed from its input, or from an answer that lists pat
   // What it did in the end counts, not what it set out to do.
   expect(editsOf(step("Edit", "[", "done", patches("+a"), patches("--- p0\n+++ p0\n+a\n+b\n-c", " same", "-d"))))
     .toEqual([{ path: "p0", added: 2, removed: 1 }, { path: "p2", added: 0, removed: 1 }])
+  expect(editsOf(step("Edit", "[", "done", patches("+a"), patches()))).toEqual([])
 })
 
 it("counts the numbered lines of an answer, and says when it was cut short", () => {
