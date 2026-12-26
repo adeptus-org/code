@@ -33,12 +33,21 @@
 .about .helper-chip a:hover { color: var(--text); }
 .composer:has(.mentions) { position: relative; }
 .mentions { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 220px; max-width: min(320px, 100%); max-height: min(300px, 50vh); overflow-y: auto; }
-.composer:has(textarea:placeholder-shown) .ends > .send-when { display: none; }
+/* It keeps its room for a moment. On a phone the box gets lower without it, and the second tap of two would open the models. */
+.composer:has(textarea:placeholder-shown) .ends > .send-when { display: none; visibility: hidden; transition: display 0s 600ms allow-discrete; }
 .send-when { display: flex; }
 /* It ends where the buttons do, since from its own button it would run off a phone or a narrow pane. */
 .ends { position: relative; }
 .send-when > .choices { position: static; }
-.send-when > .choices > .menu { right: 0; left: auto; width: 280px; }
+.send-when > .choices > .menu { right: 0; left: auto; min-width: 0; width: min(280px, 100cqw - 64px); }
+/* A narrow pane has no room for the word of Stop beside a message. Without one it stays an icon too: as it grew, it would come under the second tap of two on Send. */
+@container thread (max-width: 320px) {
+  .ends > .stop > .tx { position: absolute; width: 1px; overflow: hidden; clip-path: inset(50%); }
+  .send-when > .send { padding-inline: 8px 4px; }
+  .send-when > .choices > summary { padding-inline: 4px; }
+  .ends > .stop > .ico { margin-inline: var(--edge); }
+  .controls > .ends { gap: 0; }
+}
 .composer [data-slot="field-error"] { padding: 0 16px 8px; }
 .dock .notice { padding: 0 16px 8px; }
 .dock .notice.early { padding: 10px 16px 0; }

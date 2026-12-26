@@ -24,11 +24,11 @@ export const stateOf = (status: Status): ThreadState =>
   )
 
 /** What a turn did between the messages that its agent read: up to the first, up to the next, and since the last. `said` is
- * the message that each of them follows. */
+ * the message that each of them follows, and `from` and `to` are when it was, in seconds since the turn started. */
 export const legsOf = ({ steps, reply, said }: Pick<Exchange, "steps" | "reply" | "said">) =>
   [...said, undefined].map((next, index) => {
     const before = said[index - 1]
-    return { said: before, steps: steps.slice(before?.steps ?? 0, next?.steps), reply: reply.slice(before?.parts ?? 0, next?.parts) }
+    return { said: before, from: before?.at ?? 0, to: next?.at, steps: steps.slice(before?.steps ?? 0, next?.steps), reply: reply.slice(before?.parts ?? 0, next?.parts) }
   })
 
 export const turnIn = (pane: Pane): Effect.Effect<TurnReader, never, Turn | SideTurn> => panes[pane]

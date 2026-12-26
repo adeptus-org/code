@@ -13,12 +13,12 @@ import { drawTrace, type StepLinks } from "./trace"
  * newest of those messages. */
 const drawLegs = (ui: Page.TemplateUI, turn: Omit<Exchange, "asked" | "landed">, known: Known, links: StepLinks, last = true) => {
   const legs = legsOf(turn)
-  return legs.flatMap(({ said, steps, reply }, index) => {
+  return legs.flatMap(({ said, from, to, steps, reply }, index) => {
     const goesOn = index < legs.length - 1
     return [
       ...(said ? [drawSaid(ui, said, known, turn.began)] : []),
       ...(goesOn ? steps.length + reply.length === 0 : !last) ? []
-        : [ui.el("div", { class: "agent-message", key: index }, drawTrace(ui, { ...turn, steps }, links, undefined, goesOn), drawReply(ui, reply, false))],
+        : [ui.el("div", { class: "agent-message", key: index }, drawTrace(ui, { ...turn, steps }, links, undefined, { from, to }), drawReply(ui, reply, false))],
     ]
   })
 }

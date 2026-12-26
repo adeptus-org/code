@@ -88,10 +88,11 @@ export const drawTrace = (
   links: StepLinks,
   /** How the turn went, when something else on the page says that. */
   elsewhere?: ThreadState,
-  /** Whether more of the turn follows, whose end says how all of it went. */
-  goesOn = false,
+  /** When this part of the turn was. With `to`, more of it follows, whose end says how all of it went. */
+  { from, to }: { readonly from: number; readonly to?: number | undefined } = { from: 0 },
 ) => {
   const over = status._tag === "Done" || status._tag === "Failed"
+  const goesOn = to !== undefined
   const wrong = goesOn || stateOf(status) === elsewhere ? "" : problem(status)
   const said = wrong ? [ui.el("p", { class: "outcome", ...(stateOf(status) === "stopped" && { "data-stopped": "" }) }, ...linked(ui, wrong))] : []
   const edits = new Map<string, { readonly step: string; readonly added: number; readonly removed: number }>()
@@ -104,7 +105,7 @@ export const drawTrace = (
     ui.el("li", { key: path }, buttonLink(ui, { look: "chip", href: links.href(step), icon: "fileDiff", text: [fileName(ui, path), ...counted(ui, added, removed)], attrs: { title: path } })))
   return ui.el("div", { class: "turn-tools", "data-status": status._tag },
     ...(steps.length ? [StepList(ui, { key: steps[0]!.id, steps, total, links, over, facts: goesOn ? undefined : turnFacts({ ...ran, effort: ran.effort, status }),
-      words: [ui.el("span", {}, stepsSentence(steps)), ...(over && !goesOn ? [ui.el("small", {}, took(elapsed))] : [])] })] : []),
+      words: [ui.el("span", {}, stepsSentence(steps)), ...(over || goesOn ? [ui.el("small", {}, took((to ?? elapsed) - from))] : [])] })] : []),
     // A few files show at once. More would push the answer away.
     ...(chips.length === 0 ? [] : chips.length <= 3 ? [ui.el("ul", { class: "chips", key: "edits" }, ...chips)]
       : [disclosure(ui, { key: "edits", look: "line", class: "trace", words: [ui.el("span", {}, `${chips.length} files changed`)] },
@@ -117,5 +118,5 @@ export const drawTrace = (
 export const Trace = Page.component(
   { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ steps: turns[pane].of(log).steps, said: turns[pane].of(log).said, status: turns[pane].of(log).status, elapsed: turns[pane].of(log).elapsed, model: turns[pane].of(log).model, mode: turns[pane].of(log).mode, effort: turns[pane].of(log).effort }) },
   ({ crewed, log: _, ...links }: StepLinks & { readonly crewed: boolean; readonly log: ReadThread["log"] }, _services, ui, { said, steps, ...turn }) =>
-    drawTrace(ui, { ...turn, steps: steps.slice(said.at(-1)?.steps ?? 0) }, links, crewed ? "stopped" : "failed"),
+    drawTrace(ui, { ...turn, steps: steps.slice(said.at(-1)?.steps ?? 0) }, links, crewed ? "stopped" : "failed", { from: said.at(-1)?.at ?? 0 }),
 )

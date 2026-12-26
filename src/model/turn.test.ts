@@ -105,6 +105,19 @@ it.effect("moves only short inter-tool narration into the next step", () =>
   }).pipe(Effect.provide(Turn.layer)),
 )
 
+it.effect("keeps the first words after a message that the agent read in the middle of its turn", () =>
+  Effect.gen(function* () {
+    const turn = (yield* Turn).of(unread("a"))
+    const tool = (id: string): TurnEvent => ({ _tag: "tool", id, name: "Read", detail: "file", input: "{}" })
+    const says = (text: string): ReadonlyArray<TurnEvent> => [{ _tag: "text-start" }, { _tag: "text", text }]
+    for (const event of [tool("0"), ...says("Before"), { _tag: "read", id: "m", text: "Mind the tests" } as const, ...says("I will"), tool("1"), ...says("Look here"), tool("2")])
+      yield* turn.apply({ at: 0, event })
+    expect(yield* SubscriptionRef.get(turn.reply)).toEqual(["Before", "I will"])
+    expect((yield* SubscriptionRef.get(turn.steps)).map(({ caption }) => caption)).toEqual([undefined, undefined, "Look here"])
+    expect(yield* SubscriptionRef.get(turn.said)).toMatchObject([{ text: "Mind the tests", steps: 1, parts: 1 }])
+  }).pipe(Effect.provide(Turn.layer)),
+)
+
 it.effect("displays only the increase in Claude cost for the resumed session", () =>
   Effect.gen(function* () {
     const turn = (yield* Turn).of(unread("a"))

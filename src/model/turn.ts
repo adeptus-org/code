@@ -374,7 +374,9 @@ export const readOn = (was: Reading, { at: written, event, began }: Entry): Read
     // Only steps move the trace's clock, so a token of the reply never redraws it.
     case "tool": {
       const narration = was.reply.slice(was.partsAtTool).join(" ").trim()
-      const caption = was.steps.length && narration.length < 80 && narration ? narration : undefined
+      // The first words after a message that it read are its answer to that.
+      const answers = was.said.at(-1)?.parts === was.partsAtTool
+      const caption = !answers && was.steps.length && narration.length < 80 && narration ? narration : undefined
       return {
         ...now, elapsed: at,
         ...(caption ? { reply: was.reply.slice(0, was.partsAtTool) } : { partsAtTool: was.reply.length }),

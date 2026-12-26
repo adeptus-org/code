@@ -18,5 +18,5 @@
 }
 /* On a low screen the models and the effort stand side by side, so none is out of sight. */
 @media (max-height: 480px) and (min-width: 700px) {
-  .choices:not(.split > *, [data-split] *) > .menu { display: grid; grid-template-columns: repeat(3, auto); align-items: start; max-width: none; max-height: calc(var(--screen, 100dvh) - 76px); }
+  .choices:not(.split > *, .send-when > *, [data-split] *) > .menu { display: grid; grid-template-columns: repeat(3, auto); align-items: start; max-width: none; max-height: calc(var(--screen, 100dvh) - 76px); }
 }

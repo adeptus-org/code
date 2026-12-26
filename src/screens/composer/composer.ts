@@ -10,7 +10,7 @@ import { Room } from "../parts/room"
 import { linked, titleOf } from "../parts/words"
 import { newDraft } from "./drafts"
 import { keepDraft, nameOpen } from "./keep-draft"
-import { type Asked, backOf, effortItems, effortLabel, modelOptions, modelPicker, modeOptions, setup } from "./models"
+import { type Asked, backOf, effortItems, effortLabel, modelName, modelOptions, modelPicker, modeOptions, setup } from "./models"
 import { Picks, runsNext } from "./picks"
 
 /** Enter sends, and Shift+Enter starts a line. A touch keyboard has no Shift+Enter, so there Return
@@ -117,7 +117,12 @@ export const Composer = Page.component(
       effort: (effort: Effort) => picks.pick(box, { effort }, props.choice),
       when: (when: "now" | "after") => ui.state.update((s) => s.when === when ? s : { ...s, when }),
     }
-    const { when } = ui.state.value
+    // The agent at work can't change its mode, model or effort, so what needs another waits for the next turn.
+    const runs = runsNext(undefined, props.choice)
+    const apart = mode !== props.choice.mode ? "This turn runs in another mode, so yours is the next one."
+      : model !== runs.model || effort !== runs.effort ? `This turn runs on ${modelName(runs.model)} with ${effortLabel(runs.effort).toLowerCase()} effort, so yours is the next one.` : undefined
+    const when = apart ? "after" : ui.state.value.when
+    const reader = props.thread?.crewed.length ? "commander" : "agent"
     const textarea = () => document.getElementById(props.at + "write")?.querySelector("textarea")
     const { named } = ui.state.value
     const chosen = ui.state.value.sent ? undefined : props.about?.helper
@@ -249,8 +254,8 @@ export const Composer = Page.component(
           ui.el("span", { key: "send", class: "send-when" },
             Button(ui, { ...send, look: "text", text: [pending ? "Sending…" : when === "after" ? "Send after" : "Send", hint(ui, "↵")], attrs: props.intent }),
             choices(ui, { look: "text", label: "When it is read", group: "When it is read" },
-              choice(ui, { id: props.at + "when", name: "when", value: "now", label: "At the next step", about: "The agent reads it while it works and goes on with both.", icon: "arrowRight", chosen: when === "now", onChoose: choose.when }),
-              choice(ui, { id: props.at + "when", name: "when", value: "after", label: "When this turn ends", about: "It starts the next turn.", icon: "hourglass", chosen: when === "after", onChoose: choose.when }))),
+              ...(apart ? [] : [choice(ui, { id: props.at + "when", name: "when", value: "now", label: "At the next step", about: `The ${reader} reads it while it works and goes on with both.`, icon: "arrowRight", chosen: when === "now", onChoose: choose.when })]),
+              choice(ui, { id: props.at + "when", name: "when", value: "after", label: "When this turn ends", about: apart ?? "It starts the next turn.", icon: "hourglass", chosen: when === "after", onChoose: choose.when }))),
           Button(ui, { key: "stop", id: props.at + "stop", submit: true, look: "stop", icon: "squareFill", text: ["Stop", hint(ui, "esc")], attrs: props.stop })]
           : [split(ui, "send",
             Button(ui, { ...send, look: "split", icon: mark, text: label, end: [hint(ui, "↵", true)],
