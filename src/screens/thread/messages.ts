@@ -7,7 +7,7 @@ import { markdown } from "../../model/markdown"
 import type { Asked as Prompted, Due, LineNotice, Note, Notice as HealthNotice, Result, Stopped } from "../../model/prompt"
 import type { Exchange as ReadExchange, Pane, ReadThread } from "../../model/turn"
 import type { OpenThread, Passed, ThreadSummary } from "../../model/threads"
-import { helperChip } from "../composer/composer"
+import { drawChip } from "../composer/composer"
 import { modelName } from "../composer/models"
 import { glyph } from "../parts/glyph"
 import { goalCount, goalItem } from "../parts/goals"
@@ -23,11 +23,8 @@ export type Known = Pick<OpenThread, "others" | "exchanges" | "crewed" | "passed
 export const knownOf = ({ others, exchanges, crewed, passed, parent, goals, conversation }: OpenThread): Known => ({ others, exchanges, crewed, passed, parent, goals, branched: conversation !== undefined })
 
 /** What the person wrote, with the helper it is about. */
-const drawWords = (ui: Page.TemplateUI, { text, about }: { readonly text: string; readonly about?: string | undefined }, crewed: Known["crewed"]) => {
-  const helper = crewed.find(({ id }) => id === about)
-  return ui.el("div", { class: "user-message" }, ...(helper ? [ui.el("a", { class: "helper-chip", href: threadHref(helper.id) }, ...helperChip(ui, helper)), " "]
-    : about ? [ui.el("span", { class: "helper-chip" }, ui.el("span", {}, "A deleted helper")), " "] : []), text)
-}
+const drawWords = (ui: Page.TemplateUI, { text, about }: { readonly text: string; readonly about?: string | undefined }, crewed: Known["crewed"]) =>
+  ui.el("div", { class: "user-message" }, ...drawChip(ui, about, crewed), text)
 
 const passedStates: Record<Passed["state"], readonly [string, IconName]> = {
   waiting: ["Waiting", "hourglass"],
@@ -58,14 +55,14 @@ export const NewestPassed = Page.component(
     ui.el("div", { class: "notes-in" }, ...drawPassed(ui, knownOf(thread), prompt === "" ? thread.turns : history.length + 1)),
 )
 
-/** What the person wrote while the thread worked and its agent hasn't read. The conversation can know sooner than `thread`
- * that it has. */
+/** What the person wrote for the next step of the agent at work, which hasn't read it. The conversation can know sooner
+ * than `thread` that it has. What waits for the turn to end is on the message box: see `Later`. */
 export const Queued = Page.component(
   { uses: panes, follows: (turns, { pane, thread }: { readonly pane: Pane; readonly thread: ReadThread }) => ({ said: turns[pane].of(thread.log).said }) },
   ({ thread: { queued, crewed } }: { readonly pane: Pane; readonly thread: ReadThread }, _services, ui, { said }) =>
-    ui.el("div", { class: "queued" }, ...queued.filter(({ id }) => !said.some((read) => read.id === id)).map((message) =>
+    ui.el("div", { class: "queued" }, ...queued.filter(({ id, soon }) => soon && !said.some((read) => read.id === id)).map((message) =>
       ui.el("div", { key: message.id }, drawWords(ui, message, crewed),
-        ui.el("small", {}, icon(ui, "hourglass", { size: 12 }), message.soon ? `The ${crewed.length ? "commander" : "agent"} reads this at its next step` : "Waiting for this turn to end")))),
+        ui.el("small", {}, icon(ui, "hourglass", { size: 12 }), `The ${crewed.length ? "commander" : "agent"} reads this at its next step`)))),
 )
 
 /** What the person, or a helper's commander, wrote in the middle of a turn that `began` then, once the agent has read it. */

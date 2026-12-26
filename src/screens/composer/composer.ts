@@ -6,6 +6,7 @@ import { Effort, type HelperName, type Limits, type Mode, Model, type OpenThread
 import { VoiceBar, VoiceButton } from "../voice/voice"
 import { type Intent, reply, replyBeside, start } from "../parts/actions"
 import { glyph } from "../parts/glyph"
+import { threadHref } from "../parts/links"
 import { Room } from "../parts/room"
 import { linked, titleOf } from "../parts/words"
 import { newDraft } from "./drafts"
@@ -54,6 +55,13 @@ const keepInView = Page.ref<HTMLElement, { readonly active: boolean }>()((option
 /** A helper's name in a message or in the message box. */
 export const helperChip = (ui: Page.TemplateUI, helper: HelperName, ...end: ReadonlyArray<Page.TemplateNode>) =>
   [glyph(ui, helper, true), ui.el("span", {}, titleOf(helper.title)), ...end]
+
+/** The helper that a message is about, before its words. */
+export const drawChip = (ui: Page.TemplateUI, about: string | undefined, crewed: ReadonlyArray<HelperName>) => {
+  const helper = crewed.find(({ id }) => id === about)
+  return helper ? [ui.el("a", { class: "helper-chip", href: threadHref(helper.id) }, ...helperChip(ui, helper)), " "]
+    : about ? [ui.el("span", { class: "helper-chip" }, ui.el("span", {}, "A deleted helper")), " "] : []
+}
 
 /** What New thread's message box asks where no crew stands beside it. */
 export const agentDoes = "What should the agent do?"

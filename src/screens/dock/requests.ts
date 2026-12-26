@@ -1,7 +1,7 @@
 import { Page } from "@adeptus/core/web"
 import { fixable } from "../../model/groups"
 import { Button, buttonLink, codeBlock, keycap, notice, Press, TextInput } from "../../design"
-import type { Pane, ReadThread } from "../../model/turn"
+import type { Pane, ReadThread, SideTurn, Turn } from "../../model/turn"
 import { type Ask, defaultEffort, type Limits, type Providers, type ThreadSummary } from "../../model/threads"
 import { Dictation } from "../voice/voice"
 import type { Addressing } from "../composer/composer"
@@ -62,7 +62,7 @@ interface Asking {
   readonly helper: string | undefined
   /** How many more wait after this one. */
   readonly more: number
-  readonly strip: ReadonlyArray<Page.TemplateNode<Dictation>>
+  readonly strip: ReadonlyArray<Page.TemplateNode<Dictation | Turn | SideTurn>>
   readonly busy: boolean
   readonly said: string
   /** What it says of a press that it held back. That stands above the answers: below them, it would push

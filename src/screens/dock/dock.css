@@ -11,6 +11,19 @@
 .strip[data-tone="merged"] > .octicon { color: var(--accent-text); }
 .strip .text-button { margin-right: -8px; }
 
+/* What waits for the turn to end, on one line until it is opened. */
+.later { border-bottom: 1px solid var(--line); }
+.later > summary, .later li { display: flex; align-items: flex-start; gap: 10px; padding: 9px 16px; }
+.later > summary { min-height: 38px; cursor: pointer; }
+.later > summary:focus-visible { outline-offset: -3px; border-radius: var(--inner); }
+.later .octicon { flex: none; margin-top: 2px; color: var(--text3); }
+.later .words { flex: 1; min-width: 0; color: var(--text); overflow-wrap: anywhere; white-space: pre-wrap; }
+.later:not([open]) .words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.later .helper-chip { max-width: 45%; margin: -2px 0 -2px -4px; }
+.later small { flex: none; color: var(--text3); font-size: 11px; line-height: 20px; }
+.later ul { max-height: 30vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.later li { padding-top: 0; }
+
 /* What takes the message box's place: a question, an approval, a failure or a blocked merge. When it
  * is taller than the thread, all of it scrolls from its top, so nothing is passed over unseen. */
 .composer-area:has(> :is([aria-label="Question"], [aria-label="Approval"], [aria-label="Merge"])) { flex: 0 1 auto; min-height: 0; overflow-y: auto; }

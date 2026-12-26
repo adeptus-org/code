@@ -15,6 +15,7 @@ import { failureOf, lineWords, waitingFor } from "../parts/standing"
 import { titleOf } from "../parts/words"
 import { panes, problem, stateOf } from "../thread/panes"
 import { dockKeys, type DockState } from "./keys"
+import { Later } from "./later"
 import { mergeSteps, mergingOf } from "./merging"
 import { askDock, dockHead, type DockProps, FailedDock, heldDock, heldEnter, type Lead } from "./requests"
 
@@ -123,6 +124,7 @@ export const Dock = Page.component(
       : thread.worktree?.state === "merged" ? [ui.el("div", { class: "strip", key: "strip", "data-tone": "merged" }, icon(ui, "gitMerge"),
         ui.el("strong", {}, thread.worktree.target ? "Merged into " + thread.worktree.target : "Merged"), spacer(ui), ui.el("code", {}, thread.worktree.detail ?? ""))]
       : []
+    const later = Later(ui, { key: "later", pane, thread })
     return ui.el("div", { class: "composer-area", ref: dockKeys({ pane, shows: asks, update: ui.state.update }) },
       unseen(ui, announced, true),
       ui.el("form", { id: stopping.form, method: "post", hidden: true }, ...(pane === "side" ? [threadField(ui, thread.id)] : []),
@@ -132,7 +134,7 @@ export const Dock = Page.component(
         Match.when("bar", () => HelperBar(ui, { key: "bar", thread, lead: props.lead!, asks: trouble === "question" || trouble === "approval",
           stop: stoppable ? stopButton("plain", "halt") : undefined })),
         Match.when("ask", () => askDock(ui, props, request!, request!.ask!, {
-          helper: request!.id === thread.id ? undefined : titleOf(request!.title), more: requests.length - 1, busy, said, early, quiet: ui.state.value.quiet, strip: running || waiting ? strip : [],
+          helper: request!.id === thread.id ? undefined : titleOf(request!.title), more: requests.length - 1, busy, said, early, quiet: ui.state.value.quiet, strip: [...(running || waiting ? strip : []), later],
         })),
         Match.when("failed", () => FailedDock(ui, { ...props, key: "failed" + thread.turns, reason: problem(status) || failureOf(thread), busy, early, said: said || (own ? refusalOf(replied) : "") })),
         Match.when("checking", () => ui.el("section", { class: "dock", key: "checking", "aria-label": "Merge" },
@@ -145,6 +147,7 @@ export const Dock = Page.component(
             : state === "failed" ? [setAside(ui, "alert", ["The last turn failed"], "See why", props.address())]
             : trouble === "held" ? [setAside(ui, "alert", ["Not merged"], "See why", props.address())] : []),
           ...strip,
+          later,
           Composer(ui, {
             at: pane === "main" ? "" : "side-",
             providers: props.providers,
