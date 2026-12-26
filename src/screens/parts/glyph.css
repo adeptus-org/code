@@ -1,11 +1,24 @@
 .glyph { flex: none; width: 16px; height: 16px; color: var(--accent); }
 .glyph[data-provider="codex"] { color: var(--codex); }
-.gear { display: flex; transform: rotateY(17deg) rotateX(35deg) rotate(11deg); }
+.gear { display: flex; transform: rotateY(17deg) rotateX(35deg); }
+.gear svg { transform: rotate(11deg); }
 .goggles { display: flex; }
 :is(.gear, .goggles) svg { overflow: visible; }
 [data-resting] .glyph { opacity: 0.55; }
 @media (prefers-reduced-motion: no-preference) {
   [data-moving] .goggles { animation: look 4s ease-in-out infinite alternate; }
+  /* The gear turns on its axle while that sways, each at its own pace. It starts at the end next to how it rests. */
+  [data-moving] .gear { animation: sway 4.5s cubic-bezier(0.37, 0, 0.63, 1) infinite alternate-reverse; }
+  [data-moving] .gear svg { animation: turn 4.8s linear infinite; }
+}
+@keyframes sway {
+  from { transform: rotateY(-18deg) rotateX(35deg); }
+  to { transform: rotateY(18deg) rotateX(35deg); }
+}
+/* Safari turns nothing without `from`, since both ends look the same. */
+@keyframes turn {
+  from { transform: rotate(11deg); }
+  to { transform: rotate(371deg); }
 }
 @keyframes look {
   from { transform: rotateY(-32deg) rotateX(12deg); }

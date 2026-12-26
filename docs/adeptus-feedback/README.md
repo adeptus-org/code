@@ -517,6 +517,20 @@ A test that imports only `strip.ts` fails with "Cannot read properties of undefi
 
 **Fixed in 0.8.2** ([pull request 65](https://github.com/adeptus-org/adeptus/pull/65)). `StepRow` is a keyed `Page.component` without `state`. In a production build, with a step every 40 ms, a tab with the list unfolded was 99% busy at 710 rows before and 55% now. A folded list still draws no rows.
 
+## 24. An animation fills the recording of the DevTools panel, and its count stops at 5000
+
+**Expected:** the 5000 events that the panel keeps are mostly those of the framework, and the number on its button says when there were more.
+
+**What happened:** each change of an element's style counted as an event. Two gears that a script turned on each frame added about 120 a second, so 5000 was reached in about 40 seconds and pushed out the navigations and loads. The button then says exactly "5000" for good, which was taken for a real count.
+
+**Reproduction:** a component with a `Page.ref` that sets `element.style.transform` in `requestAnimationFrame`, in a page with `adeptus({ devtools: true })`. Watch the number on the button.
+
+**How it was checked:** in 10 seconds the number rose by 1208, while `get_trace` had no new event. With Reduce Motion, which stopped the gears, it rose by about 1 a second. The cause is likely the observer in `dist/Changes.js`, which watches all attributes. That part is read, not proven.
+
+**Where:** no workaround, on `@adeptus/devtools` 0.8.2. The gears in `src/screens/parts/glyph.css` are turned by CSS now, which is better anyway.
+
+**Suggested change:** join repeated changes of the same attribute of an element, or give changes of the page a limit of their own. Show "5000+" once older events are gone.
+
 ## What worked
 
 - **The live-events guide changed the design for the better.** "Never start a job … on this GET", "start work in … a form action" and "keep prompts … out of URLs" led straight to the current shape: a form action starts the turn and redirects to `/turns/:id`, a server service owns the process, and the SSE `GET` only reads the turn's log and resumes after `Last-Event-ID`.
