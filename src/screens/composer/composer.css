@@ -39,7 +39,10 @@
 /* It ends where the buttons do, since from its own button it would run off a phone or a narrow pane. */
 .ends { position: relative; }
 .send-when > .choices { position: static; }
-.send-when > .choices > .menu { right: 0; left: auto; min-width: 0; width: min(280px, 100cqw - 64px); }
+.send-when > .choices > .menu { right: 0; left: auto; min-width: 0; width: 280px; }
+.send-when .choice { align-items: flex-start; padding-block: 7px; }
+.send-when .choice > .octicon { margin-top: 2px; }
+.send-when > .choices[open] > summary { background: var(--sunken); }
 .send-when > .send { color: var(--accent-text); }
 .send-when > .choices > summary { justify-content: center; width: 28px; padding: 0; color: var(--text2); }
 .send-when > .choices > summary > .ico { margin: 0; }
@@ -68,6 +71,14 @@
 @container box (max-width: 477.98px) or style(--phone: 1) {
   .controls:has(> .ends > .stop) > .choices > summary small, .ends > .stop > .tx { position: absolute; width: 1px; overflow: hidden; clip-path: inset(50%); }
   .ends > .stop > .ico { margin-inline: var(--edge); }
+  /* A menu would cover the text, so the choices open between the text and the buttons, and the box grows upwards. They are
+   * a row above the buttons, for which everything around them gives up its box. */
+  .controls:has(.send-when > [open]) { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); padding-top: 0; }
+  .controls:has(.send-when > [open]) :is(.ends, .send-when, .send-when > .choices), .send-when > .choices[open]::details-content { display: contents; }
+  .controls:has(.send-when > [open]) :is(.choices, .send, summary, .stop, .voice-button) { grid-row: 2; }
+  .send-when:has(> [open]) > .send { margin-right: -2px; }
+  .controls:has(.send-when > [open]) > .choices { justify-self: start; max-width: 100%; }
+  .send-when > .choices[open] > .menu { position: static; grid-row: 1; grid-column: 1 / -1; width: auto; max-width: none; margin: 0 -8px 14px; padding: 4px 8px; border-width: 1px 0; border-radius: 0; background: none; box-shadow: none; }
 }
 /* Too narrow for a model's name beside "Send after". The same for a phone is in touch.css, where the buttons are wider. */
 @container box (max-width: 290px) {
@@ -84,6 +95,8 @@
   .ends:has(> .stop) { gap: 0; }
   .ends > .stop + .voice-button { margin-left: 0; }
   .send-when > .send { padding-inline: 6px 2px; }
+  .send-when:has(> [open]) > .send { margin-right: 0; }
+  .send-when > .choices[open] > .menu { margin-inline: -4px; }
   .send-when > .choices > summary { width: 20px; }
 }
 /* On two lines it would make the empty box higher than one with a letter in it. */

@@ -5,6 +5,8 @@
   .controls .voice-button { margin-left: 0; }
   .send-when > .send, .send-when > .choices > summary { height: 44px; }
   .send-when > .choices > summary { width: 44px; }
+  .send-when .choice { padding-block: 10px; }
+  .send-when > .choices[open] > .menu { margin-bottom: 8px; }
   @container box (max-width: 343px) {
     .controls:has(> .ends > .stop) > .choices > summary { justify-content: center; width: 44px; padding: 0; }
     .controls:has(> .ends > .stop) > .choices > summary > .tx { margin: 0; }
