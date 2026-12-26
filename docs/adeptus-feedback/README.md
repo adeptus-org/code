@@ -26,7 +26,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | `ui.outlet()` draws a wrapper the guides never mention | Addressed: the core skill's `App.layout` entry names `[data-router-outlet]` |
 | A live feed can't refresh a query without reaching for router internals | Fixed in 0.8.0, item 2: `live-events.md` has the pattern, with `refresh` |
 | A `Field` around an `Input` loses `invalid` and `disabled` in the server's HTML | Fixed in 0.8.0, item 3 |
-| A drawer's `data-side` ignores the side that `render` gives | Open, item 4, with a workaround |
+| A drawer's `data-side` ignores the side that `render` gives | Fixed on Adeptus `main`, not in 0.8.1, item 4. The workaround stays until this app has it |
 | `Navigator.urlAt` gives entries of an earlier page load | Fixed in 0.8.0, item 5. The workaround is gone |
 | A component that returns the wrong kind of node is told that `state` doesn't exist | Open, item 6 |
 | A component around a control can't pass on what its content needs | Open, item 7, with a workaround |
@@ -41,7 +41,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | `invalidate` ends the load that runs, so a busy feed keeps a page from ever refreshing | Partly fixed in 0.8.0 with `refresh`, item 16. A load that hangs still needs the workaround |
 | `provides` can't start a service from the loaded data | Open, item 17 |
 | A query made from one with `staleTime: 0` is loaded without end | Open, item 18 |
-| A `Switch` can't send the form around it | Open, item 19, with a workaround |
+| A `Switch` can't send the form around it | Fixed on Adeptus `main`, not in 0.8.1, item 19. The workaround stays until this app has it |
 | `app.href` makes files import each other in a circle once a view has its own file | Open, item 20, with a second route tree instead |
 | A hot update of an app that uses `page.href` always loads the page again | Open, item 21 |
 | A page whose read hung once can't be opened any more | Open, item 22 |
@@ -118,6 +118,8 @@ d.render({ open, side: "end", onOpenChange }, () => /* Trigger, Backdrop, Viewpo
 **Where:** `src/design/drawer/drawer.ts`. The width of the window is known only in the browser, so the side can't be right in `local`. The workaround names a side there only for the drawer that never changes it, and the one CSS rule on `data-side`, in `src/design/drawer/drawer.css`, can count on it only for that drawer. The rest selects by the library's own classes.
 
 **Suggested change:** add `side` to the drawer's `sync` in the SDK. Until then, say in `Drawer`'s documentation that `data-side` follows `local`.
+
+**Fixed on Adeptus `main`** in [pull request 67](https://github.com/adeptus-org/adeptus/pull/67), after 0.8.1, as its intake thread reports. Once a release has it, drop the fixed side in `src/design/drawer/drawer.ts`. One limit stays: the server's HTML and the first frame still have the side given to `local`, or `bottom`. So check the wide drawer's first frame, also when it starts open, and keep its side in `local` if the CSS needs it there. `data-side` holds the physical side: `side: "end"` gives `right`, or `left` in a right-to-left page. The cause is in the SDK, reported as [issue 2571](https://github.com/vercel-labs/ui/issues/2571).
 
 ## 5. `Navigator.urlAt` gives entries of an earlier page load
 
@@ -431,6 +433,8 @@ ui.el("form", { method: "post" },
 **Workaround:** `src/design/switch/switch.ts` is a `Button` with `role="switch"` and `aria-checked`, which the form's action keeps up to date.
 
 **Suggested change:** a `Switch.Root` of type `submit` leaves the click alone, so that the browser sends the form, and shows what `checked` says. The skill should have an example of a switch that saves at once with a form action and `optimistic`.
+
+**Fixed on Adeptus `main`** in [pull request 66](https://github.com/adeptus-org/adeptus/pull/66), after 0.8.1, as its intake thread reports. A `Switch.Root` with `type: "submit"` and an intent sends its form by click, Enter and Space, and shows the `checked` given to `render`. Once a release has it, use it in `src/design/switch/switch.ts` in place of the `Button`, and check it without JavaScript too. The UI skill has an example.
 
 ## 20. `app.href` makes files import each other in a circle once a view has its own file
 
