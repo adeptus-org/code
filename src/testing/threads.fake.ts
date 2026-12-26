@@ -33,10 +33,8 @@ export const fakeThreads = (removed = new Set<string>(), current = thread, offli
     }),
   ),
   Plans.toLayer(() => Effect.succeed({ claude: { state: "connected" as const }, codex: { state: "missing" as const } })),
-  Log.toLayer(({ id, with: side }) => {
-    const read = (id: string | undefined) => id === undefined || removed.has(id) || (id !== current.id && id !== "b2") ? null : logOf(current).reduce(readOn, unread(id))
-    return offline("/_data/log") ? Effect.fail(new Query.TransportError({ path: "/_data/log", message: "offline" })) : Effect.succeed({ own: read(id), beside: read(side) })
-  }),
+  Log.toLayer(({ id }) => offline("/_data/log") ? Effect.fail(new Query.TransportError({ path: "/_data/log", message: "offline" }))
+    : Effect.succeed(removed.has(id) || (id !== current.id && id !== "b2") ? null : logOf(current).reduce(readOn, unread(id)))),
   Merged.toLayer(() => Effect.succeed([])),
   Actions.toLayer(() => Effect.succeed({ now: 0, acts: [] })),
   Thread.toLayer(({ id, with: side }) => offline("/_data/thread") ? Effect.fail(new Query.TransportError({ path: "/_data/thread", message: "offline" })) : Effect.succeed({

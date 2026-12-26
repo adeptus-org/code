@@ -1,4 +1,4 @@
-import { Context, Effect, Fiber, Layer, SubscriptionRef } from "effect"
+import { Context, Effect, Exit, Fiber, Layer, Scope, SubscriptionRef } from "effect"
 import { Query } from "@adeptus/core"
 import { TestClock } from "effect/testing"
 import { expect, it } from "@effect/vitest"
@@ -9,8 +9,9 @@ import { Testing } from "@adeptus/core/testing"
 import type { RefreshStatus } from "@adeptus/core/web"
 import { app } from "./app"
 import { drawing, find, paneOf, textOf } from "./testing/page.fake"
-import { fakeThreads } from "./testing/threads.fake"
-import { Log, LiveFeed, readOn, SideTurn, Turn, unread, type Entry, type TurnEvent } from "./model/turn"
+import { fakeThreads, thread } from "./testing/threads.fake"
+import { Thread } from "./model/threads"
+import { Log, LiveFeed, Opened, readOn, SideTurn, Turn, unread, type Entry, type TurnEvent } from "./model/turn"
 
 const ask = (text: string): TurnEvent => ({ _tag: "prompt", text, mode: "build", model: "opus", effort: "high" })
 const done: TurnEvent = { _tag: "done", ok: true, ms: 100 }
@@ -45,7 +46,7 @@ const served = Effect.gen(function* () {
   const read = Context.get(yield* Layer.build(fakeThreads()), Log)
   const services = Layer.merge(fakeThreads(), Layer.succeed(Log, (args, fetch) => Effect.suspend(() => {
     server.logs++
-    return Effect.andThen(Effect.sleep(server.takes), server.broken ? Effect.fail(new Query.TransportError({ path: "/_data/log", message: "500" })) : Effect.map(read(args, fetch), ({ own, beside }) => ({ own: own && { ...own, seen: server.seen }, beside })))
+    return Effect.andThen(Effect.sleep(server.takes), server.broken ? Effect.fail(new Query.TransportError({ path: "/_data/log", message: "500" })) : Effect.map(read(args, fetch), (log) => log && { ...log, seen: args.id === "a1" ? server.seen : log.seen }))
   })))
   const router = yield* Testing.router(app, { services: Layer.merge(services, Store.ports(Cache.memory)) })
   return { server, router, services }
@@ -59,7 +60,7 @@ it.effect("keeps the page before until the thread's conversation is here, also o
       yield* router.navigate("/inbox")
       // What was kept of it is old by then.
       yield* TestClock.adjust("6 seconds")
-      yield* Log.invalidate({ id: "a1", with: "b2" }).pipe(Store.provide(router.store))
+      yield* Log.invalidate({ id: "a1" }).pipe(Store.provide(router.store))
       const opening = yield* Effect.forkChild(router.navigate("/t/a1?with=b2"))
       yield* TestClock.adjust(999)
       expect((yield* router.state).screen.href, visit).toBe("/inbox")
@@ -119,6 +120,32 @@ it.effect("loads a conversation only for a visit or a change, not again and agai
     yield* router.navigate("/t/a1?step=toolu_1")
     expect((yield* router.state).screen).toMatchObject({ _tag: "Ready", href: "/t/a1?step=toolu_1" })
     yield* quiet
+  }),
+)
+
+it.effect("downloads no conversation that a pane already reads, until the pane leaves it", () =>
+  Effect.gen(function* () {
+    const { server, router } = yield* served
+    const change = Effect.all([Thread.invalidateAll, Log.invalidateAll, Opened.invalidateAll]).pipe(Store.provide(router.store), Effect.andThen(TestClock.adjust("100 millis")))
+    const shown = Effect.map(router.state, ({ screen }) => screen)
+    yield* router.navigate("/t/a1")
+    const page = yield* Scope.make()
+    const pane = Context.get(yield* Layer.buildWithScope(Turn.layer, page), Turn)
+    pane.of({ ...unread("a1"), ended: 1, seen: 7 })
+    yield* pane.watch("a1", 1)
+    const { logs } = server
+    yield* change
+    expect(yield* shown).toMatchObject({ data: { title: thread.title, log: { seen: 7 } } })
+    expect(server.logs).toBe(logs)
+    // Only the one beside is new.
+    yield* router.navigate("/t/a1?with=b2")
+    expect(yield* shown).toMatchObject({ data: { log: { seen: 7 }, beside: { log: { id: "b2", seen: 3 } } } })
+    expect(server.logs).toBe(logs + 1)
+    // Whoever left it doesn't know what came since.
+    yield* Scope.close(page, Exit.void)
+    yield* change
+    expect(yield* shown).toMatchObject({ data: { log: { seen: 3 } } })
+    expect(server.logs).toBe(logs + 3)
   }),
 )
 

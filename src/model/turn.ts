@@ -439,6 +439,10 @@ export interface TurnReader {
   readonly missing: (id: string) => Effect.Effect<boolean>
 }
 
+/** The conversations that a pane of this page reads on in, by thread. Only the browser watches, so on the server it is
+ * empty. */
+const held = new Map<string, TurnState>()
+
 // Given with the page's `provides`: leaving the page closes the scope, which stops reading
 // and closes the connection. The turn itself runs on the server until it ends or is stopped.
 const makeTurn: Effect.Effect<TurnReader, never, Scope.Scope> = Effect.gen(function* () {
@@ -446,6 +450,9 @@ const makeTurn: Effect.Effect<TurnReader, never, Scope.Scope> = Effect.gen(funct
   const nothing = makeState(unread(""))
   const reading = yield* FiberHandle.make()
   let watched: string | undefined
+  // When the panes swap their threads, the other one can hold it by now.
+  const letGo = Effect.sync(() => { if (watched !== undefined && held.get(watched) === states.get(watched)) held.delete(watched) })
+  yield* Effect.addFinalizer(() => letGo)
 
   const of: TurnReader["of"] = (log) => {
     if (!log) return nothing
@@ -474,6 +481,8 @@ const makeTurn: Effect.Effect<TurnReader, never, Scope.Scope> = Effect.gen(funct
     if (watched !== id) {
       // Stop reading the previous one first, so none of its events land in this one.
       yield* FiberHandle.clear(reading)
+      yield* letGo
+      held.set(id, state)
       for (const other of states.keys()) if (other !== id) states.delete(other)
       watched = id
     }
@@ -494,13 +503,14 @@ export class SideTurn extends Context.Service<SideTurn, TurnReader>()("harness/S
   static readonly layer = Layer.effect(SideTurn, makeTurn)
 }
 
-/** The conversations of a thread's page so far: its own, and the one beside. An open pane reads on by itself, so a newer
- * one changes nothing there. The feed expires it with its thread. Its time is for what a running turn adds, which the
- * feed doesn't tell. It can't be 0: a page is as fresh as what it was made from, so it would be loaded without end. */
+/** The conversation of thread `id` so far, or null without such a thread. It can be megabytes, so a page asks for it
+ * only when it opens the thread: from then on the pane reads on by itself. The feed expires it with its thread. Its time
+ * is for what a running turn adds, which the feed doesn't tell. It can't be 0: a page is as fresh as what it was made
+ * from, so it would be loaded without end. */
 export class Log extends Query.Service<Log>()("harness/Log", {
-  args: Thread.definition.args,
+  args: { id: Schema.String },
   staleTime: "1 second",
-  success: Schema.Struct({ own: Schema.NullOr(Reading), beside: Schema.NullOr(Reading) }),
+  success: Schema.NullOr(Reading),
   error: Query.TransportError,
 }) {}
 export const logEndpoint = Query.endpoint(Log, { path: "/_data/log" })
@@ -509,17 +519,25 @@ export const logEndpoint = Query.endpoint(Log, { path: "/_data/log" })
 export const ReadThread = Schema.Struct({ ...OpenThread.fields, log: Schema.NullOr(Reading) })
 export type ReadThread = typeof ReadThread.Type
 const panes = { ...MissingThread.fields, beside: Schema.NullOr(ReadThread) }
+/** What a pane has of thread `id`, or else what the server has. */
+const logOf = (id: string) => Effect.suspend(() => Option.match(Option.fromUndefinedOr(held.get(id)), {
+  onNone: () => Log.get({ id }),
+  onSome: (state) => Effect.succeed(state.reading()),
+}))
 
 /** All that a thread's page shows: its thread and the one beside, each with its conversation. */
 export const Opened = Query.define("harness/Opened", {
   args: Thread.definition.args,
-  staleTime: "5 seconds",
+  // As short as a conversation's, since it can be made from what a pane had when it was left.
+  staleTime: "1 second",
   // Otherwise a conversation would open at an old end, and then move.
   whenStale: "wait",
   success: Schema.Union([Schema.Struct({ ...panes, ...ReadThread.fields }), Schema.Struct(panes)]),
   error: Query.TransportError,
-  fetch: (page) => Effect.all([Thread.get(page), Log.get(page)], { concurrency: "unbounded" }).pipe(
-    Effect.map(([thread, { own, beside: log }]) => {
+  fetch: (page) => Effect.all([
+    Thread.get(page), logOf(page.id), page.with === undefined || page.with === page.id ? Effect.succeed(null) : logOf(page.with),
+  ], { concurrency: "unbounded" }).pipe(
+    Effect.map(([thread, own, log]) => {
       const beside = thread.beside && { ...thread.beside, log }
       return thread.id === null ? { ...thread, beside } : { ...thread, beside, log: own }
     }),

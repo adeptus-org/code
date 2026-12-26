@@ -365,10 +365,7 @@ const placeOf = (tree: WorkingTree["Service"], id: string, apart: boolean, branc
 export const threadServices = Layer.mergeAll(
   reads,
   Plans.toLayer(() => Effect.flatMap(Accounts, ({ read }) => Effect.all({ claude: read("claude"), codex: read("codex") }, { concurrency: 2 }))),
-  Log.toLayer(({ id, with: other }) => Effect.flatMap(Turns, ({ soFar }) => {
-    const read = (id: string | undefined) => Option.getOrElse(Option.flatMap(Option.fromUndefinedOr(id), soFar), () => Effect.succeed(null))
-    return Effect.all({ own: read(id), beside: read(other === id ? undefined : other) })
-  })),
+  Log.toLayer(({ id }) => Effect.flatMap(Turns, ({ soFar }) => Option.getOrElse(soFar(id), () => Effect.succeed(null)))),
   Actions.toLayer(({ id }) => Effect.flatMap(Turns, ({ acts }) => acts(id))),
   Layer.unwrap(Effect.gen(function* () {
     const turns = yield* Turns
