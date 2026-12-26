@@ -2,6 +2,7 @@ import { createInterface } from "node:readline"
 import { Duration, Effect, FiberHandle, Option, Queue, Schema, Stream } from "effect"
 import { claudeConnected, installed } from "./accounts.server"
 import { agentProcess, clip, resultBlocks } from "./agent.server"
+import { Mail } from "./mail.server"
 import { ranOut } from "../../model/limits"
 import { defaultOpus, pinnedModel, type Model, type Out } from "../../model/threads"
 import type { Choice, TurnEvent } from "../../model/turn"
@@ -229,9 +230,14 @@ export const toEvents = (line: string, model = ""): ReadonlyArray<TurnEvent> => 
   }
 }
 
+/** What makes the CLI take more messages while it works. It says each one back, with its ID, once the agent reads it. */
+const takesMore = ["--input-format", "stream-json", "--replay-user-messages"] as const
+const readBack = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ type: Schema.Literal("user"), isReplay: Schema.Literal(true), uuid: Schema.String })))
+
 export const claudeCommand = [
   "claude",
   "-p",
+  ...takesMore,
   "--output-format",
   "stream-json",
   "--verbose",
@@ -280,8 +286,9 @@ const plus = (a: number | undefined, b: number | undefined) => (a === undefined 
 
 /** One Claude Code turn on the signed-in subscription, in `cwd`, run by `command` with the
  * flags for its mode and model. It is done once the CLI has nothing left to wait for, not at its
- * first result. Closing the stream stops it.
- * `command`, `grace`, `linger` and `tries` are for tests, which run a stand-in for the CLI. */
+ * first result. Closing the stream stops it. It gets its `Mail` while it works.
+ * `command`, `grace`, `linger` and `tries` are for tests, which run a stand-in for the CLI. One without `takesMore` gets the
+ * prompt as plain text, and no mail. */
 export const claudeTurn = (
   prompt: string,
   cwd: string,
@@ -290,9 +297,10 @@ export const claudeTurn = (
   linger: { readonly exit: Duration.Input; readonly tasks: Duration.Input } = patience,
   extraEnv: Readonly<Record<string, string>> = {},
   tries = signInPatience,
-): Stream.Stream<TurnEvent> =>
-  Stream.callback<TurnEvent>(
+): Stream.Stream<TurnEvent, never, Mail> =>
+  Stream.callback<TurnEvent, never, Mail>(
     Effect.fnUntraced(function* (queue) {
+      const mail = yield* Mail
       const [file] = command
       const env: NodeJS.ProcessEnv = { ...process.env, ...extraEnv }
       delete env.ANTHROPIC_API_KEY
@@ -342,12 +350,34 @@ export const claudeTurn = (
       }
       const timer = yield* FiberHandle.make()
       const runTimer = yield* FiberHandle.runtime(timer)<never>()
+      // Whether the CLI still takes messages.
+      let open = takesMore.every((flag) => command.includes(flag))
+      const write = (text: string, uuid?: string) =>
+        child.stdin.write(JSON.stringify({ type: "user", ...(uuid && { uuid }), session_id: "", parent_tool_use_id: null, message: { role: "user", content: [{ type: "text", text }] } }) + "\n")
+      /** Ends what the CLI reads, so that it exits once it has nothing left to do. */
+      const close = () => {
+        if (!open) return
+        open = false
+        child.stdin.end()
+      }
+      /** Waits for what may follow a result: a background command that ends and what the agent does then, or a message that it
+       * hasn't read. */
+      const rest = () => runTimer(Effect.andThen(Effect.sleep(tasks > 0 ? linger.tasks : linger.exit), Effect.sync(() => finish(tasks))))
       createInterface({ input: child.stdout }).on("line", (line) => {
         if (finished) return
         const out = plan.add(line)
         // Its background commands have nobody left who hears how they end.
         if (out) return end(ranOut("claude", out))
+        const before = tasks
         tasks = Option.match(backgroundTasks(line), { onNone: () => tasks, onSome: (changed) => changed.tasks.length })
+        if (waiting && before > 0 && tasks === 0) rest()
+        const read = line.includes('"isReplay"') ? Option.getOrUndefined(readBack(line)) : undefined
+        const event = read && mail.read(read.uuid)
+        if (event) {
+          waiting = false
+          runTimer(Effect.void)
+          Queue.offerUnsafe(queue, event)
+        }
         if (spending.add(line)) Queue.offerUnsafe(queue, { _tag: "spent", ...spending.total() })
         for (const e of toEvents(line, model)) {
           if (e._tag === "start") model = e.model
@@ -357,7 +387,8 @@ export const claudeTurn = (
             const both = (of: "tokens" | "cached") => result === undefined ? e[of] : result[of] === undefined || e[of] === undefined ? undefined : result[of] + e[of]
             result = { ...e, ms: e.ms + (result?.ms ?? 0), turns: plus(result?.turns, e.turns), tokens: both("tokens"), cached: both("cached") }
             if (tasks > 0) Queue.offerUnsafe(queue, { _tag: "waiting", tasks })
-            runTimer(Effect.andThen(Effect.sleep(tasks > 0 ? linger.tasks : linger.exit), Effect.sync(() => finish(tasks))))
+            if (tasks === 0 && !mail.isPending()) close()
+            rest()
             continue
           }
           runTimer(Effect.void)
@@ -371,6 +402,12 @@ export const claudeTurn = (
         fail(stderr.trim() || file + " exited with code " + code)
       })
       // The prompt goes in on stdin, so one that starts with "-" is never read as a flag.
-      child.stdin.end(prompt)
+      if (!open) return void child.stdin.end(prompt)
+      write(prompt)
+      yield* mail.handOver(({ event, input }) => {
+        if (!open || finished) return false
+        write(input, event.id)
+        return true
+      })
     }),
   )

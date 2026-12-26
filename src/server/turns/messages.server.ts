@@ -16,7 +16,8 @@ const SendMessage = Tool.make("send_message", {
     "A busy thread queues the message. Do not resend a queued message. " +
     "Agents can pass at most 3 messages between threads before the user has to send the next one. " +
     "A message to a thread you created is another job for it: it doesn't count, and the result comes back to you. " +
-    "Such a thread reads it only when its turn ends, so call stop_helper first if it can't wait. " +
+    "If such a thread is at work, it reads the message at its next step and goes on with both, so send what it has to know as soon as you know it. " +
+    "Call stop_helper first only when it must not take that step. " +
     "Where helpers share a worktree, it takes its place in their line, and you are told for whom it waits.",
   parameters: Schema.Struct({
     thread: Schema.String.annotate({ description: "The id of the thread to message, from list_threads." }),

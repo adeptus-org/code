@@ -1,17 +1,18 @@
 import { createInterface } from "node:readline"
-import { type Duration, Effect, Option, Queue, Schema, Stream } from "effect"
+import { Deferred, type Duration, Effect, Option, Queue, Schema, Stream } from "effect"
 import type { Home } from "../git/worktree.server"
 import { agentProcess, clip, resultBlocks, toolsFor } from "./agent.server"
 import { codexBrowser } from "./browser.server"
 import { codexGuard, codexGuardKey } from "./guard.server"
 import { standingInstructions } from "./instructions.server"
+import { Mail } from "./mail.server"
 import { ranOut } from "../../model/limits"
 import type { Ask, Jobs, Out } from "../../model/threads"
 import type { Choice, TurnEvent } from "../../model/turn"
 
 const optionalText = Schema.optional(Schema.NullOr(Schema.String))
 const Item = Schema.Struct({
-  id: Schema.String, type: Schema.String, text: optionalText, command: optionalText, status: optionalText,
+  id: Schema.String, type: Schema.String, clientId: optionalText, text: optionalText, command: optionalText, status: optionalText,
   aggregatedOutput: optionalText, server: optionalText, tool: optionalText, arguments: Schema.optional(Schema.Unknown),
   result: Schema.optional(Schema.Unknown), changes: Schema.optional(Schema.Unknown), error: Schema.optional(Schema.Unknown),
   questions: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ title: Schema.String, options: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))) })))),
@@ -26,7 +27,7 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   error: Schema.optional(Schema.Struct({ message: Schema.String })),
   result: Schema.optional(Schema.Struct({
     account: Schema.optional(Schema.NullOr(Schema.Struct({ type: Schema.String }))),
-    thread: Schema.optional(Schema.Struct({ id: Schema.String })), model: optionalText, modelProvider: optionalText,
+    thread: Schema.optional(Schema.Struct({ id: Schema.String })), turn: Schema.optional(Schema.Struct({ id: Schema.String })), model: optionalText, modelProvider: optionalText,
     sandbox: Schema.optional(Schema.Struct({ type: Schema.String })), approvalPolicy: optionalText, approvalsReviewer: optionalText,
     rateLimits: Schema.optional(Schema.NullOr(Usages)), rateLimitsByLimitId: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Usages))),
     data: Schema.optional(Schema.Array(Schema.Struct({
@@ -134,13 +135,17 @@ const permissions = {
   full: { ask: { approvalPolicy: "never", sandbox: "danger-full-access" }, confirmed: "dangerFullAccess" },
 } as const
 
+/** The IDs of the requests that hand over a message start here. Those before are of the turn itself. */
+const firstSteer = 100
+
 /** One app-server per turn. A new process must check its login before receiving any history. */
 export const codexTurn = (
   prompt: string, choice: Choice, session: Option.Option<string>, messaging: { url: string; token: string; helper?: boolean; judges?: boolean; jobs?: Jobs; home?: Home | undefined; devtools?: string | undefined; replyTo?: ReadonlyArray<string>; env: Readonly<Record<string, string>> } | undefined,
   command?: ReadonlyArray<string>, grace?: number, cwd = process.cwd(), browser?: string,
   /** How long Codex may take to tell the hash of the hook, at each try. */
   tries: ReadonlyArray<Duration.Input> = ["15 seconds", "30 seconds"],
-): Stream.Stream<TurnEvent> => Stream.callback<TurnEvent>(Effect.fnUntraced(function* (queue) {
+): Stream.Stream<TurnEvent, never, Mail> => Stream.callback<TurnEvent, never, Mail>(Effect.fnUntraced(function* (queue) {
+  const mail = yield* Mail
   const env: NodeJS.ProcessEnv = { ...process.env, ...messaging?.env }
   delete env.OPENAI_API_KEY
   delete env.CODEX_API_KEY
@@ -184,6 +189,18 @@ export const codexTurn = (
   yield* Effect.forkScoped(Effect.delay(Effect.sync(() => {
     if (!accepted) fail("Codex did not start the turn within 45 seconds. This computer may be busy. Try again.")
   }), "45 seconds"))
+  // Codex takes a message only for the turn that runs, by its ID. It answers whether it took it, and tells of it like of any
+  // other item once the model gets it. What it doesn't take stays unread, and becomes the thread's next turn.
+  const working = Deferred.makeUnsafe<string>()
+  let steers = firstSteer
+  yield* Deferred.await(working).pipe(
+    Effect.flatMap((expectedTurnId) => mail.handOver(({ event, input }) => {
+      if (finished) return false
+      send("turn/steer", steers++, { threadId, expectedTurnId, clientUserMessageId: event.id, input: [{ type: "text", text: input, text_elements: [] }] })
+      return true
+    })),
+    Effect.forkScoped,
+  )
   child.stderr.resume()
   child.on("error", () => fail("Could not start Codex. Install the Codex CLI and sign in with ChatGPT."))
   child.on("close", () => limited ? endOut(used) : fail("Codex closed before the turn finished. Check your Codex installation and login."))
@@ -211,6 +228,7 @@ export const codexTurn = (
     if (id === 7) return endOut(result?.rateLimitsByLimitId ? Object.values(result.rateLimitsByLimitId) : result?.rateLimits ? [result.rateLimits] : used)
     if (limited) return
     if (method === "account/rateLimits/updated" && params?.rateLimits) used = [params.rateLimits]
+    if (typeof id === "number" && id >= firstSteer) return
     if (error) return fail(clip(error.message))
     if (id === 1) {
       send("initialized")
@@ -239,6 +257,7 @@ export const codexTurn = (
       startTurn()
     } else if (id === 4) {
       accepted = true
+      if (result?.turn) Deferred.doneUnsafe(working, Effect.succeed(result.turn.id))
     } else if (threadId && params?.threadId === threadId) {
       const { item, turn } = params
       if (method === "thread/tokenUsage/updated" && params.tokenUsage && accepted) {
@@ -256,6 +275,8 @@ export const codexTurn = (
         messageId = params.itemId ?? undefined
         emit({ _tag: "text", text: params.delta })
       } else if (item && (method === "item/started" || method === "item/completed")) {
+        const read = item.type === "userMessage" && item.clientId ? mail.read(item.clientId) : undefined
+        if (read) emit(read)
         const event = toolEvent(item, method === "item/completed")
         if (event) emit(event._tag === "tool" ? { ...event, ...context } : event)
         if (method === "item/completed" && item.type === "agentMessage" && item.text && messageId !== item.id) {

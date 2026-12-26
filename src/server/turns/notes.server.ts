@@ -109,4 +109,8 @@ export const jobPrompt = (from: string, text: string, worktree = false, { goals 
     : "") + `\n\n${text}` +
   (goals.length ? `\n\nGoals:\n${goals.map((goal, index) => `${index + 1}. ${goal}`).join("\n")}\nOnce you have checked that one is reached, call goal_done with its number. Leave the others, and say in your final reply what is missing.` : "") +
   (files.length ? `\n\nChange only these files and folders: ${files.join(", ")}. If the job needs a change elsewhere, ask the sender first, with send_message and needs_reply.` : "")
+/** What a helper at work gets of its commander. What it was told of its job still holds. */
+export const steerNote = (from: string, text: string) =>
+  `${agentHeader}${from}\nYour commander wrote this while you work. Take it into account from here on, also where it changes your job. Then go on with what is left: your final reply covers all of it.\n\n${text}`
+export const steered = "The helper reads this at its next step, then goes on with both. If its turn ends before that, this starts its next one. Its result arrives as your next prompt, so end your turn when you have nothing else to do. Don't wait or poll."
 export const jobSent = "The thread is working. Its result arrives as your next prompt, so end your turn when you have nothing else to do. Don't wait or poll."

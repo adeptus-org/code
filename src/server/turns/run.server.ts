@@ -1,7 +1,8 @@
-import type { Deferred, Effect, Fiber, SubscriptionRef } from "effect"
+import type { Context, Deferred, Effect, Fiber, SubscriptionRef } from "effect"
 import type { Message } from "../../model/prompt"
 import type { Choice, Entry } from "../../model/turn"
 import { lesserMode, type Limit, type StoppedBy } from "../../model/threads"
+import type { Mail } from "../agents/mail.server"
 import type { Facts } from "../git/worktree.server"
 import { type Log, promptsOf, type Request } from "./log/log.server"
 
@@ -23,7 +24,9 @@ export interface Run {
   /** A command the user approved for the newest turn, until it runs. */
   approved?: string
   /** Exists only while this thread takes messages into its turns. Stop and shutdown cancel pending work. */
-  inbox?: Array<{ prompt: string; message: Message; hops: number; mode: Choice["mode"]; parent?: string }>
+  inbox?: Array<{ readonly id: string; prompt: string; message: Message; hops: number; mode: Choice["mode"]; parent?: string }>
+  /** How the agent at work, which runs as `choice`, gets what the person writes meanwhile. */
+  mail?: { readonly choice: Choice; readonly box: Context.Service.Shape<typeof Mail> } | undefined
   /** What it hasn't read yet, while its commander stops it to have it read that at once. */
   unread?: Run["inbox"]
   /** Who is stopping it, until that is done. Nothing starts in it meanwhile. */

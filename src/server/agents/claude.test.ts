@@ -8,7 +8,8 @@ import { expect, it } from "@effect/vitest"
 import { live } from "../../testing/live.fake"
 import { createServerEntry } from "@adeptus/core/server"
 import { app } from "../../app"
-import { choiceArgs, claudeTurn, toEvents } from "./claude.server"
+import { choiceArgs, claudeTurn as turnWithMail, toEvents } from "./claude.server"
+import { Mail } from "./mail.server"
 import actions from "../turns/turn.actions.server"
 import { services } from "../../app.server"
 import { threadServices } from "../turns/threads.server"
@@ -17,6 +18,8 @@ import { WorkingTree } from "../git/tree.server"
 import { routes } from "../turns/routes.server"
 import { makeTurns, Turns } from "../turns/turns.server"
 import { messagingRoutes } from "../turns/messages.server"
+
+const claudeTurn = (...args: Parameters<typeof turnWithMail>) => Stream.provide(turnWithMail(...args), Mail.layer)
 // Lines shaped like `claude -p --output-format stream-json --verbose --include-partial-messages`
 // output, trimmed to the fields that matter.
 const lines = [
@@ -179,6 +182,38 @@ live("stays one turn while a background command runs, and goes on when it ends",
       { _tag: "waiting", tasks: 1 },
       { _tag: "start", provider: "claude", model: "m", session: "s" },
       { _tag: "text", text: "Passed" },
+      { _tag: "done", ok: true, ms: 20, turns: 2, cost: 3 },
+    ])
+  }),
+)
+
+live("goes on after a result while the CLI has a message that the agent hasn't read, and is one turn with it", () =>
+  Effect.gen(function* () {
+    const letter = { event: { _tag: "read" as const, id: "one", text: "Also this" }, input: "Note\n\nAlso this" }
+    // It gets the message while it works, reads it only after its result, and ends once its input does.
+    const events = yield* Effect.gen(function* () {
+      const mail = yield* Mail
+      yield* mail.post(letter)
+      yield* mail.post(letter)
+      return yield* Stream.runCollect(turnWithMail("hello", process.cwd(), [...fake(`
+        const got = []
+        require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+          got.push(JSON.parse(line))
+          if (got.length !== 2) return
+          const [prompt, more] = got
+          console.log(JSON.stringify({ type: "system", subtype: "init", model: prompt.message.content[0].text, session_id: "s" }))
+          ${says(result(1))}
+          setTimeout(() => {
+            console.log(JSON.stringify({ type: "user", isReplay: true, uuid: "someone else's", message: more.message }))
+            console.log(JSON.stringify({ ...more, isReplay: true }))
+            ${says(say("Both"), result(3))}
+          }, 300)
+        }).on("close", () => { if (got.length !== 2) process.exit(1) })`), "--input-format", "stream-json", "--replay-user-messages"], 200, { exit: "20 seconds", tasks: "30 seconds" }))
+    }).pipe(Effect.provide(Mail.layer), Effect.timeout("15 seconds"))
+    expect(events).toEqual([
+      { _tag: "start", provider: "claude", model: "hello", session: "s" },
+      letter.event,
+      { _tag: "text", text: "Both" },
       { _tag: "done", ok: true, ms: 20, turns: 2, cost: 3 },
     ])
   }),

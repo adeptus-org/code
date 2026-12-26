@@ -79,6 +79,10 @@ export const mergingOf = (entries: ReadonlyArray<Entry>) => {
       tries = 0
       away = false
     }),
+    Match.tag("read", () => {
+      tries = 0
+      away = false
+    }),
     Match.tag("checked", (now) => {
       checked = now
       checkedAt = began + at * 1000

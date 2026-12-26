@@ -11,8 +11,9 @@ const TurnInput = Schema.Struct({ prompt: Schema.Trim.check(Schema.isNonEmpty({ 
  * `crew` has the jobs of the new conversation as JSON. Without it, it starts with the usual ones. */
 export const start = FormAction.define({ input: Schema.Struct({ ...TurnInput.fields, crew: Schema.optional(Schema.fromJsonString(Jobs)) }), success: Schema.String, error: Schema.String })
 
-/** A follow-up, and the helper that it is about: the thread is that one's commander. */
-const FollowUp = Schema.Struct({ ...TurnInput.fields, about: Schema.optional(Schema.String) })
+/** A follow-up, and the helper that it is about: the thread is that one's commander. While a turn runs, its agent reads it at
+ * the next step, or `after` the turn. */
+const FollowUp = Schema.Struct({ ...TurnInput.fields, about: Schema.optional(Schema.String), when: Schema.optional(Schema.Literals(["now", "after"])) })
 
 /** Asks a follow-up in the thread of the page it is posted from. */
 export const reply = FormAction.define({ input: FollowUp, success: Schema.String, error: Schema.String })

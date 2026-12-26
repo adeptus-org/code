@@ -68,6 +68,8 @@ export const Composer = Page.component(
     follows: ({ status, room, picks }) => ({ start: status.form(start), reply: status.form(reply), replyBeside: status.form(replyBeside), room, picked: picks.all }),
     state: ({ at }: { readonly at: string }) => ({
       mode: null as Mode | null,
+      // Whether the next message waits for the turn that runs to end.
+      when: "now" as "now" | "after",
       // The helpers offered after an @, by what is typed of a name, and the one Enter picks.
       mention: null as { readonly typed: string; readonly active: number } | null,
       // The message that named a helper is sent, and the address still holds the name.
@@ -113,7 +115,9 @@ export const Composer = Page.component(
       mode: (mode: Mode) => ui.state.update((s) => ({ ...s, mode })),
       model: (model: Model) => picks.pick(box, { model }, props.choice),
       effort: (effort: Effort) => picks.pick(box, { effort }, props.choice),
+      when: (when: "now" | "after") => ui.state.update((s) => s.when === when ? s : { ...s, when }),
     }
+    const { when } = ui.state.value
     const textarea = () => document.getElementById(props.at + "write")?.querySelector("textarea")
     const { named } = ui.state.value
     const chosen = ui.state.value.sent ? undefined : props.about?.helper
@@ -178,7 +182,7 @@ export const Composer = Page.component(
           accepted: run._tag === "Succeeded" ? run.input.prompt : undefined,
           refused: run._tag === "Refused",
           // The one that is open keeps its name, for the next message about it.
-          sent: Effect.andThen(name(props.about?.open), chosen && !props.about?.stays ? address() : Effect.void),
+          sent: Effect.andThen(Effect.andThen(choose.when("now"), name(props.about?.open)), chosen && !props.about?.stays ? address() : Effect.void),
           about: named?.id,
           restore: ({ about, mode, model, effort }) => Effect.andThen(picks.pick(box, { model, effort }, props.choice), ui.state.update((s) => ({ ...s, mode, named: props.about?.helpers.find(({ id }) => id === about) }))),
         }),
@@ -242,7 +246,11 @@ export const Composer = Page.component(
         ui.el("div", { class: "ends", key: "ends" }, ...(props.stop !== undefined ? [
           ui.el("input", { key: "mode", type: "hidden", name: "mode", value: mode }),
           // Only once there is something to send.
-          Button(ui, { ...send, key: "send", look: "text", text: [pending ? "Sending…" : "Send", hint(ui, "↵")], attrs: props.intent }),
+          ui.el("span", { key: "send", class: "send-when" },
+            Button(ui, { ...send, look: "text", text: [pending ? "Sending…" : when === "after" ? "Send after" : "Send", hint(ui, "↵")], attrs: props.intent }),
+            choices(ui, { look: "text", label: "When it is read", group: "When it is read" },
+              choice(ui, { id: props.at + "when", name: "when", value: "now", label: "At the next step", about: "The agent reads it while it works and goes on with both.", icon: "arrowRight", chosen: when === "now", onChoose: choose.when }),
+              choice(ui, { id: props.at + "when", name: "when", value: "after", label: "When this turn ends", about: "It starts the next turn.", icon: "hourglass", chosen: when === "after", onChoose: choose.when }))),
           Button(ui, { key: "stop", id: props.at + "stop", submit: true, look: "stop", icon: "squareFill", text: ["Stop", hint(ui, "esc")], attrs: props.stop })]
           : [split(ui, "send",
             Button(ui, { ...send, look: "split", icon: mark, text: label, end: [hint(ui, "↵", true)],

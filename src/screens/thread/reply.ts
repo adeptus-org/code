@@ -24,9 +24,9 @@ export const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, bus
 }
 
 export const Reply = Page.component(
-  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ reply: turns[pane].of(log).reply, status: turns[pane].of(log).status }) },
-  (_: { readonly pane: Pane; readonly log: ReadThread["log"] }, _services, ui, { reply, status }) =>
-    drawReply(ui, reply, status._tag === "Running" || status._tag === "Connecting"),
+  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ reply: turns[pane].of(log).reply, said: turns[pane].of(log).said, status: turns[pane].of(log).status }) },
+  (_: { readonly pane: Pane; readonly log: ReadThread["log"] }, _services, ui, { reply, said, status }) =>
+    drawReply(ui, reply.slice(said.at(-1)?.parts ?? 0), status._tag === "Running" || status._tag === "Connecting"),
 )
 
 /** Under a reply that has ended: copy it, and when it came. */
@@ -46,8 +46,10 @@ const endOf = (began: number | undefined, elapsed: number) => (began === undefin
 
 /** The end of the newest turn's reply. */
 export const NewestEnd = Page.component(
-  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ status: turns[pane].of(log).status, reply: turns[pane].of(log).reply, began: turns[pane].of(log).began, elapsed: turns[pane].of(log).elapsed, history: turns[pane].of(log).history }) },
-  ({ pane }: { readonly pane: Pane; readonly log: ReadThread["log"] }, _services, ui, { status, reply, began, elapsed, history }) =>
-    ui.el("div", {}, ui.when((status._tag === "Done" || status._tag === "Failed") && reply.join("").trim() !== "", () =>
-      ReplyEnd(ui, { key: history.length, id: `${pane}-copy-${history.length}`, text: reply.join("\n\n").trim(), at: endOf(began, elapsed) }))),
+  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ status: turns[pane].of(log).status, all: turns[pane].of(log).reply, said: turns[pane].of(log).said, began: turns[pane].of(log).began, elapsed: turns[pane].of(log).elapsed, history: turns[pane].of(log).history }) },
+  ({ pane }: { readonly pane: Pane; readonly log: ReadThread["log"] }, _services, ui, { status, all, said, began, elapsed, history }) => {
+    const reply = all.slice(said.at(-1)?.parts ?? 0)
+    return ui.el("div", {}, ui.when((status._tag === "Done" || status._tag === "Failed") && reply.join("").trim() !== "", () =>
+      ReplyEnd(ui, { key: history.length, id: `${pane}-copy-${history.length}`, text: reply.join("\n\n").trim(), at: endOf(began, elapsed) })))
+  },
 )

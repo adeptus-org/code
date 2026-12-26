@@ -3,16 +3,20 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "@effect/vitest"
 import { Effect, Option, Stream } from "effect"
-import { codexTurn } from "./codex.server"
+import { codexTurn as turnWithMail } from "./codex.server"
 import { codexGuardKey } from "./guard.server"
+import { Mail } from "./mail.server"
+
+const codexTurn = (...args: Parameters<typeof turnWithMail>) => Stream.provide(turnWithMail(...args), Mail.layer)
 
 // Exercise the stdio boundary, including the order of login, permission checks and prompt delivery.
-const run = (scenario: string) => codexTurn(
+const run = (scenario: string) => Effect.provide(withMail(scenario), Mail.layer)
+const withMail = (scenario: string) => turnWithMail(
   "review", { mode: scenario === "build" || scenario === "delivery" || scenario === "unreviewed" ? "build" : scenario === "full" ? "full" : "plan", model: "gpt-6.2-sol", effort: "max" }, Option.some("saved"),
   { url: "http://localhost/api/mcp", token: "fixture", replyTo: scenario === "build" || scenario === "full" ? undefined : ["verified-sender"], env: {} },
   [process.execPath, "-e", `
     const scenario = process.argv[1]
-    let routed = false
+    let routed = false, steered
     const send = v => console.log(JSON.stringify(v))
     require('node:readline').createInterface({input:process.stdin}).on('line', line => {
       const {id, method, params} = JSON.parse(line)
@@ -51,9 +55,21 @@ const run = (scenario: string) => codexTurn(
         return result({rateLimits: week, rateLimitsByLimitId: scenario === 'out-model' ? {codex:fine, sol:own} : scenario === 'out-other' ? {codex:fine, astra:{...own, limitId:'astra', normalModelSlug:'gpt-6.3-astra'}} : {codex:week}})
       }
       if (method === 'account/rateLimits/read') process.exit(0)
+      if (method === 'turn/steer') return steered(id, params)
       if (method !== 'turn/start' || params.input[0].text !== 'review' || params.effort !== 'xhigh' || routed !== (scenario === 'delivery')) process.exit(1)
-      result({})
+      result({turn:{id:'now'}})
       const notify = (method, data) => send({method,params:{threadId:'saved', ...data}})
+      if (scenario.startsWith('steer')) return steered = (id, {threadId, expectedTurnId, clientUserMessageId, input}) => {
+        if (threadId !== 'saved' || expectedTurnId !== 'now') process.exit(1)
+        if (scenario === 'steer-late') send({id, error:{code:-32600, message:'no active turn to steer'}})
+        else {
+          send({id, result:{turnId:'now'}})
+          notify('item/completed',{item:{type:'userMessage', id:'p', content:[]}})
+          for (const at of ['started', 'completed']) notify('item/' + at,{item:{type:'userMessage', id:'u', clientId:clientUserMessageId, content:[]}})
+          notify('item/completed',{item:{type:'agentMessage', id:'r', text:'Read: ' + input[0].text}})
+        }
+        notify('turn/completed',{turn:{status:'completed', durationMs:450}})
+      }
       if (scenario.startsWith('ask')) {
         const colour = {title:'Which colour?', options:['Blue (Recommended)','Green']}
         const questions = scenario === 'ask' ? [colour] : scenario === 'ask-open' ? [{title:'Which name?', options:null}] : [colour, {title:'Which name?'}]
@@ -107,6 +123,19 @@ it.live("reports a question asked with Codex's own tool, with the option it reco
     expect(yield* asked("ask")).toEqual([text, { _tag: "ask", question: "Which colour?", recommended: "Blue", others: ["Green"] }])
     expect(yield* asked("ask-open")).toEqual([text, { _tag: "ask", question: "Which name?", recommended: "Decide this yourself.", others: [] }])
     expect(yield* asked("ask-two")).toEqual([text, { _tag: "ask", question: text.text, recommended: "Go with what you recommend for each.", others: [] }])
+  }),
+)
+
+it.live("hands over a message in the middle of a turn, and says so only once the agent has it", () =>
+  Effect.gen(function* () {
+    const event = { _tag: "read" as const, id: "one", text: "Also this" }
+    const steer = (scenario: string) => Effect.gen(function* () {
+      yield* (yield* Mail).post({ event, input: "Note: also this" })
+      return yield* withMail(scenario)
+    }).pipe(Effect.provide(Mail.layer))
+    expect(yield* steer("steer")).toEqual([expect.objectContaining({ _tag: "start" }), event, { _tag: "text-start" }, { _tag: "text", text: "Read: Note: also this" }, { _tag: "done", ok: true, ms: 450 }])
+    // One that Codex refuses stays unread, and the turn is fine.
+    expect(yield* steer("steer-late")).toEqual([expect.objectContaining({ _tag: "start" }), { _tag: "done", ok: true, ms: 450 }])
   }),
 )
 

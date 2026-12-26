@@ -33,7 +33,12 @@
 .about .helper-chip a:hover { color: var(--text); }
 .composer:has(.mentions) { position: relative; }
 .mentions { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 220px; max-width: min(320px, 100%); max-height: min(300px, 50vh); overflow-y: auto; }
-.composer:has(textarea:placeholder-shown) .ends > .send { display: none; }
+.composer:has(textarea:placeholder-shown) .ends > .send-when { display: none; }
+.send-when { display: flex; }
+/* It ends where the buttons do, since from its own button it would run off a phone or a narrow pane. */
+.ends { position: relative; }
+.send-when > .choices { position: static; }
+.send-when > .choices > .menu { right: 0; left: auto; width: 280px; }
 .composer [data-slot="field-error"] { padding: 0 16px 8px; }
 .dock .notice { padding: 0 16px 8px; }
 .dock .notice.early { padding: 10px 16px 0; }

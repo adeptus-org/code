@@ -17,8 +17,9 @@ interface Call {
 }
 const build = { mode: "build", model: "default", effort: "medium" } as const
 
-/** With `land`, builders have worktrees in name only, and that is what merges their work. */
-const setup = (idleAfter: Duration.Input = "5 minutes", land?: Worktrees["land"]) => Effect.gen(function* () {
+/** With `land`, builders have worktrees in name only, and that is what merges their work. With `steers`, the CLI takes
+ * messages while it works, reads one for each tool that `act` has it use, and exits at its result without reading more. */
+const setup = (idleAfter: Duration.Input = "5 minutes", land?: Worktrees["land"], steers = false) => Effect.gen(function* () {
   const dir = yield* Effect.acquireRelease(
     Effect.promise(() => mkdtemp(join(tmpdir(), "helpers-"))),
     (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
@@ -29,14 +30,28 @@ const setup = (idleAfter: Duration.Input = "5 minutes", land?: Worktrees["land"]
     const fs = require("node:fs"), dir = ${JSON.stringify(dir)}
     const token = JSON.parse(process.argv[process.argv.indexOf("--mcp-config") + 1]).mcpServers["adeptus-code"].headers.Authorization.slice(7)
     const say = (line) => console.log(JSON.stringify(line))
+    const steers = ${steers}, letters = []
     let prompt = ""
-    process.stdin.on("data", (c) => (prompt += c)).on("end", () => {
+    if (steers) require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+      const { uuid, message } = JSON.parse(line)
+      if (prompt) return letters.push({ uuid, message })
+      prompt = message.content[0].text
+      begin()
+    })
+    else process.stdin.on("data", (c) => (prompt += c)).on("end", () => begin())
+    const begin = () => {
       say({ type: "system", subtype: "init", model: "m", session_id: "s" })
       fs.appendFileSync(dir + "/calls", JSON.stringify({ token, prompt }) + "\\n")
-      let shown = 0
+      let shown = 0, reads = 0
       const timer = setInterval(() => {
         const acts = fs.existsSync(dir + "/" + token + ".acts") ? fs.readFileSync(dir + "/" + token + ".acts", "utf8").split("\\n").slice(0, -1) : []
         for (const line of acts.slice(shown)) console.log(line)
+        reads += acts.slice(shown).filter((line) => line.includes("tool_result")).length
+        for (; reads > 0 && letters.length > 0; reads--) {
+          const letter = letters.shift()
+          say({ type: "user", isReplay: true, ...letter })
+          fs.appendFileSync(dir + "/letters", letter.message.content[0].text + "\\n")
+        }
         shown = acts.length
         if (!fs.existsSync(dir + "/" + token)) return
         clearInterval(timer)
@@ -44,13 +59,14 @@ const setup = (idleAfter: Duration.Input = "5 minutes", land?: Worktrees["land"]
         say({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "text" } } })
         say({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: reply } } })
         say({ type: "result", is_error: !ok, duration_ms: 1, num_turns: 1 })
+        if (steers) process.exit()
       }, 10)
-    })`
+    }`
   const worktrees: Worktrees | undefined = land && {
     checks: [], land, path: () => dir, modules: () => [], open: () => Effect.succeed(dir), unfinishedMerge: () => Effect.succeedNone,
     remove: () => Effect.void, still: (use) => use, target: () => Effect.succeed("main"),
   }
-  const server = makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir, messages: true, idleAfter, worktrees })
+  const server = makeTurns({ command: [process.execPath, "-e", script, "--", ...(steers ? ["--input-format", "stream-json", "--replay-user-messages"] : [])], grace: 0, dir, messages: true, idleAfter, worktrees })
   const received = Effect.promise(async () =>
     (await readFile(calls, "utf8")).trim().split("\n").filter(Boolean).map((line): Call => JSON.parse(line)))
   /** The turn a CLI got whose prompt has `text`, waiting for the `nth` one. */
@@ -555,6 +571,97 @@ live("keeps what a person writes to a busy thread, and has its commander pass on
     yield* two.shutdown
   }), 60_000)
 
+live("gives an agent at work what the person writes at its next step, and the rest once its turn ends", () =>
+  Effect.gen(function* () {
+    const { dir, server, received, turn, finish, act } = yield* setup(undefined, undefined, true)
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const view = Option.getOrThrow(turns.open(id))
+    const queued = Effect.map(view, ({ queued }) => queued.map(({ text, soon }) => [text, soon]))
+    /** Has it read `count` messages, after which two are left. */
+    const step = (call: Call, count = 1) => Effect.repeat(act(call, "Read", { file_path: "a.ts" }), { times: count - 1 }).pipe(
+      Effect.andThen(queued.pipe(Effect.delay("10 millis"), Effect.repeat({ until: (now) => now.length === 2 }), Effect.timeout("30 seconds"))))
+
+    // What is for later, or needs another mode, model or effort, is a turn of its own.
+    yield* turns.reply(id, "Once you are done", build, undefined, true)
+    yield* turns.reply(id, "Think harder", { ...build, effort: "high" })
+    yield* turns.reply(id, "Mind the tests", build)
+    yield* turns.reply(id, "And the docs", build)
+    expect(yield* queued).toEqual([["Once you are done", undefined], ["Think harder", undefined], ["Mind the tests", true], ["And the docs", true]])
+    yield* step(lead, 2)
+    expect(yield* queued).toEqual([["Once you are done", undefined], ["Think harder", undefined]])
+    expect(yield* Effect.promise(() => readFile(join(dir, "letters"), "utf8"))).toBe("Mind the tests\nAnd the docs\n")
+    expect(yield* received).toHaveLength(1)
+
+    // It answers a question in the middle of a turn, unless it is older than that.
+    yield* turns.reply(id, "Before it", build)
+    yield* turns.ask(lead.token, { question: "Which first?", recommended: "System", others: [] })
+    yield* step(lead)
+    expect((yield* view).ask).toMatchObject({ question: "Which first?" })
+    yield* turns.reply(id, "System", build)
+    yield* step(lead)
+    expect((yield* view).ask).toBeUndefined()
+
+    // A command that waits for a yes or a no still does.
+    expect(yield* Effect.flip(turns.guard(lead.token, "git push --force origin main"))).toContain("approval")
+    yield* turns.reply(id, "Another thing", build)
+    yield* step(lead)
+    expect((yield* view).ask).toMatchObject({ command: "git push --force origin main" })
+
+    // What it hadn't read by the end starts a turn, in the order in which all of it was written.
+    yield* turns.reply(id, "Too late", build)
+    yield* finish(lead, "Done")
+    yield* finish(yield* turn("Once you are done"), "Fine")
+    yield* finish(yield* turn("Think harder"), "Fine")
+    const late = yield* turn("Too late")
+    // Nothing is read twice, also not after a Stop.
+    yield* turns.reply(id, "Stop and do this", build)
+    yield* turns.stop(id)
+    yield* finish(yield* turn("Stop and do this"), "Fine")
+    yield* settled(turns, id, "done")
+    expect(late.prompt).toBe("Too late")
+    expect((yield* received).map(({ prompt }) => prompt.split("\n").at(-1))).toEqual(["Lead", "Once you are done", "Think harder", "Too late", "Stop and do this"])
+  }), 60_000)
+
+live("gives a helper at work what its commander sends at its next step, and only once", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, finish, act } = yield* setup(undefined, undefined, true)
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const helper = yield* turns.create(lead.token, { title: "Theme switch", job: "builder", brief: "Add the switch" })
+    const work = yield* turn("Add the switch")
+    // Passed on in the middle of the turn that reads what the person wrote about the helper.
+    yield* turns.reply(id, "System goes first", build, helper.id)
+    const view = Option.getOrThrow(turns.open(id))
+    const steps = <A>(call: Call, look: Effect.Effect<A, string>, until: (seen: A) => boolean) => Effect.andThen(act(call, "Read", { file_path: "a.ts" }),
+      look.pipe(Effect.delay("10 millis"), Effect.repeat({ until }), Effect.timeout("30 seconds")))
+    yield* steps(lead, view, ({ queued }) => queued.length === 0)
+    // The crew view shows what the commander told it last, which isn't its job.
+    const told = Effect.map(Option.getOrThrow(turns.get(helper.id)), ({ pulse }) => pulse?.told?.text)
+    expect(yield* told).toBeUndefined()
+    expect(yield* turns.message(lead.token, helper.id, "Put the system option first")).toContain("reads this at its next step")
+    const passed = Effect.map(view, ({ passed }) => passed.map(({ text, state }) => [text, state]))
+    expect(yield* passed).toEqual([["Put the system option first", "waiting"]])
+    yield* steps(work, passed, ([note]) => note?.[1] === "working")
+    expect(yield* told).toBe("Put the system option first")
+
+    // One that comes too late is its next turn, and the first isn't in it.
+    yield* turns.message(lead.token, helper.id, "And test it")
+    yield* finish(work, "It is first")
+    const more = yield* turn("And test it")
+    expect(more.prompt).not.toContain("Put the system option first")
+    expect(yield* passed).toEqual([["Put the system option first", "done"], ["And test it", "working"]])
+    yield* finish(more, "It works")
+    yield* settled(turns, helper.id, "done")
+    yield* finish(lead, "Passed on")
+    const result = yield* turn(results)
+    expect(result.prompt).toContain("It is first")
+    expect(result.prompt).toContain("It works")
+    expect((yield* received).filter(({ prompt }) => !prompt.includes(results))).toHaveLength(3)
+  }), 60_000)
+
 live("keeps an agent's question for the user until they answer it, and only once", () =>
   Effect.gen(function* () {
     const { server, turn, finish } = yield* setup()
@@ -702,7 +809,7 @@ live("keeps a commander's plan, its helpers' goals and its report, and stops a h
     yield* turns.setPlan(lead.token, plan)
 
     // What it was sent and hadn't read is what it reads next. The commander hears of that turn only.
-    expect(yield* turns.message(lead.token, helper.id, "Use the shared type")).toContain("Queued")
+    expect(yield* turns.message(lead.token, helper.id, "Use the shared type")).toContain("at its next step")
     expect(yield* turns.stopHelper(lead.token, helper.id)).toContain("goes on with what you sent it before")
     const second = yield* turn("Use the shared type")
     yield* turns.goalDone(second.token, 2)

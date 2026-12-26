@@ -171,13 +171,18 @@ export const TurnEvent = Schema.Union([
   // The thread was stopped, whatever it did then: by the person, with its crew or by its commander. It
   // stays so until its next prompt. A turn that ran also ends with `failed` or `landed`.
   Schema.TaggedStruct("halted", { by: StoppedBy }),
-  // What the person wrote while the thread worked. It becomes a turn of its own once this one ends.
-  Schema.TaggedStruct("queued", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), ...Choice }),
+  // What the person wrote while the thread worked. The agent gets it at its next step, and `read` says that it did.
+  // Otherwise it becomes a turn of its own once this one ends. With `after`, it waits for that anyway.
+  Schema.TaggedStruct("queued", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), after: Schema.optional(Schema.Boolean), ...Choice }),
+  // The agent read the message `id` of that queue in the middle of its turn, and goes on with both.
+  Schema.TaggedStruct("read", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String) }),
+  // A helper read what its commander wrote, in the same way.
+  Schema.TaggedStruct("heard", { id: Schema.String, from: Message }),
 ])
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew", "begun", "worked", "aside", "verdict", "out", "unasked"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "read", "heard", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew", "begun", "worked", "aside", "verdict", "out", "unasked"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
@@ -295,6 +300,9 @@ const turnFields = {
   status: Status,
   steps: Schema.Array(Step),
   reply: Schema.Array(Schema.String),
+  /** What the agent read in the middle of it, and how many steps and parts of the reply came before. The person wrote it, or
+   * else the thread that `from` names. */
+  said: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), from: Schema.optional(Message), steps: Schema.Number, parts: Schema.Number, at: Schema.Number })),
   /** The model the CLI reported, once it has. */
   model: Schema.String,
   /** Seconds since the turn started, as of its latest step or its end. */
@@ -328,7 +336,7 @@ export type Reading = typeof Reading.Type
 
 const newTurn = {
   began: undefined, asked: { _tag: "Words", text: "" }, mode: "plan", effort: undefined, status: { _tag: "Connecting" },
-  steps: [], reply: [], model: "", elapsed: 0, landed: undefined, prompt: "", partsAtTool: 0, session: undefined, waited: 0,
+  steps: [], reply: [], said: [], model: "", elapsed: 0, landed: undefined, prompt: "", partsAtTool: 0, session: undefined, waited: 0,
 } satisfies Partial<Reading>
 /** Thread `id` before its log is read. */
 export const unread = (id: string): Reading => ({ id, seen: 0, ended: 0, history: [], costs: {}, ...newTurn })
@@ -345,12 +353,16 @@ export const readOn = (was: Reading, { at: written, event, began }: Entry): Read
   })
   switch (event._tag) {
     case "prompt": {
-      const { asked, mode, effort, status, steps, reply, model, elapsed, landed } = was
+      const { asked, mode, effort, status, steps, reply, said, model, elapsed, landed } = was
       return {
         ...now, ...newTurn, began, asked: readPrompt(event), prompt: event.text, mode: event.mode, effort: event.effort, model: event.model === "default" ? "" : event.model,
-        history: was.prompt ? [...was.history, { began: was.began, asked, mode, effort, status, steps, reply, model, elapsed, landed }] : was.history,
+        history: was.prompt ? [...was.history, { began: was.began, asked, mode, effort, status, steps, reply, said, model, elapsed, landed }] : was.history,
       }
     }
+    // What the agent wrote before stays above it, so no later step takes that as its caption.
+    case "read":
+    case "heard":
+      return { ...now, elapsed: at, partsAtTool: was.reply.length, said: [...was.said, { id: event.id, ...(event._tag === "read" ? { text: event.text, about: event.about } : { text: event.from.text, from: event.from }), steps: was.steps.length, parts: was.reply.length, at }] }
     case "begun":
       return { ...now, waited: written, began: was.began === undefined ? undefined : was.began + written * 1000 }
     case "start":
@@ -391,7 +403,7 @@ export const readOn = (was: Reading, { at: written, event, began }: Entry): Read
 }
 
 /** What of a reading the page draws. */
-const drawn = ["history", "began", "asked", "prompt", "mode", "effort", "status", "steps", "reply", "model", "elapsed"] as const
+const drawn = ["history", "began", "asked", "prompt", "mode", "effort", "status", "steps", "reply", "said", "model", "elapsed"] as const
 /** One thread in a pane. Its newest turn's parts are each their own ref, so a token redraws only the reply;
  * earlier turns sit in `history` and are drawn once. */
 export type TurnState = { readonly [K in (typeof drawn)[number]]: SubscriptionRef.SubscriptionRef<Reading[K]> } & {
@@ -405,7 +417,7 @@ const makeState = (first: Reading): TurnState => {
   const ref = <K extends (typeof drawn)[number]>(key: K) => Effect.runSync(SubscriptionRef.make(first[key]))
   const refs = {
     history: ref("history"), began: ref("began"), asked: ref("asked"), prompt: ref("prompt"), mode: ref("mode"), effort: ref("effort"),
-    status: ref("status"), steps: ref("steps"), reply: ref("reply"), model: ref("model"), elapsed: ref("elapsed"),
+    status: ref("status"), steps: ref("steps"), reply: ref("reply"), said: ref("said"), model: ref("model"), elapsed: ref("elapsed"),
   }
   return {
     ...refs,

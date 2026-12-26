@@ -67,9 +67,13 @@ export const titleOf = (entries: ReadonlyArray<Entry>) =>
   givenOf(entries) ?? promptsOf(entries)[0]?.text ?? ""
 export const nameOf = (entries: ReadonlyArray<Entry>) => titleOf(entries).split("\n")[0]!.trim()
 
+/** What the person wrote that the agent read in the middle of a turn. */
+export const readsOf = (entries: ReadonlyArray<Entry>) => entries.flatMap(({ event }) => (event._tag === "read" ? [event] : []))
+/** What its commander wrote that a helper read in the middle of a turn. */
+export const heardOf = (entries: ReadonlyArray<Entry>) => entries.flatMap(({ event }) => (event._tag === "heard" ? [event.from] : []))
 /** What the person wrote while the thread worked and it hasn't read yet, oldest first. */
 export const queuedOf = (entries: ReadonlyArray<Entry>) => {
-  const read = new Set(promptsOf(entries).map(({ queued }) => queued))
+  const read = new Set([...promptsOf(entries).map(({ queued }) => queued), ...readsOf(entries).map(({ id }) => id)])
   return entries.flatMap(({ event }) => (event._tag === "queued" && !read.has(event.id) ? [event] : []))
 }
 

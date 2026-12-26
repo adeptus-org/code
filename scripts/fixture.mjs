@@ -454,28 +454,49 @@ async function codex(out) {
     "account/read": () => ({ account: { type: "chatgpt" } }),
     "hooks/list": () => ({ data: [{ hooks: [{ key: "/<session-flags>/config.toml:pre_tool_use:0:0", currentHash: "fixture", trustStatus: "trusted", enabled: true }] }] }),
     "thread/inject_items": () => ({}),
-    "turn/start": () => ({}),
+    "turn/start": () => ({ turn: { id: "turn" } }),
+  }
+  // What the person writes while a turn runs. It reads that between two steps, as Codex does.
+  let running = false
+  const letters = []
+  const steps = async (seconds) => {
+    for (let left = seconds; left > 0; left -= 3) {
+      const item = { id: "step-" + left, type: "commandExecution", command: "sed -n 1,40p src/app.ts" }
+      say("item/started", { item: { ...item, status: "inProgress" } })
+      await new Promise((resolve) => setTimeout(resolve, Math.min(left, 3) * 1000))
+      say("item/completed", { item: { ...item, status: "completed", aggregatedOutput: "contents" } })
+      for (const { clientUserMessageId, input } of letters.splice(0)) {
+        say("item/completed", { item: { id: "said-" + clientUserMessageId, type: "userMessage", clientId: clientUserMessageId } })
+        say("item/completed", { item: { id: "heard-" + clientUserMessageId, type: "agentMessage", text: "I read this while I worked: " + input[0].text } })
+      }
+    }
   }
   const open = (params) => ({ thread: { id: threadId }, model: params.model, modelProvider: "openai", approvalPolicy: params.approvalPolicy, approvalsReviewer: params.approvalsReviewer, sandbox: { type: sandbox[params.sandbox] } })
   answers["thread/start"] = answers["thread/resume"] = open
-  for await (const line of createInterface({ input: process.stdin })) {
+  const handle = async (line) => {
     const { id, method, params } = JSON.parse(line)
-    if (id === undefined) continue
+    if (id === undefined) return
+    if (method === "turn/steer") {
+      if (!running) return out({ id, error: { code: -32600, message: "no active turn to steer" } })
+      letters.push(params)
+      return out({ id, result: { turnId: "turn" } })
+    }
     model = params?.model ?? model
     if (method === "account/rateLimits/read") {
       const until = plans.of(model)?.until
       out({ id, result: { rateLimits: { limitId: "codex", primary: { usedPercent: 100, windowDurationMins: 10080, ...(until && { resetsAt: until }) }, secondary: null } } })
-      continue
+      return
     }
     messaging = params?.config?.mcp_servers?.["adeptus-code"] ?? messaging
     out({ id, result: answers[method]?.(params) ?? {} })
-    if (method !== "turn/start") continue
+    if (method !== "turn/start") return
+    running = true
     const works = params.input[0].text.includes("Stop halfway.")
     if (works && plans.of(model)) await half()
     // What Codex says of a plan that ran out. Until when it says only when asked.
     if (plans.of(model)) {
       say("turn/completed", { turn: { status: "failed", error: { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" } } })
-      continue
+      return
     }
     if (works) whole()
     if (/\bedit beside\b/i.test(params.input[0].text)) {
@@ -484,6 +505,7 @@ async function codex(out) {
       // As its hook does before each patch. Codex itself reports nothing of one that was refused.
       await fetch(new URL("/api/guard", messaging.url), { method: "POST", headers: { ...messaging.http_headers, "content-type": "application/json" }, body: JSON.stringify({ tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Update File: src/theme.ts\n@@\n-a\n+b\n*** End Patch" } }) })
     }
+    await steps(Number(/\btake (\d+) seconds/i.exec(params.input[0].text)?.[1] ?? 0))
     const fixing = params.input[0].text.includes("Fix what kept your work from being merged")
     if (fixing) {
       const command = "git commit -am 'Give the preferences their type'"
@@ -494,16 +516,28 @@ async function codex(out) {
       say("item/completed", { item: { id: "fix", type: "commandExecution", command, status: "completed", aggregatedOutput: "1 file changed" } })
     }
     say("item/completed", { item: { id: "reply", type: "agentMessage", text: fixing ? "The saved theme now has its own type, so the type check passes." : "Done. This is the fixture's stand-in, so nothing was changed." } })
+    running = false
     say("turn/completed", { turn: { status: "completed", durationMs: 4000 } })
   }
+  createInterface({ input: process.stdin }).on("line", (line) => void handle(line))
 }
 /** Speaks each CLI's protocol for as long as the app's screens need. What it does depends on the prompt. */
 async function standIn(provider, args, ids) {
   const out = (line) => process.stdout.write(JSON.stringify(line) + "\n")
   if (provider === "claude" && args[0] === "auth") return out({ loggedIn: !plans.without("claude"), authMethod: "claude.ai", apiProvider: "firstParty" })
   if (provider === "codex") return args[0] === "login" ? plans.without("codex") ? (console.error("Not logged in"), process.exit(1)) : console.log("Logged in using ChatGPT") : codex(out)
-  let prompt = ""
-  for await (const chunk of process.stdin) prompt += chunk
+  // Its messages come as lines. It reads those after the first between two steps, or once it is done with what it did.
+  const letters = []
+  let idle = false
+  let prompt = await new Promise((resolve) => {
+    let first = true
+    process.getBuiltinModule("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+      const { uuid, message } = JSON.parse(line), text = message.content[0].text
+      if (first) return first = false, resolve(text)
+      letters.push({ uuid, message, text })
+      if (idle) void round()
+    })
+  })
   // Each session keeps what it was asked last, so one that a restart of the server cut off can do that again.
   const { existsSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs")
   const session = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : crypto.randomUUID()
@@ -523,7 +557,34 @@ async function standIn(provider, args, ids) {
     out({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } })
     if (output !== undefined) out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: output, ...(failed && { is_error: true }) }] } })
   }
-  const finish = () => out({ type: "result", is_error: false, duration_ms: 2000, num_turns: 1, usage: { input_tokens: 900, output_tokens: 100 }, total_cost_usd: 0.01 })
+  const result = () => out({ type: "result", is_error: false, duration_ms: 2000, num_turns: 1, usage: { input_tokens: 900, output_tokens: 100 }, total_cost_usd: 0.01 })
+  const hear = async () => {
+    for (const { uuid, message, text } of letters.splice(0)) {
+      out({ type: "user", isReplay: true, uuid, message })
+      const about = /wrote this about your helper .* \(thread ([\w-]+)\)/.exec(text)
+      const words = text.slice(text.lastIndexOf("\n\n") + (text.includes("\n\n") ? 2 : 1))
+      if (about) await send(about[1], words)
+      say(about ? "I passed that on." : "I read this while I worked: " + words)
+    }
+  }
+  const round = async () => {
+    idle = false
+    out({ type: "system", subtype: "init", model, session_id: session })
+    await hear()
+    await finish()
+  }
+  const finish = async () => {
+    result()
+    idle = true
+    if (letters.length > 0) await round()
+  }
+  const steps = async (seconds) => {
+    for (let left = seconds; left > 0; left -= 3) {
+      await pause(Math.min(left, 3) * 1000)
+      use("Read", { file_path: "src/app.ts" }, "1\tcontents")
+      await hear()
+    }
+  }
   const callTool = async (name, input) => {
     const config = args[args.indexOf("--mcp-config") + 1]
     const { url, headers } = JSON.parse(config).mcpServers["adeptus-code"]
@@ -536,9 +597,9 @@ async function standIn(provider, args, ids) {
     return said
   }
   const send = (thread, text) => callTool("send_message", { thread, text, needs_reply: false })
-  out({ type: "system", subtype: "init", model: args[args.indexOf("--model") + 1], session_id: session })
-  await pause(300)
   const model = args[args.indexOf("--model") + 1]
+  out({ type: "system", subtype: "init", model, session_id: session })
+  await pause(300)
   const works = prompt.includes("Stop halfway.")
   if (works && plans.of(model)) await half()
   const limit = plans.of(model)
@@ -603,7 +664,7 @@ async function standIn(provider, args, ids) {
   if (prompt.includes("call verdict once")) {
     const [, seconds = 3] = /take (\d+) seconds/.exec(prompt) ?? []
     use("Read", { file_path: "src/app.ts" }, "1\tcontents")
-    await pause(seconds * 1000)
+    await steps(Number(seconds))
     const [fails, keeps, silent] = [/\bfail\b/i, /\bkeep failing\b/i, /\bsilently\b/i].map((word) => word.test(prompt.slice(prompt.lastIndexOf("name that in your reply."))))
     if (!silent) await callTool("verdict", { pass: !fails && !keeps, text: fails || keeps ? "The title overlaps the buttons on a phone" : "Tried it at both widths, and all of it works" })
     say(keeps ? "It keeps failing." : fails ? "The title overlaps the buttons." : "I went through all of it." + (own ? " My job, in your words:\n\n" + own : ""))
@@ -688,7 +749,7 @@ async function standIn(provider, args, ids) {
     const [, seconds = 0] = /take (\d+) seconds/.exec(prompt) ?? []
     use("Read", { file_path: "src/app.ts" }, "1\tcontents")
     if (!existsSync(file)) appendFileSync(file, file + "\n")
-    await pause(seconds * 1000)
+    await steps(Number(seconds))
     execFileSync("git", ["add", file])
     execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "Add " + file])
     say("Committed " + file + " in " + process.cwd() + "." + (own ? " My job, in your words:\n\n" + own : ""))
@@ -730,10 +791,10 @@ async function standIn(provider, args, ids) {
     finish()
     return forever()
   }
-  const [, seconds] = /take (\d+) seconds/.exec(prompt) ?? []
+  const [, seconds] = /\btake (\d+) seconds/i.exec(prompt) ?? []
   if (seconds) {
     use("Read", { file_path: "src/app.ts" }, "1\tcontents")
-    await pause(seconds * 1000)
+    await steps(Number(seconds))
   }
   // "Ask me" gets a question, and any other message answers it.
   if (/\bask me\b/i.test(prompt.slice(prompt.lastIndexOf("\n\n") + 1))) {

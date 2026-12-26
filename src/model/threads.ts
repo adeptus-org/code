@@ -462,8 +462,9 @@ export const OpenThread = Schema.Struct({
   /** The jobs of its conversation's crew, which a helper shares with its commander. `usual` is whether new
    * conversations start with the same. */
   jobs: Schema.optional(Schema.Struct({ list: Jobs, usual: Schema.Boolean })),
-  /** What the person wrote while it worked, which it hasn't read yet. */
-  queued: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String) })),
+  /** What the person wrote while it worked, which it hasn't read yet. `soon` once the running agent has it, and reads it at
+   * its next step. The others wait for the turn to end. */
+  queued: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), soon: Schema.optional(Schema.Boolean) })),
 })
 export type OpenThread = typeof OpenThread.Type
 

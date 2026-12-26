@@ -40,6 +40,14 @@ export const continuation = (entries: ReadonlyArray<Entry>, provider: Provider, 
       const fromAgent = forwarded ?? (text.startsWith(agentHeader) || /^A message from (?:the agent of )?the thread "/.test(text))
       messages.push({ role: fromAgent ? "assistant" : "user", content: visible(text) })
     }),
+    Match.tag("read", ({ text }) => {
+      flush()
+      messages.push({ role: "user", content: visible(text) })
+    }),
+    Match.tag("heard", ({ from }) => {
+      flush()
+      messages.push({ role: "assistant", content: visible(from.text) })
+    }),
     Match.tag("text-start", () => { reply += "\n\n" }),
     Match.tag("text", ({ text }) => { reply += text }),
     // Never import tool arguments, raw output, diagnostics, or executable tool calls.

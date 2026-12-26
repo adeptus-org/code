@@ -1,6 +1,6 @@
 import { Effect, Match } from "effect"
 import { withBack } from "../../model/limits"
-import { backgroundCommands, type Pane, SideTurn, type Status, Turn, type TurnReader } from "../../model/turn"
+import { backgroundCommands, type Exchange, type Pane, SideTurn, type Status, Turn, type TurnReader } from "../../model/turn"
 import type { ThreadState } from "../../model/threads"
 
 /** A thread page's two turns: its own, and the one opened beside it. A component follows
@@ -22,5 +22,13 @@ export const stateOf = (status: Status): ThreadState =>
     Match.tag("Failed", ({ reason }): ThreadState => (reason.startsWith("Stopped") ? "stopped" : "failed")),
     Match.orElse((): ThreadState => "running"),
   )
+
+/** What a turn did between the messages that its agent read: up to the first, up to the next, and since the last. `said` is
+ * the message that each of them follows. */
+export const legsOf = ({ steps, reply, said }: Pick<Exchange, "steps" | "reply" | "said">) =>
+  [...said, undefined].map((next, index) => {
+    const before = said[index - 1]
+    return { said: before, steps: steps.slice(before?.steps ?? 0, next?.steps), reply: reply.slice(before?.parts ?? 0, next?.parts) }
+  })
 
 export const turnIn = (pane: Pane): Effect.Effect<TurnReader, never, Turn | SideTurn> => panes[pane]

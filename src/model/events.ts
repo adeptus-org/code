@@ -32,6 +32,8 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
     /** Whether the server merges what this turn did, which `landed` then tells. */
     let lands = false
     let asking = false
+    /** Whether that is a command to approve. */
+    let holds = false
     /** Whether its turn asked another thread something. It goes on once that answers. */
     let waiting = false
     let text = ""
@@ -78,6 +80,14 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
         asking = false
         waiting = false
       }),
+      Match.tag("read", ({ text, about }) => {
+        const answers = asking && !holds && about === undefined
+        add(at, { kind: answers ? "answered" : "asked", to: [about ?? id], text: text.slice(0, 400) })
+        if (answers) asking = false
+      }),
+      Match.tag("heard", ({ from: { thread, at, text, yours } }) => {
+        if (ids.has(thread)) found.push({ kind: yours ? "passed" : "wrote", by: thread, to: [id], at, open: { thread: id, turn }, text: text.slice(0, 400) })
+      }),
       Match.tag("asked", ({ thread, at, text }) => {
         waiting = true
         // A busy thread reads it later, and then its own log tells of it.
@@ -89,6 +99,7 @@ export const eventsOf = (members: ReadonlyArray<{ readonly id: string; readonly 
       Match.tag("tool", ({ name }) => { acted = !name.endsWith("send_message") }),
       Match.tag("ask", ({ question, command, others }) => {
         asking = true
+        holds = command !== undefined
         offered = others
         add(at, { kind: command === undefined ? "asks" : "wants", ...ended(at), text: command ?? question })
       }),

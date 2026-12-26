@@ -22,9 +22,9 @@ import { healthWords, newest, PulseBars, stripOf } from "../pulse/pulse"
 import { droppedIn, watch } from "./focus"
 import { HelperSwitch, leadLink, paneActions, placeLine, sideHead } from "./head"
 import { HelperEnd } from "./helper-end"
-import { History } from "./history"
+import { Earlier, History } from "./history"
 import { mergedInto, NewestMerges } from "./merges"
-import { Asked, drawQueued, knownOf, NewestPassed } from "./messages"
+import { Asked, knownOf, NewestPassed, Queued } from "./messages"
 import { turnIn } from "./panes"
 import { NewestEnd, Reply } from "./reply"
 import { SendBack } from "./send-over"
@@ -70,11 +70,12 @@ export const SidePane = (
       { class: "conversation", ref: followNewest({ id: thread.id, pane: "side" }) },
       History(ui, { ...props.links, log: thread.log, known: knownOf(thread), into: mergedInto(thread), target: thread.worktree?.target, helps: thread.worktree?.helps, shared: thread.worktree?.shared }),
       Asked(ui, { pane: "side", thread }),
+      Earlier(ui, { ...props.links, log: thread.log, known: knownOf(thread) }),
       ui.el("div", { class: "agent-message" }, Trace(ui, { ...props.links, log: thread.log, crewed: lead !== undefined }), Reply(ui, { pane: "side", log: thread.log }), NewestEnd(ui, { pane: "side", log: thread.log })),
       NewestPassed(ui, { pane: "side", thread }),
       ...(thread.conversation?.merges.length ? [NewestMerges(ui, { key: "merges", pane: "side", thread })] : []),
       ...(lead ? [HelperEnd(ui, { pane: "side", thread })] : crewStill(ui, thread)),
-      ...drawQueued(ui, thread),
+      Queued(ui, { pane: "side", thread }),
       ...(props.main === null || props.mainHelps ? [] : [SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, log: thread.log, otherLog: props.mainLog })]),
     ),
     ...(helps ? [] : [Dock(ui, { ...props.dock, key: thread.id, pane: "side", thread, providers: props.providers, limits: props.limits, lead: lead && props.leadAt(lead) })]),

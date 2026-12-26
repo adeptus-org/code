@@ -135,7 +135,7 @@ export const actionsOf = (entries: ReadonlyArray<Entry>, files = briefOf(entries
 export const strayedIn = (entries: ReadonlyArray<Entry>): ReadonlyArray<string> => {
   const brief = briefOf(entries)
   if (!brief?.files?.length) return []
-  const heard = entries.findLastIndex(({ event }) => event._tag === "prompt" && event.from?.some(({ thread }) => thread === brief.thread))
+  const heard = entries.findLastIndex(({ event }) => (event._tag === "prompt" && event.from?.some(({ thread }) => thread === brief.thread)) || (event._tag === "heard" && event.from.thread === brief.thread))
   return [...new Set(actionsOf(entries.slice(heard), brief.files).flatMap(({ ok, outside = [] }) => ok === false ? [] : outside))]
 }
 

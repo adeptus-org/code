@@ -29,10 +29,10 @@ import { everyThread } from "../sidebar/threads"
 import { watch } from "./focus"
 import { HeadLine, HelperSwitch, leadLink, OpenBeside, paneActions, placeLine, titleMark } from "./head"
 import { HelperEnd } from "./helper-end"
-import { History } from "./history"
+import { Earlier, History } from "./history"
 import { ThreadActions } from "./manage"
 import { mergedInto, NewestMerges } from "./merges"
-import { Asked, drawQueued, knownOf, NewestPassed } from "./messages"
+import { Asked, knownOf, NewestPassed, Queued } from "./messages"
 import { missingPane, NotLoaded } from "./missing"
 import { NewestEnd, Reply } from "./reply"
 import { SendBeside } from "./send-over"
@@ -176,6 +176,7 @@ export const threadPage = Page.define({
         { class: "conversation", key: "conversation", ref: followNewest({ id: page.params.id, pane: "main" }) },
         History(ui, { ...links("main"), log: page.data.log, known: knownOf(page.data), into: mergedInto(page.data), target: page.data.worktree?.target, helps: page.data.worktree?.helps, shared: page.data.worktree?.shared }),
         Asked(ui, { pane: "main", thread: page.data }),
+        Earlier(ui, { ...links("main"), log: page.data.log, known: knownOf(page.data) }),
         ui.el(
           "div",
           { class: "agent-message" },
@@ -186,7 +187,7 @@ export const threadPage = Page.define({
         NewestPassed(ui, { pane: "main", thread: page.data }),
         ...(page.data.conversation?.merges.length ? [NewestMerges(ui, { key: "merges", pane: "main", thread: page.data })] : []),
         ...(lead ? [HelperEnd(ui, { pane: "main", thread: page.data })] : crewStill(ui, page.data)),
-        ...drawQueued(ui, page.data),
+        Queued(ui, { pane: "main", thread: page.data }),
         ...(page.data.beside === null || leadOf(page.data.beside) ? [] : [SendBeside(ui, { from: page.params.id, to: page.data.beside.id, intent: page.intent("sendBeside"), log: page.data.log, otherLog: page.data.beside.log })]),
       ),
       ...(page.search.write === undefined ? [] : [ui.el("span", { key: "write", hidden: true, ref: startWriting() })]),

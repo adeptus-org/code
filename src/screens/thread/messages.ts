@@ -5,7 +5,7 @@ import { icon, type IconName, notMerged, spacer } from "../../design"
 import { withBack } from "../../model/limits"
 import { markdown } from "../../model/markdown"
 import type { Asked as Prompted, Due, LineNotice, Note, Notice as HealthNotice, Result, Stopped } from "../../model/prompt"
-import type { Pane, ReadThread } from "../../model/turn"
+import type { Exchange as ReadExchange, Pane, ReadThread } from "../../model/turn"
 import type { OpenThread, Passed, ThreadSummary } from "../../model/threads"
 import { helperChip } from "../composer/composer"
 import { modelName } from "../composer/models"
@@ -58,11 +58,20 @@ export const NewestPassed = Page.component(
     ui.el("div", { class: "notes-in" }, ...drawPassed(ui, knownOf(thread), prompt === "" ? thread.turns : history.length + 1)),
 )
 
-/** What the person wrote while the thread worked. It reads that once its turn ends. */
-export const drawQueued = (ui: Page.TemplateUI, { queued, crewed }: OpenThread) =>
-  queued.length === 0 ? [] : [ui.el("div", { class: "queued", key: "queued" }, ...queued.map((message) =>
-    ui.el("div", { key: message.id }, drawWords(ui, message, crewed),
-      ui.el("small", {}, icon(ui, "hourglass", { size: 12 }), crewed.length ? "Waiting for the commander" : "Waiting for this turn to end"))))]
+/** What the person wrote while the thread worked and its agent hasn't read. The conversation can know sooner than `thread`
+ * that it has. */
+export const Queued = Page.component(
+  { uses: panes, follows: (turns, { pane, thread }: { readonly pane: Pane; readonly thread: ReadThread }) => ({ said: turns[pane].of(thread.log).said }) },
+  ({ thread: { queued, crewed } }: { readonly pane: Pane; readonly thread: ReadThread }, _services, ui, { said }) =>
+    ui.el("div", { class: "queued" }, ...queued.filter(({ id }) => !said.some((read) => read.id === id)).map((message) =>
+      ui.el("div", { key: message.id }, drawWords(ui, message, crewed),
+        ui.el("small", {}, icon(ui, "hourglass", { size: 12 }), message.soon ? `The ${crewed.length ? "commander" : "agent"} reads this at its next step` : "Waiting for this turn to end")))),
+)
+
+/** What the person, or a helper's commander, wrote in the middle of a turn that `began` then, once the agent has read it. */
+export const drawSaid = (ui: Page.TemplateUI, said: ReadExchange["said"][number], known: Known, began: number | undefined) =>
+  said.from ? ui.el("div", { class: "notes-in", key: said.id }, drawNote(ui, said.from, known)) : ui.el("div", { class: "said", key: said.id }, drawWords(ui, said, known.crewed),
+    ui.el("small", {}, icon(ui, "check", { size: 12 }), ["Read", ...(began === undefined ? [] : ["at", sentAt(began + said.at * 1000)])].join(" ")))
 
 /** The name of a thread that a message came from, as a link while it exists. */
 const nameIn = (ui: Page.TemplateUI, thread: ThreadSummary | undefined, name = "A deleted thread") =>

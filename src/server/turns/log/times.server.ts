@@ -8,8 +8,8 @@ import { lastTurnEntry, type Log, turnsOf } from "./log.server"
 /** When the person last wrote what the thread has read. What they wrote while it worked is older than
  * the turn that reads it. */
 export const writtenAt = (entries: ReadonlyArray<Entry>) => {
-  const prompt = entries.findLast(({ event }) => event._tag === "prompt" && !event.forwarded)
-  const id = prompt?.event._tag === "prompt" ? prompt.event.queued : undefined
+  const prompt = entries.findLast(({ event }) => event._tag === "read" || (event._tag === "prompt" && !event.forwarded))
+  const id = prompt?.event._tag === "prompt" ? prompt.event.queued : prompt?.event._tag === "read" ? prompt.event.id : undefined
   const index = id === undefined ? -1 : entries.findIndex(({ event }) => event._tag === "queued" && event.id === id)
   const began = entries.slice(0, Math.max(0, index)).findLast(({ event }) => event._tag === "prompt")?.began
   return began === undefined ? prompt?.began ?? 0 : began + entries[index]!.at * 1000
