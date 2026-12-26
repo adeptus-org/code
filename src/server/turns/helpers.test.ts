@@ -657,6 +657,8 @@ live("gives a helper at work what its commander sends at its next step, and only
     yield* finish(work, "It is first")
     const more = yield* turn("And test it")
     expect(more.prompt).not.toContain("Put the system option first")
+    // Its CLI has the prompt a moment before the log says that the turn started.
+    yield* passed.pipe(Effect.delay("10 millis"), Effect.repeat({ until: (notes) => notes[1]?.[1] === "working" }), Effect.timeout("30 seconds"))
     expect(yield* passed).toEqual([["Put the system option first", "done"], ["And test it", "working"]])
     yield* finish(more, "It works")
     yield* settled(turns, helper.id, "done")
