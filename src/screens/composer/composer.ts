@@ -1,7 +1,7 @@
 import { Effect, Match, Option } from "effect"
 import { Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { Button, choice, choices, hint, icon, notice, radio, split, TextField } from "../../design"
-import type { Pane } from "../../model/turn"
+import type { Pane, When } from "../../model/turn"
 import { Effort, type HelperName, type Limits, type Mode, Model, type OpenThread, providerOf, type Providers } from "../../model/threads"
 import { VoiceBar, VoiceButton } from "../voice/voice"
 import { type Intent, reply, replyBeside, start } from "../parts/actions"
@@ -76,8 +76,8 @@ export const Composer = Page.component(
     follows: ({ status, room, picks }) => ({ start: status.form(start), reply: status.form(reply), replyBeside: status.form(replyBeside), room, picked: picks.all }),
     state: ({ at }: { readonly at: string }) => ({
       mode: null as Mode | null,
-      // Whether the next message waits for the turn that runs to end.
-      when: "now" as "now" | "after",
+      // Whether the next message waits for the turn that runs to end, or for the helper that it names to be done.
+      when: "now" as When,
       // The helpers offered after an @, by what is typed of a name, and the one Enter picks.
       mention: null as { readonly typed: string; readonly active: number } | null,
       // The message that named a helper is sent, and the address still holds the name.
@@ -123,19 +123,22 @@ export const Composer = Page.component(
       mode: (mode: Mode) => ui.state.update((s) => ({ ...s, mode })),
       model: (model: Model) => picks.pick(box, { model }, props.choice),
       effort: (effort: Effort) => picks.pick(box, { effort }, props.choice),
-      when: (when: "now" | "after") => ui.state.update((s) => s.when === when ? s : { ...s, when }),
+      when: (when: When) => ui.state.update((s) => s.when === when ? s : { ...s, when }),
     }
     // The agent at work can't change its mode, model or effort, so what needs another waits for the next turn.
     const runs = runsNext(undefined, props.choice)
     const apart = mode !== props.choice.mode ? "This turn runs in another mode, so yours is the next one."
       : model !== runs.model || effort !== runs.effort ? `This turn runs on ${modelName(runs.model)} with ${effortLabel(runs.effort).toLowerCase()} effort, so yours is the next one.` : undefined
-    const when = apart ? "after" : ui.state.value.when
     const reader = props.thread?.crewed.length ? "commander" : "agent"
     const textarea = () => document.getElementById(props.at + "write")?.querySelector("textarea")
     const { named } = ui.state.value
     const chosen = ui.state.value.sent ? undefined : props.about?.helper
     // By its name now: it can be renamed while it is named here.
     const helper = chosen ?? props.about?.helpers.find(({ id }) => id === named?.id) ?? named
+    // The choices are about the work of the helper that is named, while it has some.
+    const works = helper?.state === "running" ? helper : undefined
+    const last = works && !apart ? "done" : "after"
+    const when = apart || ui.state.value.when !== "now" ? last : "now"
     // `nameOpen` runs on every draw, and a new state draws again, so both keep the state when nothing changed.
     const name = (named: HelperName | undefined) => ui.state.update((s) => s.named?.id === named?.id ? s : { ...s, named })
     const opened = (writing: boolean) => ui.state.update((s) => {
@@ -260,10 +263,10 @@ export const Composer = Page.component(
           ui.el("input", { key: "mode", type: "hidden", name: "mode", value: mode }),
           // Only once there is something to send.
           ui.el("span", { key: "send", class: "send-when" },
-            Button(ui, { ...send, look: "text", text: pending ? "Sending…" : when === "after" ? "Send after" : "Send", attrs: props.intent }),
+            Button(ui, { ...send, look: "text", text: pending ? "Sending…" : when === "now" ? "Send" : "Send after", attrs: props.intent }),
             choices(ui, { look: "text", label: "When it is read", group: "When it is read" },
-              ...(apart ? [] : [choice(ui, { id: props.at + "when", name: "when", value: "now", label: "At the next step", about: `The ${reader} reads it while it works and goes on with both.`, icon: "arrowRight", chosen: when === "now", onChoose: choose.when })]),
-              choice(ui, { id: props.at + "when", name: "when", value: "after", label: "When this turn ends", about: apart ?? "It starts the next turn.", icon: "hourglass", chosen: when === "after", onChoose: choose.when }))),
+              ...(apart ? [] : [choice(ui, { id: props.at + "when", name: "when", value: "now", label: "At the next step", about: works === undefined ? `The ${reader} reads it while it works and goes on with both.` : `${titleOf(works.title)} reads it ${works.waiting ? "when it starts, with its work." : "while it works and goes on with both."}`, icon: "arrowRight", chosen: when === "now", onChoose: choose.when })]),
+              choice(ui, { id: props.at + "when", name: "when", value: last, label: last === "done" ? "When it's done" : "When this turn ends", about: apart ?? (works ? `${titleOf(works.title)} reads it after its work.` : "It starts the next turn."), icon: "hourglass", chosen: when !== "now", onChoose: choose.when }))),
           Button(ui, { key: "stop", id: props.at + "stop", submit: true, look: "stop", icon: "squareFill", text: ["Stop", hint(ui, "esc")], attrs: props.stop })]
           : [split(ui, "send",
             Button(ui, { ...send, look: "split", icon: mark, text: label, end: [hint(ui, "↵", true)],

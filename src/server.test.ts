@@ -61,6 +61,14 @@ it.effect("follows a message about a helper until that has read it, with a card 
       ["five", "Theme switch never read this"], ["six", "Docs never read this"], ["own", "Read"], ["seven", "The commander passes this on at its next step"],
     ])
     expect(conversation.match(/Words for \w+/g)).toEqual(["Words for four"])
+    // While a helper that is named has work, the choices of Send are about that. Else they are about the commander's.
+    const menu = (about: string) => Effect.map(Effect.flatMap(server.fetch("/t/a1?about=" + about), (response) => Effect.promise(() => response.text())), (html) => {
+      const choices = html.slice(html.indexOf('class="send-when"'))
+      return [...choices.slice(0, choices.indexOf('value="stop"')).matchAll(/value="(now|after|done)".*?<\/label>/gs)].map(([label, value]) => [value, label.replace(/^[^>]*>/, "").replace(/<!--.*?-->|<svg.*?<\/svg>/gs, "").replace(/<[^>]*>/g, "|").replace(/\|+/g, "|")])
+    })
+    expect(yield* menu("theme")).toEqual([["now", "|At the next step|Theme switch reads it while it works and goes on with both.|"], ["done", "|When it's done|Theme switch reads it after its work.|"]])
+    expect((yield* menu("line"))[0]).toEqual(["now", "|At the next step|Settings tests reads it when it starts, with its work.|"])
+    expect(yield* menu("halted")).toEqual([["now", "|At the next step|The commander reads it while it works and goes on with both.|"], ["after", "|When this turn ends|It starts the next turn.|"]])
   }),
 )
 

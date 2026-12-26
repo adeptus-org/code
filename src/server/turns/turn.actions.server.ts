@@ -34,9 +34,9 @@ export default [
   // each is bound to its contract by name.
   // A follow-up stays on the page it was sent from, so a thread open beside stays open.
   ServerActions.bind(threadPage, "reply", reply, ({ input: { prompt, about, when, ...choice }, params }) =>
-    Effect.flatMap(Turns, (turns) => turns.reply(params.id, prompt, choice, about, when === "after"))),
+    Effect.flatMap(Turns, (turns) => turns.reply(params.id, prompt, choice, about, when))),
   ServerActions.bind(threadPage, "replyBeside", replyBeside, ({ input: { thread, prompt, about, when, ...choice } }) =>
-    Effect.flatMap(Turns, (turns) => turns.reply(thread, prompt, choice, about, when === "after"))),
+    Effect.flatMap(Turns, (turns) => turns.reply(thread, prompt, choice, about, when))),
   ServerActions.bind(threadPage, "stopBeside", stopBeside, ({ input }) => Effect.flatMap(Turns, (turns) => turns.stop(input.thread)), { fields: ["thread", "turns"] }),
   ServerActions.bind(threadPage, "answer", answer, ({ input }) =>
     Effect.flatMap(Turns, (turns) => turns.answer(input.thread, input.question, input.prompt, input.command)), { fields: ["thread", "at"] }),

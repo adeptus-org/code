@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { FormAction } from "@adeptus/core"
-import { Choice } from "../../model/turn"
+import { Choice, When } from "../../model/turn"
 import { CommitRefused, Effort, Jobs, Model, NothingToCommit, Provider } from "../../model/threads"
 
 /** A prompt and how to run it: the composer's mode and model. */
@@ -12,8 +12,8 @@ const TurnInput = Schema.Struct({ prompt: Schema.Trim.check(Schema.isNonEmpty({ 
 export const start = FormAction.define({ input: Schema.Struct({ ...TurnInput.fields, crew: Schema.optional(Schema.fromJsonString(Jobs)) }), success: Schema.String, error: Schema.String })
 
 /** A follow-up, and the helper that it is about: the thread is that one's commander. While a turn runs, its agent reads it at
- * the next step, or `after` the turn. */
-const FollowUp = Schema.Struct({ ...TurnInput.fields, about: Schema.optional(Schema.String), when: Schema.optional(Schema.Literals(["now", "after"])) })
+ * the next step, or `after` the turn. With `done`, the helper reads it after its work. */
+const FollowUp = Schema.Struct({ ...TurnInput.fields, about: Schema.optional(Schema.String), when: Schema.optional(When) })
 
 /** Asks a follow-up in the thread of the page it is posted from. */
 export const reply = FormAction.define({ input: FollowUp, success: Schema.String, error: Schema.String })

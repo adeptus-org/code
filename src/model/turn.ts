@@ -18,6 +18,10 @@ export interface Choice {
   readonly model: Model
   readonly effort: Effort
 }
+/** When what a person writes to an agent at work is read: at its next step, `after` its turn, or, for one about a helper, once
+ * that is `done` with its work. */
+export const When = Schema.Literals(["now", "after", "done"])
+export type When = typeof When.Type
 
 const kept = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("")))
 
@@ -172,8 +176,9 @@ export const TurnEvent = Schema.Union([
   // stays so until its next prompt. A turn that ran also ends with `failed` or `landed`.
   Schema.TaggedStruct("halted", { by: StoppedBy }),
   // What the person wrote while the thread worked. The agent gets it at its next step, and `read` says that it did.
-  // Otherwise it becomes a turn of its own once this one ends. With `after`, it waits for that anyway.
-  Schema.TaggedStruct("queued", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), after: Schema.optional(Schema.Boolean), ...Choice }),
+  // Otherwise it becomes a turn of its own once this one ends. With `after`, it waits for that anyway. With `done`, it waits
+  // until the helper that it is about is done with its work.
+  Schema.TaggedStruct("queued", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), after: Schema.optional(Schema.Boolean), done: Schema.optional(Schema.Boolean), ...Choice }),
   // The agent read the message `id` of that queue in the middle of its turn, and goes on with both.
   Schema.TaggedStruct("read", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String) }),
   // What its commander wrote to a helper that was busy. It reads it at its next step, or as its next turn, also after a

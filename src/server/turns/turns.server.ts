@@ -21,7 +21,7 @@ import { jobLines, standingInstructions } from "../agents/instructions.server"
 import { sameStep } from "../../model/plan"
 import { agentHeader, exchangesOf, namedIn, readPrompt, withOwnWords, withoutOwnWords, type Message, type Notice, type Result } from "../../model/prompt"
 import { calledOf, doingNow } from "../../model/step"
-import { backgroundCommands, readOn, terminal, unread, type Choice, type Entry, type TurnEvent } from "../../model/turn"
+import { backgroundCommands, readOn, terminal, unread, type Choice, type Entry, type TurnEvent, type When } from "../../model/turn"
 import { defaultEffort, Jobs, lesserMode, Limits, pinnedModel, providerOf, type Ask, type Conversation, type CrewView, type HelperName, type InLine, type Limit, type Model, type OpenThread, type Passed, type PlanStates, type PlanStep, type Pulses, type StoppedBy, type ThreadSummary, type Worktree } from "../../model/threads"
 import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Survey, type Worktrees } from "../git/worktree.server"
 import { conversationIn, decodeEntry, encodeEntry, givenOf, heardOf, intoOf, isAside, isShared, lastReply, lastTurnEntry, leadOf, type Log, nameOf, ownChoice, parentOf, postedOf, type Prompt, promptsOf, queuedOf, readsOf, replyParts, type Request, titleOf, turnsOf } from "./log/log.server"
@@ -826,9 +826,19 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
     const newsOf = (id: string, run: Run) => [goOnTurn, keptTurn, fixTurn, stopTurn, delivery, checkTurn, lineTurn, failsAsked, dueTurn, unansweredTurn, noticeTurn].reduce<Effect.Effect<Option.Option<Request>, string>>(
       (before, next) => Effect.flatMap(before, (found) => Option.isSome(found) ? Effect.succeed(found) : next(id, run)), Effect.succeedNone)
 
+    /** Whether a helper still has work to do, also when it rests until an answer comes or its plan is back. */
+    const hasWork = (run: Run, log: Log) => run.claimed === true || run.halting !== undefined || stateOf(log) === "running" || isParked(log.entries) || isBack(log.entries) ||
+      (!isStopped(log.entries) && (postedOf(log.entries).length > 0 || waitsOf(log.entries).length > 0 || askOf(log.entries) !== undefined))
+    /** What the person wrote to the thread with `entries` and it can have now: not what waits until a helper is done. */
+    const readyOf = Effect.fnUntraced(function* (entries: ReadonlyArray<Entry>) {
+      return yield* Effect.filter(queuedOf(entries), ({ done, about }) => {
+        const helper = done && about !== undefined ? runs.get(about) : undefined
+        return helper === undefined ? Effect.succeed(true) : Effect.map(current(helper), (log) => !hasWork(helper, log))
+      })
+    })
     /** The turn for what the person wrote first while thread `run` worked. */
-    const nextQueued = (run: Run) => Effect.map(current(run), ({ entries }) =>
-      Option.map(Option.fromUndefinedOr(queuedOf(entries)[0]), ({ id, text, about, mode, model, effort }): Request => ({ prompt: text, choice: { mode, model, effort }, hops: 0, queued: id, about })))
+    const nextQueued = (run: Run) => Effect.map(Effect.flatMap(current(run), ({ entries }) => readyOf(entries)), (ready) =>
+      Option.map(Option.fromUndefinedOr(ready[0]), ({ id, text, about, mode, model, effort }): Request => ({ prompt: text, choice: { mode, model, effort }, hops: 0, queued: id, about })))
 
     /** What a commander is told of a message that is `about` one of its helpers. */
     const aboutNote = Effect.fnUntraced(function* (about: string | undefined) {
@@ -845,7 +855,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const { mail } = run
       if (mail === undefined) return
       const { mode, model, effort } = mail.choice
-      for (const { id, text, about, after, ...how } of queuedOf((yield* current(run)).entries)) {
+      for (const { id, text, about, after, ...how } of yield* readyOf((yield* current(run)).entries)) {
         if (after || mail.box.isPosted(id) || how.mode !== mode || pinnedModel(how.model) !== pinnedModel(model) || how.effort !== effort) continue
         yield* mail.box.post({ event: { _tag: "read", id, text, about }, input: [...(yield* aboutNote(about)), text].join("\n\n") })
       }
@@ -927,6 +937,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       if (cutOf(entries)) parked.add(id)
       const parent = parentOf(entries)
       if (lead !== undefined) yield* goOn(lead)
+      // A commander at work can now have what waited for this helper to be done.
+      const leading = parent === undefined ? undefined : runs.get(parent)
+      if (leading) yield* deliver(leading)
       if (parent) yield* wake(parent)
       yield* Effect.forEach(askersOf(entries, unread), wake, { discard: true })
       yield* wake(id)
@@ -1873,8 +1886,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       helper ? Effect.fail("Only its commander gives this thread instructions. Write to the commander instead.") : Effect.void)
 
     /** A person's follow-up, which may be `about` one of the thread's helpers. While the thread is
-     * busy it waits in the log, so a restart keeps it. The agent at work gets it at once, unless it is for `after` the turn. */
-    const reply = Effect.fn("Turns.reply")(function* (id: string, prompt: string, choice: Choice, about?: string, after = false) {
+     * busy it waits in the log, so a restart keeps it. The agent at work gets it at once, unless it is for `after` the turn, or for
+     * when the helper is `done`. */
+    const reply = Effect.fn("Turns.reply")(function* (id: string, prompt: string, choice: Choice, about?: string, when: When = "now") {
       yield* refuseHelper(id)
       const run = runs.get(id)
       if (run === undefined || run.removed || retired) return yield* follow(id, prompt, choice)
@@ -1882,14 +1896,14 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       if (about !== undefined && !(runs.has(about) && log.entries.some(({ event }) => event._tag === "child" && event.thread === about)))
         return yield* Effect.fail("That helper was deleted. Remove its name to send this to the commander alone.")
       const queue = Effect.gen(function* () {
-        yield* append(id, run, { _tag: "queued", id: crypto.randomUUID(), text: prompt, about, ...(after && { after }), ...choice })
+        yield* append(id, run, { _tag: "queued", id: crypto.randomUUID(), text: prompt, about, ...(when === "after" && { after: true }), ...(when === "done" && about !== undefined && { done: true }), ...choice })
         yield* deliver(run)
         yield* changed
         // The turn may have ended just before this was written.
         yield* wake(id)
         return id
       })
-      if (run.claimed || run.halting || stateOf(log) === "running" || queuedOf(log.entries).length > 0) return yield* queue
+      if (when === "done" || run.claimed || run.halting || stateOf(log) === "running" || (yield* readyOf(log.entries)).length > 0) return yield* queue
       // Another message can take the thread between that look and this one's turn.
       return yield* Effect.catch(follow(id, prompt, choice, { hops: 0, about }), (reason) => run.claimed || run.halting ? queue : Effect.fail(reason))
     })
@@ -1990,6 +2004,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       yield* changed
       // A commander hears that its helper was stopped, and what the person wrote meanwhile goes on.
       const lead = helper ? parentOf(entries) : undefined
+      const leading = lead === undefined ? undefined : runs.get(lead)
+      if (leading) yield* deliver(leading)
       if (lead !== undefined) yield* wake(lead)
       yield* wake(id)
     })
@@ -2235,7 +2251,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         exchanges: exchangesOf(id, (thread) => asked.get(thread) ?? [], entries.flatMap(({ event }) => event._tag === "asked" ? [event] : [])),
         asking: requestsOf(helpers.flat()),
         jobs: { list: jobs, usual: sameJobs(jobs, yield* usualJobs) },
-        crewed, line, passed, queued: queuedOf(entries).map(({ id, text, about }) => ({ id, text, about, soon: run.mail?.box.isPosted(id) || undefined })),
+        crewed, line, passed, queued: queuedOf(entries).map(({ id, text, about, done }) => ({ id, text, about, done, soon: run.mail?.box.isPosted(id) || undefined })),
       }
     }))
 

@@ -588,7 +588,7 @@ live("gives an agent at work what the person writes at its next step, and the re
       Effect.andThen(queued.pipe(Effect.delay("10 millis"), Effect.repeat({ until: (now) => now.length === 2 }), Effect.timeout("30 seconds"))))
 
     // What is for later, or needs another mode, model or effort, is a turn of its own.
-    yield* turns.reply(id, "Once you are done", build, undefined, true)
+    yield* turns.reply(id, "Once you are done", build, undefined, "after")
     yield* turns.reply(id, "Think harder", { ...build, effort: "high" })
     yield* turns.reply(id, "Mind the tests", build)
     yield* turns.reply(id, "And the docs", build)
@@ -675,6 +675,47 @@ live("gives a helper at work what its commander sends at its next step, and only
     expect(result.prompt).toContain("It is first")
     expect(result.prompt).toContain("It works")
     expect((yield* received).filter(({ prompt }) => !prompt.includes(results))).toHaveLength(3)
+  }), 60_000)
+
+live("gives a commander what is for after a helper's work once that is over, at its next step or as a turn", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, finish, act } = yield* setup(undefined, undefined, true)
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const theme = yield* turns.create(lead.token, { title: "Theme switch", job: "builder", brief: "Add the switch" })
+    const icons = yield* turns.create(lead.token, { title: "Icons", job: "builder", brief: "Draw the icons" })
+    const work = yield* turn("Add the switch")
+    const drawing = yield* turn("Draw the icons")
+    const view = Option.getOrThrow(turns.open(id))
+    const queued = Effect.map(view, ({ queued }) => queued.map(({ text, soon, done }) => [text, soon, done]))
+    yield* turns.reply(id, "Then document it", build, theme.id, "done")
+    yield* turns.reply(id, "Then compress them", build, icons.id, "done")
+    expect(yield* queued).toEqual([["Then document it", undefined, true], ["Then compress them", undefined, true]])
+
+    // The commander still works when the first is done, so it reads that at its next step.
+    yield* finish(work, "Switch added")
+    yield* settled(turns, theme.id, "done")
+    yield* queued.pipe(Effect.delay("10 millis"), Effect.repeat({ until: ([first]) => first?.[1] === true }), Effect.timeout("30 seconds"))
+    expect(yield* queued).toEqual([["Then document it", true, true], ["Then compress them", undefined, true]])
+    yield* act(lead, "Read", { file_path: "a.ts" })
+    yield* queued.pipe(Effect.delay("10 millis"), Effect.repeat({ until: (now) => now.length === 1 }), Effect.timeout("30 seconds"))
+
+    // The other keeps waiting while the commander gets results and rests. What the person writes meanwhile goes first.
+    yield* finish(lead, "Started two")
+    yield* finish(yield* turn(results), "Noted")
+    yield* settled(turns, id, "done")
+    expect(yield* queued).toEqual([["Then compress them", undefined, true]])
+    yield* turns.reply(id, "How is it going?", build)
+    yield* finish(yield* turn("How is it going?"), "Well")
+    yield* settled(turns, id, "done")
+    expect((yield* received).filter(({ prompt }) => prompt.includes("Then compress them"))).toEqual([])
+    yield* finish(drawing, "Icons drawn")
+    const then = yield* turn("Then compress them")
+    expect(then.prompt).toContain(`your helper "Icons" (thread ${icons.id})`)
+    yield* turns.message(then.token, icons.id, "Then compress them")
+    yield* turn("Then compress them", 2)
+    expect((yield* view).passed).toMatchObject([{ thread: icons.id, changed: false }])
   }), 60_000)
 
 live("keeps an agent's question for the user until they answer it, and only once", () =>
