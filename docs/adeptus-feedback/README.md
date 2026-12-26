@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Sixteen findings are open: items 1, 6 to 17 and 20 to 22. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, and items 4, 18, 19 and 23 in 0.8.2, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Sixteen findings are open: items 1, 6 to 17 and 20 to 22. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, and items 4, 18, 19 and 23 in 0.8.2, which this app uses. Item 24 is fixed on Adeptus `main`, for the release after 0.8.2. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -46,6 +46,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | A hot update of an app that uses `page.href` always loads the page again | Open, item 21 |
 | A page whose read hung once can't be opened any more | Open, item 22 |
 | A component that follows a service describes its whole list again on every change | Fixed in 0.8.2, item 23. The app uses it |
+| An animation fills the recording of the DevTools panel, and its count stops at 5000 | Fixed on Adeptus `main`, item 24. Not in 0.8.2 |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -421,7 +422,7 @@ const Opened = Query.define("Opened", {
 - A page or query made from a query whose answer is `no-store`.
 - Two parts of one screen, such as a page's query and one of its resources, that read the same query when it is never fresh (`staleTime: 0` or `no-cache`).
 
-`Log` is neither: its answer can be stored, and only `Opened` reads it, once for each thread. With the IndexedDB cache one gap also remains, to be fixed in [pull request 70](https://github.com/adeptus-org/adeptus/pull/70): after a reload that failed, later changes to the inner query don't reach the page until it is opened again.
+`Log` is neither: its answer can be stored, and only `Opened` reads it, once for each thread. With the IndexedDB cache one gap also remains in 0.8.2, fixed on Adeptus `main` in [pull request 70](https://github.com/adeptus-org/adeptus/pull/70): after a reload that failed, later changes to the inner query don't reach the page until it is opened again.
 
 ## 19. A `Switch` can't send the form around it
 
@@ -530,6 +531,8 @@ A test that imports only `strip.ts` fails with "Cannot read properties of undefi
 **Where:** no workaround, on `@adeptus/devtools` 0.8.2. The gears in `src/screens/parts/glyph.css` are turned by CSS now, which is better anyway.
 
 **Suggested change:** join repeated changes of the same attribute of an element, or give changes of the page a limit of their own. Show "5000+" once older events are gone.
+
+**Fixed on Adeptus `main`** ([pull request 71](https://github.com/adeptus-org/adeptus/pull/71)), not in 0.8.2. By its own measurement, two elements animated for 10 seconds add 3 rows instead of 1203, and the button says "5000+" with a tooltip on what it counts. Not tried in this app yet. `get_trace` never lost events to this, because it reads a list of its own.
 
 ## What worked
 
