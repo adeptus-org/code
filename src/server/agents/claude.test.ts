@@ -409,7 +409,7 @@ live("gives a page what a step comes to, and the step's texts only at its own ad
     const page = (search: string) => Effect.promise(async () => (await entry.render(new Request(local + "/t/" + id + search), template)).text())
     const [folded, open] = [yield* page(""), yield* page("?step=t1")]
     for (const text of [from, to, answer]) expect([folded.includes(text), open.includes(text)]).toEqual([false, true])
-    expect(yield* page("?step=t2")).toContain("This thread has no such step.")
+    expect(yield* page("?step=t2")).toContain(">This thread has no such step.<")
   }),
 )
 

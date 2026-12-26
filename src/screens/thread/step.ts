@@ -40,7 +40,7 @@ export const StepInspector = Page.component(
     const { texts } = props
     const info = step && describeStep({ name: step.name, state: step.state, detail: texts?.detail ?? step.label, input: texts?.input ?? "", output: texts?.output })
     // A turn that runs can still come to a step that isn't found yet.
-    const reading = [status, sideStatus].some(({ _tag }) => _tag === "Connecting" || _tag === "Running")
+    const reading = [status, ...(props.side === undefined ? [] : [sideStatus])].some(({ _tag }) => _tag === "Connecting" || _tag === "Running")
     return Drawer(ui, {
       id: "step-inspector", title: info?.title ?? "Step", titled: true, look: "wide", open: props.open !== undefined,
       onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)),
