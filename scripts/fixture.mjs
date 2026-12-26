@@ -563,8 +563,7 @@ async function standIn(provider, args, ids) {
       out({ type: "user", isReplay: true, uuid, message })
       const about = /wrote this about your helper .* \(thread ([\w-]+)\)/.exec(text)
       const words = text.slice(text.lastIndexOf("\n\n") + (text.includes("\n\n") ? 2 : 1))
-      if (about) await send(about[1], words)
-      say(about ? "I passed that on." : "I read this while I worked: " + words)
+      say(about ? await passOn(about[1], text, words) : "I read this while I worked: " + words)
     }
   }
   const round = async () => {
@@ -597,6 +596,13 @@ async function standIn(provider, args, ids) {
     return said
   }
   const send = (thread, text) => callTool("send_message", { thread, text, needs_reply: false })
+  // "In other words" has the commander change the person's words. It leaves a helper that they stopped alone, until they say "again".
+  const passOn = async (thread, note, words) => {
+    const said = note.includes("They stopped that helper") && !words.includes("again") ? "stopped" : await send(thread, words.includes("In other words") ? "Put the system option first in the switch, above light and dark." : words)
+    if (!said.includes("stopped")) return "That only changes this part, so the others keep going."
+    await callTool("ask_user", { question: "You stopped that helper. Should it go on with your message?", recommended: "Yes, start it again", others: ["No, leave it stopped"] })
+    return "You stopped that helper, so I kept your message."
+  }
   const model = args[args.indexOf("--model") + 1]
   out({ type: "system", subtype: "init", model, session_id: session })
   await pause(300)
@@ -614,8 +620,7 @@ async function standIn(provider, args, ids) {
   }
   const about = /wrote this about your helper .* \(thread ([\w-]+)\)/.exec(prompt)
   if (about) {
-    say("That only changes this part, so the others keep going.")
-    await send(about[1], prompt.slice(prompt.lastIndexOf("\n\n") + 2))
+    say(await passOn(about[1], prompt, prompt.slice(prompt.lastIndexOf("\n\n") + 2)))
     return finish()
   }
   const asked = prompt.slice(prompt.lastIndexOf("\n\n") + 1)

@@ -15,7 +15,7 @@ import { threadHref } from "../parts/links"
 import { sentAt } from "../parts/times"
 import { plural, titleOf } from "../parts/words"
 import { mergedInto } from "./merges"
-import { panes } from "./panes"
+import { panes, stateOf } from "./panes"
 
 type Others = ReadonlyArray<ThreadSummary>
 /** What an open thread knows about the threads that write to it. */
@@ -35,9 +35,31 @@ const passedStates: Record<Passed["state"], readonly [string, IconName]> = {
   stopped: ["Stopped", "squareFill"],
   lost: ["Never read", "alert"],
 }
-/** What the commander passed on to helpers in turn `turn`, and what came of it. */
+/** Which turn of a thread a message was read in, and whether that is over. */
+export interface In { readonly turn: number; readonly over: boolean }
+/** How far what the person wrote about a helper has come: to the commander, to the helper, and read by it. The check is only
+ * for the last. `id` is the message's, unless it began the turn. */
+const wayOf = ({ crewed, passed }: Known, { turn, over }: In, about: string | undefined, id?: string): readonly [IconName, string] | undefined => {
+  const helper = crewed.find((helper) => helper.id === about)
+  if (helper === undefined) return undefined
+  const name = titleOf(helper.title)
+  const passes = passed.filter(({ thread, of }) => thread === about && of.some((message) => message.turn === turn && message.id === id))
+  const pass = passes.find(({ read }) => read !== undefined) ?? passes.at(-1)
+  return Match.value({ pass, over }).pipe(
+    Match.withReturnType<readonly [IconName, string]>(),
+    Match.when({ pass: { read: Match.number } }, ({ pass }) => ["check", `${name} read this at ${sentAt(pass.read)}`]),
+    Match.when({ pass: { state: "waiting" } }, () => ["hourglass", `${name} reads this ${helper.waiting ? "when it starts" : "at its next step"}`]),
+    Match.when({ pass: undefined, over: false }, () => ["hourglass", "The commander passes this on at its next step"]),
+    Match.orElse(() => ["alert", `${name} never read this`]),
+  )
+}
+/** The line under a message of the person. */
+const drawWay = (ui: Page.TemplateUI, [mark, words]: readonly [IconName, string]) =>
+  ui.el("small", { ...(mark === "alert" && { "data-lost": "" }) }, icon(ui, mark, { size: 12 }), words)
+
+/** What the commander told helpers in turn `turn` in other words than the person, and what came of it. */
 export const drawPassed = (ui: Page.TemplateUI, { crewed, passed }: Known, turn: number) =>
-  passed.filter((note) => note.turn === turn).flatMap(({ thread, at, text, state }) => {
+  passed.filter((note) => note.turn === turn && note.changed).flatMap(({ thread, at, text, state }) => {
     const helper = crewed.find(({ id }) => id === thread)
     if (helper === undefined) return []
     const [said, mark] = passedStates[state]
@@ -62,13 +84,13 @@ export const Queued = Page.component(
   ({ thread: { queued, crewed } }: { readonly pane: Pane; readonly thread: ReadThread }, _services, ui, { said }) =>
     ui.el("div", { class: "queued" }, ...queued.filter(({ id, soon }) => soon && !said.some((read) => read.id === id)).map((message) =>
       ui.el("div", { key: message.id }, drawWords(ui, message, crewed),
-        ui.el("small", {}, icon(ui, "hourglass", { size: 12 }), `The ${crewed.length ? "commander" : "agent"} reads this at its next step`)))),
+        drawWay(ui, ["hourglass", `The ${crewed.length ? "commander" : "agent"} ${message.about === undefined ? "reads this" : "passes this on"} at its next step`])))),
 )
 
 /** What the person, or a helper's commander, wrote in the middle of a turn that `began` then, once the agent has read it. */
-export const drawSaid = (ui: Page.TemplateUI, said: ReadExchange["said"][number], known: Known, began: number | undefined) =>
+export const drawSaid = (ui: Page.TemplateUI, said: ReadExchange["said"][number], known: Known, at: In, began: number | undefined) =>
   said.from ? ui.el("div", { class: "notes-in", key: said.id }, drawNote(ui, said.from, known)) : ui.el("div", { class: "said", key: said.id }, drawWords(ui, said, known.crewed),
-    ui.el("small", {}, icon(ui, "check", { size: 12 }), ["Read", ...(began === undefined ? [] : ["at", sentAt(began + said.at * 1000)])].join(" ")))
+    drawWay(ui, wayOf(known, at, said.about, said.id) ?? ["check", ["Read", ...(began === undefined ? [] : ["at", sentAt(began + said.at * 1000)])].join(" ")]))
 
 /** The name of a thread that a message came from, as a link while it exists. */
 const nameIn = (ui: Page.TemplateUI, thread: ThreadSummary | undefined, name = "A deleted thread") =>
@@ -185,11 +207,13 @@ const drawDue = (ui: Page.TemplateUI, { moment, jobs }: Due, { others, since }: 
     })))
 }
 
-/** What a turn was asked, without the text that is only for the agent. `starts` on the first turn,
- * which another thread's agent may have asked for. */
-export const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { starts, began, ...known }: Known & { readonly starts: boolean; readonly began: number | undefined }) =>
+/** What a turn was asked, without the text that is only for the agent. Another thread's agent may have asked for the first. */
+export const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { turn, over, began, ...known }: Known & In & { readonly began: number | undefined }) =>
   Match.valueTags(asked, {
-    Words: (words) => drawWords(ui, words, known.crewed),
+    Words: (words) => {
+      const way = wayOf(known, { turn, over }, words.about)
+      return way ? ui.el("div", { class: "said" }, drawWords(ui, words, known.crewed), drawWay(ui, way)) : drawWords(ui, words, known.crewed)
+    },
     Unready: (unready) => drawCheck(ui, unready, known.parent !== undefined),
     Line: (line) => drawLine(ui, line, known.others),
     Due: (due) => drawDue(ui, due, known),
@@ -203,7 +227,7 @@ export const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { starts, began
       const [first] = notes
       const lead = known.others.find(({ id }) => id === first?.thread)
       const time = sentAt(first?.at ?? began)
-      return starts && notes.length === 1
+      return turn === 1 && notes.length === 1
         ? ui.el("div", { class: "brief" },
           ui.el("p", { class: "started" }, "Started by ", nameIn(ui, lead, first?.name), ...(time ? [" at " + time] : [])),
           ui.el("div", { class: "reply" }, ...markdown(ui, first!.text)),
@@ -215,8 +239,8 @@ export const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { starts, began
 
 /** What the newest turn was asked: the server's answer first, then the log's. */
 export const Asked = Page.component(
-  { uses: panes, follows: (turns, { pane, thread }: { readonly pane: Pane; readonly thread: ReadThread }) => ({ prompt: turns[pane].of(thread.log).prompt, asked: turns[pane].of(thread.log).asked, history: turns[pane].of(thread.log).history, began: turns[pane].of(thread.log).began }) },
-  ({ thread }: { readonly thread: ReadThread; readonly pane: Pane }, _services, ui, { prompt, asked, history, began }) =>
-    prompt ? drawPrompt(ui, asked, { ...knownOf(thread), starts: history.length === 0, began, since: sinceOf([], began, mergedInto(thread).merges) })
-      : drawPrompt(ui, thread.asked, { ...knownOf(thread), starts: thread.turns === 1, began: thread.began, since: sinceOf([], thread.began, mergedInto(thread).merges) }),
+  { uses: panes, follows: (turns, { pane, thread }: { readonly pane: Pane; readonly thread: ReadThread }) => ({ prompt: turns[pane].of(thread.log).prompt, asked: turns[pane].of(thread.log).asked, history: turns[pane].of(thread.log).history, began: turns[pane].of(thread.log).began, status: turns[pane].of(thread.log).status }) },
+  ({ thread }: { readonly thread: ReadThread; readonly pane: Pane }, _services, ui, { prompt, asked, history, began, status }) =>
+    prompt ? drawPrompt(ui, asked, { ...knownOf(thread), turn: history.length + 1, over: stateOf(status) !== "running", began, since: sinceOf([], began, mergedInto(thread).merges) })
+      : drawPrompt(ui, thread.asked, { ...knownOf(thread), turn: thread.turns, over: thread.state !== "running", began: thread.began, since: sinceOf([], thread.began, mergedInto(thread).merges) }),
 )

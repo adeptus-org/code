@@ -439,6 +439,12 @@ export type HelperName = typeof HelperName.Type
  * `turn` is the commander's. */
 export const Passed = Schema.Struct({
   turn: Schema.Number, thread: Schema.String, at: Schema.Number, text: Schema.String,
+  /** The person's messages that it passes on: the turn of the commander that read each, and its ID if that turn was at work. */
+  of: Schema.Array(Schema.Struct({ turn: Schema.Number, id: Schema.optional(Schema.String) })),
+  /** Whether the commander put it in other words than the person. */
+  changed: Schema.Boolean,
+  /** When the helper read it. */
+  read: Schema.optional(Schema.Number),
   state: Schema.Literals(["waiting", "working", "done", "held", "failed", "stopped", "lost"]),
 })
 export type Passed = typeof Passed.Type

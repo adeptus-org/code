@@ -536,6 +536,10 @@ live("keeps what a person writes to a busy thread, and has its commander pass on
     yield* two.turns.message(rename.token, helper.id, "Rename the switch")
     yield* two.turns.stop(helper.id)
     expect((yield* passed).map((note) => note[3])).toEqual(["done", "failed", "lost"])
+    // It stays stopped. The commander keeps the message, and passes it on in the person's words once they want that.
+    expect(yield* Effect.flip(two.turns.message(rename.token, helper.id, "Rename it"))).toContain("whether to start the helper again with it")
+    const ofThem = Effect.map(view(two.turns), ({ passed }) => passed.map(({ of, changed, read }) => [of, changed, read !== undefined]))
+    expect(yield* ofThem).toEqual([[[{ turn: 3 }], true, true], [[], true, true], [[{ turn: 5 }], true, false]])
 
     // Neither a message from before a question answers it, nor one about a helper. Another one does.
     const question = { question: "Which first?", recommended: "System", others: [] }
@@ -649,8 +653,12 @@ live("gives a helper at work what its commander sends at its next step, and only
     expect(yield* turns.message(lead.token, helper.id, "Put the system option first")).toContain("reads this at its next step")
     const passed = Effect.map(view, ({ passed }) => passed.map(({ text, state }) => [text, state]))
     expect(yield* passed).toEqual([["Put the system option first", "waiting"]])
+    const [message] = (yield* Option.getOrThrow(turns.soFar(id))).said
+    expect((yield* view).passed).toMatchObject([{ of: [{ turn: 1, id: message!.id }], changed: true }])
+    expect((yield* view).passed[0]!.read).toBeUndefined()
     yield* steps(work, passed, ([note]) => note?.[1] === "working")
     expect(yield* told).toBe("Put the system option first")
+    expect((yield* view).passed[0]!.read).toBeGreaterThanOrEqual((yield* view).passed[0]!.at)
 
     // One that comes too late is its next turn, and the first isn't in it.
     yield* turns.message(lead.token, helper.id, "And test it")

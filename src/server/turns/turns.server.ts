@@ -26,6 +26,7 @@ import { defaultEffort, Jobs, lesserMode, Limits, pinnedModel, providerOf, type 
 import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Survey, type Worktrees } from "../git/worktree.server"
 import { conversationIn, decodeEntry, encodeEntry, givenOf, heardOf, intoOf, isAside, isShared, lastReply, lastTurnEntry, leadOf, type Log, nameOf, ownChoice, parentOf, postedOf, type Prompt, promptsOf, queuedOf, readsOf, replyParts, type Request, titleOf, turnsOf } from "./log/log.server"
 import { askedAtOf, askOf, waitsOf } from "./log/asks.server"
+import { aboutsOf, passesOf, readingOf, repeatedIn } from "./log/passes.server"
 import { effortOf, isInactive, timesIn, writtenAt } from "./log/times.server"
 import { asideOf, landedOf, type Made, mergingOf, openedAt, standingOf, unfinishedSince, unlanded } from "./log/work.server"
 import { cancelled, cancelledMerge, halted, haltedMerge, haltOf, isCut, isStopped, personMerge, reasonOf, restarted, stopped, stoppedMerge } from "./log/stops.server"
@@ -834,7 +835,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const subject = about === undefined ? undefined : runs.get(about)
       return about === undefined ? [] : subject === undefined
         ? [`Note from the server: the user wrote this about your helper with thread ${about}, which was deleted since. It can't get messages any more, so decide what to do with this yourself and tell the user.`] : (yield* readable(current(subject))).map(({ entries }) =>
-        `Note from the server: the user wrote this about your helper "${nameOf(entries)}" (thread ${about}). They can't write to a helper, so you decide what it needs to hear. Pass that on with send_message to that thread in this turn: the user sees what you sent and what comes of it.`)
+        `Note from the server: the user wrote this about your helper "${nameOf(entries)}" (thread ${about}). ` + (haltOf(entries)?.by === "person"
+          ? "They stopped that helper. If this asks for it to go on, pass it on with send_message to that thread, in the user's own words. If not, leave the helper stopped, keep this message, and ask them with ask_user whether to start it again with it."
+          : "They can't write to a helper, so pass it on with send_message to that thread in this turn. Send the user's own words, exactly as they wrote them and with nothing added. Change them only where the helper would get them wrong: the user then sees your words beside theirs."))
     })
     /** Gives the agent at work in thread `run` what the person, or its commander, wrote meanwhile. What asks for another mode, model or effort
      * can only be a turn of its own. The log keeps a message as unread until the agent has it, so none gets lost. */
@@ -2204,16 +2207,19 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const children = yield* childrenOf(entries)
       const helpers = yield* Effect.forEach(children.filter(({ log }) => askOf(log.entries)), ({ id, run }) => readable(summary(id, run)))
       const crewed = children.map(({ id: helper, log }): HelperName => ({ id: helper, title: titleOf(log.entries), model: promptsOf(log.entries).at(-1)?.model ?? "default", state: stateOf(log), waiting: isWaiting(log.entries) || undefined, parent: id }))
-      const passed = entries.flatMap(({ event }): ReadonlyArray<Passed> => {
-        const helper = children.find((child) => event._tag === "passed" && child.id === event.thread)
-        if (event._tag !== "passed" || helper === undefined) return []
-        const { thread, turn, at, text } = event
+      const passed = passesOf(entries).flatMap(({ thread, turn, at, text, of, changed }): ReadonlyArray<Passed> => {
+        const helper = children.find((child) => child.id === thread)
+        if (helper === undefined) return []
+        const its = helper.log.entries
         const same = (message: Message) => message.thread === id && message.at === at && message.text === text
-        const reading = turnsOf(helper.log.entries).find((turn) => [...(promptsOf(turn)[0]?.from ?? []), ...heardOf(turn)].some(same))
-        const state = reading && stateOf({ entries: reading, over: false, brief: briefOf(helper.log.entries) })
-        return [{ thread, turn, at, text, state: reading === undefined || state === undefined ? (postedOf(helper.log.entries).some(({ from }) => same(from)) || helper.run.inbox?.some(({ message }) => same(message)) ? "waiting" : "lost")
-          : state !== "running" ? (state === "done" && landedOf(reading)?.ok === false ? "held" : state)
-          : reading.some(({ event }) => event._tag === "start") ? "working" : "waiting" }]
+        const { at: read, due } = readingOf(its, same)
+        const reading = turnsOf(its).find((turn) => [...(promptsOf(turn)[0]?.from ?? []), ...heardOf(turn)].some(same))
+        const state = reading && stateOf({ entries: reading, over: false, brief: briefOf(its) })
+        const waits = due ? stateOf(helper.log) === "running" || isParked(its) || isBack(its)
+          : reading === undefined && (postedOf(its).some(({ from }) => same(from)) || helper.run.inbox?.some(({ message }) => same(message)) === true)
+        return [{ thread, turn, at, text, of, changed, read, state: waits ? "waiting"
+          : state === undefined || (state === "stopped" && read === undefined) ? "lost"
+          : state === "running" ? "working" : state === "done" && landedOf(reading!)?.ok === false ? "held" : state }]
       })
       const others = yield* Effect.forEach([...named].flatMap((other) => Option.toArray(get(other))), readable)
       const asked = new Map([[id, prompts]])
@@ -2280,7 +2286,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       if (halt === undefined) return
       if (!job) return yield* Effect.fail("That thread was stopped, so it can't read this. Only its commander can start it again. Go on without it.")
       if (halt.by === "person" && writtenAt((yield* current(sender)).entries) <= halt.at)
-        return yield* Effect.fail("The user stopped this helper. Leave it stopped until they ask for it again, and go on with the work that doesn't need it.")
+        return yield* Effect.fail("The user stopped this helper. Leave it stopped until they ask for it again, and go on with the work that doesn't need it. " +
+          "If this passes on what the user wrote, keep it and ask them with ask_user whether to start the helper again with it.")
     })
 
     /** Sends `text` from thread `from` to thread `to`, where it arrives as a follow-up, in the
@@ -2337,7 +2344,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const { entries: sending } = yield* current(runs.get(from)!)
       const asked = promptsOf(sending).at(-1)
       const wroteOf = readsOf(turnsOf(sending).at(-1) ?? []).some(({ about }) => about === to)
-      const yours = by === "agent" && (wroteOf || (!asked?.forwarded && asked?.about === to)) ? true : undefined
+      const yours = by === "agent" && (wroteOf || (!asked?.forwarded && asked?.about === to) || repeatedIn(aboutsOf(sending), to, text)) ? true : undefined
       const message: Message = { thread: from, turn: sender.turns, at: yield* stamp, text, yours, asks, answers }
       const pass = yours ? append(from, runs.get(from)!, { _tag: "passed", thread: to, turn: message.turn, at: message.at, text })
         : asks ? append(from, runs.get(from)!, { _tag: "asked", thread: to, at: message.at, text }) : Effect.void
