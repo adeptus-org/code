@@ -45,7 +45,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | `app.href` makes files import each other in a circle once a view has its own file | Open, item 20, with a second route tree instead |
 | A hot update of an app that uses `page.href` always loads the page again | Open, item 21 |
 | A page whose read hung once can't be opened any more | Open, item 22 |
-| A component that follows a service describes its whole list again on every change | Open, item 23 |
+| A component that follows a service describes its whole list again on every change | Fixed on Adeptus `main`, not in 0.8.1, item 23. This app doesn't have it yet |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -399,7 +399,7 @@ const page = Page.define({
 
 **What happened (0.7.1):** a query is only as fresh as what it reads, so the page's query is old as soon as it is made. After a link within the open page, the router loads both again and again, about every 100 ms, until the page is left. Nothing warns of it, and no guide says that a time passes on from the inner query.
 
-**Reproduction:** seen in this app and its tests, not yet in a small app of its own.
+**Reproduction:** seen in this app and its tests. The Adeptus intake thread reproduced it on `main` after 0.8.1: it needs `whenStale: "wait"` on the outer query and a second navigation on the same page. It isn't fixed there yet.
 
 ```ts
 const Log = Query.define("Log", { args: { id: Schema.String }, staleTime: 0, success: Schema.String, fetch: readLog })
@@ -503,6 +503,8 @@ A test that imports only `strip.ts` fails with "Cannot read properties of undefi
 **In the app:** `StepList` in `src/screens/thread/trace.ts` draws no rows while the turn runs and its list is folded, which is how most people see it. That keeps the tab at about 30%, however long the list. An unfolded list still costs as much as before.
 
 **Suggested change:** keep a cache for a component between its own redraws too, so that a keyed node that is the same is neither described nor patched again. Then say in the guides how to keep the rows of a long live list.
+
+**Fixed on Adeptus `main`** in [pull request 65](https://github.com/adeptus-org/adeptus/pull/65), after 0.8.1. Its author measured 1 to 2 ms instead of about 9 ms for a row added to 800, in a production build. Once a release has it, make `traceRow` a keyed `Page.component` without `state`, give a row the turn's time only while its step runs, so that its props stay the same after, and measure in a production build: nothing is kept while the DevTools are on.
 
 ## What worked
 
