@@ -1,5 +1,47 @@
 import { Match, Option, Schema } from "effect"
-import type { Step } from "./turn"
+
+/** The lines that an edit changed, by file. */
+const Edits = Schema.optional(Schema.Array(Schema.Struct({ path: Schema.String, added: Schema.Number, removed: Schema.Number })))
+/** What a list of steps shows of a call. */
+export const Called = Schema.Struct({ kind: Schema.String, server: Schema.optional(Schema.String), label: Schema.String,
+  /** The file it reads or changes. */
+  file: Schema.optional(Schema.String),
+  /** What the agent says that a command is for. */
+  note: Schema.optional(Schema.String),
+  edits: Edits,
+})
+/** What it shows of the tool's answer: how many numbered lines it has, whether more were cut off, whether the server
+ * refused the call, and what an edit changed, when only the answer tells. */
+export const Answered = Schema.Struct({ lines: Schema.optional(Schema.Number), more: Schema.optional(Schema.Boolean), refused: Schema.optional(Schema.Boolean), edits: Edits })
+
+const stepFields = {
+  id: Schema.String,
+  name: Schema.String,
+  /** Seconds since the turn started when the tool was called. */
+  at: Schema.Number,
+  /** Seconds since the turn started when the tool reported back, or the turn ended. */
+  ended: Schema.optional(Schema.Number),
+  state: Schema.Literals(["running", "done", "failed"]),
+}
+/** A tool call as the page lists it. */
+export const Step = Schema.Struct({
+  ...stepFields,
+  ...Called.fields,
+  caption: Schema.optional(Schema.String),
+  /** Missing until the tool has answered, which one that its turn's end cut short never does. */
+  answered: Schema.optional(Answered),
+})
+export type Step = typeof Step.Type
+/** A tool call with its texts. */
+const Call = Schema.Struct({
+  ...stepFields,
+  detail: Schema.String,
+  /** The call's input, as JSON. */
+  input: Schema.String,
+  /** What the tool answered, once it has. */
+  output: Schema.optional(Schema.String),
+})
+export type Call = typeof Call.Type
 
 const Fields = Schema.Record(Schema.String, Schema.Unknown)
 const isFields = Schema.is(Fields)
@@ -7,7 +49,7 @@ const fields = Schema.decodeUnknownOption(Schema.fromJsonString(Fields))
 const patches = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Struct({ path: Schema.String, diff: Schema.String }))))
 
 /** Only show edits recorded in this turn. The current working tree may already have changed. */
-export const editPreviews = (step: Step) => {
+export const editPreviews = (step: Pick<Call, "name" | "state" | "detail" | "input" | "output">) => {
   if (step.name !== "Edit" || step.state !== "done") return []
   const input = Option.getOrUndefined(fields(step.input))
   if (typeof input?.old_string === "string" && typeof input.new_string === "string" && typeof input.file_path === "string") {
@@ -25,7 +67,7 @@ const friendly = (text: string) => text.replace(/mcp__([\w-]+?)__([\w-]+)/g, (_,
 /** A command without the shell that Codex runs it in. */
 export const shellCommand = (command: string) => command.replace(/^\/(?:usr\/)?bin\/(?:ba|z)?sh -lc (['"])(.*)\1$/s, "$2")
 
-export const describeStep = (step: Step) => {
+export const describeStep = (step: Pick<Call, "name" | "state" | "detail" | "input" | "output">) => {
   const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(step.name) ?? []
   const given = Option.getOrElse(fields(step.input), (): Record<string, unknown> => ({}))
   // Codex reaches all of the DevTools through one tool, so what it called there says more.
@@ -52,7 +94,28 @@ export const describeStep = (step: Step) => {
 }
 
 /** Whether the server kept the agent from doing this, rather than that it went wrong. The result says why. */
-export const isRefused = ({ state, output }: Pick<Step, "state" | "output">) => state === "failed" && /Adeptus Code did not (?:change|run) this\./.test(output ?? "")
+export const isRefused = ({ state, answered }: Pick<Step, "state" | "answered">) => state === "failed" && answered?.refused === true
+const refusal = /Adeptus Code did not (?:change|run) this\./
+
+const counted = (edits: ReturnType<typeof editPreviews>) => edits.length === 0 ? {} : { edits: edits.map(({ path, lines }) => {
+  const removed = lines.filter((line) => line.startsWith("-")).length
+  return { path, added: lines.length - removed, removed }
+}) }
+const files = ["Read", "Edit", "Write", "MultiEdit", "NotebookEdit"]
+export const calledOf = (call: Pick<Call, "name" | "detail" | "input">): typeof Called.Type => {
+  const { name: kind, server, detail: label } = describeStep({ ...call, state: "running" })
+  const note = call.name === "Bash" ? Option.getOrUndefined(fields(call.input))?.description : undefined
+  return { kind, ...(server !== undefined && { server }), label, ...(files.includes(call.name) && call.detail && !/^\s*[[{]/.test(call.detail) && { file: call.detail }), ...(typeof note === "string" && note && { note }), ...counted(editPreviews({ ...call, state: "done" })) }
+}
+export const answeredOf = (output: string): typeof Answered.Type => {
+  const lines = output.match(/^\s*\d+\t/gm)?.length
+  return {
+    ...(lines && { lines, ...(output.endsWith("… cut short") && { more: true }) }), ...(refusal.test(output) && { refused: true }),
+    ...(output.startsWith("[") ? counted(editPreviews({ name: "Edit", state: "done", detail: "", input: "", output })) : {}),
+  }
+}
+/** The files that a step edited. */
+export const editsOf = ({ name, state, edits, answered }: Step) => name === "Edit" && state === "done" ? answered?.edits ?? edits ?? [] : []
 
 /** What a call to a tool does, while it runs. */
 export const doing = (tool: string) => Match.value(tool.replace(/^mcp__.+?__/, "")).pipe(
@@ -64,12 +127,11 @@ export const doing = (tool: string) => Match.value(tool.replace(/^mcp__.+?__/, "
 )
 
 /** The same in one line, with what it works on, or a command in the agent's own words. */
-export const doingNow = ({ name, detail, input }: Pick<Step, "name" | "detail" | "input">) => {
-  const description = Option.getOrUndefined(fields(input))?.description
+export const doingNow = ({ name, label, file, note }: Pick<Step, "name" | "label" | "file" | "note">) => {
   const verb = doing(name)
-  return verb === "Running a command" ? (typeof description === "string" && description) || `Running ${detail}`
+  return verb === "Running a command" ? note ?? `Running ${label}`
     // Codex names the files of an edit only in its input.
-    : (verb === "Reading" || verb === "Editing") && detail && !/^\s*[[{]/.test(detail) ? `${verb} ${detail.split("/").at(-1)}` : verb
+    : file ? `${verb} ${file.split("/").at(-1)}` : verb
 }
 
 /** A turn's steps in one sentence, in the order they first happened: "Read 2 files, ran 1 command". */
@@ -90,8 +152,8 @@ export const stepsSentence = (steps: ReadonlyArray<Step>) => {
       Match.orElse(() => "used"),
     )
     // A file read twice is one file. Every other call counts for itself.
-    const files = kind === "edited" ? editPreviews(step).map(({ path }) => path) : []
-    const things = files.length ? files : [kind === "read" || kind === "edited" ? step.detail || step.id : step.id]
+    const files = kind === "edited" ? editsOf(step).map(({ path }) => path) : []
+    const things = files.length ? files : [kind === "read" || kind === "edited" ? step.file ?? step.id : step.id]
     kinds.set(kind, new Set([...(kinds.get(kind) ?? []), ...things]))
   }
   const count = (of: number, one: string) => `${of} ${of === 1 ? one : one + "s"}`
@@ -106,7 +168,7 @@ export const stepsSentence = (steps: ReadonlyArray<Step>) => {
     Match.orElse(() => "used " + count(size, "other tool")),
   ))
   // One that the end of the turn cut short didn't fail itself.
-  const failed = steps.filter(({ state, output }) => state === "failed" && output !== undefined).length - refused.length
+  const failed = steps.filter(({ state, answered }) => state === "failed" && answered !== undefined).length - refused.length
   const sentence = [...words, ...(failed ? [`${failed} failed`] : []),
     ...(refused.length ? [count(refused.length, refused.every(({ name }) => doing(name) === "Editing") ? "edit" : "step") + " refused"] : [])].join(", ")
   return sentence.slice(0, 1).toUpperCase() + sentence.slice(1)

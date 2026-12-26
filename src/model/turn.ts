@@ -3,7 +3,8 @@ import { Query } from "@adeptus/core"
 import { Loads, Store } from "@adeptus/core/advanced"
 import type { RefreshStatus } from "@adeptus/core/web"
 import { Decision, Due, LineNotice, Message, Notice, readPrompt, Result, Resumes, Stopped, Unready, Asked } from "./prompt"
-import { Actions, Ask, Check, defaultEffort, Effort, Jobs, Merged, MissingThread, Mode, Model, OpenThread, Out, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type FileChange, type Versions } from "./threads"
+import { Answered, answeredOf, Called, calledOf, Step } from "./step"
+import { Actions, Ask, Check, defaultEffort, Effort, Jobs, Merged, MissingThread, Mode, Model, OpenThread, Out, pageArgs, Plans, PlanStep, Pulses, StoppedBy, Thread, Workspace, type Act, type FileChange, type Versions } from "./threads"
 
 /** What a turn was asked to run with. A log written before turns had a choice reads as the
  * plan mode and default model it ran with. */
@@ -88,8 +89,9 @@ export const TurnEvent = Schema.Union([
   // A tool call's full input and result, which the step inspector shows. Logs written before
   // they were kept read as empty.
   // `used` is how many tokens of its context the agent had used by then, and `limit` how many it can.
-  Schema.TaggedStruct("tool", { id: Schema.String, name: Schema.String, detail: Schema.String, input: kept, used: Schema.optional(Schema.Number), limit: Schema.optional(Schema.Number) }),
-  Schema.TaggedStruct("tool-done", { id: Schema.String, ok: Schema.Boolean, output: kept }),
+  // A page gets `called` and `answered` in place of the texts, which can be long. No log has them.
+  Schema.TaggedStruct("tool", { id: Schema.String, name: Schema.String, detail: Schema.String, input: kept, called: Schema.optional(Called), used: Schema.optional(Schema.Number), limit: Schema.optional(Schema.Number) }),
+  Schema.TaggedStruct("tool-done", { id: Schema.String, ok: Schema.Boolean, output: kept, answered: Schema.optional(Answered) }),
   // The agent has answered, but stays for the commands it left running in the background. It
   // continues with another `start` when one ends.
   Schema.TaggedStruct("waiting", { tasks: Schema.Number }),
@@ -186,22 +188,12 @@ export const wire = Schema.fromJsonString(Entry)
 export const eventsPath = (id: string, after = 0) =>
   "/api/turns/" + encodeURIComponent(id) + "/events" + (after > 0 ? "?after=" + after : "")
 
-export const Step = Schema.Struct({
-  caption: Schema.optional(Schema.String),
-  id: Schema.String,
-  name: Schema.String,
-  detail: Schema.String,
-  /** Seconds since the turn started when the tool was called. */
-  at: Schema.Number,
-  /** Seconds since the turn started when the tool reported back, or the turn ended. */
-  ended: Schema.optional(Schema.Number),
-  state: Schema.Literals(["running", "done", "failed"]),
-  /** The call's input, as JSON. */
-  input: Schema.String,
-  /** What the tool answered, once it has. */
-  output: Schema.optional(Schema.String),
-})
-export type Step = typeof Step.Type
+/** `entry` as a page gets it: with what it shows of a tool's input and result, without the texts. */
+export const shortened = (entry: Entry): Entry => ({ ...entry, event: Match.value(entry.event).pipe(
+  Match.tag("tool", (event) => ({ ...event, detail: "", input: "", called: calledOf(event) })),
+  Match.tag("tool-done", (event) => ({ ...event, output: "", answered: answeredOf(event.output) })),
+  Match.orElse((event) => event),
+) })
 
 export const Status = Schema.Union([
   Schema.TaggedStruct("Connecting", {}),
@@ -374,11 +366,11 @@ export const readOn = (was: Reading, { at: written, event, began }: Entry): Read
       return {
         ...now, elapsed: at,
         ...(caption ? { reply: was.reply.slice(0, was.partsAtTool) } : { partsAtTool: was.reply.length }),
-        steps: [...was.steps, { id: event.id, name: event.name, detail: event.detail, input: event.input, at, state: "running", caption }],
+        steps: [...was.steps, { id: event.id, name: event.name, ...(event.called ?? calledOf(event)), at, state: "running", caption }],
       }
     }
     case "tool-done":
-      return { ...now, elapsed: at, steps: was.steps.map((step) => step.id === event.id ? { ...step, state: event.ok ? "done" : "failed", ended: at, output: event.output } : step) }
+      return { ...now, elapsed: at, steps: was.steps.map((step) => step.id === event.id ? { ...step, state: event.ok ? "done" : "failed", ended: at, answered: event.answered ?? answeredOf(event.output) } : step) }
     case "waiting":
       return { ...now, status: { _tag: "Running", model: was.model, waiting: event.tasks } }
     case "done": {
@@ -515,31 +507,42 @@ export class Log extends Query.Service<Log>()("harness/Log", {
 }) {}
 export const logEndpoint = Query.endpoint(Log, { path: "/_data/log" })
 
+/** What call `step`, of thread `id` or the one beside, was given and answered. That doesn't change once it is `over`, so
+ * only one that still ran is read again. */
+export class CallTexts extends Query.Service<CallTexts>()("harness/CallTexts", {
+  args: { ...pageArgs, step: Schema.String },
+  staleTime: "1 hour",
+  success: Schema.NullOr(Schema.Struct({ detail: Schema.String, input: Schema.String, output: Schema.optional(Schema.String), over: Schema.Boolean })),
+  error: Query.TransportError,
+}) {}
+export const callTextsEndpoint = Query.endpoint(CallTexts, { path: "/_data/call" })
+
 /** An open thread with its log so far. */
 export const ReadThread = Schema.Struct({ ...OpenThread.fields, log: Schema.NullOr(Reading) })
 export type ReadThread = typeof ReadThread.Type
-const panes = { ...MissingThread.fields, beside: Schema.NullOr(ReadThread) }
+const panes = { ...MissingThread.fields, beside: Schema.NullOr(ReadThread), texts: CallTexts.definition.success }
 /** What a pane has of thread `id`, or else what the server has. */
 const logOf = (id: string) => Effect.suspend(() => Option.match(Option.fromUndefinedOr(held.get(id)), {
   onNone: () => Log.get({ id }),
   onSome: (state) => Effect.succeed(state.reading()),
 }))
 
-/** All that a thread's page shows: its thread and the one beside, each with its conversation. */
+/** All that a thread's page shows: its thread and the one beside, each with its conversation, and the step that is open. */
 export const Opened = Query.define("harness/Opened", {
-  args: Thread.definition.args,
+  args: { ...pageArgs, step: Schema.optional(Schema.String) },
   // As short as a conversation's, since it can be made from what a pane had when it was left.
   staleTime: "1 second",
   // Otherwise a conversation would open at an old end, and then move.
   whenStale: "wait",
   success: Schema.Union([Schema.Struct({ ...panes, ...ReadThread.fields }), Schema.Struct(panes)]),
   error: Query.TransportError,
-  fetch: (page) => Effect.all([
+  fetch: ({ step, ...page }) => Effect.all([
     Thread.get(page), logOf(page.id), page.with === undefined || page.with === page.id ? Effect.succeed(null) : logOf(page.with),
+    step === undefined ? Effect.succeed(null) : CallTexts.get({ ...page, step }),
   ], { concurrency: "unbounded" }).pipe(
-    Effect.map(([thread, own, log]) => {
+    Effect.map(([thread, own, log, texts]) => {
       const beside = thread.beside && { ...thread.beside, log }
-      return thread.id === null ? { ...thread, beside } : { ...thread, beside, log: own }
+      return thread.id === null ? { ...thread, beside, texts } : { ...thread, beside, texts, log: own }
     }),
     Effect.catchTag("InvalidQueryArgs", Effect.die)),
 })
@@ -667,6 +670,8 @@ export class LiveFeed extends Context.Service<LiveFeed, {
   readonly watch: (versions: Versions, refresh: SubscriptionRef.SubscriptionRef<RefreshStatus>) => Effect.Effect<void>
   /** Reads the thread page again, for what the feed doesn't tell. */
   readonly readThreads: Effect.Effect<void>
+  /** The same with the texts of the open step. */
+  readonly readCall: Effect.Effect<void>
   /** The newest pulses of the helpers that work, by thread. Those of the others come with the threads. */
   readonly pulses: SubscriptionRef.SubscriptionRef<Pulses>
   /** Since when the server can't be heard, by this computer's clock. Nobody knows then what still works. */
@@ -732,6 +737,7 @@ export class LiveFeed extends Context.Service<LiveFeed, {
           Effect.flatMap((read) => SubscriptionRef.set(merged, read)), Effect.provideContext(reads)),
         watch: (versions, refresh) => Effect.asVoid(Deferred.succeed(started, [versions, refresh])),
         readThreads,
+        readCall: Effect.andThen(CallTexts.invalidateAll.pipe(Effect.provideContext(reads)), readThreads),
       }
     }),
   )

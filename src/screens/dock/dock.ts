@@ -2,7 +2,7 @@ import { Effect, Match } from "effect"
 import { Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { requestsOf, took, troubleOf } from "../../model/groups"
 import { Button, buttonLink, icon, type IconName, notice, spacer, unseen } from "../../design"
-import { describeStep, doing } from "../../model/step"
+import { doing } from "../../model/step"
 import { backgroundCommands, type Pane, type ReadThread } from "../../model/turn"
 import type { ThreadSummary } from "../../model/threads"
 import { StopWhileRecording } from "../voice/voice"
@@ -113,7 +113,7 @@ export const Dock = Page.component(
     const step = steps.at(-1)
     const strip = running
       ? [ui.el("div", { class: "strip", key: "strip" }, glyph(ui, { ...thread, state: "running", waiting: left !== "" }),
-        ui.el("strong", {}, left ? "Waiting for " + left : step?.state === "running" ? doing(step.name) : "Working"), ...(step?.state === "running" ? [ui.el("code", {}, describeStep(step).detail)] : []),
+        ui.el("strong", {}, left ? "Waiting for " + left : step?.state === "running" ? doing(step.name) : "Working"), ...(step?.state === "running" ? [ui.el("code", {}, step.label)] : []),
         // The message box has its own, except while it records.
         ...(shows === "ask" ? [spacer(ui), stopButton("text", "stop")]
           : shows === "message" ? [spacer(ui), StopWhileRecording(ui, { key: "stop", id: pane + "-stop-turn", box: thread.id, attrs: stopping })] : []))]

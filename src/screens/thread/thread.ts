@@ -65,8 +65,8 @@ export const threadPage = Page.define({
   guard: besideLead,
   params: threadParams,
   search: threadSearch,
-  query: ({ params, search }: QueryContext<{ readonly id: string }, { readonly with?: string }>) =>
-    Route.query(Opened, { id: params.id, with: search.with }),
+  query: ({ params, search }: QueryContext<{ readonly id: string }, { readonly with?: string; readonly step?: string }>) =>
+    Route.query(Opened, { id: params.id, with: search.with, step: search.step }),
   provides: Layer.mergeAll(Turn.layer, SideTurn.layer, Picks.layer, Drafts.layer),
   // A new name shows at once, and goes back if the server refuses it.
   actions: ({ action }) => ({
@@ -234,7 +234,7 @@ export const threadPage = Page.define({
           CrewPanel(ui, { crew, shown: page.params.id, panel: "crew" })),
       ] : []),
       ...(crew ? [CrewDrawer(ui, { crew, thread: page.params.id, split: side !== undefined, shown: crewShown, open: crewHref, closed: unpanelled, view, sides, tabs: { now: tabs.now, history: tabs.history } })] : []),
-      StepInspector(ui, { open: page.search.step, closed, main: page.params.id, side, log: page.data.id === null ? null : page.data.log, sideLog: page.data.beside?.log ?? null }),
+      StepInspector(ui, { open: page.search.step, closed, main: page.params.id, side, log: page.data.id === null ? null : page.data.log, sideLog: page.data.beside?.log ?? null, texts: page.data.texts }),
       ...[page.data, page.data.beside].flatMap((thread) => thread === null || thread.id === null ? [] : [ui.el("span", { key: "picks " + thread.id, hidden: true, ref: recallPicks({ id: thread.id, runs: { model: thread.model, effort: thread.effort } }) })]),
     )
   },

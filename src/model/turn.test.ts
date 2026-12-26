@@ -142,11 +142,9 @@ it.effect("draws a turn from its events", () =>
       ["a", "running", 5, undefined],
       ["b", "failed", 6, 7],
     ])
-    // A step keeps its input, and once it reports back, its result, for the inspector.
-    expect((yield* SubscriptionRef.get(turn.steps)).map((s) => [s.input, s.output])).toEqual([
-      ["{}", undefined],
-      ['{ "command": "ls" }', "ls: denied"],
-    ])
+    // A step says that it was answered. Its texts are read only for the inspector.
+    expect((yield* SubscriptionRef.get(turn.steps)).map((s) => [s.label, s.answered])).toEqual([["src/app.ts", undefined], ["ls", {}]])
+    expect(JSON.stringify(yield* SubscriptionRef.get(turn.steps))).not.toContain("denied")
     expect(yield* SubscriptionRef.get(turn.model)).toBe("claude-opus-5-5")
 
     yield* turn.apply({ at: 10, event: { _tag: "failed", reason: "boom" } })

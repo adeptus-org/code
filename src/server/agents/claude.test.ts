@@ -387,6 +387,32 @@ const startTurn = (entry: Entry, prompt = "hello") =>
     return id
   })
 
+live("gives a page what a step comes to, and the step's texts only at its own address", () =>
+  Effect.gen(function* () {
+    // Made here, since the page also shows the changes of this checkout, which can be this file's.
+    const [from, to, answer] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()]
+    const entry = yield* serve(`
+      const say = (type, content) => console.log(JSON.stringify({ type, message: { content: [content] } }))
+      process.stdin.resume().on("end", () => {
+        console.log(JSON.stringify({ type: "system", subtype: "init", model: "m", session_id: "s" }))
+        say("assistant", { type: "tool_use", id: "t1", name: "Edit", input: { file_path: "a.ts", old_string: "${from}", new_string: "${to}\\nToo" } })
+        say("user", { type: "tool_result", tool_use_id: "t1", content: "${answer}" })
+        console.log(JSON.stringify({ type: "result", is_error: false, duration_ms: 1, num_turns: 1 }))
+      })`)
+    const id = yield* startTurn(entry)
+    const events = yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
+    expect(events.filter(({ event }) => event!.startsWith("tool")).map(({ data }) => data)).toMatchObject([
+      { id: "t1", detail: "", input: "", called: { kind: "Edit", label: "a.ts", file: "a.ts", edits: [{ path: "a.ts", added: 2, removed: 1 }] } },
+      { id: "t1", ok: true, output: "", answered: {} },
+    ])
+    const template = '<!doctype html><html><head></head><body><main id="view"><!--router-view--></main><!--router-tail--></body></html>'
+    const page = (search: string) => Effect.promise(async () => (await entry.render(new Request(local + "/t/" + id + search), template)).text())
+    const [folded, open] = [yield* page(""), yield* page("?step=t1")]
+    for (const text of [from, to, answer]) expect([folded.includes(text), open.includes(text)]).toEqual([false, true])
+    expect(yield* page("?step=t2")).toContain("This thread has no such step.")
+  }),
+)
+
 live("starts a turn from the form and streams its log, resuming after Last-Event-ID", () =>
   Effect.gen(function* () {
     // A resumed session reports itself as the one it resumed, plus "+". Its model says the

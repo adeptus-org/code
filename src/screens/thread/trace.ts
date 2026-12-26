@@ -1,8 +1,8 @@
 import { Page } from "@adeptus/core/web"
 import { tokenWords, took } from "../../model/groups"
 import { buttonLink, disclosure } from "../../design"
-import { describeStep, editPreviews, isRefused, stepsSentence } from "../../model/step"
-import type { Pane, ReadThread, Status, Step } from "../../model/turn"
+import { editsOf, isRefused, type Step, stepsSentence } from "../../model/step"
+import type { Pane, ReadThread, Status } from "../../model/turn"
 import { Effort, type Mode, providerOf, type ThreadState } from "../../model/threads"
 import { effortLabel, modeLabel, modelName } from "../composer/models"
 import { counted, fileName } from "../parts/files"
@@ -34,9 +34,8 @@ export interface StepLinks {
 
 /** Each call links to its inspector, so a step can be shared and Back closes it. */
 const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLinks) => {
-  const info = describeStep(step)
   const end = step.ended ?? total
-  const lines = step.name === "Read" && step.state === "done" ? info.output?.match(/^\s*\d+\t/gm)?.length : undefined
+  const lines = step.name === "Read" && step.state === "done" ? step.answered?.lines : undefined
   return ui.el(
     "li",
     { key: step.id },
@@ -49,10 +48,10 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLin
         "data-state": step.state,
         ...(links.open === step.id ? { "aria-current": "true" } : {}),
       },
-      ui.el("span", { class: "kind" }, info.name, ...(info.server ? [ui.el("small", {}, info.server)] : [])),
-      ui.el("code", { class: "label" }, info.detail),
+      ui.el("span", { class: "kind" }, step.kind, ...(step.server ? [ui.el("small", {}, step.server)] : [])),
+      ui.el("code", { class: "label" }, step.label),
       ui.el("span", { class: "dur", title: seconds(end - step.at) }, lines
-        ? `${lines}${info.output?.endsWith("… cut short") ? "+" : ""} ${lines === 1 ? "line" : "lines"}`
+        ? `${lines}${step.answered?.more ? "+" : ""} ${lines === 1 ? "line" : "lines"}`
         : step.state === "done" ? seconds(end - step.at) : isRefused(step) ? "refused" : step.state),
     ),
   )
@@ -71,10 +70,9 @@ export const drawTrace = (
   const wrong = stateOf(status) === elsewhere ? "" : problem(status)
   const said = wrong ? [ui.el("p", { class: "outcome", ...(stateOf(status) === "stopped" && { "data-stopped": "" }) }, ...linked(ui, wrong))] : []
   const edits = new Map<string, { readonly step: string; readonly added: number; readonly removed: number }>()
-  for (const step of steps) for (const { path, lines } of editPreviews(step)) {
-    const removed = lines.filter((line) => line.startsWith("-")).length
+  for (const step of steps) for (const { path, added, removed } of editsOf(step)) {
     const before = edits.get(path)
-    edits.set(path, { step: step.id, added: (before?.added ?? 0) + lines.length - removed, removed: (before?.removed ?? 0) + removed })
+    edits.set(path, { step: step.id, added: (before?.added ?? 0) + added, removed: (before?.removed ?? 0) + removed })
   }
   const total = Math.max(elapsed, ...steps.map((step) => step.ended ?? step.at))
   const chips = [...edits].map(([path, { step, added, removed }]) =>

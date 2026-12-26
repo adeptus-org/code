@@ -514,8 +514,10 @@ export const ThreadView = Schema.Union([
 ])
 export type ThreadView = typeof ThreadView.Type
 
+/** A thread's page: the thread, and the one beside it. */
+export const pageArgs = { id: Schema.String, with: Schema.optional(Schema.String) }
 export class Thread extends Query.Service<Thread>()("harness/Thread", {
-  args: { id: Schema.String, with: Schema.optional(Schema.String) },
+  args: pageArgs,
   // Long enough for the live feed to check that a reload worked without reading again.
   staleTime: "5 seconds",
   success: ThreadView,

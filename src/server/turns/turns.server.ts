@@ -19,7 +19,7 @@ import { lastSentence, previewLine } from "../../model/markdown"
 import { jobLines, standingInstructions } from "../agents/instructions.server"
 import { sameStep } from "../../model/plan"
 import { agentHeader, exchangesOf, namedIn, readPrompt, withOwnWords, withoutOwnWords, type Message, type Notice, type Result } from "../../model/prompt"
-import { doingNow } from "../../model/step"
+import { calledOf, doingNow } from "../../model/step"
 import { backgroundCommands, readOn, terminal, unread, type Choice, type Entry, type TurnEvent } from "../../model/turn"
 import { defaultEffort, Jobs, lesserMode, Limits, pinnedModel, providerOf, type Ask, type Conversation, type CrewView, type HelperName, type InLine, type Limit, type Model, type OpenThread, type Passed, type PlanStates, type PlanStep, type Pulses, type StoppedBy, type ThreadSummary, type Worktree } from "../../model/threads"
 import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Survey, type Worktrees } from "../git/worktree.server"
@@ -1852,6 +1852,15 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         // Its last result waits until the thread is free, as in `read`.
         log.entries.slice(0, log.over || stateOf(log) === "running" ? undefined : Math.max(0, log.entries.findLastIndex(terminal))).reduce(readOn, unread(id))))
 
+    /** What the tool of call `step` of thread `id` was given, and answered. Nothing follows once it is `over`. */
+    const call = (id: string, step: string) => Option.match(find(id), { onNone: () => Effect.succeed(undefined), onSome: (run) => Effect.map(Effect.orDie(current(run)), ({ entries }) => {
+      const at = entries.findIndex(({ event }) => event._tag === "tool" && event.id === step)
+      const event = entries[at]?.event
+      if (event?._tag !== "tool") return undefined
+      const end = entries.slice(at).find((entry) => terminal(entry) || (entry.event._tag === "tool-done" && entry.event.id === step))?.event
+      return { detail: event.detail, input: event.input, ...(end?._tag === "tool-done" && { output: end.output }), over: end !== undefined }
+    }) })
+
     /** Turn `id`'s log after the first `after` entries, numbered from 1, ending with its last entry. */
     const read = (id: string, after: number) =>
       Option.map(find(id), ({ log, readers }) => {
@@ -2181,7 +2190,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const members = [{ id: leadId, ...lead.value }, ...children]
       const doing = members.flatMap(({ id, entries }) => {
         const event = lastTurnEntry(entries)?.event
-        return event?._tag === "tool" ? [[id, doingNow(event)] as const] : []
+        return event?._tag === "tool" ? [[id, doingNow({ ...event, ...calledOf(event) })] as const] : []
       })
       return yield* Effect.option(Effect.gen(function* (): Effect.fn.Return<CrewView, string> {
         const commander = yield* summary(leadId, lead.value.run)
@@ -2730,7 +2739,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         Effect.andThen(watchHelpers), Effect.forkIn(scope), Effect.asVoid)
     })
 
-    return { resume, start, create, reply, read, soFar, stop, rename, remove, send, forward, message, setPlan, report, goalDone, devtools, verdict, reopenGoal, stopHelper, setAside, changeModel, limits: limitsNow, ask, guard, guardEdit, answer, retry, merge, putAway, closeTabs, setJob, saveJob, keepCrew, keepUsual, usualJobs, refresh, others, list, older, merges, get, pulses, acts, open, crew, touch: changed, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
+    return { resume, start, create, reply, read, soFar, call, stop, rename, remove, send, forward, message, setPlan, report, goalDone, devtools, verdict, reopenGoal, stopHelper, setAside, changeModel, limits: limitsNow, ask, guard, guardEdit, answer, retry, merge, putAway, closeTabs, setJob, saveJob, keepCrew, keepUsual, usualJobs, refresh, others, list, older, merges, get, pulses, acts, open, crew, touch: changed, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })
 
 // The stable copy keeps its own threads, since only one server may own a folder. Agents must not

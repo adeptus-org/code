@@ -1,4 +1,4 @@
-import { Log } from "../../model/turn"
+import { CallTexts, Log } from "../../model/turn"
 import { basename, join } from "node:path"
 import { Cache, Effect, Exit, FileSystem, Layer, Option, Stream } from "effect"
 import { CurrentRequest } from "@adeptus/core/server"
@@ -366,6 +366,9 @@ export const threadServices = Layer.mergeAll(
   reads,
   Plans.toLayer(() => Effect.flatMap(Accounts, ({ read }) => Effect.all({ claude: read("claude"), codex: read("codex") }, { concurrency: 2 }))),
   Log.toLayer(({ id }) => Effect.flatMap(Turns, ({ soFar }) => Option.getOrElse(soFar(id), () => Effect.succeed(null)))),
+  CallTexts.toLayer(({ id, with: other, step }) => Effect.flatMap(Turns, ({ call }) => Effect.gen(function* () {
+    return (yield* call(id, step)) ?? (other === undefined ? null : (yield* call(other, step)) ?? null)
+  }))),
   Actions.toLayer(({ id }) => Effect.flatMap(Turns, ({ acts }) => acts(id))),
   Layer.unwrap(Effect.gen(function* () {
     const turns = yield* Turns

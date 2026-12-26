@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { Navigator, Page } from "@adeptus/core/web"
 import { codeBlock, Drawer, panelHead } from "../../design"
 import { describeStep, isRefused } from "../../model/step"
-import { type ReadThread, SideTurn, Turn } from "../../model/turn"
+import { type CallTexts, LiveFeed, type ReadThread, SideTurn, Turn } from "../../model/turn"
 import { closeTo } from "../parts/links"
 import { seconds } from "../parts/times"
 
@@ -13,7 +13,12 @@ interface StepProps {
   readonly side?: string
   readonly log: ReadThread["log"]
   readonly sideLog: ReadThread["log"]
+  /** What the open step's input and result were when the page was loaded. */
+  readonly texts: typeof CallTexts.definition.success.Type
 }
+/** Reads the open step again once it is over, if it still ran when it was read. */
+const readResult = Page.ref<HTMLElement, { readonly late: boolean }>()((_, { late }) =>
+  Effect.flatMap(LiveFeed, ({ readCall }) => late ? readCall : Effect.void))
 /** One step's full input and result, in a drawer opened by the page's `?step=`. */
 export const StepInspector = Page.component(
   {
@@ -32,7 +37,8 @@ export const StepInspector = Page.component(
   ) => {
     const main = history.flatMap(exchange => exchange.steps).concat(steps).find(s => s.id === props.open)
     const step = main ?? sideHistory.flatMap(exchange => exchange.steps).concat(sideSteps).find(s => s.id === props.open)
-    const info = step && describeStep(step)
+    const { texts } = props
+    const info = step && describeStep({ name: step.name, state: step.state, detail: texts?.detail ?? step.label, input: texts?.input ?? "", output: texts?.output })
     // A turn that runs can still come to a step that isn't found yet.
     const reading = [status, sideStatus].some(({ _tag }) => _tag === "Connecting" || _tag === "Running")
     return Drawer(ui, {
@@ -42,17 +48,17 @@ export const StepInspector = Page.component(
       content: ({ heading, close }) => [
         panelHead(ui, [heading], close("Close step")),
         step === undefined ? ui.el("p", { class: "inspector-body inspector-note" }, reading ? "Reading this thread…" : "This thread has no such step.")
-          : ui.el("div", { class: "inspector-body" },
+          : ui.el("div", { class: "inspector-body", ref: readResult({ late: step.state !== "running" && texts?.over === false }) },
             ui.el("p", { class: "inspector-meta" }, `${step.name} · ${main ? props.main : props.side}`),
             ui.el("p", { class: "inspector-meta", "data-state": step.state },
               step.state === "running" ? `Running, started at ${seconds(step.at)}`
                 : isRefused(step) ? `Refused, at ${seconds(step.at)} into the turn` : `${step.state === "failed" ? "Failed" : "Done"} in ${seconds((step.ended ?? step.at) - step.at)}, at ${seconds(step.at)} into the turn`),
             ui.el("h3", {}, "Input"),
-            codeBlock(ui, step.input || "Not recorded for this step."),
+            codeBlock(ui, texts?.input || "Not recorded for this step."),
             ui.el("h3", {}, isRefused(step) ? "Why it was refused" : step.state === "failed" ? "Error" : "Result"),
             // Logs from before results were kept read as empty, and the CLI words a tool's
             // empty answer itself, so an empty result was never recorded.
-            codeBlock(ui, step.state === "running" && !step.output ? "The tool hasn't answered yet." : info?.output || "Not recorded for this step.", step.state === "failed")),
+            codeBlock(ui, texts?.over === false ? "The tool hasn't answered yet." : info?.output || "Not recorded for this step.", step.state === "failed")),
       ],
     })
   },

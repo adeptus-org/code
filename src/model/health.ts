@@ -1,10 +1,10 @@
 import { Match, Option, Schema } from "effect"
 import { checkCommands, lowContext, quietAfter, sameErrors } from "./health.settings"
-import { describeStep, editPreviews, shellCommand } from "./step"
+import { type Call, describeStep, editPreviews, shellCommand } from "./step"
 import type { Notice } from "./prompt"
 import type { Act, Goal, Pulse, ThreadSummary } from "./threads"
 import { planNames } from "./limits"
-import type { Entry, Step } from "./turn"
+import type { Entry } from "./turn"
 
 // What a helper did, as one action per tool call, and how it is doing. Both come from its log alone:
 // no agent says how healthy it is.
@@ -29,7 +29,7 @@ export interface Action {
   /** The turn it was in, from 1. */
   readonly turn: number
   /** The tool call. The checks before a merge are the server's own. */
-  readonly step?: Step
+  readonly step?: Call
 }
 
 const inputOf = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ command: Schema.String })))

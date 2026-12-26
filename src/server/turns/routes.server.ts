@@ -3,7 +3,7 @@ import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "e
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { Accounts } from "../agents/accounts.server"
 import { WorkingTree } from "../git/tree.server"
-import { alive, aliveEvery, feeds, pulsesWire, tags, wire } from "../../model/turn"
+import { alive, aliveEvery, feeds, pulsesWire, shortened, tags, wire } from "../../model/turn"
 import type { Pulses } from "../../model/threads"
 import { Turns } from "./turns.server"
 
@@ -51,7 +51,7 @@ const handlers = HttpApiBuilder.group(api, "turns", (group) =>
       )
       const log = turns.read(params.id, after)
       if (Option.isNone(log)) return yield* new HttpApiError.NotFound()
-      return Stream.map(log.value, ({ id, entry }) => ({ id, event: entry.event._tag, data: entry })).pipe(Stream.merge(signs, { haltStrategy: "left" }))
+      return Stream.map(log.value, ({ id, entry }) => ({ id, event: entry.event._tag, data: shortened(entry) })).pipe(Stream.merge(signs, { haltStrategy: "left" }))
     }),
   ).handle("changes", () =>
     Effect.gen(function* () {
