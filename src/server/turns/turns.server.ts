@@ -485,8 +485,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
           // One whose plan ran out is worth a word only while someone can decide something about it.
           const out = outOf(turn) && asked && limitFor(asked.model, outs, now)
           const goesOn = outOf(turn) !== undefined && asked !== undefined && (out === undefined || index + 1 < all.length || run.claimed === true || isAside(asked, id) || turn.some(({ event }) => event._tag === "out"))
-          // One that a restart cut off goes on by itself, so only the end of it counts.
-          const again = reasonOf(turn) === restarted && (index + 1 < all.length ? promptsOf(all[index + 1]!)[0]?.resumes?.restart === true : isBack(log.entries))
+          // One that a restart cut off goes on by itself, or with what its commander sent it before that, so only the end of it counts.
+          const next = promptsOf(all[index + 1] ?? [])[0]
+          const again = reasonOf(turn) === restarted && (next === undefined ? isBack(log.entries) || postedOf(log.entries).length > 0
+            : next.resumes?.restart === true || next.from?.some((message) => log.entries.some(({ event }) => event._tag === "posted" && event.from.thread === message.thread && event.from.at === message.at)) === true)
           const cuts = index + 1 === all.length ? restartOf(log.entries) : undefined
           const due = asked?.parent === id && state !== "running" && !goesOn && !again && !open && !back && !quiet && !isCut(turn) && (given.get(key(thread, index + 1)) ?? 0) < 2
           if (!due) return []

@@ -310,6 +310,34 @@ live("keeps what a commander sent a busy helper over a restart, and gives it tha
     expect((yield* of(turns, c.id)).state).toBe("stopped")
   }), 120_000)
 
+live("doesn't tell a commander that a helper did not finish while that goes on with what it was sent before two restarts", () =>
+  Effect.gen(function* () {
+    const { start, call, received, release, stay } = yield* conversing
+    const one = yield* start()
+    const lead = yield* one.turns.start("Lead it\nHOLD", build)
+    const leading = yield* call("Lead it")
+    const a = yield* one.turns.create(leading.token, { title: "A", job: "builder", brief: "SAYS\nBuild a\nHOLD" })
+    yield* reach(one.turns, a.id, ({ preview }) => preview === "On it.")
+    yield* one.turns.message(leading.token, a.id, "Blue for a\nHOLD")
+    yield* Effect.promise(() => writeFile(stay, ""))
+    yield* one.shutdown
+    // It does nothing before the next one, so it doesn't go on with its first turn again.
+    const two = yield* start()
+    yield* call("it restarted and cut your turn off")
+    yield* two.shutdown
+
+    const { turns } = yield* start()
+    const blue = yield* call("Blue for a")
+    yield* reach(turns, lead, rests)
+    yield* Effect.sleep("500 millis")
+    const told = Effect.map(received, (all) => all.filter(({ prompt }) => prompt.split("Current request:").at(-1)!.includes('"A" (thread')).map(({ prompt }) => prompt))
+    expect(yield* told).toEqual([])
+    yield* release(blue)
+    yield* call('"A" (thread')
+    yield* reach(turns, lead, ended(2))
+    expect(yield* told).toEqual([expect.stringMatching(/"A" \(thread [\w-]+\) finished/)])
+  }), 120_000)
+
 const axe: Job = { id: "axe", name: "Design check", does: "Looks at the design.", on: true, may: "read", starts: "builders" }
 for (const job of ["tester", "axe"]) live(`has a helper with the job ${job} go on after a restart, with the files that it left`, () =>
   Effect.gen(function* () {
