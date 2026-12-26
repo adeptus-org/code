@@ -34,20 +34,25 @@ export interface StepLinks {
 }
 
 /** Each call links to its inspector, so a step can be shared and Back closes it. */
-const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLinks) => {
-  const end = step.ended ?? total
+const StepRow = Page.component({ uses: {} }, ({ step, end, href, current }: {
+  readonly step: Step
+  /** When it ended, or for how long the turn has run. A row whose props stay the same isn't drawn again. */
+  readonly end: number
+  readonly href: StepLinks["href"]
+  readonly current: boolean
+}, _services, ui) => {
   const lines = step.name === "Read" && step.state === "done" ? step.answered?.lines : undefined
   return ui.el(
     "li",
-    { key: step.id },
+    {},
     ...(step.caption ? [ui.el("p", { class: "caption" }, step.caption)] : []),
     ui.el(
       "a",
       {
         class: "step",
-        href: links.href(step.id),
+        href: href(step.id),
         "data-state": step.state,
-        ...(links.open === step.id ? { "aria-current": "true" } : {}),
+        ...(current ? { "aria-current": "true" } : {}),
       },
       ui.el("span", { class: "kind" }, step.kind, ...(step.server ? [ui.el("small", {}, step.server)] : [])),
       ui.el("code", { class: "label" }, step.label),
@@ -56,7 +61,7 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLin
         : step.state === "done" ? seconds(end - step.at) : isRefused(step) ? "refused" : step.state),
     ),
   )
-}
+})
 
 /** Tells whether the list is unfolded once the page is in a browser. */
 const tellFold = Page.ref<HTMLDetailsElement, { readonly tell: (unfolded: boolean) => Effect.Effect<void> }>()((fold, { tell }) => Effect.suspend(() => tell(fold.open)))
@@ -71,7 +76,7 @@ const StepList = Page.component(
       click: () => ui.state.set(true),
       toggle: ({ currentTarget }: Event) => ui.state.set((currentTarget as HTMLDetailsElement).open),
     } } }) },
-      ui.el("ol", { class: "steps" }, ...(over || ui.state.value ? steps.map((step) => traceRow(ui, step, total, links)) : [])),
+      ui.el("ol", { class: "steps" }, ...(over || ui.state.value ? steps.map((step) => StepRow(ui, { key: step.id, step, end: step.ended ?? total, href: links.href, current: links.open === step.id })) : [])),
       ui.el("p", { class: "turn-facts" }, facts)),
 )
 

@@ -61,7 +61,7 @@ const JobRow = Page.component(
         }),
         ...(here ? [] : [Button(ui, { id: `job-${id}-set`, submit: true, text: "Set", class: "no-js-only", attrs: { ...intent, "aria-label": `Set the model of the ${name.toLowerCase()}` } })])),
       ui.el("form", { ...form, class: "job-on", key: "on" }, ...fields(), ...(here ? [] : [ui.el("input", { type: "hidden", name: "on", value: on ? "off" : "on" })]),
-        Switch(ui, { id: `job-${id}-on`, on, label: name + " in this crew", submit: here === undefined, attrs: here ? { on: { click: () => here({ on: !on }) } } : intent })),
+        Switch(ui, { id: `job-${id}-on`, on, label: name + " in this crew", ...(here ? { onChange: (on) => here({ on }) } : { attrs: intent }) })),
       ...(helpers.length === 0 ? [] : [ui.el("ul", { class: "job-helpers", key: "helpers", "aria-label": `Helpers with the job ${name}` }, ...helpers.map((helper) => {
         const { inLine, stuck, aside, state, model, title, limit } = helper
         const said = [limit && (inLine || state === "failed") ? "waiting for its plan" : inLine ? "waiting" : stuck ? "not finished" : aside ? "set aside" : "",

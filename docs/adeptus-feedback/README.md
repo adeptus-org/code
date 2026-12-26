@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twenty findings are open: items 1, 4 and 6 to 23. Items 2, 3 and 5 are fixed in 0.8.0, which this app uses, and item 16 in part. Items 1, 4, 6 to 15 and 17 to 21 were found on 0.7.1 and not tried again on 0.8.0.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Sixteen findings are open: items 1, 6 to 17 and 20 to 22. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, and items 4, 18, 19 and 23 in 0.8.2, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -26,7 +26,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | `ui.outlet()` draws a wrapper the guides never mention | Addressed: the core skill's `App.layout` entry names `[data-router-outlet]` |
 | A live feed can't refresh a query without reaching for router internals | Fixed in 0.8.0, item 2: `live-events.md` has the pattern, with `refresh` |
 | A `Field` around an `Input` loses `invalid` and `disabled` in the server's HTML | Fixed in 0.8.0, item 3 |
-| A drawer's `data-side` ignores the side that `render` gives | Fixed on Adeptus `main`, not in 0.8.1, item 4. The workaround stays until this app has it |
+| A drawer's `data-side` ignores the side that `render` gives | Fixed in 0.8.2, item 4. The workaround is gone |
 | `Navigator.urlAt` gives entries of an earlier page load | Fixed in 0.8.0, item 5. The workaround is gone |
 | A component that returns the wrong kind of node is told that `state` doesn't exist | Open, item 6 |
 | A component around a control can't pass on what its content needs | Open, item 7, with a workaround |
@@ -40,12 +40,12 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | Code can't run a form action without a form in the page | Open, item 15, with a workaround |
 | `invalidate` ends the load that runs, so a busy feed keeps a page from ever refreshing | Partly fixed in 0.8.0 with `refresh`, item 16. A load that hangs still needs the workaround |
 | `provides` can't start a service from the loaded data | Open, item 17 |
-| A query made from one with `staleTime: 0` is loaded without end | Fixed on Adeptus `main`, not in 0.8.1, item 18. `Log` keeps its second |
-| A `Switch` can't send the form around it | Fixed on Adeptus `main`, not in 0.8.1, item 19. The workaround stays until this app has it |
+| A query made from one with `staleTime: 0` is loaded without end | Fixed in 0.8.2, item 18. `Log` keeps its second for another reason |
+| A `Switch` can't send the form around it | Fixed in 0.8.2, item 19. The workaround is gone |
 | `app.href` makes files import each other in a circle once a view has its own file | Open, item 20, with a second route tree instead |
 | A hot update of an app that uses `page.href` always loads the page again | Open, item 21 |
 | A page whose read hung once can't be opened any more | Open, item 22 |
-| A component that follows a service describes its whole list again on every change | Fixed on Adeptus `main`, not in 0.8.1, item 23. This app doesn't have it yet |
+| A component that follows a service describes its whole list again on every change | Fixed in 0.8.2, item 23. The app uses it |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -119,7 +119,7 @@ d.render({ open, side: "end", onOpenChange }, () => /* Trigger, Backdrop, Viewpo
 
 **Suggested change:** add `side` to the drawer's `sync` in the SDK. Until then, say in `Drawer`'s documentation that `data-side` follows `local`.
 
-**Fixed on Adeptus `main`** in [pull request 67](https://github.com/adeptus-org/adeptus/pull/67), after 0.8.1, as its intake thread reports. Once a release has it, drop the fixed side in `src/design/drawer/drawer.ts`. One limit stays: the server's HTML and the first frame still have the side given to `local`, or `bottom`. So check the wide drawer's first frame, also when it starts open, and keep its side in `local` if the CSS needs it there. `data-side` holds the physical side: `side: "end"` gives `right`, or `left` in a right-to-left page. The cause is in the SDK, reported as [issue 2571](https://github.com/vercel-labs/ui/issues/2571).
+**Fixed in 0.8.2** ([pull request 67](https://github.com/adeptus-org/adeptus/pull/67)). The server's HTML and the first frame still have the side given to `local`, so `src/design/drawer/drawer.ts` gives it the side that its look has then. `data-side` holds the physical side: `side: "end"` gives `right`, or `left` in a right-to-left page. The cause is in the SDK, reported as [issue 2571](https://github.com/vercel-labs/ui/issues/2571).
 
 ## 5. `Navigator.urlAt` gives entries of an earlier page load
 
@@ -416,12 +416,12 @@ const Opened = Query.define("Opened", {
 
 **Suggested change:** don't load an entry on screen again only because it was old when it was made, or warn about it in development. The guides should say that a query is never fresher than what it reads.
 
-**Fixed on Adeptus `main`** in [pull request 68](https://github.com/adeptus-org/adeptus/pull/68), after 0.8.1, as its intake thread reports. Until a release has it, `Log` needs its second. Two loops like it remain there, and a `staleTime` of a second avoids both:
+**Fixed in 0.8.2** ([pull request 68](https://github.com/adeptus-org/adeptus/pull/68)). `Log` keeps its second, since with 0 each link within the page would read all of it again. Two loops like it remain, and a `staleTime` of a second avoids both:
 
 - A page or query made from a query whose answer is `no-store`.
 - Two parts of one screen, such as a page's query and one of its resources, that read the same query when it is never fresh (`staleTime: 0` or `no-cache`).
 
-`Log` is neither: its answer can be stored, and only `Opened` reads it, once for each thread. With the IndexedDB cache one gap also remains: after a reload that failed, later changes to the inner query don't reach the page until it is opened again. Its author expects a second to avoid that too, but hasn't tested it.
+`Log` is neither: its answer can be stored, and only `Opened` reads it, once for each thread. With the IndexedDB cache one gap also remains, to be fixed in [pull request 70](https://github.com/adeptus-org/adeptus/pull/70): after a reload that failed, later changes to the inner query don't reach the page until it is opened again.
 
 ## 19. A `Switch` can't send the form around it
 
@@ -441,7 +441,7 @@ ui.el("form", { method: "post" },
 
 **Suggested change:** a `Switch.Root` of type `submit` leaves the click alone, so that the browser sends the form, and shows what `checked` says. The skill should have an example of a switch that saves at once with a form action and `optimistic`.
 
-**Fixed on Adeptus `main`** in [pull request 66](https://github.com/adeptus-org/adeptus/pull/66), after 0.8.1, as its intake thread reports. A `Switch.Root` with `type: "submit"` and an intent sends its form by click, Enter and Space, and shows the `checked` given to `render`. Once a release has it, use it in `src/design/switch/switch.ts` in place of the `Button`, and check it without JavaScript too. The UI skill has an example.
+**Fixed in 0.8.2** ([pull request 66](https://github.com/adeptus-org/adeptus/pull/66)), and `src/design/switch/switch.ts` uses it: click, Enter, Space and no JavaScript all send the form. One difference to know of: a `Switch.Root` of type `button` ignores Enter, while one of type `submit` takes it. The app's switch answers Enter in both.
 
 ## 20. `app.href` makes files import each other in a circle once a view has its own file
 
@@ -511,11 +511,11 @@ A test that imports only `strip.ts` fails with "Cannot read properties of undefi
 
 **Reproduction:** `npm run fixture -- 5310 many`, with a stand-in for the CLI that reports 800 tool calls, 40 ms apart. Unfold the steps and watch `TaskDuration`.
 
-**In the app:** `StepList` in `src/screens/thread/trace.ts` draws no rows while the turn runs and its list is folded, which is how most people see it. That keeps the tab at about 30%, however long the list. An unfolded list still costs as much as before.
+**In the app:** `StepList` in `src/screens/thread/trace.ts` draws no rows while the turn runs and its list is folded, which is how most people see it. That keeps the tab at about 30%, however long the list. For an unfolded list, see the fix below.
 
 **Suggested change:** keep a cache for a component between its own redraws too, so that a keyed node that is the same is neither described nor patched again. Then say in the guides how to keep the rows of a long live list.
 
-**Fixed on Adeptus `main`** in [pull request 65](https://github.com/adeptus-org/adeptus/pull/65), after 0.8.1. Its author measured 1 to 2 ms instead of about 9 ms for a row added to 800, in a production build. Once a release has it, make `traceRow` a keyed `Page.component` without `state`, give a row the turn's time only while its step runs, so that its props stay the same after, and measure in a production build: nothing is kept while the DevTools are on.
+**Fixed in 0.8.2** ([pull request 65](https://github.com/adeptus-org/adeptus/pull/65)). `StepRow` is a keyed `Page.component` without `state`. In a production build, with a step every 40 ms, a tab with the list unfolded was 99% busy at 710 rows before and 55% now. A folded list still draws no rows.
 
 ## What worked
 

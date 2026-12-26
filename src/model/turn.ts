@@ -505,8 +505,8 @@ export class SideTurn extends Context.Service<SideTurn, TurnReader>()("harness/S
 
 /** The conversation of thread `id` so far, or null without such a thread. It can be megabytes, so a page asks for it
  * only when it opens the thread: from then on the pane reads on by itself. The feed expires it with its thread. Its time
- * is for what a running turn adds, which the feed doesn't tell. It can't be 0: a page is as fresh as what it was made
- * from, so it would be loaded without end. */
+ * is for what a running turn adds, which the feed doesn't tell. A page is as fresh as what it was made from, so
+ * with 0 each link within the page, such as a step's, would read all of it again. */
 export class Log extends Query.Service<Log>()("harness/Log", {
   args: { id: Schema.String },
   staleTime: "1 second",

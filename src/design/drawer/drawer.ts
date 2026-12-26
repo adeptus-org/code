@@ -41,9 +41,8 @@ const sideOf = (look: DrawerProps<never, never>["look"]) => (isSheet(look) ? "bo
 
 const Base = Page.component(
   {
-    // ADEPTUS-WORKAROUND: `data-side` keeps the side given here, whatever side `render` gives. A drawer that
-    // turns out to be a sheet once the window's width is known can't name one yet, so it is left out.
-    state: ({ id, look }: DrawerProps<never, never>) => ({ control: Control.local({ id, driver: "pointer", ...(look === "wide" && { side: "end" as const }) }) }),
+    // The server's HTML and the first frame have the side given here. After that it is the one from `render`.
+    state: ({ id, look }: DrawerProps<never, never>) => ({ control: Control.local({ id, driver: "pointer", side: sideOf(look) }) }),
   },
   ({ title, titled = false, open, onOpenChange, onOpenChangeComplete, look, initialFocus, finalFocus, host = {}, content }: DrawerProps<never, never>, _services, ui) => {
     const { control } = ui.state.value
