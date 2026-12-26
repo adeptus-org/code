@@ -8,7 +8,7 @@ import * as Cache from "@adeptus/core/cache"
 import { Testing } from "@adeptus/core/testing"
 import type { RefreshStatus } from "@adeptus/core/web"
 import { app } from "./app"
-import { drawing, find, paneOf, textOf } from "./testing/page.fake"
+import { drawing, find, paneOf, run, textOf } from "./testing/page.fake"
 import { fakeThreads, thread } from "./testing/threads.fake"
 import { Thread } from "./model/threads"
 import { Log, LiveFeed, Opened, readOn, SideTurn, Turn, unread, type Entry, type TurnEvent } from "./model/turn"
@@ -147,6 +147,24 @@ it.effect("downloads no conversation that a pane already reads, until the pane l
     expect(yield* shown).toMatchObject({ data: { log: { seen: 3 } } })
     expect(server.logs).toBe(logs + 3)
   }),
+)
+
+it.effect("downloads a thread again that was closed beside, though its page stays", () =>
+  Effect.gen(function* () {
+    const { server, router } = yield* served
+    const side = yield* SideTurn
+    side.of({ ...unread("b2"), ended: 1, seen: 2 })
+    yield* side.watch("b2", 1)
+    yield* router.navigate("/t/a1?with=b2")
+    expect((yield* router.state).screen).toMatchObject({ data: { beside: { log: { seen: 2 } } } })
+    expect(server.logs).toBe(1)
+    const alone = yield* (yield* drawing(fakeThreads()))("/t/a1")
+    yield* run(alone, {}, new AbortController().signal)
+    yield* router.navigate("/connect")
+    yield* TestClock.adjust("1 second")
+    yield* router.navigate("/t/a1?with=b2")
+    expect((yield* router.state).screen).toMatchObject({ data: { beside: { log: { seen: 3 } } } })
+  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
 )
 
 it.effect("stays on the page before when a thread can't be loaded, and says so at its own address", () =>

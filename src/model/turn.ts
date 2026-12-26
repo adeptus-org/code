@@ -429,6 +429,8 @@ export interface TurnReader {
   readonly watch: (id: string, turns: number) => Effect.Effect<void>
   /** Stop the reader if the thread it was showing disappeared. */
   readonly missing: (id: string) => Effect.Effect<boolean>
+  /** Stops the reader once its pane is closed. What it has of the thread gets old from then on. */
+  readonly leave: Effect.Effect<void>
 }
 
 /** The conversations that a pane of this page reads on in, by thread. Only the browser watches, so on the server it is
@@ -483,7 +485,13 @@ const makeTurn: Effect.Effect<TurnReader, never, Scope.Scope> = Effect.gen(funct
 
   const missing = (id: string) => watched === id ? Effect.as(FiberHandle.clear(reading), true) : Effect.succeed(false)
 
-  return { of, watch, missing }
+  const leave = Effect.gen(function* () {
+    yield* FiberHandle.clear(reading)
+    yield* letGo
+    watched = undefined
+  })
+
+  return { of, watch, missing, leave }
 })
 
 export class Turn extends Context.Service<Turn, TurnReader>()("harness/Turn") {
