@@ -13,9 +13,10 @@ interface Disclosure {
   readonly class?: string | undefined
   /** The same for its first line, when the screen draws that itself. */
   readonly head?: string | undefined
+  readonly attrs?: Page.TemplateAttributes<HTMLDetailsElement> | undefined
 }
 
 /** Content that opens below a line. It works without JavaScript. */
-export const disclosure = <const C extends ReadonlyArray<Page.TemplateNode<unknown, unknown>>>(ui: Page.TemplateUI, { key, look, words, open = false, class: own, head }: Disclosure, ...content: C) =>
-  ui.el("details", { key, class: own === undefined ? "disclosure" : "disclosure " + own, ...(look && { "data-look": look }), ...(open && { open: true }) },
+export const disclosure = <const C extends ReadonlyArray<Page.TemplateNode<unknown, unknown>>>(ui: Page.TemplateUI, { key, look, words, open = false, class: own, head, attrs }: Disclosure, ...content: C) =>
+  ui.el("details", { ...attrs, key, class: own === undefined ? "disclosure" : "disclosure " + own, ...(look && { "data-look": look }), ...(open && { open: true }) },
     ui.el("summary", { ...(head !== undefined && { class: head }) }, icon(ui, "chevronRight", { size: 12 }), ...words), ...content)

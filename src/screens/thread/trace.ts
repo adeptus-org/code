@@ -1,3 +1,4 @@
+import { Effect } from "effect"
 import { Page } from "@adeptus/core/web"
 import { tokenWords, took } from "../../model/groups"
 import { buttonLink, disclosure } from "../../design"
@@ -57,6 +58,23 @@ const traceRow = (ui: Page.TemplateUI, step: Step, total: number, links: StepLin
   )
 }
 
+/** Tells whether the list is unfolded once the page is in a browser. */
+const tellFold = Page.ref<HTMLDetailsElement, { readonly tell: (unfolded: boolean) => Effect.Effect<void> }>()((fold, { tell }) => Effect.suspend(() => tell(fold.open)))
+
+/** The list of a turn's steps, below their sentence. Each step of a turn that runs draws the whole list again, so
+ * while it is folded it has no rows then. The server draws them always, for a page without JavaScript. */
+const StepList = Page.component(
+  { state: () => true },
+  ({ steps, total, links, over, words, facts }: { readonly steps: ReadonlyArray<Step>; readonly total: number; readonly links: StepLinks; readonly over: boolean; readonly words: ReadonlyArray<Page.TemplateNode>; readonly facts: string }, _services, ui) =>
+    disclosure(ui, { look: "line", class: "trace", words, ...(!over && { attrs: { ref: tellFold({ tell: ui.state.set }), on: {
+      // The rows are there before it unfolds, so that the conversation knows how high it is by then.
+      click: () => ui.state.set(true),
+      toggle: ({ currentTarget }: Event) => ui.state.set((currentTarget as HTMLDetailsElement).open),
+    } } }) },
+      ui.el("ol", { class: "steps" }, ...(over || ui.state.value ? steps.map((step) => traceRow(ui, step, total, links)) : [])),
+      ui.el("p", { class: "turn-facts" }, facts)),
+)
+
 /** A turn's steps in one sentence, which opens to the list, and the files it edited. The code itself
  * is a tap away, in each step and in Changes, so it never buries the answer. */
 export const drawTrace = (
@@ -78,9 +96,8 @@ export const drawTrace = (
   const chips = [...edits].map(([path, { step, added, removed }]) =>
     ui.el("li", { key: path }, buttonLink(ui, { look: "chip", href: links.href(step), icon: "fileDiff", text: [fileName(ui, path), ...counted(ui, added, removed)], attrs: { title: path } })))
   return ui.el("div", { class: "turn-tools", "data-status": status._tag },
-    ...(steps.length ? [disclosure(ui, { key: steps[0]!.id, look: "line", class: "trace", words: [ui.el("span", {}, stepsSentence(steps)), ...(over ? [ui.el("small", {}, took(elapsed))] : [])] },
-      ui.el("ol", { class: "steps" }, ...steps.map((step) => traceRow(ui, step, total, links))),
-      ui.el("p", { class: "turn-facts" }, turnFacts({ ...ran, effort: ran.effort, status })))] : []),
+    ...(steps.length ? [StepList(ui, { key: steps[0]!.id, steps, total, links, over, facts: turnFacts({ ...ran, effort: ran.effort, status }),
+      words: [ui.el("span", {}, stepsSentence(steps)), ...(over ? [ui.el("small", {}, took(elapsed))] : [])] })] : []),
     // A few files show at once. More would push the answer away.
     ...(chips.length === 0 ? [] : chips.length <= 3 ? [ui.el("ul", { class: "chips", key: "edits" }, ...chips)]
       : [disclosure(ui, { key: "edits", look: "line", class: "trace", words: [ui.el("span", {}, `${chips.length} files changed`)] },

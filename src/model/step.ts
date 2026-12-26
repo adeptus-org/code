@@ -154,7 +154,9 @@ export const stepsSentence = (steps: ReadonlyArray<Step>) => {
     // A file read twice is one file. Every other call counts for itself.
     const files = kind === "edited" ? editsOf(step).map(({ path }) => path) : []
     const things = files.length ? files : [kind === "read" || kind === "edited" ? step.file ?? step.id : step.id]
-    kinds.set(kind, new Set([...(kinds.get(kind) ?? []), ...things]))
+    const seen = kinds.get(kind) ?? new Set()
+    for (const thing of things) seen.add(thing)
+    kinds.set(kind, seen)
   }
   const count = (of: number, one: string) => `${of} ${of === 1 ? one : one + "s"}`
   const readsFiles = [...kinds.keys()].indexOf("read") < [...kinds.keys()].indexOf("edited") && kinds.has("read")

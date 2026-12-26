@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Nineteen findings are open: items 1, 4 and 6 to 22. Items 2, 3 and 5 are fixed in 0.8.0, which this app uses, and item 16 in part. Items 1, 4, 6 to 15 and 17 to 21 were found on 0.7.1 and not tried again on 0.8.0.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twenty findings are open: items 1, 4 and 6 to 23. Items 2, 3 and 5 are fixed in 0.8.0, which this app uses, and item 16 in part. Items 1, 4, 6 to 15 and 17 to 21 were found on 0.7.1 and not tried again on 0.8.0.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -45,6 +45,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | `app.href` makes files import each other in a circle once a view has its own file | Open, item 20, with a second route tree instead |
 | A hot update of an app that uses `page.href` always loads the page again | Open, item 21 |
 | A page whose read hung once can't be opened any more | Open, item 22 |
+| A component that follows a service describes its whole list again on every change | Open, item 23 |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -488,6 +489,20 @@ A test that imports only `strip.ts` fails with "Cannot read properties of undefi
 **Where:** every page that loads a query. No workaround. In the small app, a timeout in the query's fetch avoids it.
 
 **Suggested change:** let a new navigation to the same page replace a read that has not answered for some time, or say in the guides that each fetch needs a time limit.
+
+## 23. A component that follows a service describes its whole list again on every change
+
+**What the agent did:** the list of a turn's steps is keyed rows in a component that follows the turn. Each new step changes one or two rows.
+
+**What was expected:** a way to leave the other rows alone. `Describe.js` has one: a keyed element that is the very same node is described once, so an app could keep each row's node.
+
+**What happened:** the page's work grew with the list. With a step every 40 ms, a tab was 43% busy at 125 steps and 100% at 480 (dev server, unfolded list). A CPU profile shows most of it in `placeChildren`, `described`, `patch` and `staying`. Keeping the nodes wouldn't help: `again`, which draws a component whose followed value changed, describes with `cache: Option.none()`. That part is read in the source of 0.8.0, not tried in an app of its own.
+
+**Reproduction:** `npm run fixture -- 5310 many`, with a stand-in for the CLI that reports 800 tool calls, 40 ms apart. Unfold the steps and watch `TaskDuration`.
+
+**In the app:** `StepList` in `src/screens/thread/trace.ts` draws no rows while the turn runs and its list is folded, which is how most people see it. That keeps the tab at about 30%, however long the list. An unfolded list still costs as much as before.
+
+**Suggested change:** keep a cache for a component between its own redraws too, so that a keyed node that is the same is neither described nor patched again. Then say in the guides how to keep the rows of a long live list.
 
 ## What worked
 
