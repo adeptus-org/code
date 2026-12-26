@@ -4,6 +4,7 @@ import { choice, choices, type IconName, menuGroup, unseen } from "../../design"
 import { backNote, limitFor } from "../../model/limits"
 import { Choice } from "../../model/turn"
 import { defaultEffort, defaultOpus, Effort, type Limits, type Mode, Model, pinnedModel, Provider, providerOf, type Providers, type ThreadSummary } from "../../model/threads"
+import { glyph } from "../parts/glyph"
 
 /** "claude-opus-5-5" reads "Claude Opus 5.5"; a trailing date stamp is dropped. */
 export const modelName = (id: string) => {
@@ -68,7 +69,9 @@ export const modelPicker = (ui: Page.TemplateUI, { at, form, model, effort, prov
   readonly onModel: (model: Model) => Effect.Effect<void>
   readonly onEffort: (effort: Effort) => Effect.Effect<void>
 }) =>
-  choices(ui, { look: "flat", text: [unseen(ui, "Model: "), ui.el("span", { class: "name" }, modelOptions.find((option) => option.value === model)?.label ?? modelName(model)),
+  choices(ui, { look: "flat", text: [
+    // In its name's place where a box is too narrow for it.
+    ui.el("span", { class: "model-mark", "aria-hidden": "true" }, glyph(ui, { model, state: "done" })), unseen(ui, "Model: "), ui.el("span", { class: "name" }, modelOptions.find((option) => option.value === model)?.label ?? modelName(model)),
     ui.el("small", {}, unseen(ui, "Effort: "), effortLabel(effort))] },
     ...(["claude", "codex"] as const).map((id) => {
       const name = id === "claude" ? "Claude Code" : "Codex"

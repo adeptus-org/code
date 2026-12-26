@@ -3,7 +3,15 @@
   .composer textarea { min-height: 48px; padding: 14px 18px 10px; line-height: 24px; }
   .controls { padding-top: 0; }
   .controls .voice-button { margin-left: 0; }
-  .controls .stop + .voice-button { margin-left: 8px; }
+  .send-when > .send, .send-when > .choices > summary { height: 44px; }
+  .send-when > .choices > summary { width: 44px; }
+  @container box (max-width: 343px) {
+    .controls:has(> .ends > .stop) > .choices > summary { justify-content: center; width: 44px; padding: 0; }
+    .controls:has(> .ends > .stop) > .choices > summary > .tx { margin: 0; }
+    .controls:has(> .ends > .stop) > .choices > summary .model-mark { display: flex; }
+    .controls:has(> .ends > .stop) > .choices > summary .name { position: absolute; width: 1px; overflow: hidden; clip-path: inset(50%); }
+    .controls:has(> .ends > .stop) > .choices > summary > .ico { display: none; }
+  }
   .about { padding-top: 14px; }
   .about .helper-chip { height: 24px; }
   .about .helper-chip a { position: relative; }

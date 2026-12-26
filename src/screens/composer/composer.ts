@@ -252,7 +252,7 @@ export const Composer = Page.component(
           ui.el("input", { key: "mode", type: "hidden", name: "mode", value: mode }),
           // Only once there is something to send.
           ui.el("span", { key: "send", class: "send-when" },
-            Button(ui, { ...send, look: "text", text: [pending ? "Sending…" : when === "after" ? "Send after" : "Send", hint(ui, "↵")], attrs: props.intent }),
+            Button(ui, { ...send, look: "text", text: pending ? "Sending…" : when === "after" ? "Send after" : "Send", attrs: props.intent }),
             choices(ui, { look: "text", label: "When it is read", group: "When it is read" },
               ...(apart ? [] : [choice(ui, { id: props.at + "when", name: "when", value: "now", label: "At the next step", about: `The ${reader} reads it while it works and goes on with both.`, icon: "arrowRight", chosen: when === "now", onChoose: choose.when })]),
               choice(ui, { id: props.at + "when", name: "when", value: "after", label: "When this turn ends", about: apart ?? "It starts the next turn.", icon: "hourglass", chosen: when === "after", onChoose: choose.when }))),
