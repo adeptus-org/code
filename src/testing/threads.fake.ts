@@ -2,11 +2,12 @@ import { Effect, Layer } from "effect"
 import { Query } from "@adeptus/core"
 import { PersonApi } from "../domain/PersonApi.api"
 import type { connectWords } from "../screens/connect/plans"
+import { Landmarks } from "../screens/parts/landmarks"
 import { CallTexts, Held, Log, readOn, SideTurn, Turn, unread, type Entry } from "../model/turn"
 import { Actions, Merged, Plans, Thread, Workspace, type Layout, type HelperChanges, type Place, type ThreadSummary } from "../model/threads"
 
-/** What reads the conversations of a page's two panes, with what they have. */
-export const panes = Layer.provideMerge(Layer.merge(Turn.layer, SideTurn.layer), Held.layer)
+/** What reads the conversations of a page's two panes, with what they have, and the page's landmarks. */
+export const panes = Layer.merge(Layer.provideMerge(Layer.merge(Turn.layer, SideTurn.layer), Held.layer), Landmarks.layer)
 
 /** The thread screen's reads over fixed data, for tests. They fail while `offline` says so. */
 export const thread: ThreadSummary = { id: "a1", title: "What does src/app.ts do?\nKeep it short.", turns: 1, state: "done", mode: "build", model: "sonnet", effort: "high" }

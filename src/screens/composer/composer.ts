@@ -1,6 +1,6 @@
 import { Effect, Match, Option } from "effect"
 import { Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
-import { Button, choice, choices, held, hint, icon, notice, radio, split, TextField } from "../../design"
+import { Button, choice, choices, type Held, held, hint, icon, notice, radio, split, type Spot, TextField } from "../../design"
 import type { Pane, When } from "../../model/turn"
 import { Effort, type HelperName, type Limits, type Mode, Model, type OpenThread, providerOf, type Providers } from "../../model/threads"
 import { VoiceBar, VoiceButton } from "../voice/voice"
@@ -91,6 +91,8 @@ export const Composer = Page.component(
     props: {
       readonly at: string
       readonly draft: Draft
+      /** Holds the text field for what is around the message box. */
+      readonly field?: Spot
       readonly intent: Intent<"start" | "reply" | "replyBeside">
       readonly placeholder: string
       readonly choice: Asked
@@ -99,7 +101,7 @@ export const Composer = Page.component(
       readonly providers: Providers
       readonly limits: Limits | undefined
       /** The Stop button's form and what it posts, while a turn runs. */
-      readonly stop?: Intent<"stop" | "stopBeside"> & { readonly form: string }
+      readonly stop?: Intent<"stop" | "stopBeside"> & { readonly form: string; readonly ref?: ReturnType<Held["ref"]> }
     },
     { nav, picks, landmarks },
     ui,
@@ -194,7 +196,7 @@ export const Composer = Page.component(
       return act.value
     }
     const said = notice(ui, linked(ui, refused || (props.providers[provider] ? "" : setup(provider))))
-    const microphone = VoiceButton(ui, { key: "voice", id: props.at + "voice", box })
+    const microphone = VoiceButton(ui, { key: "voice", id: props.at + "voice", box, parts })
     const send = { id: props.at + "send", submit: true, busy: pending || !props.providers[provider], class: "send" }
     const posts = { ...props.intent, ref: parts.ref("send") }
     return ui.el(
@@ -225,7 +227,7 @@ export const Composer = Page.component(
           }, icon(ui, "x", { size: 12 })))),
       ] : [])),
       TextField(ui, { id: props.at + "prompt-field", name: "prompt", label: "Message", look: "flat", error: issues.issues.map((issue) => issue.message).join(" "), area: {
-        ref: landmarks.ref(`write ${pane}` satisfies Landmark), rows: 1, required: true, placeholder: props.thread === undefined && room === "phone" ? agentDoes : props.placeholder,
+        ref: landmarks.ref(`write ${pane}` satisfies Landmark, parts.spot("field"), ...(props.field ? [props.field] : [])), rows: 1, required: true, placeholder: props.thread === undefined && room === "phone" ? agentDoes : props.placeholder,
         // A link that names a helper goes on to what to say about it.
         ...(chosen && { "data-router-focus": "" }),
         ...(found.length > 0 && { "aria-autocomplete": "list", "aria-controls": props.at + "mentions", "aria-activedescendant": `${props.at}mention-${active}` }),
@@ -249,7 +251,7 @@ export const Composer = Page.component(
           // The message box keeps the focus.
           on: { mousedown: (event: MouseEvent) => Effect.sync(() => event.preventDefault()), click: () => pick(helper) },
         }, ...helperChip(ui, helper))))] : []),
-      VoiceBar(ui, { key: "voice-bar", id: props.at + "voice", box, first: props.thread === undefined, linked }),
+      VoiceBar(ui, { key: "voice-bar", id: props.at + "voice", box, parts, first: props.thread === undefined, linked }),
       // A new thread on a phone has the whole screen, so every choice is on it.
       ...(props.thread === undefined && room === "phone" ? [ui.el("div", { class: "setup", key: "setup" },
         ui.el("div", { class: "setup-choices" },

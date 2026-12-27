@@ -4,7 +4,7 @@ import { type Held, held, iconLink, type IconWords, keepAt } from "../../design"
 import type { Pane } from "../../model/turn"
 
 /** What takes the focus from another part of the page, which can't reach it by itself. */
-export type Landmark = "crew button" | "changes button" | "details button" | "thread menu" | "side title" | "part tab" | `tab ${Pane}` | `write ${Pane}` | `history ${Pane}` | `reply ${Pane}` | `answer ${Pane}` | "goals"
+export type Landmark = "crew button" | "changes button" | "details button" | "thread menu" | `${Pane} title` | "part tab" | `tab ${Pane}` | `write ${Pane}` | `history ${Pane}` | `reply ${Pane}` | `answer ${Pane}` | "goals"
 
 /** The landmarks on the page, by name. */
 export class Landmarks extends Context.Service<Landmarks, Held>()("harness/Landmarks") {

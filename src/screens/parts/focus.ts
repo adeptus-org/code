@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { Page } from "@adeptus/core/web"
-import { type Held, held } from "../../design"
+import { type Held, held, keepAt, type Spot } from "../../design"
 import { guardOf } from "./guard"
 
 // After a navigation the router focuses the element marked data-router-focus, so
@@ -9,8 +9,9 @@ export const focusHere = { tabindex: "-1", "data-router-focus": "" }
 
 /** Hears what has the focus in an element and looks when something in it changes. Make it in a component's `state`, and put `ref` and
  * `on` on that element. */
-const watchFocus = ({ on, changed, attributes }: { readonly on: { readonly focusin: (event: FocusEvent) => void; readonly focusout: (event: FocusEvent) => void }; readonly changed: (around: HTMLElement) => void; readonly attributes?: Array<string> }) => {
-  const watch = Page.ref<HTMLElement>()((around) => Effect.asVoid(Effect.acquireRelease(Effect.sync(() => {
+const watchFocus = ({ on, changed, attributes, also }: { readonly also?: Spot | undefined; readonly on: { readonly focusin: (event: FocusEvent) => void; readonly focusout: (event: FocusEvent) => void }; readonly changed: (around: HTMLElement) => void; readonly attributes?: Array<string> }) => {
+  const watch = Page.ref<HTMLElement>()((around, _, signal) => Effect.asVoid(Effect.acquireRelease(Effect.sync(() => {
+    if (also) keepAt(also, around, signal)
     const observer = new MutationObserver(() => changed(around))
     observer.observe(around, { childList: true, subtree: true, ...(attributes && { attributeFilter: attributes }) })
     return observer
@@ -48,8 +49,9 @@ const focusQuietly = (element: HTMLElement) => {
 
 /** Moves focus to the held heading when the control that had it goes away, as Connect,
  * Cancel and the code field do when the sign-in moves on. Otherwise it would fall to the page's body.
- * A button that was disabled only while its form was sent gets focus back. Made and used as `followFocus` is. */
-export const keepFocus = () => {
+ * A button that was disabled only while its form was sent gets focus back. Made and used as `followFocus` is. `also` holds
+ * the element around it all, whose ref this takes. */
+export const keepFocus = (also?: Spot) => {
   const parts = held()
   let focused: EventTarget | null = null
   return { parts, around: watchFocus({
@@ -62,6 +64,7 @@ export const keepFocus = () => {
         if (focused === target && target instanceof Element && target.isConnected && !target.matches(":disabled") && document.activeElement !== target) focused = null
       }),
     },
+    also,
     attributes: ["disabled"],
     changed: () => {
       if (!(focused instanceof HTMLElement) || focused.matches(":disabled") && focused.isConnected) return

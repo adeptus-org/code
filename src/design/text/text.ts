@@ -1,4 +1,5 @@
 import type { Page } from "@adeptus/core/web"
+import type { Held } from "../held"
 
 /** Words only for a screen reader. With `status` it says them whenever they change. */
 export const unseen = (ui: Page.TemplateUI, text: string, status = false) =>
@@ -15,5 +16,5 @@ export const notice = (
 
 /** A command or its output, all of it and as typed. It wraps and never scrolls: phones and Macs hide the
  * scrollbar, so nothing would show that there is more. */
-export const codeBlock = (ui: Page.TemplateUI, code: string | ReadonlyArray<Page.TemplateNode | string>, failed = false) =>
-  ui.el("pre", { class: "code-block", ...(failed && { "data-tone": "fault" }) }, ...(typeof code === "string" ? [code] : code))
+export const codeBlock = (ui: Page.TemplateUI, code: string | ReadonlyArray<Page.TemplateNode | string>, { failed = false, ref }: { readonly failed?: boolean; readonly ref?: ReturnType<Held["ref"]> } = {}) =>
+  ui.el("pre", { class: "code-block", ...(ref && { ref }), ...(failed && { "data-tone": "fault" }) }, ...(typeof code === "string" ? [code] : code))

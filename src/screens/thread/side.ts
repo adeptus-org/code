@@ -1,6 +1,6 @@
 import { Context, Effect, Layer } from "effect"
 import { Navigator, Page, RouterStatus } from "@adeptus/core/web"
-import { Button, buttonLink, keepAt, notice, Press, spacer, type Spot, toolbar } from "../../design"
+import { Button, buttonLink, keepAt, notice, Press, spacer, toolbar } from "../../design"
 import { LiveFeed, type Pane, type ReadThread } from "../../model/turn"
 import type { CrewView, Limits, OpenThread, Providers, ThreadSummary } from "../../model/threads"
 import { jobName } from "../card/card"
@@ -14,14 +14,14 @@ import { refusalOf, threadField } from "../parts/forms"
 import { glyph } from "../parts/glyph"
 import { goalsLine } from "../parts/goals"
 import { whenChanged } from "../parts/guard"
-import { type Landmark, Landmarks } from "../parts/landmarks"
+import { landmark, type Landmark, Landmarks } from "../parts/landmarks"
 import { pairHref, threadHref } from "../parts/links"
 import { spentLine } from "../parts/spent"
 import { crewStill, leadOf } from "../parts/standing"
 import { titleOf } from "../parts/words"
 import { conversation } from "../place/follow"
 import { healthWords, newest, PulseBars, stripOf } from "../pulse/pulse"
-import { droppedIn, watch } from "./focus"
+import { droppedIn, paneSection } from "./focus"
 import { HelperSwitch, leadLink, paneActions, placeLine, sideHead } from "./head"
 import { HelperEnd } from "./helper-end"
 import { Earlier, History } from "./history"
@@ -60,14 +60,12 @@ export const SidePane = (
   const lead = leadOf(thread)
   // It takes no messages, and its commander is right beside it.
   const helps = back !== undefined && lead !== undefined && lead.id === props.main
-  return ui.el(
-    "section",
-    { ...sideAttrs, key: props.key, ref: watch({ pane: "side", id: thread.id, turns: thread.turns }) },
+  return paneSection(ui, { key: props.key, pane: "side", label: sideAttrs["aria-label"], id: thread.id, turns: thread.turns, content: (sent) => [
     back ? SideTop(ui, { thread, helps, crew: helps ? back.crew : null, back: { href: props.close, words: back.words }, stop: "stopBeside",
       ...(helps ? {} : { open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }) }) : sideHead(ui, { title: titleOf(thread.title), place: thread.place, shares: thread.shares, close: props.close,
       // The commander takes the helper's place, unless it is the thread on the left.
       ...(lead && { lead: leadLink(ui, lead, props.main === null || props.main === lead.id ? threadHref(lead.id) : pairHref(props.main, lead.id)) }), open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }),
-    conversation(ui, { id: thread.id, pane: "side" },
+    conversation(ui, { id: thread.id, pane: "side", sent },
       History(ui, { ...props.links, log: thread.log, known: knownOf(thread), into: mergedInto(thread), target: thread.worktree?.target, helps: thread.worktree?.helps, shared: thread.worktree?.shared }),
       Asked(ui, { pane: "side", thread }),
       Earlier(ui, { ...props.links, log: thread.log, known: knownOf(thread) }),
@@ -79,7 +77,7 @@ export const SidePane = (
       ...(props.main === null || props.mainHelps ? [] : [SendBack(ui, { from: thread.id, to: props.main, intent: props.sendBack, log: thread.log, otherLog: props.mainLog })]),
     ),
     ...(helps ? [] : [Dock(ui, { ...props.dock, key: thread.id, pane: "side", thread, providers: props.providers, limits: props.limits, lead: lead && props.leadAt(lead) })]),
-  )
+  ] })
 }
 
 /** Whether anything has been open in the right part since the app loaded. */
@@ -104,8 +102,8 @@ const aloneOnPhone = Page.ref<HTMLElement, { readonly id: string }>()((_, { id }
   matchMedia("(max-width: 760px)").matches ? nav.go(threadHref(id) + location.hash, { history: "replace" }) : Effect.void))
 
 /** A helper's name takes the focus of the Stop beside it, which goes when the helper ends by itself. */
-const takeStop = Page.ref<HTMLElement, { readonly at: Spot }>()((name, { at }, _, signal) => Effect.gen(function* () {
-  keepAt(at, name, signal)
+const takeStop = Page.ref<HTMLElement>()((name, _, signal) => Effect.gen(function* () {
+  keepAt((yield* Landmarks).spot("side title" satisfies Landmark), name, signal)
   const turn = yield* turnIn("side")
   whenChanged(name.closest("header")!, () => {
     if (droppedIn(turn, name.ownerDocument)?.closest(".side-stop")) name.focus()
@@ -133,7 +131,7 @@ const SideTop = Page.component(
         ui.el("div", { class: "thread-title" },
           buttonLink(ui, { look: "flat", class: "side-back", href: back.href, icon: "chevronLeft", text: back.words }),
           glyph(ui, thread, true),
-          ui.el("h2", { ...focusHere, ref: helps ? takeStop({ at: landmarks.spot("side title" satisfies Landmark) }) : landmarks.ref("side title" satisfies Landmark) }, title),
+          ui.el("h2", { ...focusHere, ref: helps ? takeStop() : landmark({ name: "side title" }) }, title),
           ...jobName(ui, thread),
           ...(crew && crew.helpers.length > 1 ? [HelperSwitch(ui, crew, thread.id)] : []),
           paneActions(ui, "side",

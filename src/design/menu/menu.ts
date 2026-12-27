@@ -140,7 +140,7 @@ const Actions = Page.component(
         button()?.focus()
       }),
     } },
-      ui.el("summary", { ref: parts.ref("button", also), ...iconAttrs({ icon: name, label }) }, icon(ui, name, { size, alone: true })),
+      ui.el("summary", { ref: parts.ref("button", ...(also ? [also] : [])), ...iconAttrs({ icon: name, label }) }, icon(ui, name, { size, alone: true })),
       ui.el("div", { class: "menu" }, ...items))
   },
 )

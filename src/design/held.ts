@@ -6,8 +6,8 @@ export interface Spot { readonly name: string; readonly keep: (name: string, ele
 /** The elements that a component reads at an event, to focus, scroll or measure them. Make it in the component's
  * `state`, and give each element a name with `ref`. */
 export interface Held {
-  /** Holds the element while it is on the page, and with `also` somewhere else too. */
-  readonly ref: (name?: string, also?: Spot) => ReturnType<typeof hold>
+  /** Holds the element while it is on the page, and with `also` in other places too. */
+  readonly ref: (name?: string, ...also: ReadonlyArray<Spot>) => ReturnType<typeof hold>
   /** For an element that has a ref of its own, which then holds it with `keepAt`. */
   readonly spot: (name?: string) => Spot
   /** The first one of that name on the page. */
@@ -33,5 +33,5 @@ export const held = (): Held => {
   const all = (name = "") => [...elements].flatMap(([element, own]) => own.name === name && element.isConnected ? [element] : [])
     .sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
   const spot = (name = ""): Spot => ({ name, keep })
-  return { ref: (name, also) => hold({ spots: also ? [spot(name), also] : [spot(name)] }), spot, all, find: (name) => all(name)[0] }
+  return { ref: (name, ...also) => hold({ spots: [spot(name), ...also] }), spot, all, find: (name) => all(name)[0] }
 }

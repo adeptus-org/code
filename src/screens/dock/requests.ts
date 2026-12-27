@@ -9,7 +9,7 @@ import { modelPicker } from "../composer/models"
 import { Picks, runsNext } from "../composer/picks"
 import type { Intent } from "../parts/actions"
 import { threadField } from "../parts/forms"
-import { answering } from "../parts/guard"
+import type { Answers } from "../parts/guard"
 import { stateTile, type TileKind } from "../parts/marks"
 import { linked, parted, unbroken } from "../parts/words"
 import { heldBy, mergeSteps, mergingOf } from "./merging"
@@ -71,12 +71,15 @@ interface Asking {
    * them up under the finger that presses again. */
   readonly early: string
   readonly field: Field
+  readonly answers: Answers
+  /** Holds the command that the answers are about. */
+  readonly shown: Field
   readonly quiet: boolean
 }
 
 /** A question, or a command that was held back, with its answers. Every control posts `answer`, which
  * names what it answers and the thread that asked. */
-export const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: ThreadSummary, ask: Ask, { helper, more, strip, busy, said, early, field, quiet }: Asking) => {
+export const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: ThreadSummary, ask: Ask, { helper, more, strip, busy, said, early, field, answers: { answering }, shown, quiet }: Asking) => {
   const { question, recommended, others, command } = ask
   const [title, about] = parted(question)
   const waiting = more ? [ui.el("small", { class: "more" }, `${more} more ${more === 1 ? "waits" : "wait"}`)] : []
@@ -98,7 +101,7 @@ export const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread
     ...strip,
     command === undefined ? dockHead(ui, "question", title, [helper && helper + " asks this.", about].filter(Boolean).join(" "), ...waiting)
       : dockHead(ui, "approval", helper ? `Run this command for ${helper}?` : "Run this command?", question, ...waiting),
-    ...(command === undefined ? [] : [codeBlock(ui, unbroken(ui, command))]),
+    ...(command === undefined ? [] : [codeBlock(ui, unbroken(ui, command), { ref: shown })]),
     notice(ui, early, { tone: "note", class: "early" }),
     ui.el("div", { class: command === undefined ? "options" : "decide" }, ...answers),
     // Nothing failed: it only asks for one more Enter.
@@ -109,7 +112,7 @@ export const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread
 /** A turn that failed: try again, on another model if this one ran out, or say something else. */
 export const FailedDock = Page.component(
   { uses: { picks: Picks }, follows: ({ picks }) => ({ picked: picks.all }) },
-  ({ reason, busy, said, early, field, ...props }: DockProps & { readonly reason: string; readonly busy: boolean; readonly said: string; readonly early: string; readonly field: Field }, { picks }, ui, { picked }) => {
+  ({ reason, busy, said, early, field, answers: { answering }, ...props }: DockProps & { readonly reason: string; readonly busy: boolean; readonly said: string; readonly early: string; readonly field: Field; readonly answers: Answers }, { picks }, ui, { picked }) => {
     const { pane, thread } = props
     const { model, effort } = runsNext(picked[thread.id], thread)
     const [title, about] = parted(reason)
@@ -136,7 +139,7 @@ export const FailedDock = Page.component(
 const retryForm = (ui: Page.TemplateUI, pane: Pane, thread: ThreadSummary) =>
   ui.el("form", { id: pane + "-retry-form", method: "post", hidden: true }, threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) }))
 
-export const heldDock = (ui: Page.TemplateUI, { pane, thread, retry, reply, changes }: DockProps, busy: boolean, said: string, early: string, field: Field) => {
+export const heldDock = (ui: Page.TemplateUI, { pane, thread, retry, reply, changes }: DockProps, busy: boolean, said: string, early: string, field: Field, { answering }: Answers) => {
   const { detail = "" } = thread.worktree ?? {}
   const { checked, about } = heldBy(thread.worktree ?? {})
   return ui.el("section", { class: "dock", key: "held", "aria-label": "Merge" },

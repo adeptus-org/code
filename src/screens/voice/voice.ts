@@ -1,6 +1,6 @@
 import { Clock, Context, Deferred, Effect, FiberMap, Layer, Match, Option, Schema, SubscriptionRef } from "effect"
 import { Page } from "@adeptus/core/web"
-import { Button, IconButton, nothingOpen, notice, spacer, unseen } from "../../design"
+import { Button, IconButton, nothingOpen, notice, spacer, unseen, type Held, keepAt } from "../../design"
 import type { Account } from "../../model/threads"
 
 // Speaking into a message box. A recording belongs to the box of one thread, by that thread's ID, so
@@ -115,6 +115,9 @@ const transcribed = (recording: Blob) => Effect.gen(function* () {
   return status === 200 ? text : yield* Effect.fail<Refusal>({ reason: text || "Adeptus Code could not take the recording. Try again.", again: ![413, 415, 422].includes(status) })
 })
 
+/** What a message box holds for its recording: its `field`, `bar`, `button` and `cancel`. */
+export type VoiceParts = Pick<Held, "find">
+
 const makeDictation = Effect.gen(function* () {
   const able = yield* SubscriptionRef.make<Able>("unknown")
   const boxes = yield* SubscriptionRef.make<Readonly<Record<string, Phase>>>({})
@@ -123,8 +126,8 @@ const makeDictation = Effect.gen(function* () {
   const work = yield* FiberMap.make<number>()
   let last = 0
   const jobs = new Map<string, Job>()
-  /** The message boxes on screen. */
-  const shown = new Map<string, HTMLElement>()
+  /** The message boxes on screen, each with its text field, its line, its microphone and what cancels a recording. */
+  const shown = new Map<string, { readonly parts: VoiceParts }>()
   /** Words that came while their box wasn't on screen. */
   const kept = new Map<string, string>()
   /** The recordings that can be tried again. */
@@ -136,7 +139,7 @@ const makeDictation = Effect.gen(function* () {
 
   const show = (box: string, phase: Phase) => SubscriptionRef.update(boxes, (all) => ({ ...all, [box]: phase }))
   const phaseOf = (box: string) => Effect.map(SubscriptionRef.get(boxes), (all) => all[box] ?? quiet())
-  const fieldOf = (box: string) => shown.get(box)?.querySelector("textarea")
+  const fieldOf = (box: string) => shown.get(box)?.parts.find("field") as HTMLTextAreaElement | undefined
 
   const save = (ended: ReadonlyArray<string>) => { writeStored(kept, ended) }
   /** Takes up what the page before a reload left, and leaves the same for the next. */
@@ -163,7 +166,7 @@ const makeDictation = Effect.gen(function* () {
   /** Whether someone looking at the app sees the line that says that it records. Its box can be on the page
    * and hidden, as behind a phone's list of threads, or be covered by a sheet. */
   const seen = (box: string) => {
-    const bar = shown.get(box)?.querySelector(".voice")
+    const bar = shown.get(box)?.parts.find("bar")
     if (!bar?.checkVisibility()) return false
     // A phone's list leaves the page of New thread one pixel, for its title.
     for (let around = bar.parentElement; around; around = around.parentElement) if (around.getBoundingClientRect().width === 1) return false
@@ -177,7 +180,7 @@ const makeDictation = Effect.gen(function* () {
   const goOn = (box: string) => {
     const active = document.activeElement
     if (active && active !== document.body && !active.closest(".voice, .voice-button")) return
-    if (matchMedia("(pointer: coarse)").matches) shown.get(box)?.querySelector<HTMLElement>(".voice-button")?.focus()
+    if (matchMedia("(pointer: coarse)").matches) shown.get(box)?.parts.find("button")?.focus()
     else fieldOf(box)?.focus()
   }
   const put = (box: string, words: string) => {
@@ -311,32 +314,39 @@ const makeDictation = Effect.gen(function* () {
       sent = ""
       return move(from, to)
     }),
+    /** Whether a message box has what cancels its recording now, which the first Escape presses. */
+    cancels: () => [...shown.values()].some(({ parts }) => parts.find("cancel") !== undefined),
     /** Holds the message box of `box` while it is on screen. Leaving ends its recording, and what was
      * said until then waits for the way back. */
-    hold: (box: string, element: HTMLElement) => Effect.gen(function* () {
-      shown.set(box, element)
-      yield* begin
-      if ((yield* SubscriptionRef.get(able)) === "unknown") yield* SubscriptionRef.set(able,
-        !window.isSecureContext ? "insecure" : navigator.mediaDevices && "MediaRecorder" in window ? "yes" : "no")
-      // After the draft is back, which else would think that it isn't needed.
-      yield* Effect.sleep(0)
-      yield* deliver(box)
-      return yield* Effect.callback<never>(() => {
-        const keys = (event: KeyboardEvent) => {
-          if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !element.querySelector(".voice-cancel") || !nothingOpen(document)) return
-          // The page may use Escape too, to stop what runs. It hears so only while the key is handled.
-          event.preventDefault()
-          goOn(box)
-          Effect.runFork(cancel(box, "Cancelled."))
-        }
-        document.addEventListener("keydown", keys)
-        return Effect.sync(() => document.removeEventListener("keydown", keys))
-      })
-    }).pipe(Effect.ensuring(Effect.suspend(() => {
-      if (shown.get(box) !== element) return Effect.void
-      shown.delete(box)
-      return leave(box)
-    }))),
+    hold: (box: string, parts: VoiceParts) => Effect.suspend(() => {
+      // Its own, since the same box can be held again before this ends.
+      const mine = { parts }
+      return Effect.gen(function* () {
+        shown.set(box, mine)
+        yield* begin
+        if ((yield* SubscriptionRef.get(able)) === "unknown") yield* SubscriptionRef.set(able,
+          !window.isSecureContext ? "insecure" : navigator.mediaDevices && "MediaRecorder" in window ? "yes" : "no")
+        // After the draft is back, which else would think that it isn't needed.
+        yield* Effect.sleep(0)
+        yield* deliver(box)
+        return yield* Effect.callback<never>(() => {
+          const keys = (event: KeyboardEvent) => {
+            if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !parts.find("cancel") || !nothingOpen(document)) return
+            // The page may use Escape too, to stop what runs. It hears so only while the key is handled.
+            event.preventDefault()
+            goOn(box)
+            Effect.runFork(cancel(box, "Cancelled."))
+          }
+          // ADEPTUS-WORKAROUND: `on` can't hear the document, and Escape cancels wherever the focus is.
+          document.addEventListener("keydown", keys)
+          return Effect.sync(() => document.removeEventListener("keydown", keys))
+        })
+      }).pipe(Effect.ensuring(Effect.suspend(() => {
+        if (shown.get(box) !== mine) return Effect.void
+        shown.delete(box)
+        return leave(box)
+      })))
+    }),
   }
 
   function start(box: string): Effect.Effect<void> {
@@ -361,12 +371,15 @@ export class Dictation extends Context.Service<Dictation, Effect.Success<typeof 
 /** Tells the message boxes whether the ChatGPT plan is connected, as the server last knew. */
 export const tellPlan = Page.ref<HTMLElement, { readonly state: Account["state"] | undefined }>()((_, { state }) => Effect.flatMap(Dictation, ({ setPlan }) => setPlan(state)))
 
-const holdBox = Page.ref<HTMLElement, { readonly box: string }>()((bar, { box }) => Effect.flatMap(Dictation, ({ hold }) => hold(box, bar.closest<HTMLElement>(".composer")!)))
+const holdBox = Page.ref<HTMLElement, { readonly box: string; readonly parts: Held }>()((bar, { box, parts }, _, signal) => {
+  keepAt(parts.spot("bar"), bar, signal)
+  return Effect.flatMap(Dictation, ({ hold }) => hold(box, parts))
+})
 
 /** The microphone beside Send, once the page knows that this browser can record. */
 export const VoiceButton = Page.component(
   { uses: { voice: Dictation }, follows: ({ voice }) => ({ able: voice.able, boxes: voice.boxes }) },
-  ({ id, box }: { readonly id: string; readonly box: string }, { voice }, ui, { able, boxes }) => {
+  ({ id, box, parts }: { readonly id: string; readonly box: string; readonly parts: Held }, { voice }, ui, { able, boxes }) => {
     // Its place is free from the first paint, so nothing beside it moves once the page knows, and stays free if
     // there is none after all.
     if (able !== "yes") return ui.el("span", { class: "icon-button voice-button js-only", "aria-hidden": "true" })
@@ -380,6 +393,7 @@ export const VoiceButton = Page.component(
       Match.orElse(() => ["mic", waits ? "Try the last recording again or delete it first" : "Record a message"] as const),
     )
     return IconButton(ui, { id, icon, label, class: "voice-button", busy: _tag === "Writing" || waits, attrs: {
+      ref: parts.ref("button"),
       title: label, ...(_tag === "Recording" && { "data-on": "" }),
       // The text keeps the caret, and a phone its keyboard, so one can type on.
       on: { click: () => voice.press(box), mousedown: (event: MouseEvent) => Effect.sync(() => event.preventDefault()) },
@@ -401,7 +415,7 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds
  * draws words with their link, and `first` says why there is no microphone. */
 export const VoiceBar = Page.component(
   { uses: { voice: Dictation }, follows: ({ voice }) => ({ able: voice.able, boxes: voice.boxes, elapsed: voice.elapsed }) },
-  ({ id, box, first, linked }: { readonly id: string; readonly box: string; readonly first: boolean; readonly linked: (ui: Page.TemplateUI, text: string) => ReadonlyArray<Page.TemplateNode | string> }, { voice }, ui, { able, boxes, elapsed }) => {
+  ({ id, box, parts, first, linked }: { readonly id: string; readonly box: string; readonly parts: Held; readonly first: boolean; readonly linked: (ui: Page.TemplateUI, text: string) => ReadonlyArray<Page.TemplateNode | string> }, { voice }, ui, { able, boxes, elapsed }) => {
     const phase = boxes[box] ?? quiet()
     const left = longest - elapsed
     const near = left <= nearing
@@ -413,8 +427,8 @@ export const VoiceBar = Page.component(
       // The notice below says it.
       Failed: () => "",
     })
-    const cancel = Button(ui, { key: "cancel", id: id + "-cancel", look: "text", text: "Cancel", ...(records(phase) && { class: "voice-cancel" }), attrs: { "aria-label": "Cancel recording", on: { click: () => voice.cancel(box) } } })
-    return ui.el("div", { class: "voice", ref: holdBox({ box }) },
+    const cancel = Button(ui, { key: "cancel", id: id + "-cancel", look: "text", text: "Cancel", ...(records(phase) && { class: "voice-cancel" }), attrs: { ...(records(phase) && { ref: parts.ref("cancel") }), "aria-label": "Cancel recording", on: { click: () => voice.cancel(box) } } })
+    return ui.el("div", { class: "voice", ref: holdBox({ box, parts }) },
       unseen(ui, says, true),
       ...Match.valueTags(phase, {
         Quiet: () => first && able === "insecure" ? [ui.el("p", { key: "why" }, "To speak your messages, open this page on localhost or over HTTPS.")] : [],

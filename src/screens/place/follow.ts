@@ -55,7 +55,7 @@ const decodeLeft = Schema.decodeUnknownOption(leftWire)
  *
  * A reader who comes back finds the conversation where they left it, for as long as the tab is open. It is
  * held there until the reader scrolls or writes. */
-const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane: Pane; readonly heard: Heard }>()((element, { id, pane, heard }) => Effect.flatMap(Effect.all([WayBack, Landmarks]), ([way, landmarks]) =>
+const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane: Pane; readonly heard: Heard; readonly sent: { free: (() => void) | undefined } }>()((element, { id, pane, heard, sent }) => Effect.flatMap(Effect.all([WayBack, Landmarks]), ([way, landmarks]) =>
   Effect.asVoid(
     Effect.acquireRelease(
       Effect.sync(() => {
@@ -224,8 +224,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
         element.addEventListener("toggle", onToggle, { capture: true })
         for (const [name, listener] of inputs) element.addEventListener(name, listener, { passive: true })
         // What the reader writes takes them to it, as any new turn does unless it is held.
-        const section = element.closest("section.thread")
-        section?.addEventListener("submit", free)
+        sent.free = free
         grown.observe(element, { childList: true, subtree: true, characterData: true, attributeFilter: ["aria-busy"] })
         resized.observe(element)
         // ADEPTUS-WORKAROUND: `on` can't hear the window.
@@ -245,7 +244,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           window.navigation?.removeEventListener("currententrychange", followEntry)
           grown.disconnect()
           resized.disconnect()
-          section?.removeEventListener("submit", free)
+          if (sent.free === free) sent.free = undefined
           if (heard.scroll === onScroll) heard.scroll = undefined
           element.removeEventListener("toggle", onToggle, { capture: true })
           for (const [name, listener] of inputs) element.removeEventListener(name, listener)
@@ -258,9 +257,9 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
 
 /** What the element of a conversation hears, for the one that follows it. */
 interface Heard { scroll: (() => void) | undefined }
-const Kept = Page.component({ state: (): Heard => ({ scroll: undefined }) }, ({ id, pane, content }: { readonly id: string; readonly pane: Pane; readonly content: ReadonlyArray<Page.TemplateNode> }, _services, ui) =>
-  ui.el("div", { class: "conversation", ref: followNewest({ id, pane, heard: ui.state.value }), on: { scroll: () => ui.state.value.scroll?.() } }, ...content))
+const Kept = Page.component({ state: (): Heard => ({ scroll: undefined }) }, ({ id, pane, sent, content }: { readonly id: string; readonly pane: Pane; readonly sent: { free: (() => void) | undefined }; readonly content: ReadonlyArray<Page.TemplateNode> }, _services, ui) =>
+  ui.el("div", { class: "conversation", ref: followNewest({ id, pane, sent, heard: ui.state.value }), on: { scroll: () => ui.state.value.scroll?.() } }, ...content))
 /** The turns of a thread, which scroll in its pane. It keeps the reader's place in them. */
 // ADEPTUS-WORKAROUND: Page.component can't be generic. See ../../design/dialog/dialog.ts.
-export const conversation = <const T extends ReadonlyArray<Page.TemplateNode<unknown, unknown>>>(ui: Page.TemplateUI, props: { readonly key?: string; readonly id: string; readonly pane: Pane }, ...content: T): Page.TemplateRoot<NeedsOf<T[number]>, ClientNeedsOf<T[number]> | Landmarks | WayBack> =>
+export const conversation = <const T extends ReadonlyArray<Page.TemplateNode<unknown, unknown>>>(ui: Page.TemplateUI, props: { readonly key?: string; readonly id: string; readonly pane: Pane; /** Hears that something was sent in the pane. */ readonly sent: { free: (() => void) | undefined } }, ...content: T): Page.TemplateRoot<NeedsOf<T[number]>, ClientNeedsOf<T[number]> | Landmarks | WayBack> =>
   Kept(ui, { ...props, content: content as ReadonlyArray<Page.TemplateNode> })

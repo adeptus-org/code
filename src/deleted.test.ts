@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
-import { drawing, find, paneOf, run, textOf, type Drawn } from "./testing/page.fake"
+import { drawing, find, hold, paneOf, run, textOf, type Drawn } from "./testing/page.fake"
 import type { Layout } from "./model/threads"
 import { fakeThreads, panes, thread } from "./testing/threads.fake"
 
@@ -32,7 +32,9 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         mounted.abort()
         const gone = yield* draw(pair, open)
         expect(find(paneOf(gone, name), (node) => /^h[12]$/.test(node.tag))).toMatchObject({ attributes: { tabindex: "-1" } })
-        yield* run(noticeOf(gone, name), { ownerDocument: doc, closest: () => ({ querySelector: () => ({ focus }) }) }, new AbortController().signal)
+        const missing = new AbortController()
+        yield* hold(find(paneOf(gone, name), (node) => /^h[12]$/.test(node.tag))!, { isConnected: true, focus }, missing.signal)
+        yield* run(noticeOf(gone, name), { ownerDocument: doc }, missing.signal)
         expect(focus).toHaveBeenCalledTimes(1)
 
         let page = gone
@@ -46,7 +48,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
       const link = "/t/a1?with=never"
       removed.clear()
       const wrong = yield* draw(link)
-      yield* run(noticeOf(wrong, "side"), { ownerDocument: { body: {} }, closest: () => null }, new AbortController().signal)
+      yield* run(noticeOf(wrong, "side"), { ownerDocument: { body: {} } }, new AbortController().signal)
       expect(said(yield* draw(link, wrong), "side")).toBe("This thread was deleted or the link is incorrect.")
     }).pipe(Effect.provide(panes)),
   )
