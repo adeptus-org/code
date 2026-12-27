@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Thirty-three findings are open: items 1, 6 to 17, 20 to 22 and 25 to 41. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, items 4, 18, 19 and 23 in 0.8.2, and item 24 in 0.8.3, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Thirty-two findings are open: items 1, 6 to 17, 20, 21 and 25 to 41. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, item 22 in 0.8.1, items 4, 18, 19 and 23 in 0.8.2, and item 24 in 0.8.3, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -44,7 +44,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | A `Switch` can't send the form around it | Fixed in 0.8.2, item 19. The workaround is gone |
 | `app.href` makes files import each other in a circle once a view has its own file | Open, item 20, with a second route tree instead |
 | A hot update of an app that uses `page.href` always loads the page again | Open, item 21 |
-| A page whose read hung once can't be opened any more | Open, item 22 |
+| A page whose read hung once can't be opened any more | Fixed in 0.8.1, item 22 |
 | A component that follows a service describes its whole list again on every change | Fixed in 0.8.2, item 23. The app uses it |
 | An animation fills the recording of the DevTools panel, and its count stops at 5000 | Fixed in 0.8.3, item 24 |
 | `no-raw-control` asks for a `Collapsible` and a `Radio` that don't work without JavaScript | Open, item 25 |
@@ -506,6 +506,8 @@ A test that imports only `strip.ts` fails with "Cannot read properties of undefi
 **Suggested change:** let a hot update find a route of the new load by its ID or path, or draw with the new tree.
 
 ## 22. A page whose read hung once can't be opened any more
+
+**Fixed in 0.8.1.** Checked in this app on 0.8.3, in Chromium: with both reads of a thread held for 13 seconds, the next click read again and opened it. A second click within the first 10 seconds still reads nothing, on purpose.
 
 **Expected:** a click on a link whose page is still loading, or was given up on, reads again once the server answers.
 
