@@ -778,6 +778,51 @@ live("doesn't count what a commander kept for a stopped helper as passed on with
     expect((yield* view).crewed[0]!.again).toBeGreaterThan(0)
   }), 60_000)
 
+live("asks a commander which of several messages its own words pass on", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, act } = yield* setup(undefined, undefined, true)
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const helper = yield* turns.create(lead.token, { title: "Theme switch", job: "builder", brief: "Add the switch" })
+    yield* turn("Add the switch")
+    const view = Option.getOrThrow(turns.open(id))
+    const tell = (text: string) => Effect.gen(function* () {
+      yield* turns.reply(id, text, build, helper.id)
+      yield* act(lead, "Read", { file_path: "a.ts" })
+      yield* view.pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ queued }) => queued.length === 0 }), Effect.timeout("30 seconds"))
+      return { turn: 1, id: (yield* Option.getOrThrow(turns.soFar(id))).said.at(-1)!.id }
+    })
+    const pass = (text: string, on?: ReadonlyArray<number>) => turns.message(lead.token, helper.id, text, false, on)
+    const ofs = Effect.map(view, ({ passed }) => passed.map(({ of, changed }) => [of, changed]))
+    const one = yield* tell("Use blue")
+    const two = yield* tell("Say it in Dutch")
+    const refused = yield* Effect.flip(pass("Take the blue one"))
+    expect(refused).toContain("1. Use blue\n2. Say it in Dutch")
+    expect(yield* Effect.flip(pass("Take the blue one", [3]))).toContain("Not sent yet")
+    expect(yield* ofs).toEqual([])
+    // One by one, each has its own card. What is the commander's own is for none of them.
+    yield* pass("Commit first", [])
+    yield* pass("Take the blue one", [1])
+    yield* pass("Write the labels in Dutch")
+    expect(yield* ofs).toEqual([[[one], true], [[two], true]])
+
+    // One that the person took back while the helper was stopped isn't for the helper.
+    yield* turns.stop(helper.id)
+    yield* tell("Use UTC")
+    const last = yield* tell("Leave out the UTC, only add a title and go on")
+    expect(yield* Effect.flip(pass("Put a title on top"))).toContain("Use UTC\n")
+    yield* pass("Put a title on top", [4])
+    yield* turn("Put a title on top")
+    expect((yield* ofs).at(-1)).toEqual([[last], true])
+    // All of them at once, word for word, needs no question.
+    yield* tell("Make it wide")
+    yield* tell("Make it low")
+    yield* pass("Make it wide\n\nMake it low")
+    expect((yield* ofs).at(-1)![1]).toBe(false)
+    expect((yield* received).some(({ prompt }) => prompt.includes("Not sent yet"))).toBe(false)
+  }), 60_000)
+
 live("knows what a commander passes on before its CLI has said that it read that", () =>
   Effect.gen(function* () {
     const { server, turn, act } = yield* setup(undefined, undefined, true)

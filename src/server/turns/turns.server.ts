@@ -26,7 +26,7 @@ import { defaultEffort, Jobs, lesserMode, Limits, pinnedModel, providerOf, type 
 import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Survey, type Worktrees } from "../git/worktree.server"
 import { conversationIn, decodeEntry, encodeEntry, givenOf, heardOf, intoOf, isAside, isShared, lastReply, lastTurnEntry, leadOf, type Log, nameOf, ownChoice, parentOf, postedOf, type Prompt, promptsOf, queuedOf, readsOf, replyParts, type Request, titleOf, turnsOf } from "./log/log.server"
 import { askedAtOf, askOf, waitsOf } from "./log/asks.server"
-import { aboutsOf, openFor, passesOf, readingOf, repeatedIn } from "./log/passes.server"
+import { aboutsOf, isWhole, openFor, passesOf, readingOf, repeatedIn } from "./log/passes.server"
 import { effortOf, isInactive, timesIn, writtenAt } from "./log/times.server"
 import { asideOf, landedOf, type Made, mergingOf, openedAt, standingOf, unfinishedSince, unlanded } from "./log/work.server"
 import { againOf, cancelled, cancelledMerge, halted, haltedMerge, haltOf, isByPerson, isCut, isStopped, personMerge, reasonOf, restarted, stopped, stoppedMerge } from "./log/stops.server"
@@ -2309,7 +2309,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
     /** Sends `text` from thread `from` to thread `to`, where it arrives as a follow-up, in the
      * mode and on the model `to` last ran with. A person sends a reply as it is; an agent's
      * message is one more hop in a conversation between threads. */
-    const send = Effect.fn("Turns.send")(function* (from: string, to: string, text: string, by: "person" | "agent" = "person", needsReply = false) {
+    const send = Effect.fn("Turns.send")(function* (from: string, to: string, text: string, by: "person" | "agent" = "person", needsReply = false, passesOn?: ReadonlyArray<number>) {
       if (from === to) return yield* Effect.fail("A thread can't send a message to itself.")
       // An agent can pass on what it just read a moment before its CLI's word of that is in the log.
       const box = runs.get(from)?.mail?.box
@@ -2365,14 +2365,20 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const { entries: sending } = yield* current(runs.get(from)!)
       const asked = promptsOf(sending).at(-1)
       const wroteOf = readsOf(turnsOf(sending).at(-1) ?? []).some(({ about }) => about === to)
-      const same = repeatedIn(aboutsOf(sending), to, text)
+      const abouts = aboutsOf(sending).filter(({ thread }) => thread === to)
+      const same = repeatedIn(abouts, to, text)
       const open = job && !same ? openFor(sending, from, to, before) : []
-      const yours = by === "agent" && (open.length > 0 || wroteOf || (!asked?.forwarded && asked?.about === to) || same) ? true : undefined
+      // Only the commander knows which of them its own words are for, so with more than one it has to say.
+      const of = passesOn === undefined || same ? open : abouts.filter((_, index) => passesOn.includes(index + 1))
+      const yours = by === "agent" && (same || of.length > 0 || (passesOn === undefined && (wroteOf || (!asked?.forwarded && asked?.about === to)))) ? true : undefined
       const message: Message = { thread: from, turn: sender.turns, at: yield* stamp, text, yours, asks, answers }
-      const pass = yours ? append(from, runs.get(from)!, { _tag: "passed", thread: to, turn: message.turn, at: message.at, text, ...(!same && { of: open.map(({ turn, id }) => ({ turn, id })) }) })
+      const pass = yours ? append(from, runs.get(from)!, { _tag: "passed", thread: to, turn: message.turn, at: message.at, text, ...(!same && { of: of.map(({ turn, id }) => ({ turn, id })) }) })
         : asks ? append(from, runs.get(from)!, { _tag: "asked", thread: to, at: message.at, text }) : Effect.void
       const thenWait = "The answer arrives as your next prompt. Finish what doesn't depend on it, then end your turn. Don't wait or poll."
       if (by === "agent") yield* refuseStopped(from, to, job)
+      if (!same && (passesOn === undefined ? open.length > 1 && !isWhole(open, text) : passesOn.some((number) => abouts[number - 1] === undefined)))
+        return yield* Effect.fail("Not sent yet. This text isn't in the user's own words, so say which of their messages about this helper it passes on. Send it again with passes_on set to the numbers of those, or to [] if it passes on none of them:\n" +
+          abouts.flatMap((about, index) => passesOn || open.some(({ turn, id }) => turn === about.turn && id === about.id) ? [`${index + 1}. ${about.text}`] : []).join("\n"))
       if (job && lines) yield* refuseGate(runs.get(from)!, (yield* current(runs.get(from)!)).entries, jobOf(briefOf(before)).id)
       const inbox = runs.get(to)?.inbox
       if (by === "agent" && inbox) {
@@ -2400,8 +2406,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       })
 
     /** What the agent of a running turn, holding `token`, sends to thread `to`. */
-    const message = Effect.fn("Turns.message")(function* (token: string, to: string, text: string, needsReply = false) {
-      return yield* send(yield* caller(token), to, text, "agent", needsReply)
+    const message = Effect.fn("Turns.message")(function* (token: string, to: string, text: string, needsReply = false, passesOn?: ReadonlyArray<number>) {
+      return yield* send(yield* caller(token), to, text, "agent", needsReply, passesOn)
     })
 
     /** Creates a thread for the agent of a running turn, holding `token`, and gives it `brief`. What the person set for

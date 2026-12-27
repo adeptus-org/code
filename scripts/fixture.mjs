@@ -595,7 +595,11 @@ async function standIn(provider, args, ids) {
     use("mcp__adeptus-code__" + name, input, said)
     return said
   }
-  const send = (thread, text) => callTool("send_message", { thread, text, needs_reply: false })
+  // Asked which of the person's messages its own words are for, it takes the newest.
+  const send = async (thread, text) => {
+    const said = await callTool("send_message", { thread, text, needs_reply: false })
+    return said.includes("Not sent yet") ? callTool("send_message", { thread, text, needs_reply: false, passes_on: [Number([...said.matchAll(/n(\d+)\. /g)].at(-1)[1])] }) : said
+  }
   // "In other words" has the commander change the person's words. It leaves a helper that they stopped alone, until they say "again".
   const passOn = async (thread, note, words) => {
     const said = note.includes("They stopped that helper") && !words.includes("again") ? "stopped" : await send(thread, words.includes("In other words") ? "Put the system option first in the switch, above light and dark." : words)

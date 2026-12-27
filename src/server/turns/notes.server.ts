@@ -7,7 +7,7 @@ import type { Entry } from "../../model/turn"
 import type { Limit } from "../../model/threads"
 import { waitsOf } from "./log/asks.server"
 import { landedOf, unfinishedSince } from "./log/work.server"
-import { haltOf } from "./log/stops.server"
+import { haltOf, isByPerson } from "./log/stops.server"
 import { isParked, outOf, sinceCut } from "./log/resumes.server"
 
 // What the server writes to the agents.
@@ -25,7 +25,10 @@ export const limitNote = (limit: Limit, now: number) => {
 }
 /** What a commander can do about the unfinished work of the helper with `entries`. */
 export const unblockFor = (entries: ReadonlyArray<Entry>) => isParked(entries)
-  ? "Its plan ran out, and it goes on by itself once that is back, or with change_model once the user has picked another model. Until then no other builder, tester or reviewer starts, and you can't change files there." : unblock
+  ? "Its plan ran out, and it goes on by itself once that is back, or with change_model once the user has picked another model. Until then no other builder, tester or reviewer starts, and you can't change files there."
+  : isByPerson(haltOf(entries))
+  ? "The user stopped it, and it stays stopped until they want its work to go on. send_message then starts it again. Until its work is finished, no other builder, tester or reviewer starts, and you can't change files there. If they want the others to go on without it, call set_aside to take its work back out."
+  : unblock
 export const landedNote = (entries: ReadonlyArray<Entry>, shared: boolean) => {
   const landed = landedOf(entries)
   if (landed === undefined) return ""
@@ -57,8 +60,8 @@ export const jobNote = (entries: ReadonlyArray<Entry>, turn: ReadonlyArray<Entry
     (strayed.length ? `\n\nIt changed files that its job doesn't name: ${strayed.join(", ")}.` : "") +
     (waits ? "\n\nIt asked another thread something and waits for the answer. It goes on by itself once that comes." : "") +
     leftNote(entries.slice(0, entries.indexOf(turn.at(-1)!) + 1)) +
-    (turn.at(-1) === entries.at(-1) && unfinishedSince(entries) !== undefined && outOf(turn) === undefined ? `\n\nThe line waits for it. ${unblock}` : "") +
-    (haltOf(turn)?.by === "crew" ? "\n\nThe user then stopped it with the rest of the crew. It stays stopped until they want its work to go on. send_message then starts it again." : "")
+    (turn.at(-1) === entries.at(-1) && unfinishedSince(entries) !== undefined && outOf(turn) === undefined ? `\n\nThe line waits for it. ${unblockFor(entries)}`
+      : haltOf(turn)?.by === "crew" ? "\n\nThe user then stopped it with the rest of the crew. It stays stopped until they want its work to go on. send_message then starts it again." : "")
 }
 
 /** What is wrong with `helper`, and each step to take. Told in general words, half of the models only

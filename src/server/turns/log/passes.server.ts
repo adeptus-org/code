@@ -28,8 +28,11 @@ export const aboutsOf = (entries: ReadonlyArray<Entry>) => {
 export const repeatedIn = (abouts: ReadonlyArray<About>, to: string, text: string) =>
   abouts.findLast((about) => about.thread === to && plain(about.text) === plain(text))
 
-/** What a commander passed on, with the messages of the person that each is `of`, and whether it `changed` their words. In
- * other words it is of all that its turn has read about that helper and not passed on yet. */
+/** Whether `text` is all of `abouts` in one, word for word. */
+export const isWhole = (abouts: ReadonlyArray<About>, text: string) => plain(abouts.map((about) => about.text).join(" ")) === plain(text)
+
+/** What a commander passed on, with the messages of the person that each is `of`, and whether it `changed` their words.
+ * Older logs don't say which: there, other words are for all that its turn has read about that helper and not passed on yet. */
 export const passesOf = (entries: ReadonlyArray<Entry>) => {
   const done = new Set<string>()
   const keyOf = ({ turn, id }: About) => `${turn} ${id}`
@@ -39,7 +42,7 @@ export const passesOf = (entries: ReadonlyArray<Entry>) => {
     const same = repeatedIn(abouts, event.thread, event.text)
     const of = same ? [same] : event.of ? abouts.filter((about) => event.of!.some(({ turn, id }) => turn === about.turn && id === about.id)) : abouts.filter((about) => about.turn === event.turn && about.thread === event.thread && !done.has(keyOf(about)))
     for (const about of of) done.add(keyOf(about))
-    return [{ ...event, of: of.map(({ turn, id }) => ({ turn, id })), changed: of.length === 0 || plain(of.map(({ text }) => text).join(" ")) !== plain(event.text) }]
+    return [{ ...event, of: of.map(({ turn, id }) => ({ turn, id })), changed: of.length === 0 || !isWhole(of, event.text) }]
   })
 }
 
@@ -59,7 +62,7 @@ export const readingOf = (entries: ReadonlyArray<Entry>, same: (message: Message
   return { due }
 }
 
-/** What the person wrote about helper `to`, with `its` entries, that its commander `from`, with `entries`, passes on now if it uses
+/** What the person wrote about helper `to`, with `its` entries, that its commander `from`, with `entries`, can pass on now in
  * other words. For a helper that they stopped, that is all it read since the last turn that the helper began and that didn't
  * reach it. For one at work, it is what this turn read since the helper last went on and didn't pass on. */
 export const openFor = (entries: ReadonlyArray<Entry>, from: string, to: string, its: ReadonlyArray<Entry>) => {

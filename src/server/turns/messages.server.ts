@@ -23,6 +23,7 @@ const SendMessage = Tool.make("send_message", {
     thread: Schema.String.annotate({ description: "The id of the thread to message, from list_threads." }),
     text: Schema.String.check(Schema.isNonEmpty()).annotate({ description: "The message, written for the other agent." }),
     needs_reply: Schema.Boolean.annotate({ description: "true when you can't go on without its answer. The user then sees that you wait for that thread. false for everything else." }),
+    passes_on: Schema.optionalKey(Schema.Array(Schema.Number)).annotate({ description: "Leave it out unless this tool asks for it. The numbers of the user's messages that this text passes on, such as [2]. [] when it passes on none of them." }),
   }),
   success: Schema.String,
   failure: Schema.String,
@@ -219,11 +220,11 @@ type Messaging = ReturnType<typeof messaging>
 const handlers = (tools: Messaging) => tools.toLayer(
   Effect.succeed(
     tools.of({
-      send_message: ({ thread, text, needs_reply }) =>
+      send_message: ({ thread, text, needs_reply, passes_on }) =>
         Effect.gen(function* () {
           const { token, origin } = yield* calling
           const turns = yield* Turns
-          return yield* turns.message(token, thread, text, needs_reply).pipe(Effect.provideService(ServerOrigin, origin))
+          return yield* turns.message(token, thread, text, needs_reply, passes_on).pipe(Effect.provideService(ServerOrigin, origin))
         }),
       create_thread: (helper) =>
         Effect.gen(function* () {
