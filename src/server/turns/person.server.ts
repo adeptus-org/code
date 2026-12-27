@@ -25,7 +25,9 @@ const serve = HttpRouter.toHttpEffect(HttpApiBuilder.layer(api, { openapiPath: `
   Layer.provide(HttpServer.layerServices),
   Layer.provide(sameApp),
 ))
-/** It needs the domain before the first request, which the `routes` of an app can't ask for. So the app's services have it. */
+// ADEPTUS-WORKAROUND: the type of `routes` refuses what they need when they are registered, also what `appLayer` has. `layerFor`
+// needs the domain there, so the app's services have the finished handler. `Layer.provide(appLayer)` at the routes works too: item
+// 31 in docs/adeptus-feedback/README.md.
 class PersonHttp extends Context.Service<PersonHttp, Effect.Success<typeof serve>>()("harness/PersonHttp") {}
 /** The same as plain HTTP, for a script on this computer: `POST /api/person/SetJob`, `GET /api/person/CrewJobs/:id`, and
  * `/api/person/openapi.json` with all of it. As with the rest, a request says that it comes from this app. */

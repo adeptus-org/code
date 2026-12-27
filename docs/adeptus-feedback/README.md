@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twenty-two findings are open: items 1, 6 to 17, 20 to 22 and 25 to 30. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, items 4, 18, 19 and 23 in 0.8.2, and item 24 in 0.8.3, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twenty-three findings are open: items 1, 6 to 17, 20 to 22 and 25 to 31. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, items 4, 18, 19 and 23 in 0.8.2, and item 24 in 0.8.3, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -53,6 +53,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | Nothing holds many elements by name, to measure, scroll or focus them | Open, item 28, with a workaround |
 | An app can't ask whether a dialog, menu or card is open | Open, item 29, with a workaround |
 | An element takes one ref, and a behavior that needs a ref and handlers has no home | Open, item 30, with a workaround |
+| The type of `routes` refuses a service that `appLayer` has, when a library needs it to build the handlers | Open, item 31, with a workaround |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -643,6 +644,34 @@ Related: a component inside a form can't hear the form being sent, so the form h
 **Where:** `held.ts` joins refs. `followFocus` and `keepFocus` in `src/screens/parts/focus.ts`, `showTab` in `src/screens/topbar/edges.ts` and `holdForDetails` in `src/screens/card/details.ts` are made in `state`. `messageForm` in `src/screens/composer/keep-draft.ts` draws the form.
 
 **Suggested change:** a `Page.behavior(options, (element, input) => ({ on, ref }))` with state of its own, and `use: [a(), b()]` on an element for several of them.
+
+## 31. The type of `routes` refuses a service that `appLayer` has, when a library needs it to build the handlers
+
+**Expected:** `routes` can need, when they are registered, what `appLayer` provides. Or the guide says how to give it to them without building it twice.
+
+**What the guide says:** `adeptus-fullstack/references/live-events.md` has a route read its services inside the handler, on purpose, and the type and its message say the same. For a handler that the app writes, that is right. It also says to supply what registration really needs with `Layer.provide`.
+
+**What happened (0.8.3):** some libraries build the handlers themselves. `toHttpApi(...).layerFor(api)` of `@alchemy.run/domain` 2.0.0-beta.88 is a Layer that needs the domain when it is built, and the app has no handler to read it in. Two things then hide the way out:
+
+- Only the type refuses it. `createServerEntry` builds the routes with `Layer.provideMerge(base)`, and `base` has `appLayer`. With a cast, the routes get the service at registration, built once.
+- `Layer.provide(appLayer)` at the routes passes the type check. It builds nothing twice, because the entry builds both with one memo map, as long as it is the same Layer value. Neither the guide nor the message says so. It looks like a second database or a second owner of a file, so the agent avoided it.
+
+**Reproduction:**
+
+```ts
+class Db extends Context.Service<Db, { readonly name: string }>()("Db") {}
+export const appLayer = Layer.succeed(Db, { name: "one" })
+// As a library does it.
+const handlers = Layer.unwrap(Effect.map(Db, ({ name }) =>
+  HttpRouter.add("GET", "/api/name", Effect.succeed(HttpServerResponse.text(name)))))
+
+export const routes = handlers // Type error: 'Db' is not assignable to type 'RouteInput'. With a cast it answers "one".
+export const routes = handlers.pipe(Layer.provide(appLayer)) // Works, with the same Db.
+```
+
+**Where:** `PersonHttp` in `src/server/turns/person.server.ts`, a service of the app that has the finished handler. The route reads it inside the handler. `Layer.provide(appLayer)` could replace it: the tests in `src/server/turns/crews.test.ts` pass with that too.
+
+**Suggested change:** let `routes` need what `appLayer` provides, `HR extends RouteInput | A`. If the type stays strict on purpose, add to the guide and to the message that `Layer.provide(appLayer)` shares the services of the app, with a library's handlers as the example.
 
 ## What worked
 
