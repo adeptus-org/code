@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { Page, RouterStatus } from "@adeptus/core/web"
-import { Button, disclosure, notice, Press, spacer } from "../../design"
+import { held, Button, disclosure, notice, Press, spacer } from "../../design"
 import { firstSentence } from "../../model/markdown"
 import { goalsNow, isRun, type PlannedStep, stepNames, stepsOf } from "../../model/plan"
 import { LiveFeed } from "../../model/turn"
@@ -39,14 +39,14 @@ const goalsBox = (ui: Page.TemplateUI, id: string, { id: thread, title, goals = 
 }
 
 /** Its Stop goes away, so the step in the same row takes the focus. */
-const keepRowFocus = ({ target }: Event) => Effect.sync(() => {
-  if (target instanceof Element && target.contains(document.activeElement)) target.closest("li")?.querySelector<HTMLElement>(".step-of")?.focus()
+const keepRowFocus = (step: () => HTMLElement | undefined) => ({ target }: Event) => Effect.sync(() => {
+  if (target instanceof Element && target.contains(document.activeElement)) step()?.focus()
 })
 
 /** The steps of the commander's plan: who does each, what they did and how they are doing. A crew
  * without a plan has its helpers in the order they were started. It takes the conversation's place. */
 export const CrewNow = Page.component(
-  { uses: { feed: LiveFeed, router: RouterStatus }, follows: ({ feed, router }) => ({ live: feed.pulses, stopped: router.form(stopBeside) }), state: () => ({ held: undefined as string | undefined, goals: undefined as string | undefined }) },
+  { uses: { feed: LiveFeed, router: RouterStatus }, follows: ({ feed, router }) => ({ live: feed.pulses, stopped: router.form(stopBeside) }), state: () => ({ held: undefined as string | undefined, goals: undefined as string | undefined, steps: held() }) },
   ({ crew, shown, tabs, stop }: { readonly crew: CrewView; readonly shown: string; /** Beside the commander the tabs are above it. */ readonly tabs?: CrewTabs; readonly stop: Intent<"stopBeside"> }, _services, ui, { live, stopped }) => {
     const pulses = new Map(crew.helpers.map((helper) => [helper.id, newest(helper, live)]))
     const wordOf = ({ id }: ThreadSummary) => pulses.get(id)?.health.word ?? "Finished"
@@ -58,7 +58,7 @@ export const CrewNow = Page.component(
     const total = spentLine(ui, crew.helpers.map((helper) => [helper, pulses.get(helper.id)] as const), { read: crew.now, look: "crew" })
     const columns = planned || total.length > 0 || crew.helpers.some(({ goals }) => goals?.length)
     const long = steps.length > unfoldedSteps
-    const { held, goals: opened } = ui.state.value
+    const { held, goals: opened, steps: links } = ui.state.value
     const inState = (state: PlannedStep["state"]) => long ? steps.filter((step) => step.state === state && !step.helpers.some(({ id }) => id === held)) : []
     // A helper that still needs someone stays in view, also when the commander calls its step done.
     const settled = ({ helpers }: PlannedStep) => helpers.every(isDone)
@@ -91,7 +91,7 @@ export const CrewNow = Page.component(
       const box = "goals-of-" + thread?.id
       return ui.el("li", { key: thread?.id ?? "step-" + number, ...(thread && { "data-helper": thread.id }), ...((!thread || isResting(thread)) && { "data-resting": "" }), ...(thread && thread.id === shown && { "data-shown": "" }) },
         ...(planned ? [ui.el("span", { class: "step-number" }, first && number !== undefined ? String(number) : "")] : []),
-        thread ? ui.el("a", { class: "step-of", href: threadHref(thread.id) }, ...who) : ui.el("div", { class: "step-of" }, ...who),
+        thread ? ui.el("a", { class: "step-of", ref: links.ref(thread.id), href: threadHref(thread.id) }, ...who) : ui.el("div", { class: "step-of" }, ...who),
         ui.el("div", { class: "step-pulse" }, ...strip, ...(circled ? [ui.el("small", { "aria-hidden": "true", style: `width: ${circled}%`, ...(bars <= 12 && { "data-short": "" }) }, pulse!.health.reason)] : [])),
         ...(columns ? [ui.el("div", { class: "progress" }, ...(goals.length ? [Press(ui, { id: "show-" + box, content: goalCount(ui, goals), attrs: {
           class: "goals", "aria-expanded": String(open), ...(open && { "aria-controls": box }), "aria-label": `${goals.filter(({ done }) => done !== undefined).length} of ${plural(goals.length, "goal")}, ${name}`,
@@ -102,7 +102,7 @@ export const CrewNow = Page.component(
         ...(pulse?.told && !isDone(thread!) ? [ui.el("p", { class: "step-told" }, glyph(ui, crew.lead, true), ui.el("span", {}, pulse.told.text), ui.el("time", {}, sentAt(pulse.told.at)))] : []),
         ...(open ? [goalsBox(ui, box, thread!, wordOf(thread!) === "Waiting")] : []),
         // The last stop of its row for the keyboard.
-        ...(stops ? [ui.el("form", { method: "post", class: "step-stop", key: "stop", on: { submit: keepRowFocus } },
+        ...(stops ? [ui.el("form", { method: "post", class: "step-stop", key: "stop", on: { submit: keepRowFocus(() => links.find(thread.id)) } },
           ui.el("input", { type: "hidden", name: "thread", value: thread.id }), ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) }),
           Button(ui, { id: "stop-" + thread.id, submit: true, text: "Stop", attrs: { ...stop, "aria-label": "Stop " + name } }))] : []))
     }

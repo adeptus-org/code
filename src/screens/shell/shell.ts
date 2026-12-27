@@ -3,7 +3,7 @@ import { Route } from "@adeptus/core"
 import { App, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { groupsOf } from "../../model/groups"
 import { mainView } from "../../model/main"
-import { buttonLink, icon, iconLink, toolbar } from "../../design"
+import { buttonLink, icon, toolbar } from "../../design"
 import { Palette, PickBeside } from "../palette/palette"
 import { LiveFeed } from "../../model/turn"
 import { branchIn, closeTabs, merge, putAway, type Versions, Workspace } from "../../model/threads"
@@ -20,6 +20,7 @@ import { mainPage } from "../main/main"
 import { newThread } from "../new-thread/new-thread"
 import { commit } from "../parts/actions"
 import { changeCount, changeDigits, fileCount } from "../parts/files"
+import { landmark, Landmarks, LinkAway } from "../parts/landmarks"
 import { panelHref, shellSearch } from "../parts/links"
 import { ReopenPair } from "../parts/pair"
 import { Room } from "../parts/room"
@@ -91,7 +92,7 @@ export const shell = App.layout({
   // The tabs' width follows their names, so another font would move them after the first paint.
   head: (page) => page._tag === "Ready" && page.data.layout === "sides"
     ? { links: ["Regular", "Medium"].map((weight) => ({ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: `/fonts/allo/Allo-${weight}.woff2` })) } : {},
-  provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Tabs.layer, Dictation.layer, WayBack.layer, TabClick.layer, RightPart.layer),
+  provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Tabs.layer, Dictation.layer, WayBack.layer, TabClick.layer, RightPart.layer, Landmarks.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
   actions: { commit, merge, putAway, closeTabs },
   pages: [newThread, connectPage, inboxPage, mainPage, threadPage],
@@ -177,7 +178,7 @@ export const shell = App.layout({
         { class: "changes-toggle" },
         buttonLink(ui, {
           look: "flat", class: "changes-button", href: asked ? closed : page.hrefSelf({ search: { panel: "changes" } }), icon: "fileDiff", text: counts.length ? counts : undefined,
-          attrs: { "aria-label": changesLabel(files), ...(shown && { "aria-current": "true" }) },
+          attrs: { ref: landmark({ name: "changes button" }), "aria-label": changesLabel(files), ...(shown && { "aria-current": "true" }) },
         }),
         ChangesDrawer(ui, { ...changes, asked, sides, closed, crewed, thread: open }),
       ),
@@ -191,7 +192,7 @@ export const shell = App.layout({
             : crewed || leads ? [crewTabs(ui, "changes", partTabs, true)] : [ui.el("h2", {}, "Changes")]))
         : sidePanelHead(ui, { shown: "changes", count: fileCount(files), changes: panelHref(closed, "changes"), ...(crewed && { crew: panelHref(closed, "crew") }) },
           // The panel goes with its button, so focus moves to the one that opens it.
-          iconLink(ui, { href: closed, icon: "x", label: "Close changes", attrs: { on: { click: () => Effect.sync(() => document.querySelector<HTMLElement>(".changes-button")?.focus()) } } })),
+          LinkAway(ui, { href: closed, to: "changes button", icon: "x", label: "Close changes" })),
         // The diff scrolls. What stands below it stays.
         ...changesPanel(ui, "panel", changes),
       )] : []),

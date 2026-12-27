@@ -1,6 +1,6 @@
 import { Context, Effect, Layer } from "effect"
 import { Navigator, Page, RouterStatus } from "@adeptus/core/web"
-import { Button, buttonLink, notice, Press, spacer, toolbar } from "../../design"
+import { Button, buttonLink, keepAt, notice, Press, spacer, type Spot, toolbar } from "../../design"
 import { LiveFeed, type Pane, type ReadThread } from "../../model/turn"
 import type { CrewView, Limits, OpenThread, Providers, ThreadSummary } from "../../model/threads"
 import { jobName } from "../card/card"
@@ -14,6 +14,7 @@ import { refusalOf, threadField } from "../parts/forms"
 import { glyph } from "../parts/glyph"
 import { goalsLine } from "../parts/goals"
 import { whenChanged } from "../parts/guard"
+import { type Landmark, Landmarks } from "../parts/landmarks"
 import { pairHref, threadHref } from "../parts/links"
 import { spentLine } from "../parts/spent"
 import { crewStill, leadOf } from "../parts/standing"
@@ -89,22 +90,24 @@ export class RightPart extends Context.Service<RightPart, { shown: boolean }>()(
 }
 /** What opens in the right part takes the focus that was in what it replaces. The router leaves it, since
  * the page stays the same. The first one on a page that loads doesn't. */
-const takeFocus = Page.ref<HTMLElement, { readonly right: RightPart["Service"] }>()((part, { right }) => Effect.gen(function* () {
+const takeFocus = Page.ref<HTMLElement, { readonly right: RightPart["Service"]; /** What of it takes the focus. */ readonly to: Landmark }>()((_, { right, to }) => Effect.gen(function* () {
   const first = !right.shown
   right.shown = true
   if (first) return
+  const landmarks = yield* Landmarks
   yield* Effect.sleep(0)
-  if (document.activeElement === document.body) part.querySelector<HTMLElement>("h2, [aria-current]")?.focus()
+  if (document.activeElement === document.body) landmarks.find(to)?.focus()
 }))
 /** The top of what the right part shows of a crew. */
 export const PartTop = Page.component({ uses: { right: RightPart } }, ({ shown, hrefs }: { readonly shown: keyof PartTabs; readonly hrefs: PartTabs }, { right }, ui) =>
-  toolbar(ui, { ref: takeFocus({ right }) }, crewTabs(ui, shown, hrefs, true)))
+  toolbar(ui, { ref: takeFocus({ right, to: "part tab" }) }, crewTabs(ui, shown, hrefs, true)))
 /** A phone shows a helper on its own page. The server can't tell a phone when it opens the first one. */
 const aloneOnPhone = Page.ref<HTMLElement, { readonly id: string }>()((_, { id }) => Effect.flatMap(Navigator, (nav) =>
   matchMedia("(max-width: 760px)").matches ? nav.go(threadHref(id) + location.hash, { history: "replace" }) : Effect.void))
 
 /** A helper's name takes the focus of the Stop beside it, which goes when the helper ends by itself. */
-const takeStop = Page.ref<HTMLElement>()((name, _, signal) => Effect.gen(function* () {
+const takeStop = Page.ref<HTMLElement, { readonly at: Spot }>()((name, { at }, _, signal) => Effect.gen(function* () {
+  keepAt(at, name, signal)
   const turn = yield* turnIn("side")
   whenChanged(name.closest("header")!, () => {
     if (droppedIn(turn, name.ownerDocument)?.closest(".side-stop")) name.focus()
@@ -114,25 +117,25 @@ const takeStop = Page.ref<HTMLElement>()((name, _, signal) => Effect.gen(functio
 /** The top of what is open beside a thread in the layout without a sidebar. For a helper it also has its
  * Stop, what it did, its goals and its health. */
 const SideTop = Page.component(
-  { uses: { feed: LiveFeed, router: RouterStatus, right: RightPart }, follows: ({ feed, router }) => ({ live: feed.pulses, stopped: router.form(stopBeside) }) },
+  { uses: { feed: LiveFeed, router: RouterStatus, right: RightPart, landmarks: Landmarks }, follows: ({ feed, router }) => ({ live: feed.pulses, stopped: router.form(stopBeside) }) },
   ({ thread, helps, crew, back, open, swap, stop }: {
     readonly thread: OpenThread; readonly helps: boolean; readonly crew: CrewView | null; readonly back: { readonly href: string; readonly words: string }
     readonly open?: string; readonly swap?: string; readonly stop: "stopBeside"
-  }, { right }, ui, { live, stopped }) => {
+  }, { right, landmarks }, ui, { live, stopped }) => {
     const title = titleOf(thread.title)
     const pulse = newest(thread, live)
     const stops = helps && (thread.state === "running" || pulse?.health.word === "Waiting")
     const notStopped = helps && "input" in stopped && stopped.input.thread === thread.id ? refusalOf(stopped) : ""
     // Its Stop goes away once pressed, so its name takes the focus. `takeStop` sees one that wasn't pressed.
     const keepFocus = ({ target }: Event) => Effect.sync(() => {
-      if (target instanceof Element && target.contains(document.activeElement)) target.closest("header")?.querySelector("h2")?.focus()
+      if (target instanceof Element && target.contains(document.activeElement)) landmarks.find("side title")?.focus()
     })
     return ui.el("div", { class: "side-top", ...(helps && { ref: aloneOnPhone({ id: thread.id }) }) },
-      toolbar(ui, { key: thread.id, ref: takeFocus({ right }) },
+      toolbar(ui, { key: thread.id, ref: takeFocus({ right, to: "side title" }) },
         ui.el("div", { class: "thread-title" },
           buttonLink(ui, { look: "flat", class: "side-back", href: back.href, icon: "chevronLeft", text: back.words }),
           glyph(ui, thread, true),
-          ui.el("h2", { ...focusHere, ...(helps && { ref: takeStop() }) }, title),
+          ui.el("h2", { ...focusHere, ref: helps ? takeStop({ at: landmarks.spot("side title" satisfies Landmark) }) : landmarks.ref("side title" satisfies Landmark) }, title),
           ...jobName(ui, thread),
           ...(crew && crew.helpers.length > 1 ? [HelperSwitch(ui, crew, thread.id)] : []),
           paneActions(ui, "side",
@@ -153,14 +156,14 @@ const SideTop = Page.component(
 )
 
 /** On a phone the two threads take turns on screen; these say which one shows. */
-export const PaneTabs = Page.component({ state: ({ first = "main" }: { readonly first?: Pane }): Pane => first }, (_: { readonly first?: Pane }, _services, ui) =>
+export const PaneTabs = Page.component({ uses: { landmarks: Landmarks }, state: ({ first = "main" }: { readonly first?: Pane }): Pane => first }, (_: { readonly first?: Pane }, { landmarks }, ui) =>
   ui.el(
     "div",
     { class: "pane-tabs", "data-shown": ui.state.value, role: "group", "aria-label": "Shown thread" },
     ...(["main", "side"] as const).map((pane) =>
       Press(ui, {
         id: "tab-" + pane, content: [pane === "main" ? "This thread" : "Beside"],
-        attrs: { "data-tab": pane, "aria-pressed": String(ui.state.value === pane), on: { click: () => ui.state.set(pane) } },
+        attrs: { ref: landmarks.ref(`tab ${pane}`), "data-tab": pane, "aria-pressed": String(ui.state.value === pane), on: { click: () => ui.state.set(pane) } },
       }),
     ),
   ),

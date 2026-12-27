@@ -6,11 +6,12 @@ import { doing } from "../../model/step"
 import { backgroundCommands, type Pane, type ReadThread } from "../../model/turn"
 import type { ThreadSummary } from "../../model/threads"
 import { StopWhileRecording } from "../voice/voice"
-import { Composer, writeIn } from "../composer/composer"
+import { Composer } from "../composer/composer"
 import { answer, reply, replyBeside, retry, stop, stopBeside } from "../parts/actions"
 import { refusalOf, threadField } from "../parts/forms"
 import { glyph } from "../parts/glyph"
 import { heldPress } from "../parts/guard"
+import { Landmarks } from "../parts/landmarks"
 import { failureOf, lineWords, waitingFor } from "../parts/standing"
 import { titleOf } from "../parts/words"
 import { panes, problem, stateOf } from "../thread/panes"
@@ -20,7 +21,7 @@ import { mergeSteps, mergingOf } from "./merging"
 import { askDock, dockHead, type DockProps, FailedDock, heldDock, heldEnter, type Lead } from "./requests"
 
 /** A helper's dock. It takes no instructions here, only Stop. */
-const HelperBar = Page.component({ uses: { nav: Navigator } }, ({ thread, lead, asks, stop }: { readonly thread: ThreadSummary; readonly lead: Lead; readonly asks: boolean; readonly stop: Page.TemplateNode | undefined }, { nav }, ui) => {
+const HelperBar = Page.component({ uses: { nav: Navigator, landmarks: Landmarks } }, ({ thread, lead, asks, stop }: { readonly thread: ThreadSummary; readonly lead: Lead; readonly asks: boolean; readonly stop: Page.TemplateNode | undefined }, { nav, landmarks }, ui) => {
   const { pane } = lead
   const href = lead.href(asks ? undefined : thread.id)
   // With the commander on screen, its text field is the place to go, and on a phone its tab.
@@ -29,8 +30,8 @@ const HelperBar = Page.component({ uses: { nav: Navigator } }, ({ thread, lead, 
     event.preventDefault()
     // The router has nowhere to go when the address stays the same.
     return (href === location.pathname + location.search ? Effect.void : nav.go(href, { history: "replace" })).pipe(Effect.andThen(Effect.sync(() => {
-      document.querySelector<HTMLElement>(`.pane-tabs button[data-tab="${pane}"]`)?.click()
-      requestAnimationFrame(() => writeIn(pane))
+      landmarks.find(`tab ${pane}`)?.click()
+      requestAnimationFrame(() => landmarks.find(`write ${pane}`)?.focus())
     })))
   })
   return ui.el("section", { class: "dock bar", key: "bar", "aria-label": "Instructions" },
@@ -49,7 +50,7 @@ const setAside = (ui: Page.TemplateUI, mark: IconName, said: ReadonlyArray<Page.
 /** The bottom of a thread: the message box, or what the thread needs instead. */
 export const Dock = Page.component(
   {
-    uses: { ...panes, router: RouterStatus },
+    uses: { ...panes, router: RouterStatus, landmarks: Landmarks },
     follows: (services, { pane, thread }: { readonly pane: Pane; readonly thread: ReadThread }) => ({
       prompt: services[pane].of(thread.log).prompt,
       status: services[pane].of(thread.log).status,
@@ -62,8 +63,9 @@ export const Dock = Page.component(
     }),
     state: (): DockState => ({ asks: "", by: "key", quiet: false }),
   },
-  (props: DockProps, _services, ui, { prompt, status, steps, elapsed, answered, retried, replied, stopped }) => {
+  (props: DockProps, { landmarks }, ui, { prompt, status, steps, elapsed, answered, retried, replied, stopped }) => {
     const { pane, thread } = props
+    const field = landmarks.ref(`write ${pane}`)
     const merging = thread.worktree?.state === "merging"
     const state = prompt === "" ? (merging ? "done" : thread.state) : stateOf(status)
     const running = state === "running"
@@ -134,12 +136,12 @@ export const Dock = Page.component(
         Match.when("bar", () => HelperBar(ui, { key: "bar", thread, lead: props.lead!, asks: trouble === "question" || trouble === "approval",
           stop: stoppable ? stopButton("plain", "halt") : undefined })),
         Match.when("ask", () => askDock(ui, props, request!, request!.ask!, {
-          helper: request!.id === thread.id ? undefined : titleOf(request!.title), more: requests.length - 1, busy, said, early, quiet: ui.state.value.quiet, strip: [...(running || waiting ? strip : []), later],
+          helper: request!.id === thread.id ? undefined : titleOf(request!.title), more: requests.length - 1, busy, said, early, field, quiet: ui.state.value.quiet, strip: [...(running || waiting ? strip : []), later],
         })),
-        Match.when("failed", () => FailedDock(ui, { ...props, key: "failed" + thread.turns, reason: problem(status) || failureOf(thread), busy, early, said: said || (own ? refusalOf(replied) : "") })),
+        Match.when("failed", () => FailedDock(ui, { ...props, key: "failed" + thread.turns, reason: problem(status) || failureOf(thread), busy, early, field, said: said || (own ? refusalOf(replied) : "") })),
         Match.when("checking", () => ui.el("section", { class: "dock", key: "checking", "aria-label": "Merge" },
           dockHead(ui, "checking", "Checking and merging", "", stopButton("text", "stop")), mergeSteps(ui, mergingOf(thread), true))),
-        Match.when("held", () => heldDock(ui, props, busy, said || (own ? refusalOf(replied) : ""), early)),
+        Match.when("held", () => heldDock(ui, props, busy, said || (own ? refusalOf(replied) : ""), early, field)),
         Match.when("message", () => ui.el("form", { method: "post", class: "dock", key: "message" },
           ...(pane === "side" ? [threadField(ui, thread.id)] : []),
           ...(!writing ? []

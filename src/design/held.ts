@@ -1,28 +1,36 @@
 import { Page } from "@adeptus/core/web"
 import { Effect } from "effect"
 
+/** A name to hold an element by, and what holds it until the function that it answers with is called. */
+export interface Spot { readonly name: string; readonly keep: (name: string, element: HTMLElement) => () => void }
 /** The elements that a component reads at an event, to focus, scroll or measure them. Make it in the component's
  * `state`, and give each element a name with `ref`. */
 export interface Held {
-  readonly ref: (name?: string) => ReturnType<typeof hold>
+  /** Holds the element while it is on the page, and with `also` somewhere else too. */
+  readonly ref: (name?: string, also?: Spot) => ReturnType<typeof hold>
+  /** For an element that has a ref of its own, which then holds it with `keepAt`. */
+  readonly spot: (name?: string) => Spot
   /** The first one of that name on the page. */
   readonly find: (name?: string) => HTMLElement | undefined
+  /** All of that name, as they stand on the page. */
   readonly all: (name?: string) => ReadonlyArray<HTMLElement>
 }
-type Keep = (name: string, element: HTMLElement) => () => void
 
-const hold = Page.ref<HTMLElement, { readonly name: string; readonly keep: Keep }>()((element, { name, keep }, _, signal) => Effect.sync(() => {
-  signal.addEventListener("abort", keep(name, element), { once: true })
+export const keepAt = ({ name, keep }: Spot, element: HTMLElement, signal: AbortSignal) => signal.addEventListener("abort", keep(name, element), { once: true })
+// ADEPTUS-WORKAROUND: An element takes one ref, and refs can't be put together, so one ref holds it in several places.
+const hold = Page.ref<HTMLElement, { readonly spots: ReadonlyArray<Spot> }>()((element, { spots }, _, signal) => Effect.sync(() => {
+  for (const spot of spots) keepAt(spot, element, signal)
 }))
 
 export const held = (): Held => {
   const elements = new Map<HTMLElement, string>()
-  const keep: Keep = (name, element) => {
+  const keep: Spot["keep"] = (name, element) => {
     elements.set(element, name)
-    // A new name for the same element can come before the old one ends.
+    // Its next name can come before the last one ends.
     return () => { if (elements.get(element) === name) elements.delete(element) }
   }
   const all = (name = "") => [...elements].flatMap(([element, own]) => own === name && element.isConnected ? [element] : [])
     .sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
-  return { ref: (name = "") => hold({ name, keep }), all, find: (name) => all(name)[0] }
+  const spot = (name = ""): Spot => ({ name, keep })
+  return { ref: (name, also) => hold({ spots: also ? [spot(name), also] : [spot(name)] }), spot, all, find: (name) => all(name)[0] }
 }

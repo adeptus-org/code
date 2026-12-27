@@ -4,7 +4,7 @@ import { Page } from "@adeptus/core/web"
 import { buttonLink, iconLink, toolbar } from "../../design"
 import { builtInJobs } from "../../model/crew"
 import { defaultEffort, defaultOpus, keepJobs, type Layout, Workspace } from "../../model/threads"
-import { agentDoes, Composer, writeIn } from "../composer/composer"
+import { agentDoes, Composer } from "../composer/composer"
 import { newDraft } from "../composer/drafts"
 import { Picks, type RunsOn } from "../composer/picks"
 import { connectWords } from "../connect/plans"
@@ -12,6 +12,7 @@ import { Drafts, NewCrew } from "../crew/drafts"
 import { crewTabs } from "../crew/tabs"
 import { start } from "../parts/actions"
 import { focusHere } from "../parts/focus"
+import { writeIn } from "../parts/landmarks"
 import { JobForm, Panel } from "../parts/links"
 import { ReopenPair } from "../parts/pair"
 import { NewCrewField, NewCrewJobs } from "./crew"
@@ -87,5 +88,5 @@ const startFresh = Page.ref<HTMLElement, { readonly runs: RunsOn }>()((_, { runs
   const { activeElement, body } = document
   if (new URLSearchParams(location.search).has("job")) return
   // What was pressed to come here doesn't keep it.
-  if (activeElement === null || activeElement === body || activeElement.closest(".tab-new, .tab-link")) writeIn("main")
+  if (activeElement === null || activeElement === body || activeElement.closest(".tab-new, .tab-link")) yield* writeIn("main")
 }))

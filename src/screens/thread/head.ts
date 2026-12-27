@@ -7,6 +7,7 @@ import { PickBeside } from "../palette/palette"
 import { type Pane, type ReadThread, Turn } from "../../model/turn"
 import { branchIn, type CrewView, type OpenThread, type Place, type ThreadSummary } from "../../model/threads"
 import { glyph } from "../parts/glyph"
+import { landmark, type Landmark, Landmarks } from "../parts/landmarks"
 import { threadHref } from "../parts/links"
 import { markBeside } from "../parts/marks"
 import { standing } from "../parts/standing"
@@ -55,8 +56,12 @@ export const titleMark = (ui: Page.TemplateUI, thread: OpenThread, crew: CrewVie
 }
 
 /** What can be done with the thread of a pane. */
-export const paneActions = <R, C>(ui: Page.TemplateUI, pane: Pane, ...items: ReadonlyArray<Page.TemplateNode<R, C>>) =>
-  actions(ui, { label: pane === "main" ? "Thread actions" : "Beside actions", icon: "kebab" }, ...items)
+// ADEPTUS-WORKAROUND: Page.component can't be generic. See ../../design/dialog/dialog.ts.
+export const paneActions = <R, C>(ui: Page.TemplateUI, pane: Pane, ...items: ReadonlyArray<Page.TemplateNode<R, C>>): Page.TemplateRoot<R | Landmarks, C> =>
+  PaneActions(ui, { pane, items: items as ReadonlyArray<Page.TemplateNode> })
+const PaneActions = Page.component({ uses: { landmarks: Landmarks } }, ({ pane, items }: { readonly pane: Pane; readonly items: ReadonlyArray<Page.TemplateNode> }, { landmarks }, ui) =>
+  pane === "main" ? actions(ui, { label: "Thread actions", icon: "kebab", button: landmarks.spot("thread menu" satisfies Landmark) }, ...items)
+    : actions(ui, { label: "Beside actions", icon: "kebab" }, ...items))
 
 /** The commander of a helper, before the helper's title. */
 export const leadLink = (ui: Page.TemplateUI, lead: ThreadSummary, href: string) => [
@@ -71,7 +76,7 @@ export const sideHead = (
   toolbar(ui, {},
     ui.el("div", { class: "thread-title" },
       ...(props.lead ?? []),
-      ui.el("h2", { tabindex: "-1" }, props.title),
+      ui.el("h2", { tabindex: "-1", ref: landmark({ name: "side title" }) }, props.title),
       paneActions(ui, "side",
         ...(props.swap === undefined ? [] : [ui.el("a", { href: props.swap }, "Swap sides")]),
         ...(props.open === undefined ? [] : [ui.el("a", { href: props.open }, "Open full")]),

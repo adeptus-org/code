@@ -2,13 +2,14 @@ import { Effect, Match } from "effect"
 import { Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { Button, buttonLink, ConfirmDialog, Dialog, dialogForm, notice, TextField } from "../../design"
 import { type Intent, remove, rename } from "../parts/actions"
+import { type Landmark, Landmarks } from "../parts/landmarks"
 import { closeTo } from "../parts/links"
 
 /** Rename and Delete beside the thread's title, each in a dialog the page's `?manage=` opens. A
  * rename closes its dialog as it is sent: the title changes at once, and a refusal shows beside it. */
 export const ThreadActions = Page.component(
   {
-    uses: { status: RouterStatus, nav: Navigator },
+    uses: { status: RouterStatus, nav: Navigator, landmarks: Landmarks },
     follows: ({ status }) => ({ renamed: status.form(rename), removed: status.form(remove) }),
   },
   (
@@ -22,7 +23,7 @@ export const ThreadActions = Page.component(
       readonly rename: Intent<"rename">
       readonly remove: Intent<"remove">
     },
-    { nav },
+    { nav, landmarks },
     ui,
     { renamed, removed },
   ) => {
@@ -30,8 +31,8 @@ export const ThreadActions = Page.component(
     const openChange = (open: boolean) => (open ? Effect.void : close)
     // What held the link has closed, so focus goes back to what opens it: the menu's button, or on a
     // phone the title.
-    const menuButton = () => ['.actions:not(.helper-switch) summary', ".details-button", ".crew-button"]
-      .map((name) => document.querySelector<HTMLElement>(`[data-pane="main"] ${name}`)).find((button) => button?.checkVisibility())
+    const menuButton = () => (["thread menu", "details button", "crew button"] satisfies ReadonlyArray<Landmark>)
+      .map((name) => landmarks.find(name)).find((button) => button?.checkVisibility())
     // A link, so it also closes the dialog without JavaScript.
     const cancel = () => buttonLink(ui, { href: props.closed, text: "Cancel", attrs: { on: { click: (event) => Effect.suspend(() => {
       event.preventDefault()

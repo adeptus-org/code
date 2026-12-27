@@ -1,7 +1,7 @@
 import { Context, Effect, Layer, Match, Option } from "effect"
 import { type QueryContext, Route } from "@adeptus/core"
 import { Page } from "@adeptus/core/web"
-import { buttonLink, iconLink, toolbar } from "../../design"
+import { buttonLink, toolbar } from "../../design"
 import { changeJob } from "../../model/crew"
 import { Opened, type Pane, SideTurn, Turn } from "../../model/turn"
 import { dropJob, keepCrew, saveJob, setJob, type ThreadSummary, Workspace } from "../../model/threads"
@@ -13,12 +13,13 @@ import { CrewHistory } from "../crew/history"
 import { CrewJobs } from "../crew/jobs"
 import { CrewNow, nowAlone } from "../crew/now"
 import { CrewPanel } from "../crew/panel"
-import { toCrewButton, viewLink } from "../crew/tabs"
+import { viewLink } from "../crew/tabs"
 import { Dock } from "../dock/dock"
 import type { Lead } from "../dock/requests"
 import { answer, remove, rename, reply, replyBeside, retry, sendBack, sendBeside, stop, stopBeside } from "../parts/actions"
 import { CopyLink } from "../parts/copy-link"
 import { focusHere } from "../parts/focus"
+import { landmark, LinkAway } from "../parts/landmarks"
 import { pairHref, panelHref, threadHref, threadParams, threadPath, threadSearch, withField } from "../parts/links"
 import { rememberPair } from "../parts/pair"
 import { sidePanelHead } from "../parts/side-panel"
@@ -150,10 +151,10 @@ export const threadPage = Page.define({
         )),
         ...(crew ? [buttonLink(ui, {
           look: "flat", class: "crew-button", href: crewShown || view ? unpanelled : crewHref, icon: "workflow", text: String(crew.helpers.length),
-          attrs: { "aria-label": "Crew, " + plural(crew.helpers.length, "helper"), ...((crewShown || view) && { "aria-current": "true" }) },
+          attrs: { ref: landmark({ name: "crew button" }), "aria-label": "Crew, " + plural(crew.helpers.length, "helper"), ...((crewShown || view) && { "aria-current": "true" }) },
         })]
           // On a phone, the title opens the crew, or else the details.
-          : [ui.el("a", { class: "details-button", href: withField(closed, "details", page.data.id), "aria-label": "Details of this thread" })]),
+          : [ui.el("a", { class: "details-button", ref: landmark({ name: "details button" }), href: withField(closed, "details", page.data.id), "aria-label": "Details of this thread" })]),
         HeadLine(ui, { thread: page.data, crew }),
         ...(side === undefined && !sides ? [OpenBeside(ui, {})] : []),
         ThreadActions(ui, {
@@ -232,7 +233,7 @@ export const threadPage = Page.define({
         ui.el("aside", { class: "crew-panel", "aria-label": "Crew" },
           sidePanelHead(ui, { shown: "crew", crew: closed, changes: panelHref(unpanelled, "changes") },
             viewLink(ui, tabs.now),
-            iconLink(ui, { href: unpanelled, icon: "x", label: "Close the crew", attrs: { on: toCrewButton } })),
+            LinkAway(ui, { key: "close", href: unpanelled, to: "crew button", icon: "x", label: "Close the crew" })),
           CrewPanel(ui, { crew, shown: page.params.id, panel: "crew" })),
       ] : []),
       ...(crew ? [CrewDrawer(ui, { crew, thread: page.params.id, split: side !== undefined, shown: crewShown, open: crewHref, closed: unpanelled, view, sides, tabs: { now: tabs.now, history: tabs.history } })] : []),

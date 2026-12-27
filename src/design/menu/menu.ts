@@ -1,7 +1,7 @@
 import { Page } from "@adeptus/core/web"
 import { Effect } from "effect"
 import { buttonClass, buttonContent, iconAttrs, opens, type Look } from "../button/button"
-import { held } from "../held"
+import { held, type Spot } from "../held"
 import { icon, type IconName } from "../icons"
 
 // Both menus are native disclosures, so they also work without JavaScript.
@@ -113,10 +113,17 @@ export const choice = <A extends string>(ui: Page.TemplateUI, { label, about, no
     ...(note ? [ui.el("small", { ...(fault && { "data-tone": "fault" }) }, note)] : []),
     icon(ui, "check"))
 
-interface ActionsProps { readonly label: string; readonly icon: IconName; readonly size?: number; readonly class?: string }
+interface ActionsProps {
+  readonly label: string
+  readonly icon: IconName
+  readonly size?: number
+  readonly class?: string
+  /** Where else its button is held, for what gives the focus back to it. */
+  readonly button?: Spot
+}
 const Actions = Page.component(
   { state: parts },
-  ({ label, icon: name, size = 16, class: own, items }: ActionsProps & { readonly items: ReadonlyArray<Page.TemplateNode<never, never>> }, _services, ui) => {
+  ({ label, icon: name, size = 16, class: own, button: also, items }: ActionsProps & { readonly items: ReadonlyArray<Page.TemplateNode<never, never>> }, _services, ui) => {
     const { parts } = ui.state.value
     const button = () => parts.find("button")
     return ui.el("details", { class: own === undefined ? "actions" : "actions " + own, ref: closeOutside(), on: {
@@ -133,7 +140,7 @@ const Actions = Page.component(
         button()?.focus()
       }),
     } },
-      ui.el("summary", { ref: parts.ref("button"), ...iconAttrs({ icon: name, label }) }, icon(ui, name, { size, alone: true })),
+      ui.el("summary", { ref: parts.ref("button", also), ...iconAttrs({ icon: name, label }) }, icon(ui, name, { size, alone: true })),
       ui.el("div", { class: "menu" }, ...items))
   },
 )
