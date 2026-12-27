@@ -35,7 +35,8 @@ const Menu = Page.component(
     const hear = (event: MouseEvent | KeyboardEvent) => closes(event) ? turn(false) : Effect.void
     return control.render({ open, onOpenChange: turn, onOpenChangeComplete: (open) => open ? Effect.void : onClosed }, () =>
       ui.el("div", { class: own, "data-open": open, "data-closed": !open },
-        Control.Trigger(ui, control, { attrs: { ...button, on: {
+        // Safari's Tab key passes over a button without a `tabindex`.
+        Control.Trigger(ui, control, { attrs: { tabindex: "0", ...button, on: {
           // ADEPTUS-WORKAROUND: While the focus is on this button, the popover hears Escape only on the document. A form
           // around it has closed by then.
           keydown: (event) => Effect.suspend(() => {
@@ -53,7 +54,11 @@ const Menu = Page.component(
           focusin: ({ target, relatedTarget, currentTarget }) => Effect.sync(() => {
             const menu = currentTarget as HTMLElement
             if (relatedTarget instanceof Node && menu.contains(relatedTarget)) return
-            if (target instanceof Element) target.scrollIntoView({ block: "nearest" })
+            if (target instanceof Element) {
+              // Only the menu, and only up or down: `scrollIntoView` also slides what is around it sideways.
+              const [box, at, top] = [menu.getBoundingClientRect(), target.getBoundingClientRect(), menu.clientTop]
+              menu.scrollTop += Math.min(at.top - box.top - top, Math.max(0, at.bottom - box.top - top - menu.clientHeight))
+            }
             if (intoView) menu.scrollIntoView({ block: "nearest" })
           }),
         } } }, ...items)))

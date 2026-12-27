@@ -562,6 +562,7 @@ A test that imports only `strip.ts` fails with "Cannot read properties of undefi
 - `Collapsible.Trigger` is a `<button type="button">`, and a closed `Collapsible.Panel` has `hidden`. Nothing opens it.
 - `RadioGroup.Root` is a `<button type="button" role="radio">`. A click on a label around it goes to that button. The native radio button that `RadioGroup.Input` draws has `aria-hidden="true"` and `tabindex="-1"`, so the keyboard and a screen reader don't reach it.
 - `Popover`, which suits a menu better than `Collapsible`, is no different: `Popover.Trigger` is a `<button type="button">`, and a closed `Popover.Content` has `hidden`, or isn't in the page at all without `keepMounted`.
+- In WebKit with its default settings, Tab stops at a `summary` and passes over a `button`, so it no longer reached any fold or menu that had been a `details`. `src/design` gives the triggers of `Collapsible` and `Popover` a `tabindex` of 0, which brings them back.
 
 **Reproduction:** draw a closed `Collapsible` and a `RadioGroup` as their examples do, and read the answer of `Testing.server(app).fetch("/")`:
 

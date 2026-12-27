@@ -27,6 +27,9 @@ interface DisclosureProps {
   readonly attrs?: Page.TemplateAttributes<HTMLDivElement> | undefined
 }
 
+/** Safari's Tab key passes over a button without a `tabindex`. It stopped at a `summary`. */
+const tabStop = { tabindex: "0" }
+
 const Base = Page.component(
   { state: ({ id }: DisclosureProps) => ({ control: Control.local({ id }), left: undefined as { readonly open: boolean; readonly under: boolean } | undefined }) },
   ({ id, look, words, over = false, open: given = false, onOpenChange, class: own, head, attrs, content }: DisclosureProps & { readonly content: ReadonlyArray<Page.TemplateNode> }, _services, ui) => {
@@ -38,8 +41,8 @@ const Base = Page.component(
     // The control's own root would only say again whether it is open, and a long conversation has hundreds of these.
     return control.render({ open, onOpenChange: onOpenChange ?? keep }, () =>
       ui.el("div", { ...attrs, class: own === undefined ? "disclosure" : "disclosure " + own, ...(look && { "data-look": look }), "data-open": open, "data-closed": !open },
-        over ? ui.el("div", { id: line, class: head === undefined ? "disclosure-over" : "disclosure-over " + head }, Control.Trigger(ui, control, { attrs: { "aria-labelledby": line } }), ...words)
-          : Control.Trigger(ui, control, { attrs: { ...(head !== undefined && { class: head }) } }, icon(ui, "chevronRight", { size: 12 }), ...words),
+        over ? ui.el("div", { id: line, class: head === undefined ? "disclosure-over" : "disclosure-over " + head }, Control.Trigger(ui, control, { attrs: { ...tabStop, "aria-labelledby": line } }), ...words)
+          : Control.Trigger(ui, control, { attrs: { ...tabStop, ...(head !== undefined && { class: head }) } }, icon(ui, "chevronRight", { size: 12 }), ...words),
         // The browser's own search finds what is folded away, and opens it.
         Control.Panel(ui, control, { slotProps: { hiddenUntilFound: true } }, ...content)))
   },
