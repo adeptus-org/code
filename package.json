@@ -22,9 +22,11 @@
   "dependencies": {
     "@adeptus/core": "0.8.3",
     "@adeptus/ui": "0.8.3",
+    "@alchemy.run/domain": "2.0.0-beta.88",
     "@effect/platform-node": "4.2.1",
     "@playwright/mcp": "0.0.88",
     "@primer/octicons": "19.44.0",
+    "alchemy": "2.0.0-beta.88",
     "effect": "4.2.1",
     "marked": "18.4.2"
   },

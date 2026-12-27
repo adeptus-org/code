@@ -86,6 +86,7 @@ Everything else has a folder:
 - `src/design/`: the design system, the parts that every screen is built from. See below.
 - `src/screens/`: what only the pages draw or use, a folder for each screen or large part. See below.
 - `src/model/`: types and logic that the pages and the server share, such as `threads.ts`, `turn.ts` with the events of a turn, `prompt.ts` and `crew.ts`. It imports nothing from the other folders.
+- `src/domain/`: the model of the app's data in `@alchemy.run/domain`: aggregates with their commands and events, views, policies, and the `Domain.Api` that publishes them. Each file is named by its kind, such as `Crew.aggregate.ts`. It imports only `@alchemy.run/domain`, `effect` and `src/model`. Only `src/server` and tests import it: never `src/model`, and never anything that the browser loads. Nothing is in it yet.
 - `src/server/`: what runs only on the server. Adeptus refuses to load anything in it in the browser. Keep the `.server.ts` suffix too: `src/design/design.test.ts` goes by it.
   - `agents/`: running Claude Code and Codex, their accounts, instructions and browser, and the guard over their commands.
   - `git/`: git, the worktrees and the state of the working tree.
@@ -95,6 +96,12 @@ Everything else has a folder:
     - `run.server.ts`: the type of a thread that the server has in memory. `notes.server.ts`: what the server writes to the agents.
     - `routes.server.ts`: the event streams at `/api/events` and `/api/turns/:id/events`, and `sameApp`, which keeps other sites out.
     - Import from the file that defines a name. `log/` imports nothing from the rest of `turns/`.
+  - `domain/`: the host of the model in `src/domain`. It runs it in this process and keeps it in one SQLite file, `domain.db`, beside the threads folder. It knows no word of the model, and the app doesn't use it yet.
+    - `host.server.ts`: `layerDomainHost(file)`, which stands where Alchemy's guides have `Domain.InMemory` or a cloud. The objects in memory, their calls and their one timer.
+    - `storage.server.ts`: an object's storage and its transactions. `store.server.ts`: the file, its lock and its alarms, and `domainFile` for its place.
+    - `savings.fake.ts`: a small model for the tests. `other.fake.mjs`: another process with it, to kill.
+    - Before you change `src/domain` or this folder, read `node_modules/@alchemy.run/domain/skills/alchemy-domain/SKILL.md`. Its parts about a monorepo, deploying and foldkit don't apply here. Never run `alchemy deploy`, `alchemy dev` or a sign-in.
+    - `alchemy` and `@alchemy.run/domain` stay at the same exact version. The host builds on parts of them that can change in any release, so run its tests after an update.
   - `voice/`: writing down a recording.
 - `src/testing/`: the stand-ins that tests share, `*.fake.ts`.
 
