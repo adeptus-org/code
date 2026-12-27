@@ -5,11 +5,12 @@ import { Testing } from "@adeptus/core/testing"
 import { Store } from "@adeptus/core/advanced"
 import * as Cache from "@adeptus/core/cache"
 import { TestClock } from "effect/testing"
-import { layoutIn, Thread } from "./model/threads"
+import { type Conversation, layoutIn, Thread, type ThreadSummary } from "./model/threads"
 import { vi } from "vitest"
 import { LiveFeed } from "./model/turn"
 import { app } from "./app"
-import { fakeThreads, thread } from "./testing/threads.fake"
+import { drawing, type Drawn, find, hold, mounting, run } from "./testing/page.fake"
+import { fakeThreads, panes, thread } from "./testing/threads.fake"
 
 // The router runs without a browser: in-memory history, no session, no cache and
 // nothing drawing the screens. `it.effect` gives the test a Scope and a TestClock.
@@ -188,6 +189,55 @@ it.effect("opens a helper beside its commander without a sidebar, and on its own
     expect(yield* goes("sides", "/t/c3")).toBe("/t/c3")
     expect(yield* goes("sidebar", "/t/b2")).toBe("/t/b2")
   }),
+)
+
+it.effect("moves the focus from the menu of a row on the main page to its merge or its title, and to the headline once the row is gone", () =>
+  Effect.gen(function* () {
+    const waits = (id: string, more: Partial<Conversation>): ThreadSummary => ({ ...thread, id, conversation: { branch: id, target: "main", state: "ready", head: "h", ahead: 1, behind: 0, tries: 0, merges: [], left: [], ...more } })
+    const threads = [waits("ready", {}), waits("held", { state: "held", clean: true, tries: 3, checkedAt: 1, why: "It was stopped." })]
+    const page = yield* (yield* drawing(fakeThreads(new Set(), thread, () => false, { layout: "sidebar", threads, main: { name: "main", read: true } }), "thread main-page"))("/main")
+    let focused = ""
+    class Element extends EventTarget {
+      isConnected = true
+      constructor(readonly is: string, readonly node: Drawn) { super() }
+      closest() { return null }
+      contains() { return true }
+      // A button's control asks for these two.
+      matches() { return true }
+      hasAttribute() { return true }
+      getAttribute(name: string) { return this.node.attributes[name] ?? null }
+      focus() { focused = this.is }
+    }
+    let changed = () => {}
+    yield* Effect.acquireRelease(
+      Effect.sync(() => vi.stubGlobal("Element", Element).stubGlobal("document", { activeElement: { contains: () => true } })
+        .stubGlobal("MutationObserver", class { constructor(told: () => void) { changed = told } observe() {} disconnect() {} })),
+      () => Effect.sync(() => vi.unstubAllGlobals()),
+    )
+    const { signal, left } = yield* mounting
+    const put = (connect: typeof hold, is: string, wanted: (node: Drawn) => boolean) => Effect.gen(function* () {
+      const node = find(page, wanted)!
+      const element = new Element(is, node)
+      yield* connect(node, element, signal)
+      return element
+    })
+    yield* put(hold, "headline", ({ tag }) => tag === "h1")
+    yield* put(hold, "merge", ({ attributes }) => attributes["data-router-key"] === "merge-ready")
+    const [, title] = yield* Effect.forEach(["ready", "held"], (id) => put(hold, "title", ({ attributes }) => attributes.class === "title" && attributes.href === "/t/" + id))
+    const list = yield* put(run, "list", ({ attributes }) => attributes.class === "main-view")
+    /** What is pressed in a menu gives the focus back to the menu's button. Then the row changes, and has no menu any more. */
+    const from = (id: string) => {
+      const button = new Element("menu", find(page, ({ attributes }) => attributes.id === `more-${id}-trigger`)!)
+      list.dispatchEvent(Object.defineProperty(new Event("focusin"), "target", { value: button }))
+      button.isConnected = false
+      changed()
+      return focused
+    }
+    expect([from("ready"), from("held")]).toEqual(["merge", "title"])
+    title!.isConnected = false
+    expect(from("held")).toBe("headline")
+    yield* left
+  }).pipe(Effect.provide(panes)),
 )
 
 it("keeps the sidebar until the browser picks the other layout", () => {

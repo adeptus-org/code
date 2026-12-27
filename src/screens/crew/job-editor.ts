@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { Navigator, Page, RouterStatus } from "@adeptus/core/web"
-import { Button, buttonLink, ConfirmDialog, dialogForm, held, keepAt, notice, radio, spacer, type Spot, TextField } from "../../design"
+import { Button, buttonLink, choiceGroup, ConfirmDialog, dialogForm, held, keepAt, notice, spacer, type Spot, TextField } from "../../design"
 import { alsoOf, issuesOf, type JobWords, newJobId } from "../../model/crew"
 import { defaultEffort, dropJob, type Job, Jobs, Model, pinnedModel, saveJob } from "../../model/threads"
 import { effortOn } from "../composer/models"
@@ -27,7 +27,7 @@ const startJob = Page.ref<HTMLElement, { readonly at: Spot }>()((name, { at }, _
 /** A few choices beside each other, of which one is taken. */
 const oneOf = <A extends string>(ui: Page.TemplateUI, { id, name, title, words, chosen, onChoose }: { readonly id: string; readonly name: string; readonly title: string; readonly words: Readonly<Record<A, string>>; readonly chosen: A; readonly onChoose: (value: A) => Effect.Effect<void> }) =>
   ui.el("div", {}, ui.el("span", { class: "field-title", "aria-hidden": "true" }, title),
-    ui.el("div", { class: "one-of", role: "radiogroup", "aria-label": title }, ...(Object.keys(words) as Array<A>).map((value) => radio(ui, { id, name, value, chosen: value === chosen, onChoose }, words[value]))))
+    choiceGroup(ui, { id, name, label: title, class: "one-of", chosen, onChoose }, ({ radio }) => (Object.keys(words) as Array<A>).map((value) => radio(value, words[value]))))
 
 /** The form of a job of the person's own, in its place in the list. Without `job` it adds one. */
 export const JobEditor = Page.component(

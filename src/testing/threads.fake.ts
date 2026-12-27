@@ -4,7 +4,7 @@ import { PersonApi } from "../domain/PersonApi.api"
 import type { connectWords } from "../screens/connect/plans"
 import { Landmarks } from "../screens/parts/landmarks"
 import { CallTexts, Held, Log, readOn, SideTurn, Turn, unread, type Entry } from "../model/turn"
-import { Actions, Merged, Plans, Thread, Workspace, type Layout, type HelperChanges, type Place, type ThreadSummary } from "../model/threads"
+import { Actions, Merged, Plans, Thread, Workspace, type Layout, type HelperChanges, type MainBranch, type Place, type ThreadSummary } from "../model/threads"
 
 /** What reads the conversations of a page's two panes, with what they have, and the page's landmarks. */
 export const panes = Layer.merge(Layer.provideMerge(Layer.merge(Turn.layer, SideTurn.layer), Held.layer), Landmarks.layer)
@@ -22,7 +22,7 @@ export const logOf = ({ title, state, turns, mode, model, effort }: ThreadSummar
     : state === "running" ? [] : [{ at: 2, event: { _tag: "failed" as const, reason: state === "stopped" ? "Stopped." : "It broke." } }]),
 ]).flat()
 const repository = { project: "demo", providers: { claude: true, codex: false }, layout: "sidebar" as Layout }
-export const fakeThreads = (removed = new Set<string>(), current = thread, offline = (_path: string) => false, { layout, threads, helper = false, builders = [], plans = {} }: { readonly layout: Layout; readonly threads: ReadonlyArray<ThreadSummary>; /** Whether the thread beside is a helper of the page's own. */ readonly helper?: boolean; readonly builders?: ReadonlyArray<HelperChanges>; readonly plans?: Parameters<typeof connectWords>[0] } = { layout: "sidebar", threads: [thread] }) => Layer.mergeAll(
+export const fakeThreads = (removed = new Set<string>(), current = thread, offline = (_path: string) => false, { layout, threads, helper = false, builders = [], plans = {}, main }: { readonly layout: Layout; readonly threads: ReadonlyArray<ThreadSummary>; /** Whether the thread beside is a helper of the page's own. */ readonly helper?: boolean; readonly builders?: ReadonlyArray<HelperChanges>; readonly plans?: Parameters<typeof connectWords>[0]; readonly main?: MainBranch } = { layout: "sidebar", threads: [thread] }) => Layer.mergeAll(
   Held.layer,
   // The app's forms need it, as in src/stop.test.ts. No crew's is sent over this data, so one that is sent fails.
   Layer.mock(PersonApi.Client, { CrewJobs: {} as never, UsualJobs: {} as never }),
@@ -36,6 +36,7 @@ export const fakeThreads = (removed = new Set<string>(), current = thread, offli
       threads,
       paths: ["src/app.ts"],
       builders,
+      ...(main && { main }),
       read: true,
       files: [{ path: "src/app.ts", added: 1, removed: 1, cut: false, lines: [{ sign: "+" as const, code: "const added = 1" }] }],
     }),

@@ -38,7 +38,7 @@
  * choices of Send where they are inside the box, and for the opened row, which gets as tall as `--opened`. On a phone the
  * choices always are: see touch.css. */
 .dock { --chip: 0px; --menu: 0px; --rows: 0px; --opened: clamp(60px, 100cqh - 250px - var(--chip) - var(--menu), 320px); }
-@container thread (max-width: 527px) { .dock:has(.send-when > [open]) { --menu: 256px; } }
+@container thread (max-width: 527px) { .dock:has(.send-when > [data-open]) { --menu: 256px; } }
 @container thread (max-width: 480px) { .dock:has(.about:not(:empty)) { --chip: 40px; } }
 @container thread (max-width: 380px) {
   /* While a commander rests, the line on top has a Stop too, and takes two lines. */
@@ -54,10 +54,10 @@
 }
 /* The open choices of Send take the room of these on a low screen, so that the buttons stay in it. */
 @container thread (max-height: 536px) and (max-width: 527px) {
-  .dock:has(.send-when > [open]) :is(.strip, .later) { display: none; }
+  .dock:has(.send-when > [data-open]) :is(.strip, .later) { display: none; }
 }
 @container thread (max-height: 600px) and (max-width: 480px) {
-  .dock:has(.about:not(:empty)):has(.send-when > [open]) :is(.strip, .later) { display: none; }
+  .dock:has(.about:not(:empty)):has(.send-when > [data-open]) :is(.strip, .later) { display: none; }
 }
 
 /* What takes the message box's place: a question, an approval, a failure or a blocked merge. When it

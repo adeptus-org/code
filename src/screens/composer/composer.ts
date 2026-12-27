@@ -1,6 +1,6 @@
 import { Effect, Match, Option } from "effect"
 import { Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
-import { Button, choice, choices, type Held, held, hint, icon, notice, radio, split, type Spot, TextField } from "../../design"
+import { Button, choiceGroup, choices, type Held, held, hint, icon, notice, split, type Spot, TextField } from "../../design"
 import type { Pane, When } from "../../model/turn"
 import { Effort, type HelperName, type Limits, type Mode, Model, type OpenThread, providerOf, type Providers } from "../../model/threads"
 import { VoiceBar, VoiceButton } from "../voice/voice"
@@ -12,7 +12,7 @@ import { Room } from "../parts/room"
 import { linked, titleOf } from "../parts/words"
 import { newDraft } from "./drafts"
 import { type Draft, keepDraft, nameOpen } from "./keep-draft"
-import { type Asked, backOf, effortItems, effortLabel, modelName, modelOptions, modelPicker, modeOptions, setup } from "./models"
+import { type Asked, backOf, effortGroup, effortLabel, modelName, modelOptions, modelPicker, modeOptions, setup } from "./models"
 import { Picks, runsNext } from "./picks"
 
 /** Enter sends, and Shift+Enter starts a line. A touch keyboard has no Shift+Enter, so there Return
@@ -258,17 +258,17 @@ export const Composer = Page.component(
       // A new thread on a phone has the whole screen, so every choice is on it.
       ...(props.thread === undefined && room === "phone" ? [ui.el("div", { class: "setup", key: "setup" },
         ui.el("div", { class: "setup-choices" },
-          ui.el("div", { class: "modes", role: "radiogroup", "aria-label": "Mode" }, ...modeOptions.map(({ value, label, icon: mark, short }) =>
-            radio(ui, { id: props.at + "mode", name: "mode", value, chosen: value === mode, class: "mode", onChoose: choose.mode },
-              icon(ui, mark), ui.el("b", {}, label), ui.el("small", {}, short)))),
-          ui.el("div", { class: "models", role: "radiogroup", "aria-label": "Model" },
+          choiceGroup(ui, { id: props.at + "mode", name: "mode", label: "Mode", class: "modes", chosen: mode, onChoose: choose.mode }, ({ radio }) =>
+            modeOptions.map(({ value, label, icon: mark, short }) => radio(value, icon(ui, mark), ui.el("b", {}, label), ui.el("small", {}, short)))),
+          choiceGroup(ui, { id: props.at + "model", name: "model", label: "Model", class: "models", chosen: model, onChoose: choose.model }, ({ choice }) => [
             ...modelOptions.filter(({ value }) => props.providers[providerOf(value)]).map(({ value, label }) =>
-              choice(ui, { id: props.at + "model", name: "model", value, label, icon: glyph(ui, { model: value, state: "done" }), chosen: value === model, note: backOf(value, props.limits), onChoose: choose.model })),
+              choice({ value, label, icon: glyph(ui, { model: value, state: "done" }), note: backOf(value, props.limits) })),
             ...(["claude", "codex"] as const).filter((id) => !props.providers[id]).map((id) =>
-              ui.el("a", { key: id, class: "choice", href: "/connect" }, "Set up " + (id === "claude" ? "Claude Code" : "Codex"))))),
+              ui.el("a", { key: id, class: "choice", href: "/connect" }, "Set up " + (id === "claude" ? "Claude Code" : "Codex"))),
+          ])),
         said,
         ui.el("div", { class: "setup-end" },
-          choices(ui, { look: "plain", text: ["Effort", ui.el("small", {}, effortLabel(effort))], group: "Effort" }, ...effortItems(ui, { at: props.at, model, effort, onEffort: choose.effort })),
+          choices(ui, { id: props.at + "effort-menu", look: "plain", text: ["Effort", ui.el("small", {}, effortLabel(effort))] }, effortGroup(ui, { at: props.at, model, effort, onEffort: choose.effort })),
           microphone,
           Button(ui, { ...send, look: "main", wide: true, icon: mark, text: pending ? "Starting…" : starts, attrs: posts })))] : [ui.el(
         "div",
@@ -282,16 +282,17 @@ export const Composer = Page.component(
           // Only once there is something to send.
           ui.el("span", { key: "send", class: "send-when" },
             Button(ui, { ...send, look: "text", text: pending ? "Sending…" : when === "cut" ? "Send now" : when === "now" ? "Send" : "Send after", attrs: posts }),
-            choices(ui, { look: "text", label: "When it is read", group: "When it is read" },
-              ...(cuts ? [choice(ui, { id: props.at + "when", name: "when", value: "cut", label: "Now", about: works ? `${titleOf(works.title)} stops its step and reads this first.` : "Stops its step and reads this first.", icon: "squareFill", chosen: when === "cut", onChoose: choose.when })] : []),
-              ...(apart ? [] : [choice(ui, { id: props.at + "when", name: "when", value: "now", label: "At the next step", about: works === undefined ? `The ${reader} reads it while it works and goes on with both.` : `${titleOf(works.title)} reads it ${works.waiting ? "when it starts, with its work." : "while it works and goes on with both."}`, icon: "arrowRight", chosen: when === "now", onChoose: choose.when })]),
-              choice(ui, { id: props.at + "when", name: "when", value: last, label: last === "done" ? "When it's done" : "When this turn ends", about: apart ?? (works ? `${titleOf(works.title)} reads it after its work.` : "It starts the next turn."), icon: "hourglass", chosen: when === last, onChoose: choose.when }))),
+            choices(ui, { id: props.at + "when-menu", look: "text", label: "When it is read" }, choiceGroup(ui, { id: props.at + "when", name: "when", label: "When it is read", chosen: when, onChoose: choose.when }, ({ choice }) => [
+              ...(cuts ? [choice({ value: "cut", label: "Now", about: works ? `${titleOf(works.title)} stops its step and reads this first.` : "Stops its step and reads this first.", icon: "squareFill" })] : []),
+              ...(apart ? [] : [choice({ value: "now", label: "At the next step", about: works === undefined ? `The ${reader} reads it while it works and goes on with both.` : `${titleOf(works.title)} reads it ${works.waiting ? "when it starts, with its work." : "while it works and goes on with both."}`, icon: "arrowRight" })]),
+              choice({ value: last, label: last === "done" ? "When it's done" : "When this turn ends", about: apart ?? (works ? `${titleOf(works.title)} reads it after its work.` : "It starts the next turn."), icon: "hourglass" }),
+            ]))),
           ...(props.stop ? [Button(ui, { key: "stop", id: props.at + "stop", submit: true, look: "stop", icon: "squareFill", text: ["Stop", hint(ui, "esc")], attrs: props.stop })] : [])]
           : [split(ui, "send",
             Button(ui, { ...send, look: "split", icon: mark, text: label, end: [hint(ui, "↵", true)],
               attrs: { "aria-label": pending ? "Starting" : `Send in ${label} mode`, ...posts } }),
-            choices(ui, { look: "split", label: "Change mode", group: "Mode" }, ...modeOptions.map(({ value, label, icon, about }) =>
-              choice(ui, { id: props.at + "mode", name: "mode", value, label, about, icon, chosen: value === mode, onChoose: choose.mode }))))]), microphone),
+            choices(ui, { id: props.at + "mode-menu", look: "split", label: "Change mode" }, choiceGroup(ui, { id: props.at + "mode", name: "mode", label: "Mode", chosen: mode, onChoose: choose.mode }, ({ choice }) =>
+              modeOptions.map(({ value, label, icon, about }) => choice({ value, label, about, icon })))))]), microphone),
       ), said]),
     )
   },

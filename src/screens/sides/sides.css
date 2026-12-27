@@ -129,7 +129,7 @@
 
     .bar-top > :is(.tab-new, .tab-menu, .plans-link) { flex: none; }
     .tab-menu { margin-left: -4px; }
-    .tab-menu > summary { min-width: 20px; }
+    .tab-menu > button { min-width: 20px; }
     /* The tabs can push it to the right edge. */
     .tab-menu > .menu { right: 0; left: auto; }
     .plans-link[aria-current] { color: var(--text); background: var(--plain); }

@@ -78,7 +78,6 @@ export default defineConfig({
         // what Adeptus lacks for that. A file without a finding goes off this list, and no other comes on it.
         files: [
           "src/design/dialog/dialog.ts",
-          "src/design/menu/menu.ts",
           "src/screens/dock/keys.ts",
           "src/screens/parts/guard.ts",
           "src/screens/place/back.ts",

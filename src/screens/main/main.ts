@@ -25,7 +25,8 @@ const mainMark = (ui: Page.TemplateUI, mark: Mark) => markBeside(ui, mark, 0.93)
  * gives way to the button that says how it goes, and that to the row's title. */
 const keepHeadline = () => followFocus((parts, last) => {
   const form = last.closest("form")
-  const thread = form && new FormData(form).get("thread")
+  // An item of a row's menu gives the focus back to the menu's button, which is in no form.
+  const thread = form ? new FormData(form).get("thread") : last.getAttribute("data-thread")
   return (typeof thread === "string" ? parts.find("merge " + thread) ?? parts.find("title " + thread) : undefined) ?? parts.find("headline")
 })
 const lineCounts = (ui: Page.TemplateUI, { added, removed }: { readonly added: number; readonly removed: number }) => ui.el("span", { class: "counts" }, ...counted(ui, added, removed))
@@ -50,7 +51,7 @@ const AboveRow = Page.component(
         ui.el("small", { role: "status", ...(said && { "data-tone": "fault" }), title: said || why }, said || why)),
       lineCounts(ui, lines),
       ui.el("div", { class: "does" },
-        ...(!awayable || busy ? [] : [actions(ui, { label: "More for " + title, icon: "kebab" },
+        ...(!awayable || busy ? [] : [actions(ui, { id: "more-" + id, label: "More for " + title, icon: "kebab", attrs: { "data-thread": id } },
           ...(again && conversation?.head !== undefined ? [ui.el("form", { method: "post", key: "again-" + id, on: { submit: () => ui.state.set(conversation) } },
             ui.el("input", { type: "hidden", name: "thread", value: id }), ui.el("input", { type: "hidden", name: "head", value: conversation.head }),
             Press(ui, { id: "again-" + id, submit: true, content: [againText(conversation)], attrs: { ...intent } }))] : []),

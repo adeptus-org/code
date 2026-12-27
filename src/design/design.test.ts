@@ -4,7 +4,7 @@ import { Testing } from "@adeptus/core/testing"
 import { App, Page } from "@adeptus/core/web"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Button, choice, choices, ConfirmDialog, Dialog, disclosure, Drawer, HoverCard, IconButton, notice, Switch, tabs, TextField, TextInput, Tooltip } from "./index"
+import { actions, Button, choiceGroup, choices, ConfirmDialog, Dialog, disclosure, Drawer, HoverCard, IconButton, menuGroup, notice, Switch, tabs, TextField, TextInput, Tooltip } from "./index"
 
 const files = (dir: string) => readdirSync(dir, { recursive: true, encoding: "utf8" })
   .filter((name) => /\.(css|ts)$/.test(name) && !/^\.adeptus|\.(server|test|fake)\.ts$/.test(name)).map((name) => join(dir, name))
@@ -33,7 +33,7 @@ it("is used only through its entry", () => {
 
 // A screen that needs one of these takes the library's part, or gives the library what it lacks.
 it("is where the headless controls get their looks", () => {
-  const wrapped = /from "@adeptus\/ui\/(?:button|field|input|dialog|alert-dialog|drawer|tooltip|hover-card|collapsible)"/
+  const wrapped = /from "@adeptus\/ui\/(?:button|field|input|dialog|alert-dialog|drawer|tooltip|hover-card|collapsible|popover|radio)"/
   const around = files("src").filter((file) => !file.startsWith("src/design/") && file.endsWith(".ts"))
   expect(around).toEqual(expect.arrayContaining(["src/app.ts", "src/screens/thread/thread.ts"]))
   expect(around.filter((file) => wrapped.test(readFileSync(file, "utf8")))).toEqual([])
@@ -90,9 +90,11 @@ it.effect("keys every control by its id, unless the screen gives a key", () => E
     Tooltip(ui, { ...float, words: [ui.el("p", {})], content: [ui.el("p", {})], id: "tooltip", anchor: "a", host: "host", end: [ui.el("p", {})] }),
     HoverCard<never, never, never>(ui, { ...float, words: [ui.el("p", {})], content: [ui.el("p", {})], id: "card", disabled: false, host: {} }),
     disclosure(ui, { id: "fold", words: ["2 done"] }, ui.el("p", {})),
+    choices(ui, { id: "choices", look: "flat", text: ["Effort"] }, choiceGroup(ui, { id: "group", name: "effort", label: "Effort", chosen: "low", onChoose: nothing }, ({ radio }) => [radio("low", "Low")])),
+    actions(ui, { id: "actions", label: "More", icon: "kebab" }, ui.el("p", {})),
     Button(ui, { id: "other", key: "own", text: "Send" })))
   expect(Array.from(text.matchAll(/data-router-key="([^"]+)"/g), ([, key]) => key))
-    .toEqual(["button", "icon", "input", "field", "dialog", "confirm", "drawer", "tooltip", "card", "fold", "own"])
+    .toEqual(["button", "icon", "input", "field", "dialog", "confirm", "drawer", "tooltip", "card", "fold", "choices", "group", "low", "sent low", "actions", "own"])
 }))
 
 it.effect("names each field, and says what is wrong with it", () => Effect.gen(function* () {
@@ -119,19 +121,52 @@ it.effect("opens dialogs and drawers under their name, and draws none that is cl
   expect(yield* draw(false)).not.toMatch(/In the dialog|Close the crew/)
 }))
 
-it.effect("has menus, tabs and messages that work without JavaScript", () => Effect.gen(function* () {
+it.effect("has tabs and messages that work without JavaScript", () => Effect.gen(function* () {
   const text = yield* html((ui) => ui.el("div", {},
-    choices(ui, { look: "flat", text: ["Effort"], group: "Effort" },
-      ...["low", "high"].map((value) => choice(ui, { id: "effort", name: "effort", value, chosen: value === "high", label: value, onChoose: nothing }))),
     tabs(ui, { label: "Views", items: [{ href: "/now", text: "Now", current: true }, { href: "/history", text: "History", current: false }] }),
     notice(ui, ""), notice(ui, "Saved", { tone: "ok" })))
-  expect(text).toMatch(/<details[^>]*class="choices"[^>]*><summary/)
-  expect(tag(text, 'value="high"')).toMatch(/type="radio".*\schecked/)
-  expect(tag(text, 'value="low"')).not.toMatch(/\schecked/)
   expect(tag(text, 'href="/now"')).toContain('aria-current="true"')
   expect(tag(text, 'href="/history"')).not.toContain("aria-current")
   // It is there before it has something to say, so that a screen reader hears it.
   expect(text.match(/role="status"/g)).toHaveLength(2)
+}))
+
+/** What the form of a page would send, by the radio buttons in it. */
+const sentBy = (text: string) => Array.from(text.matchAll(/<input[^>]*type="radio"[^>]*>/g), ([input]) => input).filter((input) => /\schecked/.test(input))
+  .map((input) => `${/ name="([^"]*)"/.exec(input)?.[1]}=${/ value="([^"]*)"/.exec(input)?.[1]}`)
+
+it.effect("keeps what is chosen in a closed menu in its form, so that it is sent, also without JavaScript", () => Effect.gen(function* () {
+  const text = yield* html((ui) => ui.el("form", { id: "message" },
+    choices(ui, { id: "menu", look: "flat", text: ["Sonnet"] },
+      choiceGroup<string>(ui, { id: "model", name: "model", label: "Model", chosen: "sonnet", onChoose: nothing }, ({ choice }) => [
+        menuGroup(ui, "Claude Code", choice({ value: "opus", label: "Opus" }), choice({ value: "sonnet", label: "Sonnet", about: "Fast", note: "Default" })),
+        menuGroup(ui, "Codex", choice({ value: "gpt", label: "GPT" }))]),
+      choiceGroup<string>(ui, { id: "effort", name: "effort", label: "Effort", titled: true, form: "other", chosen: "max", onChoose: nothing }, ({ choice }) => [choice({ value: "low", label: "Low" })]))))
+  const menu = tag(text, 'id="menu-content"')
+  expect(menu).toMatch(/\shidden/)
+  // Its button says what it opens, and names it.
+  for (const part of [/^<button/, 'type="button"', 'aria-expanded="false"', 'aria-haspopup="dialog"']) expect(tag(text, 'id="menu-trigger"')).toMatch(part)
+  expect(menu).toContain('aria-labelledby="menu-trigger"')
+  // One group under two titles. Nothing is chosen of the other one, whose value none of its choices has.
+  const inside = text.slice(text.indexOf(menu), text.indexOf("</form>"))
+  expect(sentBy(inside)).toEqual(["model=sonnet"])
+  expect(Array.from(inside.matchAll(/ role="(radiogroup|group|radio)"/g), ([, role]) => role)).toEqual(["radiogroup", "group", "radio", "radio", "group", "radio", "radiogroup", "radio"])
+  expect(tag(inside, 'id="model-sonnet"')).toMatch(/^<button.*role="radio".*aria-checked="true"/)
+  for (const id of ["model-opus", "model-gpt", "effort-low"]) expect(tag(inside, `id="${id}"`)).toContain('aria-checked="false"')
+  expect(Array.from(inside.matchAll(/<input[^>]*name="(\w+)"[^>]*>/g), ([input, name]) => [name, / form="(\w+)"/.exec(input)?.[1]])).toEqual([["model", undefined], ["model", undefined], ["model", undefined], ["effort", "other"]])
+  expect(inside.match(/class="menu-title">[^<]+/g)).toEqual(['class="menu-title">Claude Code', 'class="menu-title">Codex', 'class="menu-title">Effort'])
+}))
+
+it.effect("shows a menu that only an icon opens where there is JavaScript, and one that says what is chosen everywhere", () => Effect.gen(function* () {
+  const text = yield* html((ui) => ui.el("div", {},
+    choices(ui, { id: "says", look: "flat", text: ["Sonnet"] }, ui.el("p", {})),
+    choices(ui, { id: "icon", look: "split", label: "Change mode" }, ui.el("p", {})),
+    actions(ui, { id: "more", class: "own", label: "More", icon: "kebab" }, ui.el("p", {}))))
+  expect(["says", "icon", "more"].map((id) => / class="([^"]*)"/.exec(tag(text, `data-router-key="${id}"`))?.[1])).toEqual(["choices", "choices js-only", "actions js-only own"])
+  expect(tag(text, 'id="icon-trigger"')).toContain('aria-label="Change mode"')
+  expect(tag(text, 'id="more-trigger"')).toContain('aria-label="More"')
+  // What can't be chosen without it doesn't show either.
+  expect(readFileSync("src/design/menu/menu.css", "utf8")).toMatch(/@media \(scripting: none\) \{[^@]*\.choice\[role="radio"\]:not\(\[aria-checked="true"\]\) \{ display: none; \}/)
 }))
 
 /** The button of the fold `id`, and what it shows. */

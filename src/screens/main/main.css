@@ -23,9 +23,9 @@
 .main-row .does { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 /* The menu stands left of the button and shows when someone is at the row. */
 .main-row .does > .actions { position: absolute; right: 100%; margin-right: -16px; }
-.main-row .does > .actions > summary { min-width: 28px; width: 28px; height: 28px; }
+.main-row .does > .actions > button { min-width: 28px; width: 28px; height: 28px; }
 .main-row .does > .actions > .menu { right: 0; left: auto; }
-@media (hover: hover) { .main-row:not(:hover, :focus-within) .does > .actions:not([open]) { opacity: 0; } }
+@media (hover: hover) { .main-row:not(:hover, :focus-within) .does > .actions:not([data-open]) { opacity: 0; } }
 .main-row.landed { min-height: 32px; padding: 6px 0; border-top: 0; }
 .landed .title { font-weight: 500; }
 .landed .pieces { color: var(--text3); }
@@ -67,7 +67,7 @@
   .main-row .state { white-space: normal; overflow-wrap: anywhere; }
   .main-row > .does { grid-area: does; gap: 2px; }
   .main-row .does > .actions { position: relative; right: auto; margin: 0; }
-  .main-row .does > .actions > summary { width: 36px; height: 44px; }
+  .main-row .does > .actions > button { width: 36px; height: 44px; }
   .main-row > :is(.words, .title) { grid-column: 2; grid-row: 1; }
   .main-row > :is(.words + .words, .pieces) { grid-row: 2; margin-right: 84px; }
 }

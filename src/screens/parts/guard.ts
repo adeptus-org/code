@@ -74,8 +74,9 @@ export const guardOf = (doc: Document): Guard => {
   const renewAll = () => guard.regions.forEach((region) => region.renew())
 
   // ADEPTUS-WORKAROUND: @adeptus/ui doesn't tell which of its layers are open, so this searches the page.
-  /** While a dialog covers the page, nobody sees an answer behind it. Its closing brings them all. */
-  const covered = () => Array.from(doc.querySelectorAll("[role='dialog']:not(.hover-card), [role='alertdialog']")).some((dialog) => dialog.getClientRects().length > 0)
+  /** While a dialog covers the page, nobody sees an answer behind it. Its closing brings them all. A card and a menu
+   * have the role of one, and leave the page in sight. */
+  const covered = () => Array.from(doc.querySelectorAll("[role='dialog']:not(.hover-card, .menu), [role='alertdialog']")).some((dialog) => dialog.getClientRects().length > 0)
   let covering = false
   const cover = () => {
     if (covering || !covered()) return
@@ -106,8 +107,8 @@ export const guardOf = (doc: Document): Guard => {
     const on = (selector: string) => (target as Partial<Element>).closest?.(selector)
     // Each repeat of a held Enter would press the button again, whatever it asks by then.
     if (repeat && key === "Enter" && on("[data-answer]")) event.preventDefault()
-    // In a text these keys move the caret, and Space presses a button.
-    if (key === "Tab" || /^(Arrow(Up|Down)|Page(Up|Down)|Home|End| )$/.test(key) && !on("input, textarea, select, [contenteditable]" + (key === " " ? ", button, a, summary" : ""))) guard.key = performance.now()
+    // In a text these keys move the caret, on a choice they go to the next one, and Space presses a button.
+    if (key === "Tab" || /^(Arrow(Up|Down)|Page(Up|Down)|Home|End| )$/.test(key) && !on("input, textarea, select, [contenteditable], [role='radio']" + (key === " " ? ", button, a" : ""))) guard.key = performance.now()
   }, { capture: true })
   doc.addEventListener("click", (event) => {
     const answer = (event.target as Partial<Element>).closest?.("[data-answer]")

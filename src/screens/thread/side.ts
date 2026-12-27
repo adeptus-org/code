@@ -133,7 +133,7 @@ const SideTop = Page.component(
           glyph(ui, thread, true),
           ui.el("h2", { ...focusHere, ref: helps ? takeStop() : landmark({ name: "side title" }) }, title),
           ...jobName(ui, thread),
-          ...(crew && crew.helpers.length > 1 ? [HelperSwitch(ui, crew, thread.id)] : []),
+          ...(crew && crew.helpers.length > 1 ? [HelperSwitch(ui, "side", crew, thread.id)] : []),
           paneActions(ui, "side",
             ...(swap === undefined ? [] : [ui.el("a", { href: swap }, "Swap sides")]),
             ...(open === undefined ? [] : [ui.el("a", { href: open }, "Open full")]),

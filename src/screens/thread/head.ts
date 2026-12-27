@@ -60,8 +60,7 @@ export const titleMark = (ui: Page.TemplateUI, thread: OpenThread, crew: CrewVie
 export const paneActions = <R, C>(ui: Page.TemplateUI, pane: Pane, ...items: ReadonlyArray<Page.TemplateNode<R, C>>): Page.TemplateRoot<R | Landmarks, C> =>
   PaneActions(ui, { pane, items: items as ReadonlyArray<Page.TemplateNode> })
 const PaneActions = Page.component({ uses: { landmarks: Landmarks } }, ({ pane, items }: { readonly pane: Pane; readonly items: ReadonlyArray<Page.TemplateNode> }, { landmarks }, ui) =>
-  pane === "main" ? actions(ui, { label: "Thread actions", icon: "kebab", button: landmarks.spot("thread menu" satisfies Landmark) }, ...items)
-    : actions(ui, { label: "Beside actions", icon: "kebab" }, ...items))
+  actions(ui, { id: pane + "-menu", icon: "kebab", ...(pane === "main" ? { label: "Thread actions", attrs: { ref: landmarks.ref("thread menu" satisfies Landmark) } } : { label: "Beside actions" }) }, ...items))
 
 /** The commander of a helper, before the helper's title. */
 export const leadLink = (ui: Page.TemplateUI, lead: ThreadSummary, href: string) => [
@@ -86,6 +85,6 @@ export const sideHead = (
   )
 
 /** A helper's title opens a list of the others that its commander started. */
-export const HelperSwitch = (ui: Page.TemplateUI, { helpers }: CrewView, shown: string) =>
-  actions(ui, { class: "helper-switch", label: "Switch to another helper", icon: "chevronDown", size: 12 }, ...helpers.map((helper) =>
+export const HelperSwitch = (ui: Page.TemplateUI, pane: Pane, { helpers }: CrewView, shown: string) =>
+  actions(ui, { id: pane + "-helpers", class: "helper-switch", label: "Switch to another helper", icon: "chevronDown", size: 12 }, ...helpers.map((helper) =>
     ui.el("a", { key: helper.id, href: threadHref(helper.id), ...(helper.id === shown && { "aria-current": "page" as const }) }, glyph(ui, helper, true), ui.el("span", { class: "title" }, titleOf(helper.title)))))

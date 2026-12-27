@@ -139,7 +139,7 @@ export const threadPage = Page.define({
         ...(crew && !leads ? leadLink(ui, crew.lead, threadHref(crew.lead.id)) : []),
         ui.el("h1", { ref: landmark({ name: "main title" }), ...(writes || (sides && side !== undefined) ? { tabindex: "-1" } : focusHere) }, titleOf(data.title)),
         ...titleMark(ui, data, crew),
-        ...(crew && !leads && crew.helpers.length > 1 ? [HelperSwitch(ui, crew, data.id)] : []),
+        ...(crew && !leads && crew.helpers.length > 1 ? [HelperSwitch(ui, "main", crew, data.id)] : []),
         paneActions(ui, "main", ...(data.beside ? [
           ui.el("a", { href: pairHref(data.beside.id, data.id) }, "Swap sides"),
           ui.el("a", { href: alone }, "Open full"),

@@ -149,7 +149,7 @@ export const TopBar = Page.component(
             ...(last ? [IconButton(ui, { id: "tab-close-new", class: "tab-close", icon: "x", size: 12, label: "Close the tab of New conversation", attrs: { ref: strips.ref("close"), title: "Close tab", on: { click: leave } } })] : []))] : [])),
         ...(edges?.right.needs ? [edgeButton(ui, "right", edges.right, strips)] : [])),
       iconLink(ui, { class: "tab-new", href: newHref, icon: "plus", label: "New conversation", attrs: { title: "New conversation" } }),
-      ...(main ? [actions(ui, { class: "tab-menu", label: "More for the tabs", icon: "chevronDown", size: 12 },
+      ...(main ? [actions(ui, { id: "tab-menu", class: "tab-menu", label: "More for the tabs", icon: "chevronDown", size: 12 },
         Press(ui, { id: "close-over", content: ["Close the ones that are over"], disabled: over.length === 0, attrs: { on: { click: (event: MouseEvent) => shutTabs(event, over, "over") } } }))] : []),
       spacer(ui),
       ...(parts ? [tabs(ui, { label: "Shown part", class: "part-switch", items: [

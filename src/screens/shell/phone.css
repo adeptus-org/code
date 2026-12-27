@@ -67,22 +67,22 @@
   .setup { display: flex; flex: 1; flex-direction: column; min-height: 0; border-top: 1px solid var(--line); border-radius: 24px 24px 0 0; background: var(--raised); }
   .setup-choices { flex: 1; min-height: 0; padding-top: 18px; overflow-y: auto; border-radius: inherit; }
   .modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0 16px; }
-  .choice.mode { flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px; border: 1px solid var(--line); }
-  .choice.mode:hover { background: none; }
-  .choice.mode b { font-weight: 600; }
-  .choice.mode small { color: var(--text2); }
-  .choice.mode > .octicon { color: var(--text2); }
-  .choice.mode:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
-  .choice.mode:has(input:checked) > .octicon { color: var(--accent-text); }
+  .modes > .choice { flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px; border: 1px solid var(--line); }
+  .modes > .choice:hover { background: none; }
+  .modes > .choice b { font-weight: 600; }
+  .modes > .choice small { color: var(--text2); }
+  .modes > .choice > .octicon { color: var(--text2); }
+  .modes > .choice[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
+  .modes > .choice[aria-checked="true"] > .octicon { color: var(--accent-text); }
   .models { padding: 8px 0; }
   .models .choice { min-height: 48px; padding: 0 16px; gap: 12px; border-radius: 0; color: var(--text); text-decoration: none; }
-  .models .choice:has(input:checked) .choice-words { font-weight: 600; }
+  .models .choice[aria-checked="true"] .choice-words { font-weight: 600; }
   .setup > .notice { padding: 8px 16px 0; }
   .setup-end { display: flex; flex: none; flex-wrap: wrap; gap: 10px 4px; padding: 8px 16px max(16px, env(safe-area-inset-bottom)); }
   .setup-end > :not(.main) { flex: none; }
   .setup-end .button.main { flex: 1; }
-  .setup-end summary.button { font-weight: 500; }
-  .setup-end summary small { margin-left: 6px; color: var(--text3); font-size: inherit; font-weight: 400; }
+  .setup-end > .choices > button { font-weight: 500; }
+  .setup-end > .choices > button small { margin-left: 6px; color: var(--text3); font-size: inherit; font-weight: 400; }
 
   /* Sheets. */
   .sheet .panel-body { padding-inline: 6px; }
@@ -108,11 +108,9 @@
 @media (min-width: 761px) and (pointer: coarse) { .brand { height: 44px; } }
 /* The button's words need all of its width, beside the microphone. */
 @media (max-width: 389px) { .setup-end .button.main > .ico { display: none; } }
-/* Details need JavaScript, so without it the menu beside the title stays. */
+/* Details need JavaScript. */
 @media (max-width: 760px) and (scripting: none) {
-  .panes:not([data-split]) .thread-title > .actions { display: block; }
   .toolbar > .details-button { display: none !important; }
-  .panes:not([data-split]) .toolbar > .crew-button { right: 120px; }
 }
 
 /* A phone on its side is wider than 760px, so this goes by touch as well as by width. */

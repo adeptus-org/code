@@ -79,4 +79,4 @@ export const dialogForm = (ui: Page.TemplateUI, attrs: Page.TemplateAttributes<H
 /** Whether no menu, card or dialog is open that a key would be meant for. */
 // ADEPTUS-WORKAROUND: @adeptus/ui doesn't tell which of its layers are open, so this searches the page.
 export const nothingOpen = (doc: Document) =>
-  Array.from(doc.querySelectorAll("details[open] > .menu, .hover-card, .tooltip, [role='dialog'], [role='alertdialog']")).every((element) => element.getClientRects().length === 0 || element.closest("[inert]"))
+  Array.from(doc.querySelectorAll(".hover-card, .tooltip, [role='dialog'], [role='alertdialog']")).every((element) => element.getClientRects().length === 0 || element.closest("[inert]"))

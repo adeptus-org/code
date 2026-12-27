@@ -17,7 +17,7 @@ export const shellSearch = { panel: Panel, details: Schema.optional(Schema.Strin
 export const threadPath = "/t/:id"
 export const threadParams = { id: Schema.String }
 // The step whose inspector is open, so it can be shared and Back closes it.
-// `manage` opens the rename or delete dialog from a link, so they work without JavaScript.
+// `manage` opens the rename or delete dialog from a link, so it works without JavaScript. The menu with that link doesn't.
 // `with` is a second thread, open beside this one.
 export const threadSearch = {
   step: Schema.optional(Schema.String),

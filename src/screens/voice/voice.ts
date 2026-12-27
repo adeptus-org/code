@@ -164,14 +164,15 @@ const makeDictation = Effect.gen(function* () {
   })
 
   /** Whether someone looking at the app sees the line that says that it records. Its box can be on the page
-   * and hidden, as behind a phone's list of threads, or be covered by a sheet. */
+   * and hidden, as behind a phone's list of threads, or be covered by a sheet. A menu over it was opened to choose
+   * something for what is being said. */
   const seen = (box: string) => {
     const bar = shown.get(box)?.parts.find("bar")
     if (!bar?.checkVisibility()) return false
     // A phone's list leaves the page of New thread one pixel, for its title.
     for (let around = bar.parentElement; around; around = around.parentElement) if (around.getBoundingClientRect().width === 1) return false
     const { left, top, height } = bar.getBoundingClientRect()
-    const over = document.elementFromPoint(left + 12, top + height / 2)?.closest("[role='dialog'], [role='alertdialog']")
+    const over = document.elementFromPoint(left + 12, top + height / 2)?.closest("[role='dialog']:not(.menu), [role='alertdialog']")
     return !over || over.contains(bar)
   }
 

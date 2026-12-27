@@ -40,15 +40,10 @@ const JobRow = Page.component(
     const [here, intent] = typeof set === "function" ? [(change: JobChange) => set(id, change), undefined] : [undefined, set]
     const form = here ? heldForm : { method: "post" as const }
     const fields = () => here ? [] : [threadField(ui, lead), ui.el("input", { type: "hidden", name: "job", value: id })]
-    const send = (menu: HTMLDetailsElement) => Effect.suspend(() => {
-      if (menu.open) return Effect.void
-      const form = menu.closest("form")!
-      // From the form, as a choice made with the pointer closes the menu before it is drawn.
-      const posted = new FormData(form)
-      const [model, effort] = [posted.get("model"), posted.get("effort")] as [Model | "commander", Effort | null]
-      const differs = model !== (now?.model ?? "commander") || (now && effort !== null && effort !== now.effort)
-      if (differs && here) return Effect.andThen(here({ model, effort: effort ?? undefined }), pick(undefined))
-      if (differs) form.requestSubmit(parts.find("set"))
+    const send = Effect.suspend(() => {
+      const differs = picked.model !== (now?.model ?? "commander") || runs?.effort !== now?.effort
+      if (differs && here) return Effect.andThen(here({ model: picked.model, effort: runs?.effort }), pick(undefined))
+      if (differs) (parts.find("form") as HTMLFormElement | undefined)?.requestSubmit()
       return pick(undefined)
     })
     return ui.el("li", { class: "job", "data-job": id, ...(!on && { "data-off": "" }) },
@@ -57,12 +52,11 @@ const JobRow = Page.component(
         ui.el("h3", {}, isOwn(id) ? ui.el("a", { href, title: "Change this job", "data-opens": id, ref: opener }, name) : name, ...(unsaved ? [ui.el("small", {}, "Not saved yet")] : [])),
         ui.el("p", { ...(isOwn(id) && { class: "job-own" }) }, aboutJob(job)),
         ...(on && now && away(now.model) ? [ui.el("p", { class: "job-note" }, mayDecide(id) ? "Until its plan is connected, the commander decides." : "It isn't started until you pick another model or connect its plan.")] : [])),
-      ui.el("form", { ...form, class: "job-runs", key: "runs" }, ...fields(),
+      ui.el("form", { ...form, class: "job-runs", key: "runs", ref: parts.ref("form") }, ...fields(), ...(intent ? [ui.el("input", { type: "hidden", ...intent })] : []),
         runsMenu(ui, {
           id: "job-" + id, whose: "the " + name.toLowerCase(), name: "", runs, decides: mayDecide(id), away, back, also: (model) => alsoOf(model, id, jobs, leads),
-          onModel: (model) => pick({ ...picked, model }), onEffort: (effort) => pick({ ...picked, effort }), onToggle: send,
-        }),
-        ...(here ? [] : [Button(ui, { id: `job-${id}-set`, submit: true, text: "Set", class: "no-js-only", attrs: { ...intent, ref: parts.ref("set"), "aria-label": `Set the model of the ${name.toLowerCase()}` } })])),
+          onModel: (model) => pick({ ...picked, model }), onEffort: (effort) => pick({ ...picked, effort }), onClosed: send,
+        })),
       ui.el("form", { ...form, class: "job-on", key: "on" }, ...fields(), ...(here ? [] : [ui.el("input", { type: "hidden", name: "on", value: on ? "off" : "on" })]),
         Switch(ui, { id: `job-${id}-on`, on, label: name + " in this crew", ...(here ? { onChange: (on) => here({ on }) } : { attrs: intent }) })),
       ...(helpers.length === 0 ? [] : [ui.el("ul", { class: "job-helpers", key: "helpers", "aria-label": `Helpers with the job ${name}` }, ...helpers.map((helper) => {

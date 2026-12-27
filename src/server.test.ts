@@ -79,7 +79,7 @@ it.effect("follows a message about a helper until that has read it, with a card 
     // While a helper that is named has work, the choices of Send are about that. Else they are about the commander's.
     const menu = (about: string) => Effect.map(Effect.flatMap(server.fetch("/t/a1?about=" + about), (response) => Effect.promise(() => response.text())), (html) => {
       const choices = html.slice(html.indexOf('class="send-when"'))
-      return html.includes('class="send-when"') ? [...choices.slice(0, choices.indexOf('class="voice-button')).matchAll(/value="(cut|now|after|done)".*?<\/label>/gs)].map(([label, value]) => [value, label.replace(/^[^>]*>/, "").replace(/<!--.*?-->|<svg.*?<\/svg>/gs, "").replace(/<[^>]*>/g, "|").replace(/\|+/g, "|")]) : []
+      return html.includes('class="send-when"') ? [...choices.slice(0, choices.indexOf('class="voice-button')).matchAll(/ id="when-(cut|now|after|done)".*?<\/button>/gs)].map(([label, value]) => [value, label.replace(/^[^>]*>/, "").replace(/<!--.*?-->|<svg.*?<\/svg>/gs, "").replace(/<[^>]*>/g, "|").replace(/\|+/g, "|")]) : []
     })
     expect(yield* menu("theme")).toEqual([["cut", "|Now|Theme switch stops its step and reads this first.|"], ["now", "|At the next step|Theme switch reads it while it works and goes on with both.|"], ["done", "|When it's done|Theme switch reads it after its work.|"]])
     expect((yield* menu("line"))[0]).toEqual(["now", "|At the next step|Settings tests reads it when it starts, with its work.|"])
@@ -169,10 +169,11 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     // The page's own links keep it open, and those to other threads don't.
     expect(changes.match(/href="\/t\/a1\?([^"]*)">Rename</)?.[1]?.split("&amp;").sort()).toEqual(["manage=rename", "panel=changes"])
     expect(html).toContain('aria-current="page"')
-    // A follow-up starts from the newest turn's mode and model, even before the page hydrates.
+    // A follow-up starts from the newest turn's mode, model and effort, even before the page hydrates.
     expect(html.match(/name="mode" value="[a-z]+" checked/g)).toEqual(['name="mode" value="build" checked'])
     expect(html.match(/name="model" value="[a-z0-9.-]+" checked/g)).toEqual(['name="model" value="sonnet" checked'])
-    expect(html).toMatch(/<summary class="picker">.*?Sonnet 5\.5.*?<\/summary>/s)
+    expect(html.match(/name="effort" value="[a-z]+" checked/g)).toEqual(['name="effort" value="high" checked'])
+    expect(html).toMatch(/<button[^>]* id="model-menu-trigger"[^>]* class="picker"[^>]*>.*?Sonnet 5\.5.*?<\/button>/s)
     // `?manage=` draws its dialog in the first HTML, posting to the thread, so it works without JavaScript.
     expect(html).not.toContain('class="dialog"')
     const text = (path: string) => Effect.flatMap(server.fetch(path), (r) => Effect.promise(() => r.text()))
@@ -201,12 +202,18 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     const pair = yield* text("/t/a1?with=b2&panel=changes")
     // Chromium inspects the server HTML before Field can wire up its nested controls.
     const labels = [...pair.matchAll(/<label\b[^>]*>/g)]
-    expect(labels.length).toBeGreaterThan(20)
+    // Those of both message boxes and of the commit message.
+    expect(labels.length).toBeGreaterThanOrEqual(3)
     for (const [label] of labels) {
       const target = label.match(/\bfor="([^"]+)"/)?.[1]
       expect(target).toBeDefined()
       expect(pair.match(new RegExp(`<(?:textarea|button|input)\\b[^>]* id="${target}"`, "g"))).toHaveLength(1)
     }
+    // A menu goes by the ids of its parts, and both threads have the same ones.
+    const ids = [...pair.matchAll(/ id="([^"]+)"/g)].map(([, id]) => id)
+    expect(ids).toEqual(expect.arrayContaining(["main", "side"].map((pane) => pane + "-menu-trigger")))
+    expect(ids).toEqual(expect.arrayContaining(["", "side-"].flatMap((at) => ["model", "mode"].map((menu) => `${at}${menu}-menu-trigger`))))
+    expect(ids.filter((id, at) => ids.indexOf(id) !== at)).toEqual([])
     expect(pair).toMatch(/href="\/t\/b2\?with=a1"/)
     expect(pair).toContain('value="sendBeside"')
     expect(pair).toContain('value="sendBack"')
@@ -390,6 +397,12 @@ it.effect("has a Crew tab without a sidebar, where a form sets each job and none
     expect([...rows.keys()]).toEqual(["commander", "builder", "tester", "reviewer"])
     expect([...rows].map(([id, row]) => [id, /role="switch"[^>]*aria-checked="(\w+)"/.exec(row)?.[1], row.includes("Commander decides")]))
       .toEqual([["commander", undefined, false], ["builder", "true", true], ["tester", "true", false], ["reviewer", "false", true]])
+    // Its first form sends the model and the effort that its closed menu says.
+    const sends = (id: string) => [...rows.get(id)!.matchAll(/<input[^>]* name="(intent|job|model|effort)" value="([^"]*)"[^>]*>/g)].filter(([input]) => !input.includes('type="radio"') || / checked/.test(input)).map(([, name, value]) => `${name}=${value}`)
+    expect(sends("builder").slice(0, 4)).toEqual(["job=builder", "intent=setJob", "model=sonnet", "effort=high"])
+    expect(sends("tester").slice(0, 4)).toEqual(["job=tester", "intent=setJob", "model=claude-sonnet-5-6", "effort=medium"])
+    // One that the commander decides has no effort of its own.
+    expect(sends("reviewer").slice(0, 4)).toEqual(["job=reviewer", "intent=setJob", "model=commander", "job=reviewer"])
     const words = (id: string) => rows.get(id)!.replace(/<[^>]*>/g, "")
     expect(words("builder")).toMatch(/form, still on Haiku.*next, waiting/)
     expect(words("tester")).toContain("tests")
