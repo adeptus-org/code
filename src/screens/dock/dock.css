@@ -32,11 +32,12 @@
 @container thread (max-width: 280px) {
   .strip, .later > summary, .later li { padding-inline: 12px; }
 }
-/* What the text gives up on a low screen: for a helper's name on a line of its own, and for the opened row. */
-.dock { --chip: 0px; --rows: 0px; }
+/* What the text gives up on a low screen: for a helper's name on a line of its own, for the open
+ * choices of Send where they are inside the box, and for the opened row. On a phone they always are: see touch.css. */
+.dock { --chip: 0px; --menu: 0px; --rows: 0px; }
+@container thread (max-width: 527px) { .dock:has(.send-when > [open]) { --menu: 200px; } }
 @container thread (max-width: 480px) { .dock:has(.about:not(:empty)) { --chip: 40px; } }
-.dock:has(.later[open]) { --opened: clamp(60px, 100cqh - 250px - var(--chip), 320px); --rows: calc(var(--opened) - 44px); }
-.dock:has(.later[open]):has(.send-when > [open]) { --opened: clamp(60px, 100cqh - 450px - var(--chip), 320px); }
+.dock:has(.later[open]) { --opened: clamp(60px, 100cqh - 250px - var(--chip) - var(--menu), 320px); --rows: calc(var(--opened) - 44px); }
 .later[open] { max-height: var(--opened); overflow-y: auto; }
 /* The open choices of Send take the room of these on a low screen, so that the buttons stay in it. */
 @container thread (max-height: 480px) and (max-width: 527px) {

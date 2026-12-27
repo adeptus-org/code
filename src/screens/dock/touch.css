@@ -20,6 +20,7 @@
   .about .helper-chip a::after { position: absolute; inset: -11px; content: ""; }
   .strip, .later > summary, .later li { padding-inline: 18px; }
   .later > summary { min-height: 44px; padding-block: 12px; }
+  .dock:has(.send-when > [open]) { --menu: 200px; }
   @container thread (max-height: 480px) {
     .dock:has(.send-when > [open]) :is(.strip, .later) { display: none; }
   }
