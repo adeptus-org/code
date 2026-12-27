@@ -89,7 +89,7 @@ QA sends evidence back to intake, which returns the verified revision and upgrad
 - **Threads survive a restart.** Each thread's log is kept in `.adeptus-code/threads/`; a turn the server was running when it stopped shows as stopped. Only a helper of a conversation with a branch of its own goes on by itself then; `design/no-sidebar/BRANCHES.md` has the rules. Still open: if the server is killed with `kill -9`, its agents can live on, and one that goes on after that could work beside its older self.
 
 - **Step inspector.** A trace step opens its full input and result in a drawer addressed by `?step=`; Back closes it.
-- **Rename and delete.** The thread header renames a thread at once (kept over a restart) and deletes it, stopping a running turn, with or without JavaScript.
+- **Rename and delete.** The menu beside a thread's title renames it at once (kept over a restart) and deletes it, stopping a running turn. Without JavaScript that menu doesn't show, and both work only by their address, `?manage=rename` and `?manage=delete`.
 - **Side by side.** A thread opens a second one beside it at `?with=`; both stream live and each takes its own follow-ups, Stop and steps. Any number of threads run at once, one turn each. A follow-up to a busy thread waits for its turn to end.
 
 - **Agent inbox.** Build agents can exchange messages up to three hops. QA verified Claude and Codex initiating and answering, a queued reply, and a no-reply control. Stop and delete cancel queued work. Plan stays read-only. New logs distinguish pasted user text from forwarded messages; older logs use the original message headers.

@@ -173,7 +173,7 @@ The second version settled some of these. Their numbers stay, because commits an
 38. **Rename and Delete in the details open the thread's page**, whose dialogs do both. Cancel leaves you in the thread.
 39. *Gone.* The crew's sheet has the tabs Now and History in place of the map's button.
 40. **A sideways phone gets the layout of a wide screen**, as before, with sizes for a finger. The sheets and the list as home are for screens up to 760px wide.
-41. **Without JavaScript a phone keeps the ⋯ menu beside the title**, since a sheet needs JavaScript, and New thread shows the message box instead of the cards.
+41. **Without JavaScript New thread on a phone shows the message box** instead of the cards. The ⋯ menu beside the title stayed there too, until December 27, 2026, when the menus came to need JavaScript.
 42. **In a split view on a phone** the tabs stand between the way back and the changes, and each thread keeps its own title row and menu.
 43. **A helper on the right of a split view names its commander too.** The link opens the commander in the helper's place, or alone when it is already on the left.
 44. **The palette's list of keys is hidden on touch screens**, and its highlighted row is grey like a menu's, since moss marks what the person must answer.
