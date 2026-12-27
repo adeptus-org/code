@@ -38,7 +38,9 @@ export const services = (request: Request) => {
 // Extra HTTP endpoints, served by the generated entry under /api: the turns' events, and what each
 // turn's CLI calls: the messaging tools, and the check before a shell command. A recording is posted there too,
 // and a crew can be changed there.
-export const routes = Layer.mergeAll(turnRoutes, messagingRoutes, guardRoute, voiceRoute, personRoutes)
+export const routes = Layer.mergeAll(turnRoutes, messagingRoutes, guardRoute, voiceRoute,
+  // The same Layer value as above, so nothing is built twice.
+  personRoutes.pipe(Layer.provide(appLayer)))
 
 // Missing threads render as data so a refresh can clear just one pane. Keep document 404s.
 const missing = Schema.is(MissingThread)

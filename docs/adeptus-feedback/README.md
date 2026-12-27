@@ -53,7 +53,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | Nothing holds many elements by name, to measure, scroll or focus them | Open, item 28, with a workaround |
 | An app can't ask whether a dialog, menu or card is open | Open, item 29, with a workaround |
 | An element takes one ref, and a behavior that needs a ref and handlers has no home | Open, item 30, with a workaround |
-| The type of `routes` refuses a service that `appLayer` has, when a library needs it to build the handlers | Open, item 31, with a workaround |
+| The type of `routes` refuses a service that `appLayer` has, when a library needs it to build the handlers | Open, item 31. The app's workaround wasn't needed and is gone |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -669,7 +669,7 @@ export const routes = handlers // Type error: 'Db' is not assignable to type 'Ro
 export const routes = handlers.pipe(Layer.provide(appLayer)) // Works, with the same Db.
 ```
 
-**Where:** `PersonHttp` in `src/server/turns/person.server.ts`, a service of the app that has the finished handler. The route reads it inside the handler. `Layer.provide(appLayer)` could replace it: the tests in `src/server/turns/crews.test.ts` pass with that too.
+**Where:** `routes` in `src/app.server.ts` gives `personRoutes` the `appLayer` that way. Before, the app had a service for the finished handler only to avoid it, `PersonHttp` in `a7ad862`.
 
 **Suggested change:** let `routes` need what `appLayer` provides, `HR extends RouteInput | A`. If the type stays strict on purpose, add to the guide and to the message that `Layer.provide(appLayer)` shares the services of the app, with a library's handlers as the example.
 

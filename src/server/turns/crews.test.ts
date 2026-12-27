@@ -204,9 +204,8 @@ const cookie = layoutCookie + "=sides"
 const template = '<!doctype html><html><head></head><body><main id="view"><!--router-view--></main><!--router-tail--></body></html>'
 /** The server as its entry builds it, over those threads. */
 const serve = (root: string, dir: string) => Effect.acquireRelease(
-  Effect.sync(() => createServerEntry(app, {
-    routes: personRoutes,
-    appLayer: threadServices.pipe(
+  Effect.sync(() => {
+    const appLayer = threadServices.pipe(
       Layer.provideMerge(personLayer),
       Layer.provideMerge(Layer.mergeAll(
         Layer.effect(Turns, makeTurns({ command: ["false"], grace: 0, dir, messages: true })),
@@ -214,10 +213,9 @@ const serve = (root: string, dir: string) => Effect.acquireRelease(
         Layer.effect(WorkingTree, makeWorkingTree({ cwd: root })),
       )),
       Layer.provideMerge(crewsLayer(dir)), Layer.provide(Git.layer), Layer.provide(NodeServices.layer),
-    ),
-    requestLayer: services,
-    actions,
-  })),
+    )
+    return createServerEntry(app, { routes: personRoutes.pipe(Layer.provide(appLayer)), appLayer, requestLayer: services, actions })
+  }),
   (entry) => Effect.promise(() => entry.dispose()),
 )
 
