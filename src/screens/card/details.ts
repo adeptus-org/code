@@ -1,4 +1,4 @@
-import { Effect, Stream, SubscriptionRef } from "effect"
+import { Effect, SubscriptionRef } from "effect"
 import { Navigator, Page } from "@adeptus/core/web"
 import { Drawer, icon, Press } from "../../design"
 import { PickBeside } from "../palette/palette"
@@ -11,38 +11,34 @@ import { newest } from "../pulse/pulse"
 import type { ThreadsProps } from "../sidebar/threads"
 import { threadCard } from "./card"
 
-/** On a phone, a finger held on a row opens the thread's details. */
-export const holdForDetails = Page.ref<HTMLElement, { readonly href: string }>()((row, { href }, _, signal) => Effect.flatMap(Navigator, (nav) => {
-  const phone = matchMedia("(max-width: 760px)")
+/** On a phone, a finger held on a row calls `open`, which shows the thread's details. Make it in a component's `state`, and put
+ * what it answers with on the row. */
+export const holdForDetails = () => {
   let start: PointerEvent | undefined
   let held = false
-  // Not in the stream below, which hears of a short touch only after its click.
-  row.addEventListener("pointerdown", (event) => {
-    held = false
-    start = event.pointerType === "touch" && phone.matches ? event : undefined
-  }, { signal })
-  // The end of the touch would also click: that opens the thread, and takes the focus from its details.
-  row.addEventListener("touchend", (event) => {
-    if (held) event.preventDefault()
-  }, { signal, passive: false })
-  // Android's own menu for links, which the same touch opens.
-  row.addEventListener("contextmenu", (event) => {
-    if (start) event.preventDefault()
-  }, { signal })
-  const touches = Stream.fromEventListener<PointerEvent>(row, "pointerdown").pipe(Stream.map(() => start !== undefined))
-  const ends = Stream.mergeAll([
-    Stream.fromEventListener<PointerEvent>(row, "pointermove").pipe(Stream.filter((event) => start !== undefined && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 10)),
-    Stream.fromEventListener<PointerEvent>(row, "pointerup"),
-    Stream.fromEventListener<PointerEvent>(row, "pointercancel"),
-  ], { concurrency: "unbounded" }).pipe(Stream.map(() => false))
-  return Stream.merge(touches, ends).pipe(
-    Stream.switchMap((down) => (down ? Stream.fromEffect(Effect.sleep("500 millis")) : Stream.empty)),
-    Stream.runForEach(() => Effect.suspend(() => {
-      held = true
-      return nav.go(href)
-    })),
-  )
-}))
+  /** The finger that is down now, and where it was put down. */
+  let down: PointerEvent | undefined
+  const lift = () => { down = undefined }
+  return (open: Effect.Effect<void>) => ({
+    pointerdown: (event: PointerEvent) => Effect.suspend(() => {
+      held = false
+      start = down = event.pointerType === "touch" && matchMedia("(max-width: 760px)").matches ? event : undefined
+      const row = event.currentTarget as HTMLElement
+      return start === undefined ? Effect.void : Effect.delay(Effect.suspend(() => {
+        if (down !== event || !row.isConnected) return Effect.void
+        held = true
+        return open
+      }), "500 millis")
+    }),
+    pointermove: (event: PointerEvent) => { if (down && Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) > 10) lift() },
+    pointerup: lift,
+    pointercancel: lift,
+    // The end of the touch would also click: that opens the thread, and takes the focus from its details.
+    touchend: (event: TouchEvent) => { if (held) event.preventDefault() },
+    // Android's own menu for links, which the same touch opens.
+    contextmenu: (event: MouseEvent) => { if (start) event.preventDefault() },
+  })
+}
 
 /** A thread's details, over the list or the thread itself. Only a phone opens it: elsewhere the row's
  * card and the menu beside the title hold the same. */
