@@ -1952,7 +1952,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         yield* wake(id)
         return id
       })
-      if (when === "done" || run.claimed || run.halting || stateOf(log) === "running" || (yield* readyOf(log.entries)).length > 0) return yield* queue
+      // A helper at work gets one that cuts its step from here, also while this thread rests. Then that starts a turn with it.
+      if (when === "done" || (when === "cut" && about !== undefined) || run.claimed || run.halting || stateOf(log) === "running" || (yield* readyOf(log.entries)).length > 0) return yield* queue
       // Another message can take the thread between that look and this one's turn.
       return yield* Effect.catch(follow(id, prompt, choice, { hops: 0, about }), (reason) => run.claimed || run.halting ? queue : Effect.fail(reason))
     })

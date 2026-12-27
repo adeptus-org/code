@@ -50,11 +50,12 @@ it.effect("follows a message about a helper until that has read it, with a card 
     const pass = (turn: number, id: string | undefined, state: Passed["state"], more: Partial<Passed> = {}): Passed => ({ turn, thread: "theme", at: turn, text: "Words for " + (id ?? "one"), of: [{ turn, id }], changed: false, state, ...more })
     // The one that was lost was passed on once more, and read then.
     const passed = [pass(1, undefined, "lost"), pass(1, undefined, "working", { read: 1000 }), pass(2, "two", "waiting"), pass(2, "three", "waiting", { thread: "line" }), pass(2, "four", "lost", { changed: true }), pass(3, "q4", "waiting", { cut: true })]
-    const page = Thread.toLayer(() => Effect.succeed({ layout: "sidebar" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, crew: null, ...thread, turns: 3, state: "running" as const, place: checkout, asked: { _tag: "Words" as const, text: "Message seven", about: "theme" },
+    let state: "running" | "done" = "running"
+    const page = Thread.toLayer(() => Effect.sync(() => ({ layout: "sidebar" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, crew: null, ...thread, turns: 3, state, place: checkout, asked: { _tag: "Words" as const, text: "Message seven", about: "theme" },
       others: [], exchanges: [], asking: [], crewed: names.map((helper) => ({ ...helper, model: "sonnet" as const, parent: "a1" })), line: [], passed, latest: "",
       queued: [{ id: "q1", text: "Queued one", about: "theme", done: true }, { id: "q2", text: "Queued two" },
-        { id: "q3", text: "Message eleven", cut: true, soon: true }, { id: "q4", text: "Message twelve", about: "theme", cut: true, soon: true }] }))
-    const log = Log.toLayer(() => Effect.succeed(events.map((event, at): Entry => ({ at, event, ...(event._tag === "prompt" && { began: 0 }) })).reduce(readOn, unread("a1"))))
+        { id: "q3", text: "Message eleven", cut: true, soon: true }, { id: "q4", text: "Message twelve", about: "theme", cut: true, soon: true }] })))
+    const log = Log.toLayer(() => Effect.sync(() => [...events, ...(state === "done" ? [{ _tag: "done", ok: true, ms: 1000 } as const] : [])].map((event, at): Entry => ({ at, event, ...(event._tag === "prompt" && { began: 0 }) })).reduce(readOn, unread("a1"))))
     const server = yield* Testing.server(app, { ...options, services: Layer.mergeAll(fakeThreads(), page, log) })
     const html = yield* Effect.flatMap(server.fetch("/t/a1"), (response) => Effect.promise(() => response.text()))
     const conversation = html.slice(html.indexOf('class="conversation"'), html.indexOf('class="composer-area"'))
@@ -76,11 +77,16 @@ it.effect("follows a message about a helper until that has read it, with a card 
     // While a helper that is named has work, the choices of Send are about that. Else they are about the commander's.
     const menu = (about: string) => Effect.map(Effect.flatMap(server.fetch("/t/a1?about=" + about), (response) => Effect.promise(() => response.text())), (html) => {
       const choices = html.slice(html.indexOf('class="send-when"'))
-      return [...choices.slice(0, choices.indexOf('value="stop"')).matchAll(/value="(cut|now|after|done)".*?<\/label>/gs)].map(([label, value]) => [value, label.replace(/^[^>]*>/, "").replace(/<!--.*?-->|<svg.*?<\/svg>/gs, "").replace(/<[^>]*>/g, "|").replace(/\|+/g, "|")])
+      return html.includes('class="send-when"') ? [...choices.slice(0, choices.indexOf('class="voice-button')).matchAll(/value="(cut|now|after|done)".*?<\/label>/gs)].map(([label, value]) => [value, label.replace(/^[^>]*>/, "").replace(/<!--.*?-->|<svg.*?<\/svg>/gs, "").replace(/<[^>]*>/g, "|").replace(/\|+/g, "|")]) : []
     })
     expect(yield* menu("theme")).toEqual([["cut", "|Now|Theme switch stops its step and reads this first.|"], ["now", "|At the next step|Theme switch reads it while it works and goes on with both.|"], ["done", "|When it's done|Theme switch reads it after its work.|"]])
     expect((yield* menu("line"))[0]).toEqual(["now", "|At the next step|Settings tests reads it when it starts, with its work.|"])
     expect(yield* menu("halted")).toEqual([["cut", "|Now|Stops its step and reads this first.|"], ["now", "|At the next step|The commander reads it while it works and goes on with both.|"], ["after", "|When this turn ends|It starts the next turn.|"]])
+    // While the commander rests, only a helper with work has them.
+    const theme = yield* menu("theme")
+    state = "done"
+    expect(yield* menu("theme")).toEqual(theme)
+    expect(yield* menu("halted")).toEqual([])
   }),
 )
 

@@ -128,7 +128,7 @@ export const Composer = Page.component(
     }
     // The agent at work can't change its mode, model or effort, so what needs another waits for the next turn.
     const runs = runsNext(undefined, props.choice)
-    const apart = mode !== props.choice.mode ? "This turn runs in another mode, so yours is the next one."
+    const apart = props.stop === undefined ? undefined : mode !== props.choice.mode ? "This turn runs in another mode, so yours is the next one."
       : model !== runs.model || effort !== runs.effort ? `This turn runs on ${modelName(runs.model)} with ${effortLabel(runs.effort).toLowerCase()} effort, so yours is the next one.` : undefined
     const reader = props.thread?.crewed.length ? "commander" : "agent"
     const textarea = () => document.getElementById(props.at + "write")?.querySelector("textarea")
@@ -262,7 +262,8 @@ export const Composer = Page.component(
         modelPicker(ui, { at: props.at, model, effort, providers: props.providers, limits: props.limits, onModel: choose.model, onEffort: choose.effort }),
         // They go to a next line together. The microphone is last: what stands before it changes when a turn
         // ends or words arrive, and it must stay under the pointer that is about to press it again.
-        ui.el("div", { class: "ends", key: "ends" }, ...(props.stop !== undefined ? [
+        // A helper that is named and at work has the choices of Send also while its commander rests.
+        ui.el("div", { class: "ends", key: "ends" }, ...(props.stop !== undefined || works ? [
           ui.el("input", { key: "mode", type: "hidden", name: "mode", value: mode }),
           // Only once there is something to send.
           ui.el("span", { key: "send", class: "send-when" },
@@ -271,7 +272,7 @@ export const Composer = Page.component(
               ...(cuts ? [choice(ui, { id: props.at + "when", name: "when", value: "cut", label: "Now", about: works ? `${titleOf(works.title)} stops its step and reads this first.` : "Stops its step and reads this first.", icon: "squareFill", chosen: when === "cut", onChoose: choose.when })] : []),
               ...(apart ? [] : [choice(ui, { id: props.at + "when", name: "when", value: "now", label: "At the next step", about: works === undefined ? `The ${reader} reads it while it works and goes on with both.` : `${titleOf(works.title)} reads it ${works.waiting ? "when it starts, with its work." : "while it works and goes on with both."}`, icon: "arrowRight", chosen: when === "now", onChoose: choose.when })]),
               choice(ui, { id: props.at + "when", name: "when", value: last, label: last === "done" ? "When it's done" : "When this turn ends", about: apart ?? (works ? `${titleOf(works.title)} reads it after its work.` : "It starts the next turn."), icon: "hourglass", chosen: when === last, onChoose: choose.when }))),
-          Button(ui, { key: "stop", id: props.at + "stop", submit: true, look: "stop", icon: "squareFill", text: ["Stop", hint(ui, "esc")], attrs: props.stop })]
+          ...(props.stop ? [Button(ui, { key: "stop", id: props.at + "stop", submit: true, look: "stop", icon: "squareFill", text: ["Stop", hint(ui, "esc")], attrs: props.stop })] : [])]
           : [split(ui, "send",
             Button(ui, { ...send, look: "split", icon: mark, text: label, end: [hint(ui, "↵", true)],
               attrs: { "aria-label": pending ? "Starting" : `Send in ${label} mode`, ...props.intent } }),

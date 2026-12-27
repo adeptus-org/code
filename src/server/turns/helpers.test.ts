@@ -760,6 +760,41 @@ live("cuts the step of a helper for a message about it, and has its commander mi
     expect(result.prompt).toContain("Both sizes work")
   }), 60_000)
 
+live("cuts the step of a helper while its commander rests, and starts the commander with the same message", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, finish, write } = yield* setup(undefined, undefined, true)
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const helper = yield* turns.create(lead.token, { title: "Settings tests", job: "builder", brief: "Test the settings" })
+    const work = yield* turn("Test the settings")
+    yield* finish(lead, "Waiting")
+    yield* settled(turns, id, "done")
+    const its = Option.getOrThrow(turns.soFar(helper.id))
+    yield* write(work, { type: "assistant", message: { content: [{ type: "tool_use", id: "slow", name: "Bash", input: { command: "npm test" } }] } })
+    yield* its.pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ steps }) => steps.length === 1 }), Effect.timeout("30 seconds"))
+    // Another effort is for the commander's own turn, and keeps nothing from the helper.
+    yield* turns.reply(id, "Test it at phone size too", { ...build, effort: "high" }, helper.id, "cut")
+    const told = yield* turn("Test it at phone size too")
+    expect(told.prompt).toContain("Don't send it again")
+    expect(told.prompt).not.toContain("Cut short")
+    const read = yield* its.pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ said }) => said.length === 1 }), Effect.timeout("30 seconds"))
+    expect(read).toMatchObject({ steps: [{ state: "cut" }], status: { _tag: "Running" } })
+    const view = yield* Option.getOrThrow(turns.open(id))
+    expect(view.queued).toEqual([])
+    expect(view.passed).toMatchObject([{ thread: helper.id, of: [{ turn: 2 }], changed: false, read: expect.any(Number) }])
+    expect(yield* turns.message(told.token, helper.id, "Test it at phone size too")).toContain("already has this")
+    expect(yield* received).toHaveLength(3)
+    // Once the helper is done, it is an ordinary message to the commander.
+    yield* finish(work, "Tested")
+    yield* settled(turns, helper.id, "done")
+    yield* finish(told, "Minded")
+    yield* finish(yield* turn(results), "Noted")
+    yield* settled(turns, id, "done")
+    yield* turns.reply(id, "One more thing", build, helper.id, "cut")
+    expect((yield* turn("One more thing")).prompt).toContain("pass it on with send_message")
+  }), 60_000)
+
 live("gives a commander what is for after a helper's work once that is over, at its next step or as a turn", () =>
   Effect.gen(function* () {
     const { server, received, turn, finish, act } = yield* setup(undefined, undefined, true)
