@@ -18,7 +18,11 @@
   .about .helper-chip { height: 24px; }
   .about .helper-chip a { position: relative; }
   .about .helper-chip a::after { position: absolute; inset: -11px; content: ""; }
+  .strip, .later > summary, .later li { padding-inline: 18px; }
   .later > summary { min-height: 44px; padding-block: 12px; }
+  @container thread (max-height: 480px) {
+    .dock:has(.send-when > [open]) :is(.strip, .later) { display: none; }
+  }
   .dock-head > .text-button { margin-block: -10px; }
   .option { min-height: 48px; padding-inline: 14px; }
   .dock > .code-block { margin: 12px 8px 8px; }

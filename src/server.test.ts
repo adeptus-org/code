@@ -43,7 +43,7 @@ it.effect("follows a message about a helper until that has read it, with a card 
     const events: ReadonlyArray<TurnEvent> = [
       { _tag: "prompt", text: "Message one", about: "theme", ...ran }, { _tag: "done", ok: true, ms: 1000 },
       { _tag: "prompt", text: "Go on", ...ran }, read("two", "theme"), read("three", "line"), read("four", "theme"), read("five", "theme"), read("six", "halted"), { _tag: "read", id: "own", text: "Message own" }, { _tag: "done", ok: true, ms: 1000 },
-      { _tag: "prompt", text: "Message seven", about: "theme", ...ran },
+      { _tag: "prompt", text: "Message seven", about: "theme", ...ran }, read("eight", "halted"),
     ]
     const names = [{ id: "theme", title: "Theme switch", state: "running" }, { id: "line", title: "Settings tests", state: "running", waiting: true }, { id: "halted", title: "Docs", state: "stopped" }] as const
     const pass = (turn: number, id: string | undefined, state: Passed["state"], more: Partial<Passed> = {}): Passed => ({ turn, thread: "theme", at: turn, text: "Words for " + (id ?? "one"), of: [{ turn, id }], changed: false, state, ...more })
@@ -59,7 +59,11 @@ it.effect("follows a message about a helper until that has read it, with a card 
     expect(lines).toEqual([
       ["one", "Theme switch read this at …"], ["two", "Theme switch reads this at its next step"], ["three", "Settings tests reads this when it starts"], ["four", "Theme switch never read this"],
       ["five", "Theme switch never read this"], ["six", "Docs never read this"], ["own", "Read"], ["seven", "The commander passes this on at its next step"],
+      // It was stopped before, so the commander keeps the message.
+      ["eight", "Docs never read this"],
     ])
+    // The card is under its own message, not at the end of the turn.
+    expect(conversation.match(/Words for four|Message (?:four|five)/g)).toEqual(["Message four", "Words for four", "Message five"])
     expect(conversation.match(/Words for \w+/g)).toEqual(["Words for four"])
     // While a helper that is named has work, the choices of Send are about that. Else they are about the commander's.
     const menu = (about: string) => Effect.map(Effect.flatMap(server.fetch("/t/a1?about=" + about), (response) => Effect.promise(() => response.text())), (html) => {

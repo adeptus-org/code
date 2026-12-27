@@ -12,7 +12,7 @@
 .strip .text-button { margin-right: -8px; }
 
 /* What waits for the turn to end, on one line until it is opened. */
-.later { border-bottom: 1px solid var(--line); }
+.later { container: later / inline-size; border-bottom: 1px solid var(--line); }
 .later > summary, .later li { display: flex; align-items: flex-start; gap: 10px; padding: 9px 16px; }
 .later > summary { min-height: 38px; cursor: pointer; }
 .later > summary:focus-visible { outline-offset: -3px; border-radius: var(--inner); }
@@ -23,6 +23,18 @@
 .later small { flex: none; color: var(--text3); font-size: 11px; line-height: 20px; }
 .later ul { max-height: 30vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 .later li { padding-top: 0; }
+/* Beside what it waits for, a message has too little room here, so that goes below it. */
+@container later (max-width: 337.98px) {
+  .later > summary, .later li { flex-wrap: wrap; row-gap: 0; }
+  .later small { width: 100%; padding-left: 26px; line-height: 16px; }
+}
+@container later (max-width: 230px) {
+  .later > summary, .later li { padding-inline: 12px; }
+}
+/* The open choices of Send take the room of these on a low screen, so that the buttons stay in it. */
+@container thread (max-height: 480px) and (max-width: 527px) {
+  .dock:has(.send-when > [open]) :is(.strip, .later) { display: none; }
+}
 
 /* What takes the message box's place: a question, an approval, a failure or a blocked merge. When it
  * is taller than the thread, all of it scrolls from its top, so nothing is passed over unseen. */

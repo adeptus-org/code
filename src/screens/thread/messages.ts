@@ -45,11 +45,12 @@ const wayOf = ({ crewed, passed }: Known, { turn, over }: In, about: string | un
   const name = titleOf(helper.title)
   const passes = passed.filter(({ thread, of }) => thread === about && of.some((message) => message.turn === turn && message.id === id))
   const pass = passes.find(({ read }) => read !== undefined) ?? passes.at(-1)
-  return Match.value({ pass, over }).pipe(
+  return Match.value({ pass, over, stopped: helper.state === "stopped" }).pipe(
     Match.withReturnType<readonly [IconName, string]>(),
     Match.when({ pass: { read: Match.number } }, ({ pass }) => ["check", `${name} read this at ${sentAt(pass.read)}`]),
     Match.when({ pass: { state: "waiting" } }, () => ["hourglass", `${name} reads this ${helper.waiting ? "when it starts" : "at its next step"}`]),
-    Match.when({ pass: undefined, over: false }, () => ["hourglass", "The commander passes this on at its next step"]),
+    // The commander keeps a message for one that was stopped, until the person wants it to go on.
+    Match.when({ pass: undefined, over: false, stopped: false }, () => ["hourglass", "The commander passes this on at its next step"]),
     Match.orElse(() => ["alert", `${name} never read this`]),
   )
 }
@@ -57,20 +58,27 @@ const wayOf = ({ crewed, passed }: Known, { turn, over }: In, about: string | un
 const drawWay = (ui: Page.TemplateUI, [mark, words]: readonly [IconName, string]) =>
   ui.el("small", { ...(mark === "alert" && { "data-lost": "" }) }, icon(ui, mark, { size: 12 }), words)
 
-/** What the commander told helpers in turn `turn` in other words than the person, and what came of it. */
-export const drawPassed = (ui: Page.TemplateUI, { crewed, passed }: Known, turn: number) =>
-  passed.filter((note) => note.turn === turn && note.changed).flatMap(({ thread, at, text, state }) => {
+/** What the commander told helpers in other words than the person, and what came of it, of what is `shown` in one place. */
+const drawCards = (ui: Page.TemplateUI, { crewed, passed }: Known, shown: (note: Passed) => boolean) =>
+  passed.filter((note) => note.changed && shown(note)).flatMap(({ thread, at, text, state }) => {
     const helper = crewed.find(({ id }) => id === thread)
     if (helper === undefined) return []
     const [said, mark] = passedStates[state]
-    return [ui.el("section", { class: "note plain", key: `passed-${thread}-${at}`, "aria-label": "Passed on to " + titleOf(helper.title) },
+    return [ui.el("section", { class: "note plain", key: `passed-${thread}-${at}`, "aria-label": "Passed on to " + titleOf(helper.title), ...(helper.state !== "running" && { "data-resting": "" }) },
       ui.el("a", { class: "note-head", href: threadHref(thread) },
         ui.el("small", {}, "Passed on to"), glyph(ui, helper, true), ui.el("strong", {}, titleOf(helper.title)), ui.el("small", {}, sentAt(at)), spacer(ui),
         ui.el("small", { class: "passed", "data-state": state }, icon(ui, mark, { size: 14 }), said)),
       ui.el("div", { class: "reply" }, ...markdown(ui, text)))]
   })
 
-/** What the newest turn passed on. */
+/** The cards for the message `id` of turn `turn`, right under it. One for several messages is under the last of them. */
+const cardsUnder = (ui: Page.TemplateUI, known: Known, turn: number, id?: string) =>
+  drawCards(ui, known, ({ of }) => of.length > 0 && of.at(-1)!.turn === turn && of.at(-1)!.id === id)
+/** The cards of turn `turn` that belong to no message of the person. */
+export const drawPassed = (ui: Page.TemplateUI, known: Known, turn: number) =>
+  drawCards(ui, known, (note) => note.turn === turn && note.of.length === 0)
+
+/** What the newest turn passed on that belongs to no message of the person. */
 export const NewestPassed = Page.component(
   { uses: panes, follows: (turns, { pane, thread }: { readonly pane: Pane; readonly thread: ReadThread }) => ({ prompt: turns[pane].of(thread.log).prompt, history: turns[pane].of(thread.log).history }) },
   ({ thread }: { readonly pane: Pane; readonly thread: ReadThread }, _services, ui, { prompt, history }) =>
@@ -84,13 +92,14 @@ export const Queued = Page.component(
   ({ thread: { queued, crewed } }: { readonly pane: Pane; readonly thread: ReadThread }, _services, ui, { said }) =>
     ui.el("div", { class: "queued" }, ...queued.filter(({ id, soon }) => soon && !said.some((read) => read.id === id)).map((message) =>
       ui.el("div", { key: message.id }, drawWords(ui, message, crewed),
-        drawWay(ui, ["hourglass", `The ${crewed.length ? "commander" : "agent"} ${message.about === undefined ? "reads this" : "passes this on"} at its next step`])))),
+        drawWay(ui, ["hourglass", `The ${crewed.length ? "commander" : "agent"} ${crewed.some(({ id, state }) => id === message.about && state !== "stopped") ? "passes this on" : "reads this"} at its next step`])))),
 )
 
 /** What the person, or a helper's commander, wrote in the middle of a turn that `began` then, once the agent has read it. */
 export const drawSaid = (ui: Page.TemplateUI, said: ReadExchange["said"][number], known: Known, at: In, began: number | undefined) =>
   said.from ? ui.el("div", { class: "notes-in", key: said.id }, drawNote(ui, said.from, known)) : ui.el("div", { class: "said", key: said.id }, drawWords(ui, said, known.crewed),
-    drawWay(ui, wayOf(known, at, said.about, said.id) ?? ["check", ["Read", ...(began === undefined ? [] : ["at", sentAt(began + said.at * 1000)])].join(" ")]))
+    drawWay(ui, wayOf(known, at, said.about, said.id) ?? ["check", ["Read", ...(began === undefined ? [] : ["at", sentAt(began + said.at * 1000)])].join(" ")]),
+    ...cardsUnder(ui, known, at.turn, said.id))
 
 /** The name of a thread that a message came from, as a link while it exists. */
 const nameIn = (ui: Page.TemplateUI, thread: ThreadSummary | undefined, name = "A deleted thread") =>
@@ -212,7 +221,7 @@ export const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { turn, over, b
   Match.valueTags(asked, {
     Words: (words) => {
       const way = wayOf(known, { turn, over }, words.about)
-      return way ? ui.el("div", { class: "said" }, drawWords(ui, words, known.crewed), drawWay(ui, way)) : drawWords(ui, words, known.crewed)
+      return way ? ui.el("div", { class: "said" }, drawWords(ui, words, known.crewed), drawWay(ui, way), ...cardsUnder(ui, known, turn)) : drawWords(ui, words, known.crewed)
     },
     Unready: (unready) => drawCheck(ui, unready, known.parent !== undefined),
     Line: (line) => drawLine(ui, line, known.others),

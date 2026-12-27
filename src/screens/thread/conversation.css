@@ -37,15 +37,17 @@
 .helper-chip svg { width: 14px; height: 14px; }
 .helper-chip a svg { width: 12px; height: 12px; }
 .helper-chip > span:not(.glyph) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.user-message > .helper-chip { margin: -3px 0 -2px -4px; }
+.user-message > .helper-chip { margin: -3px 0 -2px -4px; background: var(--bg); }
 .queued, .queued > div { display: flex; flex-direction: column; gap: 14px; }
 :is(.queued, .earlier):empty { display: none; }
 .queued > div { align-items: flex-end; gap: 5px; }
 .earlier { display: flex; flex-direction: column; gap: 14px; }
 .said { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
-:is(.queued, .said) small { display: flex; align-items: center; gap: 6px; padding-right: 2px; color: var(--text3); font-size: 11px; }
-.said small .octicon { flex: none; }
-.said small[data-lost] .octicon { color: var(--fault); }
+:is(.queued > div, .said) > small { display: flex; align-items: center; gap: 6px; padding-right: 2px; color: var(--text3); font-size: 11px; }
+/* What the commander made of it, as wide as the conversation. */
+.said > .note { align-self: stretch; margin-top: 9px; }
+.said > small .octicon { flex: none; }
+.said > small[data-lost] .octicon { color: var(--fault); }
 
 /* What another thread wrote: who, when, and only their words. */
 .notes-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }

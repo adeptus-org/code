@@ -14,7 +14,8 @@
   min-height: 0;
 }
 
-.panes > .thread { flex: 1 1 0; min-width: 0; }
+/* Its height counts too: a low one has less room for the choices of Send. */
+.panes > .thread { flex: 1 1 0; min-width: 0; container-type: size; }
 .panes > [data-pane="side"] { border-left: 1px solid var(--line); }
 /* The note in place of a thread beside that no longer exists lines up with its header's title. */
 .panes > [data-pane="side"] > .empty { padding: 24px; color: var(--text2); }
