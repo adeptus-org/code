@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Seventeen findings are open: items 1, 6 to 17, 20 to 22 and 25. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, items 4, 18, 19 and 23 in 0.8.2, and item 24 in 0.8.3, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twenty-two findings are open: items 1, 6 to 17, 20 to 22 and 25 to 30. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, items 4, 18, 19 and 23 in 0.8.2, and item 24 in 0.8.3, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -48,6 +48,11 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | A component that follows a service describes its whole list again on every change | Fixed in 0.8.2, item 23. The app uses it |
 | An animation fills the recording of the DevTools panel, and its count stops at 5000 | Fixed in 0.8.3, item 24 |
 | `no-raw-control` asks for a `Collapsible` and a `Radio` that don't work without JavaScript | Open, item 25 |
+| `on` can't listen in the capture phase, so a parent misses `toggle`, `scroll` and a press before its control hears it | Open, item 26, with a workaround |
+| `no-imperative-dom` refuses listeners on the window and the document, and nothing takes their place | Open, item 27, with a workaround |
+| Nothing holds many elements by name, to measure, scroll or focus them | Open, item 28, with a workaround |
+| An app can't ask whether a dialog, menu or card is open | Open, item 29, with a workaround |
+| An element takes one ref, and a behavior that needs a ref and handlers has no home | Open, item 30, with a workaround |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -554,6 +559,90 @@ A test that imports only `strip.ts` fails with "Cannot read properties of undefi
 **Where:** `src/design/menu/menu.ts` and `src/design/disclosure/disclosure.ts` keep the native elements, since both promise to work without JavaScript. The rule is on, so `npm run lint` shows four errors there. `Dialog` and `Switch` have ways around it, a link and a submit button. These two have none.
 
 **Suggested change:** let `Collapsible` draw a `details` with a `summary`, and `RadioGroup` native radio buttons that a label and the keyboard reach until the page is hydrated. Until then, say in both guides which controls need JavaScript, and let the rule allow `details` and radio buttons, or take an option for it. The message also names "Radio", while the export of `@adeptus/ui/radio` is `RadioGroup`.
+
+Items 26 to 30 come from turning on `adeptus-dom/no-imperative-dom` in this app, on 0.8.3. It had 125 findings.
+
+## 26. `on` can't listen in the capture phase
+
+**Expected:** the rule's advice, "use `on`", covers an element that hears what happens inside it.
+
+**What happened (0.8.3):** `on` takes a handler for each event and no options, and listens in the bubble phase. Three things a parent needs don't reach it that way:
+
+- `toggle` of a `details` and `scroll` of an element inside it don't bubble.
+- A press has to be seen before the control's own handler, which can stop it or take the control off the page.
+- A `wheel` or `touchmove` handler can't be marked as passive.
+
+**Reproduction:** this never logs when the fold opens:
+
+```ts
+ui.el("section", { on: { toggle: () => console.log("folded") } },
+  ui.el("details", {}, ui.el("summary", {}, "More"), "Hidden words"))
+```
+
+**Where:** `src/screens/place/follow.ts` hears the folds of a conversation, which the Markdown inside it can draw too. `src/screens/place/back.ts` hears the scroll of the thread around a view. `src/screens/thread/focus.ts` and `src/screens/parts/guard.ts` see a press before its control does.
+
+**Suggested change:** let `on` take `{ handler, capture, passive }` beside a function, such as `on: { toggle: { capture: true, handler } }`.
+
+## 27. Nothing takes the place of a listener on the window or the document
+
+**Expected:** when the rule refuses a listener, the framework has another way to hear the event.
+
+**What happened (0.8.3):** the rule flags `addEventListener` by the name of the event, whatever it is called on. It says to use `on`, but `on` belongs to an element that a view draws, and no view draws the window, the document or `visualViewport`. So these have no way that passes: a press outside a menu, a key for the whole page, `popstate`, `hashchange`, and the scroll of `visualViewport` that tells of a phone's keyboard.
+
+The rule also goes by a literal name only. The same listener passes with its name in a variable, or as `Stream.fromEventListener`. This app has both from before, and didn't use either to quiet the rule.
+
+**Reproduction:** `npm run lint` on this, in a `Page.ref`:
+
+```ts
+document.addEventListener("click", close, { signal })
+```
+
+**Where:** `closeOutside` in `src/design/menu/menu.ts`, `noticeReturn` in `src/screens/place/back.ts`, `hashchange` in `src/screens/place/follow.ts`, `visualViewport` in `src/screens/shell/shell.ts`, and the keys in `src/screens/dock/keys.ts` and `src/screens/voice/voice.ts`.
+
+**Suggested change:** let a component say what it hears from outside, such as `Page.component({ window: { hashchange }, document: { keydown } }, …)`, ended with the component. Export the press outside that the controls of `@adeptus/ui` use. Tell a service whether a navigation came from Back or Forward. Until then, let the rule allow listeners on the window and the document that have the ref's `signal`.
+
+## 28. Nothing holds many elements by name
+
+**Expected:** a way to reach the elements that a view drew, once the rule refuses `querySelector`.
+
+**What happened (0.8.3):** a `Page.ref` gets the one element it is on. To move the focus to the next tab, scroll to an answer or measure a list, an event of one element needs others. Each needs a ref that puts it into a registry, and takes it out again. This app wrote that registry once for a component and once more for the whole page.
+
+It still can't hold what the app doesn't draw itself, such as the paragraphs of a Markdown answer. A reader's place in a conversation is told by those.
+
+**Reproduction:** draw a list of links and give the focus to the next one when one is removed, without `querySelector`.
+
+**Where:** `src/design/held.ts`, and `Landmarks` in `src/screens/parts/landmarks.ts` for the whole page. `blocksIn` and `foldsIn` in `src/screens/place/follow.ts` still search.
+
+**Suggested change:** a `Page.refs()` for a component's `state`: `refs.at(key)` goes on an element, and `refs.get(key)` and `refs.all()` read them in the order of the page. Let the rule allow a search inside a ref's own element that only measures, or say in the guide what to do about Markdown.
+
+## 29. An app can't ask whether a dialog, menu or card is open
+
+**Expected:** a key for the whole page, such as Escape to stop a turn, can tell whether a layer of `@adeptus/ui` will take it.
+
+**What happened (0.8.3):** the controls close their top layer on Escape, so they know which is open. Nothing exported tells an app.
+
+**Reproduction:** hear Escape on the document while a `Dialog` is open. The handler can only search the page for `[role='dialog']`.
+
+**Where:** `nothingOpen` in `src/design/dialog/dialog.ts` searches the page for every kind of layer.
+
+**Suggested change:** export a service such as `Layers`, with the open layers or only whether there are any.
+
+## 30. An element takes one ref, and a behavior that needs a ref and handlers has no home
+
+**Expected:** a behavior can be written once and put on any element, next to others.
+
+**What happened (0.8.3):** two cases, both from replacing listeners with `on`:
+
+- An element takes one `ref`. A second behavior on it needs one ref that does both.
+- A ref that added its listeners was one value to put on an element. With `on`, it is a ref and several handlers that share state. That state has to be made in the `state` of a component, and each user puts both parts on the element. Where the element already has a handler for the same event, the user has to join them by hand.
+
+Related: a component inside a form can't hear the form being sent, so the form has to be drawn by whoever keeps the draft.
+
+**Reproduction:** move a `Page.ref` that adds `pointerdown`, `pointermove` and `pointerup` to `on`, and use it on two elements of different components.
+
+**Where:** `held.ts` joins refs. `followFocus` and `keepFocus` in `src/screens/parts/focus.ts`, `showTab` in `src/screens/topbar/edges.ts` and `holdForDetails` in `src/screens/card/details.ts` are made in `state`. `messageForm` in `src/screens/composer/keep-draft.ts` draws the form.
+
+**Suggested change:** a `Page.behavior(options, (element, input) => ({ on, ref }))` with state of its own, and `use: [a(), b()]` on an element for several of them.
 
 ## What worked
 

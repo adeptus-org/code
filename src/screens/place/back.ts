@@ -16,6 +16,7 @@ export class WayBack extends Context.Service<WayBack, {
 }>()("harness/WayBack") {
   static readonly layer = Layer.sync(WayBack, () => ({ returning: false, places: new Map<string, number>() }))
 }
+// ADEPTUS-WORKAROUND: The router doesn't tell Back from a link, and `on` can't hear the window or the document.
 export const noticeReturn = (signal: AbortSignal) => Effect.map(WayBack, (way) => {
   window.addEventListener("popstate", () => { way.returning = true }, { signal })
   document.addEventListener("click", () => { way.returning = false }, { signal, capture: true })
@@ -31,6 +32,7 @@ export const keepPlace = Page.ref<HTMLElement, { readonly at: string; readonly b
     if (way.returning) scroller().scrollTop = way.places.get(at) ?? 0
     way.returning = false
   }
+  // ADEPTUS-WORKAROUND: `on` can't hear the scroll of an element around this one.
   for (const each of thread ? [element, thread] : [element])
     each.addEventListener("scroll", () => { if (element.isConnected && each === scroller()) way.places.set(at, each.scrollTop) }, { signal, passive: true })
   return busy ? readAgain(element) : Effect.void

@@ -40,7 +40,8 @@ export default defineConfig({
         rules: {
           ...recommended,
           "adeptus-dom/no-raw-control": "error",
-          // A warning only until the screens stop driving the DOM by hand. Then it becomes an error.
+          // A warning while some code can't do without it. Items 26 to 30 in docs/adeptus-feedback/README.md say what
+          // Adeptus lacks for that. Once no finding is left, it becomes an error.
           "adeptus-dom/no-imperative-dom": "warn",
         },
       },

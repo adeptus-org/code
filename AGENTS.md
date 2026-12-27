@@ -71,7 +71,7 @@ These rules are for a thread of this app that a person started and that gives wo
 | `npm start` | Run the built Node.js server |
 | `npm run stable` | Build the last commit and serve it on port 5180, with its own threads. Only a person runs this: it replaces the copy that agents may be running in. In `.adeptus-code/stable` it deletes only its own older builds (`scripts/leftovers.ts`) |
 
-Run `npm run typecheck`, `npm run lint` and `npm test` after every change. A lint message names what to write instead. Don't turn a rule off, neither in `vite.config.ts` nor with a comment: ask Felipe first. Two things are still open there. `adeptus-dom/no-imperative-dom` only warns until its findings are gone, and `src/design/menu` and `src/design/disclosure` have four errors of `adeptus-dom/no-raw-control`, because the controls of `@adeptus/ui` don't work without JavaScript (item 25 in `docs/adeptus-feedback/README.md`). Add no others. Run `npm test`, `git add` and `git commit` as commands of their own: chained to others, they can be refused.
+Run `npm run typecheck`, `npm run lint` and `npm test` after every change. A lint message names what to write instead. Don't turn a rule off, neither in `vite.config.ts` nor with a comment: ask Felipe first. Two things are still open there. `adeptus-dom/no-imperative-dom` only warns, because Adeptus has no way yet for some of what it finds (items 26 to 30 in `docs/adeptus-feedback/README.md`), and `src/design/menu` and `src/design/disclosure` have four errors of `adeptus-dom/no-raw-control`, because the controls of `@adeptus/ui` don't work without JavaScript (item 25 in `docs/adeptus-feedback/README.md`). Add no others of either. Don't quiet a rule by writing the same thing so that it isn't seen, such as an event's name in a variable. Run `npm test`, `git add` and `git commit` as commands of their own: chained to others, they can be refused.
 
 ## Files
 
@@ -138,6 +138,7 @@ The main file of a folder has its name, such as `inbox/inbox.ts`. Its CSS and it
 - **A new page** gets a folder with its `Page.define`, and its place in `pages` in `shell/shell.ts`. If it has actions, bind them in `src/server/turns/turn.actions.server.ts`.
 - **A new part** goes into the folder of the screen that draws it. Once a second screen needs it, it moves to `parts/`, in a file named after what it does, or to `src/design` if it knows nothing about threads.
 - **Imports go one way:** `parts/`, then the parts of a screen, its page, `shell/`, and `src/app.ts`. Nothing in `src/screens` imports `src/app.ts`, except tests. For a link to a thread use `threadHref` in `parts/links.ts`, not `app.href`, which needs the whole app.
+- **The focus and other parts of the page:** don't search for them. A part that takes the focus from elsewhere is a landmark, by a name in `parts/landmarks.ts`. `LinkAway` is a link that gives its focus to one, and `writeIn` goes to a pane's text field. `followFocus` and `keepFocus` in `parts/focus.ts` are made in a component's `state` and keep the focus when what has it goes away. A form with a draft is drawn with `messageForm` in `composer/keep-draft.ts`, and what scrolls the turns of a thread with `conversation` in `place/follow.ts`.
 - **No state in a module**: every visitor of the server would share it. What one component needs is its `state`. What several share is a service, in the file that writes it: given with the `provides` of the page or of `shell/shell.ts`, such as `WayBack` in `place/back.ts`, or with `client` in `src/app.ts` when a query reads it too, such as `Held` in `src/model/turn.ts`. What the whole server shares is in a service that a Layer builds once, such as `Git` in `src/server/git/git.server.ts`, or in the closure that owns it. A few files still have a `Map`, `WeakMap` or `WeakSet` in the module, which lint doesn't see. Don't add another.
 - **A new style sheet** needs a line in `src/style.css`, before the ones for narrow windows and phones.
 - `src/screens/screens.test.ts` fails when files import each other in a circle, and when a style sheet isn't listed.
@@ -150,6 +151,7 @@ A new screen uses what `src/design` has before it writes its own. Import it only
 | --- | --- |
 | `tokens.css`, `base.css` | Every color, radius, shadow and font. The page's defaults and the focus ring |
 | `icons.ts` | `icon`, by name. Add a new icon here |
+| `held.ts` | `held`, made in a component's `state`: holds elements by name with a ref, to focus, scroll or measure them later. Use it instead of `querySelector` |
 | `keyed.ts` | Gives a control its `id` as its key. Only for the library itself |
 | `button/` | `Button`, `buttonLink`, `IconButton`, `iconLink`, `split`, the key hints, and `Press` for a button that a screen draws itself |
 | `field/` | `TextField` with a label and an error, and `TextInput` for one line without an error |

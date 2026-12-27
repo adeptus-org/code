@@ -21,6 +21,7 @@ const turnParts = ({ element: conversation, history: find }: Turns, turn: number
   if (turn !== (history?.childElementCount ?? 0) + 1) return []
   return [...conversation.children].filter((part) => part !== history && !part.matches(".queued"))
 }
+// ADEPTUS-WORKAROUND: Refs can't hold what Markdown draws, so these two search for what they measure.
 const blocksIn = (conversation: Turns, turn: number): ReadonlyArray<Block> => {
   const { top } = conversation.element.getBoundingClientRect()
   return turnParts(conversation, turn).flatMap((part) => [...(part.matches(turnBlocks) ? [part] : []), ...part.querySelectorAll(turnBlocks)]).map((block) => {
@@ -219,7 +220,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           toEnd()
         })
         heard.scroll = onScroll
-        // It doesn't bubble.
+        // ADEPTUS-WORKAROUND: It doesn't bubble, and `on` has no capture phase.
         element.addEventListener("toggle", onToggle, { capture: true })
         for (const [name, listener] of inputs) element.addEventListener(name, listener, { passive: true })
         // What the reader writes takes them to it, as any new turn does unless it is held.
@@ -227,6 +228,7 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
         section?.addEventListener("submit", free)
         grown.observe(element, { childList: true, subtree: true, characterData: true, attributeFilter: ["aria-busy"] })
         resized.observe(element)
+        // ADEPTUS-WORKAROUND: `on` can't hear the window.
         window.addEventListener("hashchange", followLink)
         // The router moves within a page without that event.
         let hash = location.hash

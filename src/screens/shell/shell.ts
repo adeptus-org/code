@@ -66,6 +66,7 @@ const fitScreen = Page.ref<HTMLElement>()((element, _, signal) => Effect.sync(()
     // iOS scrolls the page to show a focused field, which now fits without that.
     window.scrollTo(0, 0)
   }
+  // ADEPTUS-WORKAROUND: `on` can't hear `visualViewport`.
   screen.addEventListener("resize", fit, { signal })
   screen.addEventListener("scroll", fit, { signal })
   fit()
