@@ -9,7 +9,7 @@ import { storageCallbacks } from "alchemy/Workers/StorageCallbacks"
 import { Clock, Context, Deferred, Effect, Exit, Latch, Layer, RcMap, References, Schedule, Scope, identity, type Duration } from "effect"
 import * as SecureRandom from "effect/crypto/SecureRandom"
 import { inTransactionOf, objectStorage, outsideTransaction } from "./storage.server"
-import { openStore, realFile } from "./store.server"
+import { openOrReplace, openStore, realFile } from "./store.server"
 
 export interface DomainHostOptions {
   /** How long an object stays in memory after its last call. */
@@ -18,6 +18,9 @@ export interface DomainHostOptions {
   readonly patience?: Duration.Input
   /** How long the start of the server waits for new views to read what happened before them. */
   readonly fillFor?: Duration.Input
+  /** Puts a file that can't be used aside and starts with an empty one, instead of failing. For a domain that has a copy of
+   * its data somewhere else. A file that another server uses still fails. */
+  readonly replace?: boolean
 }
 
 type PlanOf = Parameters<NonNullable<ModelHost["start"]>>[1]
@@ -76,7 +79,7 @@ const takeOver = Effect.fnUntraced(function* (file: string, retire: Effect.Effec
 })
 
 /** The objects of a domain in this process, with what they keep in `file`. */
-export const makeHost = Effect.fnUntraced(function* (file: string, { idleAfter = "1 minute", patience, fillFor = "30 seconds" }: DomainHostOptions) {
+export const makeHost = Effect.fnUntraced(function* (file: string, { idleAfter = "1 minute", patience, fillFor = "30 seconds", replace = false }: DomainHostOptions) {
   // Owns the file and all that runs. It closes with the services, or before, when a new host takes over.
   const scope = yield* Scope.make()
   const over = yield* Deferred.make<void>()
@@ -90,7 +93,7 @@ export const makeHost = Effect.fnUntraced(function* (file: string, { idleAfter =
   // A newer one came while this one waited, and has the file.
   if (retired) return yield* Effect.interrupt
 
-  const store = yield* openStore(file, patience).pipe(Scope.provide(scope))
+  const store = yield* (replace ? openOrReplace : openStore)(file, patience).pipe(Scope.provide(scope))
   const classes = new Map<string, ObjectImpl>()
   /** The classes whose alarms ring: those of the models that are fully built. */
   const awake = new Set<string>()

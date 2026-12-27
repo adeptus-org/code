@@ -4,12 +4,13 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { networkInterfaces } from "node:os"
-import { join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { setTimeout as sleep } from "node:timers/promises"
+import { clearOld } from "../src/server/domain/kept.server.ts"
 import { compressed } from "./compress.ts"
 
-/** Serves the build in `release`, keeping its threads in `threads`. */
+/** Serves the build in `release`, keeping its threads in `threads`, and the crews beside that folder. */
 const start = async (release, threads, port) => {
   process.env.ADEPTUS_CODE_THREADS = threads
   const { serve } = await import("@adeptus/core/node")
@@ -26,7 +27,7 @@ const openPage = async (port) => {
 
 // The script runs itself like this to try a new build, with no threads, on any free port.
 if (process.argv[2] === "--try") {
-  const { server } = await start(process.argv[3], join(process.argv[3], "trial"), 0)
+  const { server } = await start(process.argv[3], join(process.argv[3], "trial", "threads"), 0)
   process.exit((await openPage(server.port)) ? 0 : 1)
 }
 
@@ -95,10 +96,7 @@ if (previous && running(previous)) {
     await sleep(100)
   }
 }
-for (const name of readdirSync(home)) {
-  // Beside the threads is the usual crew, which is the person's too.
-  if (name !== "threads" && name !== "crew.json" && join(home, name) !== release) rmSync(join(home, name), { recursive: true, force: true })
-}
+clearOld(home, basename(release))
 
 process.env[mark] = "1"
 delete process.env.PORT

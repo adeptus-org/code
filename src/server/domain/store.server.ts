@@ -1,6 +1,7 @@
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { Effect, FileSystem, Predicate, Schedule, Schema, type Duration } from "effect"
+import { DateTime, Effect, FileSystem, Predicate, Schedule, Schema, type Duration } from "effect"
 import type { ListOptions } from "alchemy/Workers/ObjectHost"
 
 /** The file of a domain can't be used: another server has it, or it can't be opened as one. */
@@ -35,11 +36,21 @@ const BUSY = 5
 const isBusy = (cause: unknown) => Predicate.hasProperty(cause, "errcode") && cause.errcode === BUSY
 
 const connect = (file: string) => {
+  // SQLite would delete what a broken file has in the one that ends in -wal, so it doesn't get to open that.
+  if (existsSync(file) && statSync(file).size > 0) {
+    const head = Buffer.alloc(16)
+    const from = openSync(file, "r")
+    try { readSync(from, head) } finally { closeSync(from) }
+    if (head.toString("latin1") !== "SQLite format 3\0") throw new Error("It is no database.")
+  }
   const db = new DatabaseSync(file)
   try {
     // Exclusive: the lock is held until the connection closes or its process ends, so a second
     // server is refused. Full: a commit is on its way to the disk before a command is answered.
     db.exec("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL")
+    // A page in the middle that is broken would only show once something reads it.
+    const found = db.prepare("PRAGMA quick_check(1)").get()?.quick_check
+    if (found !== "ok") throw new Error(`The file is damaged: ${String(found)}`)
     db.exec(`
       BEGIN IMMEDIATE;
       CREATE TABLE IF NOT EXISTS entries (
@@ -143,6 +154,25 @@ export const openStore = (file: string, patience: Duration.Input = "10 seconds")
   })
 
 export type Store = Effect.Success<ReturnType<typeof openStore>>
+
+/** Opens `file` as `openStore` does, or an empty one in its place if it is broken, and keeps the broken one beside it under
+ * another name. Only for a domain whose data comes back from somewhere else. */
+export const openOrReplace = (file: string, patience?: Duration.Input) =>
+  openStore(file, patience).pipe(Effect.catchIf(({ reason }) => reason === "unusable", (error) => Effect.gen(function* () {
+    const files = yield* FileSystem.FileSystem
+    const aside = `${file}.broken-${DateTime.formatIso(yield* DateTime.now).replace(/[:.]/g, "-")}`
+    // What was written last can be in the file that ends in -wal.
+    const parts = ["", "-wal", "-shm"]
+    const move = (from: string, to: string) => Effect.forEach(parts, (part) => Effect.ignore(files.rename(from + part, to + part)), { discard: true })
+    yield* move(file, aside)
+    const store = yield* openStore(file, patience).pipe(
+      // The fault isn't in the file, as on a full disk, so it stays the one in use.
+      Effect.tapError(() => Effect.andThen(Effect.forEach(parts, (part) => Effect.ignore(files.remove(file + part)), { discard: true }), move(aside, file))),
+      Effect.mapError(() => error),
+    )
+    yield* Effect.logWarning(`${file} can't be used, so an empty one takes its place. It is kept as ${aside}.`, error.cause)
+    return store
+  })))
 
 /** The file of the domain, beside the threads folder. */
 export const domainFile = (threads: string) => join(dirname(threads), "domain.db")
