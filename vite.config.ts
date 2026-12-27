@@ -88,10 +88,24 @@ export default defineConfig({
         rules: {
           ...recommended,
           "adeptus-dom/no-raw-control": "error",
-          // A warning while some code can't do without it. Items 26 to 30 in docs/adeptus-feedback/README.md say what
-          // Adeptus lacks for that. Once no finding is left, it becomes an error.
-          "adeptus-dom/no-imperative-dom": "warn",
+          "adeptus-dom/no-imperative-dom": "error",
         },
+      },
+      {
+        // These can't do without it yet, so here it only warns. Items 26 to 30 in docs/adeptus-feedback/README.md say
+        // what Adeptus lacks for that. A file without a finding goes off this list, and no other comes on it.
+        files: [
+          "src/design/dialog/dialog.ts",
+          "src/design/menu/menu.ts",
+          "src/screens/dock/keys.ts",
+          "src/screens/parts/guard.ts",
+          "src/screens/place/back.ts",
+          "src/screens/place/follow.ts",
+          "src/screens/shell/shell.ts",
+          "src/screens/thread/focus.ts",
+          "src/screens/voice/voice.ts",
+        ],
+        rules: { "adeptus-dom/no-imperative-dom": "warn" },
       },
     ],
   },
