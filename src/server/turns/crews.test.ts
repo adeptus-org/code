@@ -151,8 +151,9 @@ live("copies a change into the log once, however often the domain tells it, and 
     yield* person.SetJob({ crew, job: "reviewer", on: true })
     yield* Effect.sleep("200 millis")
     yield* Effect.promise(async () => { await rm(file, { recursive: true }); await writeFile(file, text) })
-    yield* until(copies, (count) => count === 3)
-    expect((yield* turns.crewIn("lead")).jobs[2]?.on).toBe(true)
+    // It is in the file before the thread goes by it.
+    yield* until(turns.crewIn("lead"), ({ jobs }) => jobs[2]?.on === true)
+    expect(yield* copies).toBe(3)
   }))
 
 live("puts a broken file of the domain aside and goes on with the copies, but never one that another server uses", () =>
