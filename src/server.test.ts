@@ -5,6 +5,7 @@ import { Testing } from "@adeptus/core/testing"
 import { Accounts } from "./server/agents/accounts.server"
 import { options } from "./app.server"
 import { App, Page } from "@adeptus/core/web"
+import { PersonApi } from "./domain/PersonApi.api"
 import { builtInJobs } from "./model/crew"
 import { app } from "./app"
 import { newThread } from "./screens/new-thread/new-thread"
@@ -247,6 +248,7 @@ it.effect("merges a conversation and puts it away and back, from whichever page 
           closeTabs: (ids, to) => Effect.sync(() => void asked.push(["closeTabs", ...ids, to])),
           read: Option.none, soFar: Option.none, get: Option.none, open: Option.none,
         }),
+        Layer.mock(PersonApi.Client, { CrewJobs: {} as never, UsualJobs: {} as never }),
         Layer.mock(Accounts, {}),
         Layer.mock(WorkingTree, { edited: () => 0, place: () => undefined }),
       ),

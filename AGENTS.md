@@ -69,7 +69,7 @@ These rules are for a thread of this app that a person started and that gives wo
 | `npm run build` | Build for production |
 | `npm run preview` | Serve the production build |
 | `npm start` | Run the built Node.js server |
-| `npm run stable` | Build the last commit and serve it on port 5180, with its own threads. Only a person runs this: it replaces the copy that agents may be running in |
+| `npm run stable` | Build the last commit and serve it on port 5180, with its own threads. Only a person runs this: it replaces the copy that agents may be running in. In `.adeptus-code/stable` it deletes only its own older builds (`scripts/leftovers.ts`) |
 
 Run `npm run typecheck`, `npm run lint` and `npm test` after every change. A lint message names what to write instead. Don't turn a rule off, neither in `vite.config.ts` nor with a comment: ask Felipe first. Two things are still open there. `adeptus-dom/no-imperative-dom` only warns until its findings are gone, and `src/design/menu` and `src/design/disclosure` have four errors of `adeptus-dom/no-raw-control`, because the controls of `@adeptus/ui` don't work without JavaScript (item 25 in `docs/adeptus-feedback/README.md`). Add no others. Run `npm test`, `git add` and `git commit` as commands of their own: chained to others, they can be refused.
 
@@ -104,7 +104,7 @@ Everything else has a folder:
     - Import from the file that defines a name. `log/` imports nothing from the rest of `turns/`.
   - `domain/`: the host of the model in `src/domain`. It runs it in this process and keeps it in one SQLite file, `domain.db`, beside the threads folder. It knows no word of the model.
     - `host.server.ts`: `layerDomainHost(file)`, which stands where Alchemy's guides have `Domain.InMemory` or a cloud. The objects in memory, their calls and their one timer. With `replace`, a file that is broken is put aside under another name, for a domain that has copies.
-    - `storage.server.ts`: an object's storage and its transactions. `store.server.ts`: the file, its lock and its alarms, and `domainFile` for its place. `kept.server.ts`: what `npm run stable` never deletes.
+    - `storage.server.ts`: an object's storage and its transactions. `store.server.ts`: the file, its lock and its alarms, and `domainFile` for its place.
     - `savings.fake.ts`: a small model for the tests. `other.fake.mjs`: another process with it, to kill.
     - Before you change `src/domain` or this folder, read `node_modules/@alchemy.run/domain/skills/alchemy-domain/SKILL.md`. Its parts about a monorepo, deploying and foldkit don't apply here. Never run `alchemy deploy`, `alchemy dev` or a sign-in.
     - `alchemy` and `@alchemy.run/domain` stay at the same exact version. The host builds on parts of them that can change in any release, so run its tests after an update.

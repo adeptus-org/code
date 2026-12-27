@@ -7,8 +7,8 @@ import { networkInterfaces } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { setTimeout as sleep } from "node:timers/promises"
-import { clearOld } from "../src/server/domain/kept.server.ts"
 import { compressed } from "./compress.ts"
+import { deleteOldReleases } from "./leftovers.ts"
 
 /** Serves the build in `release`, keeping its threads in `threads`, and the crews beside that folder. */
 const start = async (release, threads, port) => {
@@ -96,7 +96,7 @@ if (previous && running(previous)) {
     await sleep(100)
   }
 }
-clearOld(home, basename(release))
+deleteOldReleases(home, basename(release))
 
 process.env[mark] = "1"
 delete process.env.PORT
