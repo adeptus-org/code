@@ -178,6 +178,8 @@ live("puts a broken file of the domain aside and goes on with the copies, but ne
     expect(yield* two.usual).toHaveLength(3)
     yield* two.person.SetJob({ crew, job: "tester", on: true })
     expect((yield* two.jobs)?.map(({ on }) => on)).toEqual([true, true, true, true])
+    // The copy in the log comes a moment after the domain's answer, and the next server has only that.
+    yield* until(two.turns.crewIn("lead"), ({ jobs }) => jobs.every(({ on }) => on))
     yield* two.stop
 
     // Broken only in the middle, it opens as a database. It is put aside as well.
