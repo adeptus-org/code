@@ -236,7 +236,8 @@ live("lets an object go once nothing has called it for a while, but not under it
   Effect.gen(function* () {
     const seen: Array<string> = []
     const impl: ObjectImpl = Effect.gen(function* () {
-      const { storage, waitUntil } = yield* ObjectState
+      const object = yield* ObjectState
+      const { storage } = object
       yield* Effect.acquireRelease(Effect.sync(() => seen.push("built")), () => Effect.sync(() => seen.push("gone")))
       return {
         add: () => storage.transaction(Effect.gen(function* () {
@@ -244,7 +245,7 @@ live("lets an object go once nothing has called it for a while, but not under it
           yield* storage.put("n", count)
           return count
         })),
-        later: () => waitUntil(Effect.andThen(Effect.sleep("400 millis"), Effect.andThen(storage.put("later", true), Effect.sync(() => seen.push("worked"))))),
+        later: () => object.waitUntil(Effect.andThen(Effect.sleep("400 millis"), Effect.andThen(storage.put("later", true), Effect.sync(() => seen.push("worked"))))),
         loop: () => storage.transaction(Effect.suspend(() => namespace!.getByName("1").add!())),
       }
     })

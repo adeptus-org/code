@@ -103,7 +103,7 @@ export const CrewHistory = Page.component({ uses: { feed: LiveFeed }, state: kee
       Match.when("stopped", () => [[], ["Stopped" + (text ? " " + text : "")]]),
       Match.exhaustive,
     )
-    return row(`${at} ${kind} ${by} ${to}`, by, leadHref !== undefined && open.thread === lead.id ? `${leadHref}#turn-${open.turn}` : threadHref(open.thread, { turn: open.turn }), nameOf(by), before,
+    return row(`${at} ${kind} ${by} ${to.join()}`, by, leadHref !== undefined && open.thread === lead.id ? `${leadHref}#turn-${open.turn}` : threadHref(open.thread, { turn: open.turn }), nameOf(by), before,
       // The ring says this to the eye. The same words stay once the wait is over.
       drawn.cells.some(({ thread, mark }) => thread === by && mark === "waits") ? [...said, unseen(ui, kind === "question" ? ", still waiting for the answer" : ", still open")] : said,
       { took: took === undefined ? "" : more ? `after ${ageOf(took).replace(" ", " more ")}` : "after " + ageOf(took), when: sentAt(at), quote, fault: kind === "failed" || kind === "held" }, drawn)

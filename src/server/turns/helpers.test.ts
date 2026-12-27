@@ -1342,7 +1342,7 @@ live("answers each of several changes at once from what it left behind, and keep
     const atOnce = { concurrency: "unbounded" } as const
     const left = Effect.map(Option.getOrThrow(turns.get(helper.id)), (thread) => thread.goals!.flatMap(({ done }, index) => done === undefined ? [index + 1] : []))
     const marked = Effect.map(Effect.forEach([1, 2, 3, 4, 5], (goal) => turns.goalDone(token, goal), atOnce), (answers) =>
-      answers.map((answer) => answer.match(/Not done yet: (.*)\./)?.[1]!.split(", ").length ?? 0).sort())
+      answers.map((answer) => answer.match(/Not done yet: (.*)\./)?.[1]!.split(", ").length ?? 0).sort((a, b) => a - b))
 
     expect(yield* marked).toEqual([0, 1, 2, 3, 4])
     expect(yield* left).toEqual([])
@@ -1354,7 +1354,7 @@ live("answers each of several changes at once from what it left behind, and keep
     const plans = Array.from({ length: 20 }, (_, index) => `Plan ${index}`)
     yield* Effect.forEach(plans, (title) => turns.setPlan(lead.token, [{ title, based_on: [] }]), atOnce)
     const written = (yield* Effect.promise(() => readFile(join(dir, id + ".jsonl"), "utf8"))).trim().split("\n")
-      .flatMap((line) => { const { event } = JSON.parse(line); return event._tag === "plan" ? [event.steps[0].title] : [] })
+      .flatMap((line): Array<string> => { const { event } = JSON.parse(line); return event._tag === "plan" ? [event.steps[0].title] : [] })
     expect([...written].sort()).toEqual([...plans].sort())
     expect((yield* Effect.map(turns.crew(id), Option.getOrThrow)).plan[0]!.title).toBe(written.at(-1))
   }),

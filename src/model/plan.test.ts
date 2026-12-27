@@ -14,7 +14,7 @@ it("puts each helper on its step, also after the plan was put in another order",
     { title: "Write it down", based_on: [4] },
   ]
   const helpers = [helper("form", "Build the form"), helper("save", " save it", "running"), helper("again", "Save it"), helper("lost", "A step that is gone"), helper("old")]
-  const drawn = (steps: ReturnType<typeof stepsOf>) => steps.map(({ number, state, helpers }) => `${number ?? "-"} ${state} ${helpers.map(({ id }) => id)}`)
+  const drawn = (steps: ReturnType<typeof stepsOf>) => steps.map(({ number, state, helpers }) => `${number ?? "-"} ${state} ${helpers.map(({ id }) => id).join()}`)
   const isDone = ({ state }: ThreadSummary) => state === "done"
   expect(drawn(stepsOf(plan, helpers, isDone))).toEqual(["1 done form", "2 open save,again", "3 ahead ", "4 done ", "5 ahead ", "- done lost", "- done old"])
   expect(stepsOf(plan, helpers, isDone)[2]!.based).toEqual([1, 2])

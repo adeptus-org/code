@@ -589,7 +589,7 @@ live("answers two follow-ups sent to a thread at the same moment one after the o
     expect(sent.map(({ status }) => status)).toEqual([303, 303])
     const events = yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "3" }))
     expect(events.map(({ data }) => data._tag).filter((tag) => tag !== "queued")).toEqual(["prompt", "start", "done", "prompt", "start", "done"])
-    expect(events.flatMap(({ data }) => (data._tag === "prompt" ? [data.text] : [])).sort()).toEqual(["one", "two"])
+    expect(events.flatMap(({ data }): Array<string> => (data._tag === "prompt" ? [data.text] : [])).sort()).toEqual(["one", "two"])
   }),
 )
 

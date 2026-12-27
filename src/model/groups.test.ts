@@ -9,7 +9,7 @@ const ask = { question: "Which?", recommended: "A", others: [] }
 /** Each group as `name: lead(helpers)`, with the thread that asks for the crew, if any. */
 const drawn = (...rows: ReadonlyArray<ReturnType<typeof row>>) =>
   groupsOf(rows).map(({ name, crews }) =>
-    `${name}: ` + crews.map(({ lead, helpers, need, from }) => `${lead.thread.id}(${helpers.map(({ thread }) => thread.id)})${need ? "!" + from.id : ""}`).join(" "))
+    `${name}: ` + crews.map(({ lead, helpers, need, from }) => `${lead.thread.id}(${helpers.map(({ thread }) => thread.id).join()})${need ? "!" + from.id : ""}`).join(" "))
 
 it("moves a crew as one block, to the group of its commander", () => {
   expect(drawn(
@@ -65,7 +65,7 @@ it("says in a few words why work was held back", () => {
 it("folds what is done in a crew of more than five, the least healthy first, but not the one on screen", () => {
   const health = { a: "Steady", b: "Done", c: "In circles", d: "Finished", e: "Waiting", f: "Done" } as const
   const fold = (names: string, shown = "") => {
-    const { listed, done } = foldedOf([...names] as Array<keyof typeof health>, (name) => health[name], (name) => name === shown)
+    const { listed, done } = foldedOf(Array.from(names) as Array<keyof typeof health>, (name) => health[name], (name) => name === shown)
     return [listed.join(""), done.join("")]
   }
   expect(fold("abcde")).toEqual(["abcde", ""])

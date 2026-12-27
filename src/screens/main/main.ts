@@ -26,7 +26,7 @@ const mainMark = (ui: Page.TemplateUI, mark: Mark) => markBeside(ui, mark, 0.93)
 const keepHeadline = () => followFocus((parts, last) => {
   const form = last.closest("form")
   const thread = form && new FormData(form).get("thread")
-  return (thread ? parts.find("merge " + thread) ?? parts.find("title " + thread) : undefined) ?? parts.find("headline")
+  return (typeof thread === "string" ? parts.find("merge " + thread) ?? parts.find("title " + thread) : undefined) ?? parts.find("headline")
 })
 const lineCounts = (ui: Page.TemplateUI, { added, removed }: { readonly added: number; readonly removed: number }) => ui.el("span", { class: "counts" }, ...counted(ui, added, removed))
 

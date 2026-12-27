@@ -81,7 +81,7 @@ const edit = (at, path, before, after) => tool(at, "Edit", path, { file_path: pa
 const bash = (at, command, output = "ok", ok = true) => tool(at, "Bash", command, { command }, output, ok)
 const say = (at, text) => [[at, { _tag: "text-start" }], [at, { _tag: "text", text }]]
 /** `cached` of its tokens came from the cache, which older logs don't tell. `hours` is work that took longer than the turn seems to. */
-const done = (at, tokens = 12_000, cached = undefined, hours = undefined) => [[at, { _tag: "done", ok: true, ms: hours ? hours * 3_600_000 : at * 1000, turns: 3, tokens, ...(cached !== undefined && { cached }), cost: 0.12 }]]
+const done = (at, tokens = 12_000, cached, hours) => [[at, { _tag: "done", ok: true, ms: hours ? hours * 3_600_000 : at * 1000, turns: 3, tokens, ...(cached !== undefined && { cached }), cost: 0.12 }]]
 /** One turn that began `ago` minutes ago. Each entry is `[seconds into the turn, event]`. */
 const turn = (ago, text, choice, entries, more = {}) => [
   { at: 0, began: minutes(ago), event: { _tag: "prompt", text, ...more, ...choice } },
@@ -797,7 +797,7 @@ async function standIn(provider, args, ids) {
   if (prompt.includes("Test a reload")) {
     out({ type: "system", subtype: "background_tasks_changed", tasks: [{ id: "1" }] })
     say("The tests are ready. I'm waiting for the build to finish.")
-    finish()
+    await finish()
     return forever()
   }
   const [, seconds] = /\btake (\d+) seconds/i.exec(prompt) ?? []
@@ -816,7 +816,7 @@ async function standIn(provider, args, ids) {
     return forever()
   }
   say("Done. This is the fixture's stand-in, so nothing was changed.")
-  finish()
+  await finish()
 }
 for (const provider of ["claude", "codex"]) writeFileSync(join(bin, provider), agent(provider), { mode: 0o755 })
 

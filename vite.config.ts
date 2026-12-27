@@ -36,26 +36,8 @@ export default defineConfig({
   // without a stable version that may be used are in tsconfig.json, where those rules look for them.
   lint: {
     jsPlugins: ["@adeptus/core/lint", "@adeptus/ui/lint"],
-    // Effect's rules go by the types.
+    // Effect's rules go by the types, and so do some of Oxlint's own, which this turns on with them.
     options: { typeAware: true },
-    // This mode would turn these on too. They were never on here, and what they find is taste.
-    rules: {
-      "typescript/await-thenable": "off",
-      "typescript/no-array-delete": "off",
-      "typescript/no-base-to-string": "off",
-      "typescript/no-duplicate-type-constituents": "off",
-      "typescript/no-floating-promises": "off",
-      "typescript/no-for-in-array": "off",
-      "typescript/no-implied-eval": "off",
-      "typescript/no-meaningless-void-operator": "off",
-      "typescript/no-misused-spread": "off",
-      "typescript/no-redundant-type-constituents": "off",
-      "typescript/no-unsafe-unary-minus": "off",
-      "typescript/no-useless-default-assignment": "off",
-      "typescript/require-array-sort-compare": "off",
-      "typescript/restrict-template-expressions": "off",
-      "typescript/unbound-method": "off",
-    },
     overrides: [
       {
         // Every rule that Effect has on by default. The two that are off would come with the plugin, and Effect has

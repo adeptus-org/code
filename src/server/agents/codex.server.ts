@@ -56,8 +56,8 @@ const outOf = (limits: ReadonlyArray<typeof Usages.Type>, model: string): Out =>
     const own = normalModelSlug === model && limitId !== "codex"
     return ends.length > 0 && (own || !limitId || limitId === "codex") ? [{ own, until: Math.max(...ends) * 1000 }] : []
   })
-  const { own, until = 0 } = full.find(({ own }) => !own) ?? full[0] ?? {}
-  return { ...(own && { models: [model as Choice["model"]] }), ...(until > 0 && { until }) }
+  const out = full.find(({ own }) => !own) ?? full[0]
+  return { ...(out?.own && { models: [model as Choice["model"]] }), ...(out && out.until > 0 && { until: out.until }) }
 }
 
 const toolEvent = (item: typeof Item.Type, completed: boolean): TurnEvent | undefined => {
