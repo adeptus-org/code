@@ -53,13 +53,13 @@ export const StepInspector = Page.component(
             ui.el("p", { class: "inspector-meta" }, `${step.name} · ${main ? props.main : props.side}`),
             ui.el("p", { class: "inspector-meta", "data-state": step.state },
               step.state === "running" ? `Running, started at ${seconds(step.at)}`
-                : isRefused(step) ? `Refused, at ${seconds(step.at)} into the turn` : `${step.state === "failed" ? "Failed" : "Done"} in ${seconds((step.ended ?? step.at) - step.at)}, at ${seconds(step.at)} into the turn`),
+                : isRefused(step) ? `Refused, at ${seconds(step.at)} into the turn` : step.state === "cut" ? `Cut short after ${seconds((step.ended ?? step.at) - step.at)}, at ${seconds(step.at)} into the turn` : `${step.state === "failed" ? "Failed" : "Done"} in ${seconds((step.ended ?? step.at) - step.at)}, at ${seconds(step.at)} into the turn`),
             ui.el("h3", {}, "Input"),
             codeBlock(ui, texts === null ? "Reading this step…" : texts.input || "Not recorded for this step."),
             ui.el("h3", {}, isRefused(step) ? "Why it was refused" : step.state === "failed" ? "Error" : "Result"),
             // Logs from before results were kept read as empty, and the CLI words a tool's
             // empty answer itself, so an empty result was never recorded.
-            codeBlock(ui, texts === null ? "Reading this step…" : !texts.over ? "The tool hasn't answered yet." : info?.output || "Not recorded for this step.", step.state === "failed")),
+            codeBlock(ui, texts === null ? "Reading this step…" : !texts.over ? "The tool hasn't answered yet." : info?.output || (step.state === "cut" ? "It was cut short before it answered." : "Not recorded for this step."), step.state === "failed")),
       ],
     })
   },

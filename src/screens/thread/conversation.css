@@ -49,6 +49,12 @@
 .said > small .octicon { flex: none; }
 .said > small[data-lost] .octicon { color: var(--fault); }
 
+/* What was ended for a message, right before that message. */
+.cut-short { display: flex; align-items: center; gap: 8px; min-height: 24px; margin: 0; color: var(--text3); }
+.cut-short .octicon { flex: none; margin: 0 1px; }
+.cut-short > span { min-width: 0; overflow-wrap: anywhere; }
+.cut-short code { font: 12px/18px var(--mono); }
+
 /* What another thread wrote: who, when, and only their words. */
 .notes-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .note { padding: 12px 16px 14px; border: 1px solid var(--line); border-radius: var(--outer); }

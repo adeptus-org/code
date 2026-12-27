@@ -18,9 +18,9 @@ export interface Choice {
   readonly model: Model
   readonly effort: Effort
 }
-/** When what a person writes to an agent at work is read: at its next step, `after` its turn, or, for one about a helper, once
- * that is `done` with its work. */
-export const When = Schema.Literals(["now", "after", "done"])
+/** When what a person writes to an agent at work is read: `cut` ends its step for it, `now` is at its next step, `after` its
+ * turn, or, for one about a helper, once that is `done` with its work. */
+export const When = Schema.Literals(["cut", "now", "after", "done"])
 export type When = typeof When.Type
 
 const kept = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("")))
@@ -161,7 +161,8 @@ export const TurnEvent = Schema.Union([
   // What a commander sent to a helper from the person's message about it. The helper's log has it only
   // once it is read, which a Stop or a restart can prevent. `of` are the messages that it put in other words. Older logs
   // don't have it.
-  Schema.TaggedStruct("passed", { thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String, of: Schema.optional(Schema.Array(Schema.Struct({ turn: Schema.Number, id: Schema.optional(Schema.String) }))) }),
+  // With `direct`, the server gave it the person's message of that ID itself, to be read at once.
+  Schema.TaggedStruct("passed", { direct: Schema.optional(Schema.String), thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String, of: Schema.optional(Schema.Array(Schema.Struct({ turn: Schema.Number, id: Schema.optional(Schema.String) }))) }),
   // A commander's plan, each time it sets it, and its report for the person. A step is based on others,
   // by their numbers from 1.
   Schema.TaggedStruct("plan", { steps: Schema.Array(PlanStep) }),
@@ -178,8 +179,8 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("halted", { by: StoppedBy }),
   // What the person wrote while the thread worked. The agent gets it at its next step, and `read` says that it did.
   // Otherwise it becomes a turn of its own once this one ends. With `after`, it waits for that anyway. With `done`, it waits
-  // until the helper that it is about is done with its work.
-  Schema.TaggedStruct("queued", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), after: Schema.optional(Schema.Boolean), done: Schema.optional(Schema.Boolean), ...Choice }),
+  // until the helper that it is about is done with its work. With `cut`, the agent's step is ended for it.
+  Schema.TaggedStruct("queued", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), cut: Schema.optional(Schema.Boolean), after: Schema.optional(Schema.Boolean), done: Schema.optional(Schema.Boolean), ...Choice }),
   // The agent read the message `id` of that queue in the middle of its turn, and goes on with both.
   Schema.TaggedStruct("read", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String) }),
   // The person had the agent read the message `id` at once, so its step was ended: the calls `steps`, of which `what` says
@@ -399,6 +400,9 @@ export const readOn = (was: Reading, { at: written, event, began }: Entry): Read
     }
     case "tool-done":
       return { ...now, elapsed: at, steps: was.steps.map((step) => step.id === event.id ? { ...step, state: event.ok ? "done" : "failed", ended: at, answered: event.answered ?? answeredOf(event.output) } : step) }
+    // The turn goes on, so what was cut neither failed nor ended with it.
+    case "cut":
+      return { ...now, elapsed: at, steps: was.steps.map((step) => event.steps.includes(step.id) && step.state === "running" ? { ...step, state: "cut", ended: at } : step) }
     case "waiting":
       return { ...now, status: { _tag: "Running", model: was.model, waiting: event.tasks } }
     case "done": {

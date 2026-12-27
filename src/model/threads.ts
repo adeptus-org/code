@@ -443,6 +443,8 @@ export const Passed = Schema.Struct({
   of: Schema.Array(Schema.Struct({ turn: Schema.Number, id: Schema.optional(Schema.String) })),
   /** Whether the commander put it in other words than the person. */
   changed: Schema.Boolean,
+  /** Whether the helper's step is ended for it. */
+  cut: Schema.optional(Schema.Boolean),
   /** When the helper read it. */
   read: Schema.optional(Schema.Number),
   state: Schema.Literals(["waiting", "working", "done", "held", "failed", "stopped", "lost"]),
@@ -469,8 +471,8 @@ export const OpenThread = Schema.Struct({
    * conversations start with the same. */
   jobs: Schema.optional(Schema.Struct({ list: Jobs, usual: Schema.Boolean })),
   /** What the person wrote while it worked, which it hasn't read yet. `soon` once the running agent has it, and reads it at
-   * its next step. The others wait for the turn to end, or, with `done`, for the helper that they are about. */
-  queued: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), soon: Schema.optional(Schema.Boolean), done: Schema.optional(Schema.Boolean) })),
+   * its next step. With `cut`, its step is ended for it. The others wait for the turn to end, or, with `done`, for the helper that they are about. */
+  queued: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), cut: Schema.optional(Schema.Boolean), soon: Schema.optional(Schema.Boolean), done: Schema.optional(Schema.Boolean) })),
 })
 export type OpenThread = typeof OpenThread.Type
 

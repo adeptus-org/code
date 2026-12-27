@@ -21,7 +21,8 @@ const stepFields = {
   at: Schema.Number,
   /** Seconds since the turn started when the tool reported back, or the turn ended. */
   ended: Schema.optional(Schema.Number),
-  state: Schema.Literals(["running", "done", "failed"]),
+  /** `cut` when it was ended for a message that the person wanted read at once. */
+  state: Schema.Literals(["running", "done", "failed", "cut"]),
 }
 /** A tool call as the page lists it. */
 export const Step = Schema.Struct({
@@ -142,7 +143,8 @@ export const stepsSentence = (steps: ReadonlyArray<Step>) => {
   // What the server refused didn't happen, so it isn't among what was done.
   const refused = steps.filter(isRefused)
   for (const step of steps) {
-    if (refused.includes(step)) continue
+    // What was cut short has a line of its own.
+    if (refused.includes(step) || step.state === "cut") continue
     const tool = step.name.replace(/^mcp__.+?__/, "")
     const kind = Match.value(tool).pipe(
       Match.when("Read", () => "read"),
@@ -173,7 +175,7 @@ export const stepsSentence = (steps: ReadonlyArray<Step>) => {
   ))
   // One that the end of the turn cut short didn't fail itself.
   const failed = steps.filter(({ state, answered }) => state === "failed" && answered !== undefined).length - refused.length
-  const sentence = [...words, ...(failed ? [`${failed} failed`] : []),
+  const sentence = steps.length > 0 && kinds.size + refused.length === 0 ? count(steps.length, "step") + " cut short" : [...words, ...(failed ? [`${failed} failed`] : []),
     ...(refused.length ? [count(refused.length, refused.every(({ name }) => doing(name) === "Editing") ? "edit" : "step") + " refused"] : [])].join(", ")
   return sentence.slice(0, 1).toUpperCase() + sentence.slice(1)
 }

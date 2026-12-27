@@ -1,4 +1,5 @@
 import { Clock, Context, Effect, Layer, Queue, type Scope } from "effect"
+import { shellCommand } from "../../model/step"
 import type { TurnEvent } from "../../model/turn"
 
 /** A message for an agent at work: what to report once it has read it, and what it gets. With `now`, its step is cut for it. */
@@ -19,13 +20,16 @@ export interface Taker {
 }
 
 /** The tools that save a file. One is never cut, or nobody would know whether the file is whole. */
-const saves = new Set(["Edit", "Write", "NotebookEdit"])
+export const saves = new Set(["Edit", "Write", "NotebookEdit"])
 /** For how long a message waits for a file to be saved, or for the CLI to say that it cut the step. After that the agent reads
  * it at its next step. */
-const patience = "10 seconds"
+export const cutPatience = "10 seconds"
+
+/** A call in a few words: a command as it is, and any other with its tool. */
+export const whatOf = ({ name, detail }: { readonly name: string; readonly detail: string }) => name === "Bash" ? shellCommand(detail) : `${name} ${detail}`.trim()
 
 /** What an agent is told of the step that was cut for a message. */
-const cutNote = (what: string | undefined, after: number) => "Note from the server: the user cut your step short to have you read this at once. " +
+export const cutNote = (what: string | undefined, after: number) => "Note from the server: the user cut your step short to have you read this at once. " +
   (what === undefined ? "No command was cut." : `Cut short: \`${what}\`, after ${after} s. It was ended, with all that it started, except what runs in the background. What it did before that is kept.`) +
   " This doesn't end your work: take the message into account, and go on with what is left."
 
@@ -43,15 +47,15 @@ const makeMail = Effect.gen(function* () {
 
   /** Cuts the step for `letter`, and gives it with a note on what was cut. */
   const cutFor = Effect.fnUntraced(function* (letter: Letter, { cut, report }: Taker) {
-    yield* Effect.sleep("20 millis").pipe(Effect.repeat({ while: () => [...running.values()].some(({ name }) => saves.has(name)) }), Effect.timeoutOption(patience))
+    yield* Effect.sleep("20 millis").pipe(Effect.repeat({ while: () => [...running.values()].some(({ name }) => saves.has(name)) }), Effect.timeoutOption(cutPatience))
     cutting = true
     const steps = [...running]
     const at = clock.currentTimeMillisUnsafe()
-    const did = yield* cut.pipe(Effect.timeoutOrElse({ duration: patience, orElse: () => Effect.succeed(false) }), Effect.ensuring(Effect.sync(() => { cutting = false })))
+    const did = yield* cut.pipe(Effect.timeoutOrElse({ duration: cutPatience, orElse: () => Effect.succeed(false) }), Effect.ensuring(Effect.sync(() => { cutting = false })))
     if (!did) return letter
     const [first] = steps
     const what = first?.[1].what
-    const after = first === undefined ? 0 : Math.round((at - first[1].since) / 1000)
+    const after = first === undefined ? 0 : Math.floor((at - first[1].since) / 1000)
     for (const [id] of steps) {
       running.delete(id)
       ended.add(id)
@@ -83,7 +87,7 @@ const makeMail = Effect.gen(function* () {
     },
     /** Follows what the agent does, and says whether to report it: a call that is being cut ends with the cut, not as failed. */
     follow: (event: TurnEvent) => {
-      if (event._tag === "tool") running.set(event.id, { name: event.name, what: event.detail, since: clock.currentTimeMillisUnsafe() })
+      if (event._tag === "tool") running.set(event.id, { name: event.name, what: whatOf(event), since: clock.currentTimeMillisUnsafe() })
       if (event._tag !== "tool-done") return true
       if (ended.has(event.id) || (cutting && !event.ok && running.has(event.id))) return false
       running.delete(event.id)

@@ -80,8 +80,8 @@
   .controls:has(.send-when > [open]) > .choices { justify-self: start; max-width: 100%; }
   .send-when > .choices[open] > .menu { position: static; grid-row: 1; grid-column: 1 / -1; width: auto; max-width: none; margin: 0 -8px 14px; padding: 4px 8px; border-width: 1px 0; border-radius: 0; background: none; box-shadow: none; }
   /* The text, and then the choices, scroll before the buttons would leave the screen. */
-  .composer:has(.stop):has(.send-when > [open]) textarea { max-height: clamp(46px, 100cqh - 450px - var(--chip) - var(--rows), 16rem); }
-  @container thread (max-height: 480px) {
+  .composer:has(.stop):has(.send-when > [open]) textarea { max-height: clamp(46px, 100cqh - 506px - var(--chip) - var(--rows), 16rem); }
+  @container thread (max-height: 536px) {
     .send-when > .choices[open] > .menu { max-height: calc(100cqh - 222px - var(--chip)); }
   }
 }

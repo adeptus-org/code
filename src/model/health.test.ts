@@ -27,6 +27,9 @@ it("reads one action per tool call, and trusts a check only when its result tell
   expect(kinds(
     bash(2, "npm run typecheck 2>&1", true), bash(4, "CI=1 npm test -- -t 'a|b; c'", false), bash(6, `/bin/zsh -lc "npm run typecheck && npm test"`, true), bash(8, "npm test"),
   )).toEqual([["check", true, "npm run typecheck"], ["check", false, "npm test"], ["check", true, "npm run typecheck && npm test"], ["check", undefined, "npm test"]])
+  // One that was cut short for a message says nothing of how the tests are.
+  const slow = bash(2, "npm test")
+  expect(kinds(slow, [at(9, { _tag: "cut", id: "m", steps: slow.flatMap(({ event }) => event._tag === "tool" ? [event.id] : []) })], call(10, "Read", {}, true))).toEqual([["other", false, undefined], ["read", true, undefined]])
   // Each of these succeeds even if its tests fail, or only mentions them.
   for (const command of ["npm test 2>&1 | tail -5", "npm test; echo done", "npm test || true", "npm test &", "rg 'npm test' docs", "npm run dev"])
     expect(kinds(bash(2, command, true))).toEqual([["other", true, undefined]])
@@ -39,6 +42,9 @@ it("goes in circles only on the same error of the same check, with nothing bette
   expect(count(failing(2, 41), failing(4, 41))).toBeUndefined()
   expect(count(failing(2, 41), failing(4, 41), bash(6, "npm run typecheck", true), failing(8, 41))).toBeUndefined()
   expect(count(failing(2, 41), failing(4, 41), failing(6, 41, "Another."), failing(8, 41))).toBeUndefined()
+  // One that was cut short for a message is neither a pass nor another error.
+  const slow = bash(6, "npm test")
+  expect(count(failing(2, 41), failing(4, 41), slow, [at(7, { _tag: "cut", id: "m", steps: slow.flatMap(({ event }) => event._tag === "tool" ? [event.id] : []) })], failing(8, 41))).toBe(3)
   // Failures that name no error can't be compared.
   expect(count(...[2, 4, 6].map((seconds) => bash(seconds, "npm test", false, "Killed")))).toBeUndefined()
   // The checks before a merge run the same command.

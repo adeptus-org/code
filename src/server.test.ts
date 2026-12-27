@@ -23,14 +23,15 @@ it.effect("keeps the first words after a message right under it, and the steps w
     const says = (text: string): ReadonlyArray<TurnEvent> => [{ _tag: "text-start" }, { _tag: "text", text }]
     const tool = (id: string, file: string): ReadonlyArray<TurnEvent> => [{ _tag: "tool", id, name: "Read", detail: file, input: "{}" }, { _tag: "tool-done", id, ok: true, output: "x" }]
     const events: ReadonlyArray<TurnEvent> = [
-      { _tag: "prompt", text: "Build it", mode: "build", model: "sonnet", effort: "high" }, ...tool("1", "one.ts"), { _tag: "read", id: "m", text: "Mind the tests" },
+      { _tag: "prompt", text: "Build it", mode: "build", model: "sonnet", effort: "high" }, ...tool("1", "one.ts"),
+      { _tag: "tool", id: "slow", name: "Bash", detail: "npm test", input: "{}" }, { _tag: "cut", id: "m", steps: ["slow"], what: "npm test", after: 1 }, { _tag: "read", id: "m", text: "Mind the tests" },
       ...tool("2", "two.ts"), ...says("I will mind them."), ...tool("3", "three.ts"), ...says("A remark on the way, " + "which is long. ".repeat(8)), ...tool("4", "four.ts"), ...says("All of it is done. " + "It works. ".repeat(20)), { _tag: "done", ok: true, ms: 9000 },
     ]
     const services = Layer.merge(fakeThreads(), Log.toLayer(() => Effect.succeed(events.map((event, at): Entry => ({ at, event })).reduce(readOn, unread("a1")))))
     const server = yield* Testing.server(app, { ...options, services })
     const html = yield* Effect.flatMap(server.fetch("/t/a1"), (response) => Effect.promise(() => response.text()))
     const conversation = html.slice(html.indexOf('class="conversation"'), html.indexOf('class="composer-area"'))
-    const places = ["one.ts", "Mind the tests", "I will mind them.", "two.ts", "I will mind them.", "three.ts", "A remark on the way", "four.ts", "1 note while working", "All of it is done."]
+    const places = ["Read 1 file<", "one.ts", "npm test", "Cut short: ", "npm test", ", after 1 s", "Mind the tests", "I will mind them.", "two.ts", "I will mind them.", "three.ts", "A remark on the way", "four.ts", "1 note while working", "All of it is done."]
       .reduce<ReadonlyArray<number>>((found, words) => [...found, conversation.indexOf(words, (found.at(-1) ?? -1) + 1)], [])
     expect(places).not.toContain(-1)
   }),
@@ -48,10 +49,11 @@ it.effect("follows a message about a helper until that has read it, with a card 
     const names = [{ id: "theme", title: "Theme switch", state: "running" }, { id: "line", title: "Settings tests", state: "running", waiting: true }, { id: "halted", title: "Docs", state: "stopped" }, { id: "again", title: "Icons", state: "running", again: 60_000 }] as const
     const pass = (turn: number, id: string | undefined, state: Passed["state"], more: Partial<Passed> = {}): Passed => ({ turn, thread: "theme", at: turn, text: "Words for " + (id ?? "one"), of: [{ turn, id }], changed: false, state, ...more })
     // The one that was lost was passed on once more, and read then.
-    const passed = [pass(1, undefined, "lost"), pass(1, undefined, "working", { read: 1000 }), pass(2, "two", "waiting"), pass(2, "three", "waiting", { thread: "line" }), pass(2, "four", "lost", { changed: true })]
+    const passed = [pass(1, undefined, "lost"), pass(1, undefined, "working", { read: 1000 }), pass(2, "two", "waiting"), pass(2, "three", "waiting", { thread: "line" }), pass(2, "four", "lost", { changed: true }), pass(3, "q4", "waiting", { cut: true })]
     const page = Thread.toLayer(() => Effect.succeed({ layout: "sidebar" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, crew: null, ...thread, turns: 3, state: "running" as const, place: checkout, asked: { _tag: "Words" as const, text: "Message seven", about: "theme" },
       others: [], exchanges: [], asking: [], crewed: names.map((helper) => ({ ...helper, model: "sonnet" as const, parent: "a1" })), line: [], passed, latest: "",
-      queued: [{ id: "q1", text: "Queued one", about: "theme", done: true }, { id: "q2", text: "Queued two" }] }))
+      queued: [{ id: "q1", text: "Queued one", about: "theme", done: true }, { id: "q2", text: "Queued two" },
+        { id: "q3", text: "Message eleven", cut: true, soon: true }, { id: "q4", text: "Message twelve", about: "theme", cut: true, soon: true }] }))
     const log = Log.toLayer(() => Effect.succeed(events.map((event, at): Entry => ({ at, event, ...(event._tag === "prompt" && { began: 0 }) })).reduce(readOn, unread("a1"))))
     const server = yield* Testing.server(app, { ...options, services: Layer.mergeAll(fakeThreads(), page, log) })
     const html = yield* Effect.flatMap(server.fetch("/t/a1"), (response) => Effect.promise(() => response.text()))
@@ -64,6 +66,7 @@ it.effect("follows a message about a helper until that has read it, with a card 
       ["eight", "Docs never read this"], ["nine", "The helper this was for is deleted"],
       // It was kept while that helper was stopped, and another message had the helper go on.
       ["ten", "Icons never read this"],
+      ["eleven", "Stopping its step to read this"], ["twelve", "Stopping Theme switch to read this"],
     ])
     // What waits for a helper at work lets the other go first.
     expect(html.slice(html.indexOf('class="later"')).match(/Queued \w+/g)!.slice(0, 2)).toEqual(["Queued two", "Queued one"])
@@ -73,11 +76,11 @@ it.effect("follows a message about a helper until that has read it, with a card 
     // While a helper that is named has work, the choices of Send are about that. Else they are about the commander's.
     const menu = (about: string) => Effect.map(Effect.flatMap(server.fetch("/t/a1?about=" + about), (response) => Effect.promise(() => response.text())), (html) => {
       const choices = html.slice(html.indexOf('class="send-when"'))
-      return [...choices.slice(0, choices.indexOf('value="stop"')).matchAll(/value="(now|after|done)".*?<\/label>/gs)].map(([label, value]) => [value, label.replace(/^[^>]*>/, "").replace(/<!--.*?-->|<svg.*?<\/svg>/gs, "").replace(/<[^>]*>/g, "|").replace(/\|+/g, "|")])
+      return [...choices.slice(0, choices.indexOf('value="stop"')).matchAll(/value="(cut|now|after|done)".*?<\/label>/gs)].map(([label, value]) => [value, label.replace(/^[^>]*>/, "").replace(/<!--.*?-->|<svg.*?<\/svg>/gs, "").replace(/<[^>]*>/g, "|").replace(/\|+/g, "|")])
     })
-    expect(yield* menu("theme")).toEqual([["now", "|At the next step|Theme switch reads it while it works and goes on with both.|"], ["done", "|When it's done|Theme switch reads it after its work.|"]])
+    expect(yield* menu("theme")).toEqual([["cut", "|Now|Theme switch stops its step and reads this first.|"], ["now", "|At the next step|Theme switch reads it while it works and goes on with both.|"], ["done", "|When it's done|Theme switch reads it after its work.|"]])
     expect((yield* menu("line"))[0]).toEqual(["now", "|At the next step|Settings tests reads it when it starts, with its work.|"])
-    expect(yield* menu("halted")).toEqual([["now", "|At the next step|The commander reads it while it works and goes on with both.|"], ["after", "|When this turn ends|It starts the next turn.|"]])
+    expect(yield* menu("halted")).toEqual([["cut", "|Now|Stops its step and reads this first.|"], ["now", "|At the next step|The commander reads it while it works and goes on with both.|"], ["after", "|When this turn ends|It starts the next turn.|"]])
   }),
 )
 

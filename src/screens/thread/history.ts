@@ -7,7 +7,7 @@ import { drawMerges, type MergedInto } from "./merges"
 import { drawPassed, drawPrompt, drawSaid, type In, type Known } from "./messages"
 import { legsOf, panes, stateOf } from "./panes"
 import { drawAnswer, drawReply } from "./reply"
-import { drawTrace, type StepLinks } from "./trace"
+import { drawCut, drawTrace, type StepLinks } from "./trace"
 
 /** What a turn did, with what its agent read in the middle of it where that came. Without its `last` part, it ends with the
  * newest of those messages. */
@@ -18,7 +18,7 @@ const drawLegs = (ui: Page.TemplateUI, turn: Omit<Exchange, "asked" | "landed">,
     return [
       ...(said ? [drawSaid(ui, said, known, at, turn.began)] : []),
       ...(goesOn ? steps.length + reply.length === 0 && answer === undefined : !last) ? []
-        : [ui.el("div", { class: "agent-message", key: index }, drawAnswer(ui, answer), drawTrace(ui, { ...turn, steps }, links, undefined, { from, to }), drawReply(ui, reply, false, goesOn && said !== undefined))],
+        : [ui.el("div", { class: "agent-message", key: index }, drawAnswer(ui, answer), drawTrace(ui, { ...turn, steps }, links, undefined, { from, to }), drawReply(ui, reply, false, goesOn && said !== undefined), ...drawCut(ui, steps))],
     ]
   })
 }

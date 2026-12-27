@@ -25,7 +25,10 @@ export const continuation = (entries: ReadonlyArray<Entry>, provider: Provider, 
   const last = missed[end]?.event
   // The agent keeps the session of a turn that was cut short as far as it got, once it did anything there.
   const kept = cutShort && last?._tag === "failed" && entries.slice(entries.findLastIndex(({ event }) => event._tag === "prompt")).some(({ event }) => event._tag === "text" || event._tag === "tool-done")
-  const session = start?._tag === "start" && ((last?._tag === "done" && last.ok) || kept)
+  // So does one that was ended for a message. Before it did anything, the CLI may have saved nothing.
+  const turn = last?._tag === "done" ? missed.slice(0, end) : []
+  const bare = turn.at(-1)?.event._tag === "cut" && !turn.some(({ event }) => event._tag === "text" || event._tag === "tool-done")
+  const session = start?._tag === "start" && ((last?._tag === "done" && last.ok && !bare) || kept)
     ? Option.some(start.session) : Option.none<string>()
   const messages: Array<Prompt.MessageEncoded> = []
   let reply = ""

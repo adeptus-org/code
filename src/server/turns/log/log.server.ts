@@ -84,6 +84,18 @@ export const queuedOf = (entries: ReadonlyArray<Entry>) => {
   return entries.flatMap(({ event }) => (event._tag === "queued" && !read.has(event.id) ? [event] : []))
 }
 
+/** The calls of the newest turn that still run, oldest first, each with when it began. */
+export const openCalls = (entries: ReadonlyArray<Entry>) => {
+  const open = new Map<string, { readonly id: string; readonly name: string; readonly detail: string; readonly at: number }>()
+  for (const { at, event } of entries.slice(Math.max(0, entries.findLastIndex(({ event }) => event._tag === "prompt")))) Match.value(event).pipe(
+    Match.tag("tool", ({ id, name, detail }) => { open.set(id, { id, name, detail, at }) }),
+    Match.tag("tool-done", ({ id }) => { open.delete(id) }),
+    Match.tag("cut", ({ steps }) => { for (const id of steps) open.delete(id) }),
+    Match.orElse(() => undefined),
+  )
+  return [...open.values()]
+}
+
 /** The newest entry of a turn, past any rename, what became of its work and a question, which the server can ask after it. */
 export const lastTurnEntry = (entries: ReadonlyArray<Entry>) => entries.findLast(({ event }) => event._tag !== "title" && event._tag !== "landed" && event._tag !== "queued" && event._tag !== "posted" && event._tag !== "passed" && event._tag !== "goal" && event._tag !== "halted" && event._tag !== "spent" && event._tag !== "checked" && event._tag !== "merge" && event._tag !== "away" && event._tag !== "closed" && event._tag !== "crew" && event._tag !== "begun" && event._tag !== "worked" && event._tag !== "aside" && event._tag !== "verdict" && event._tag !== "ask" && event._tag !== "out" && event._tag !== "unasked")
 
