@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twenty-five findings are open: items 1, 6 to 17, 20 to 22 and 25 to 33. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, items 4, 18, 19 and 23 in 0.8.2, and item 24 in 0.8.3, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twenty-nine findings are open: items 1, 6 to 17, 20 to 22 and 25 to 37. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, items 4, 18, 19 and 23 in 0.8.2, and item 24 in 0.8.3, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -56,6 +56,10 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | The type of `routes` refuses a service that `appLayer` has, when a library needs it to build the handlers | Open, item 31. The app's workaround wasn't needed and is gone |
 | A document has no data when its layout and page read the same query and that is answered at once, so the browser draws the page again | Open, item 32. A setting of the framework avoids it |
 | A new tag in the head stands in the page before it has its attributes | Open, item 33 |
+| A text that the browser found before the app started is folded away again | Open, item 34 |
+| The first control in a page makes the browser lay out all of it again | Open, item 35, with a workaround |
+| No `Collapsible` sleeps, so many closed ones make a page slow to start | Open, item 36 |
+| The guides don't say what becomes of a first drawing that differs from the server's | Open, item 37 |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -190,7 +194,7 @@ Box(ui, { content: [UsesAService(ui, {})] })
 
 **How it was checked:** both types in a file of their own. The guides don't cover components that take content.
 
-**Where:** `Dialog`, `Drawer`, `Tooltip` and `HoverCard` in `src/design`. Each is a component typed with `never`, and a generic function around it that casts the props and writes the needs back in its return type. A mistake in that cast would hide a missing service until the page is drawn.
+**Where:** `Dialog`, `Drawer`, `Tooltip`, `HoverCard` and `disclosure` in `src/design`. Each is a component typed with `never`, and a generic function around it that casts the props and writes the needs back in its return type. A mistake in that cast would hide a missing service until the page is drawn.
 
 **Suggested change:** let a component take children after its props, `Box(ui, props, ...children)`, and add their needs to its own as `ui.el` does. Otherwise, document the generic function as the way to do it.
 
@@ -240,7 +244,7 @@ The guides show every control this way and never suggest wrapping one. So `src/a
 
 **How it was checked:** by counting `.local(` before (`f7b99fd`) and after. The steps are the documented ones.
 
-**Where:** `button`, `field`, `dialog`, `drawer` and `float`, each in its folder in `src/design`, now do this once each.
+**Where:** `button`, `field`, `dialog`, `drawer`, `float` and `disclosure`, each in its folder in `src/design`, now do this once each.
 
 **Suggested change:** give the controls without state of their own, `Button` and `Input` first, a form for a single use, such as `Button.simple(ui, { id, type, disabled, attrs }, "Save")`. Add a recipe to the UI skill: "Wrap each control once, in your app's own component", with a button, a labelled field and a dialog.
 
@@ -559,7 +563,7 @@ A test that imports only `strip.ts` fails with "Cannot read properties of undefi
 <label><button data-slot="radio" role="radio" type="button" aria-checked="false" tabindex="-1" data-unchecked=""></button><input data-slot="radio-input" type="radio" name="plan" value="a" aria-hidden="true" tabindex="-1" style="…">a</label>
 ```
 
-**Where:** `src/design/menu/menu.ts` and `src/design/disclosure/disclosure.ts` keep the native elements, since both promise to work without JavaScript. The rule is on, so `npm run lint` shows four errors there. `Dialog` and `Switch` have ways around it, a link and a submit button. These two have none.
+**Where:** `src/design/disclosure/disclosure.ts` is drawn with `Collapsible`, so its folds need JavaScript. Where scripting is off, its CSS shows all that is folded away. While the script is still on its way, or when it doesn't come, a closed fold can't be opened. `src/design/menu/menu.ts` keeps the native elements, since the menus promise to work without JavaScript. The rule is on, so `npm run lint` shows three errors there. `Dialog` and `Switch` have ways around it, a link and a submit button. These two have none.
 
 **Suggested change:** let `Collapsible` draw a `details` with a `summary`, and `RadioGroup` native radio buttons that a label and the keyboard reach until the page is hydrated. Until then, say in both guides which controls need JavaScript, and let the rule allow `details` and radio buttons, or take an option for it. The message also names "Radio", while the export of `@adeptus/ui/radio` is `RadioGroup`.
 
@@ -582,7 +586,7 @@ ui.el("section", { on: { toggle: () => console.log("folded") } },
   ui.el("details", {}, ui.el("summary", {}, "More"), "Hidden words"))
 ```
 
-**Where:** `src/screens/place/follow.ts` hears the folds of a conversation, which the Markdown inside it can draw too. `src/screens/place/back.ts` hears the scroll of the thread around a view. `src/screens/thread/focus.ts` hears a click before the control, which can take itself off the page, and `src/screens/parts/guard.ts` holds back a press on what only just appeared, before anything on the page hears it. `guard.ts` also hears `wheel` and `touchmove` as passive, since a phone's scrolling would wait for a listener that isn't.
+**Where:** `src/screens/place/back.ts` hears the scroll of the thread around a view. `src/screens/thread/focus.ts` hears a click before the control, which can take itself off the page, and `src/screens/parts/guard.ts` holds back a press on what only just appeared, before anything on the page hears it. `guard.ts` also hears `wheel` and `touchmove` as passive, since a phone's scrolling would wait for a listener that isn't.
 
 **Suggested change:** let `on` take `{ handler, capture, passive }` beside a function, such as `on: { toggle: { capture: true, handler } }`.
 
@@ -614,7 +618,7 @@ It still can't hold what the app doesn't draw itself, such as the paragraphs of 
 
 **Reproduction:** draw a list of links and give the focus to the next one when one is removed, without `querySelector`.
 
-**Where:** `src/design/held.ts`, and `Landmarks` in `src/screens/parts/landmarks.ts` for the whole page. `blocksIn` and `foldsIn` in `src/screens/place/follow.ts` still search.
+**Where:** `src/design/held.ts`, and `Landmarks` in `src/screens/parts/landmarks.ts` for the whole page. `blocksIn` in `src/screens/place/follow.ts` still searches.
 
 **Suggested change:** a `Page.refs()` for a component's `state`: `refs.at(key)` goes on an element, and `refs.get(key)` and `refs.all()` read them in the order of the page. Let the rule allow a search inside a ref's own element that only measures, or say in the guide what to do about Markdown.
 
@@ -720,6 +724,75 @@ head: () => ({ links: [{ rel: "preload", as: "font", type: "font/woff2", crossor
 **Where:** no workaround. The only preload of this app is in the `head` of `src/screens/shell/shell.ts`. The server draws it, and the browser keeps those tags. It showed only while item 32 had them made anew.
 
 **Suggested change:** set the attributes of a new tag before it goes into the page.
+
+Items 34 to 37 come from drawing this app's folds with `Collapsible` instead of `details`, on 0.8.3 with `@ui-sdk/core` 0.1.0-beta.26. Each was reproduced in a small app of its own, in a production build. All but the last use this component:
+
+```ts
+const Fold = Page.component({ state: ({ id }: { readonly id: string }) => ({ open: false, fold: Collapsible.local({ id }) }) }, (_, __, ui) => {
+  const { open, fold } = ui.state.value
+  return fold.render({ open, onOpenChange: (next) => ui.state.update((s) => ({ ...s, open: next })) }, () =>
+    Collapsible.Root(ui, fold, {}, Collapsible.Trigger(ui, fold, {}, "More"), Collapsible.Panel(ui, fold, { slotProps: { hiddenUntilFound: true } }, "Hidden words")))
+})
+```
+
+## 34. A text that the browser found before the app started is folded away again
+
+**Expected:** a link such as `/notes#:~:text=Hidden%20words` opens the fold that has these words, also when the browser finds them before the app has started. A `details` that it opened by then stays open.
+
+**What happened (0.8.3):** the browser takes `hidden="until-found"` off the panel and scrolls to the words. Nothing hears its `beforematch` yet. Then the app takes over the page. Its first drawing has the fold closed, so `hidden` comes back, and the words are gone from under the reader. `preserveOpen` in `dist/renderer/template/TemplateDom.js` keeps what was opened before the app started, but only on a `details` and a `dialog`. It takes a script that comes later than the words, as on a long page. The app can't help it, since that drawing comes before any ref.
+
+**Reproduction:** draw `Fold`, hold the script back for a second, and open the page with `#:~:text=Hidden%20words`. The panel is open until the script has run. With `ui.el("details", {}, ui.el("summary", {}, "More"), "Hidden words")` in its place it stays open.
+
+**Where:** no workaround. It concerns every fold of `src/design/disclosure/disclosure.ts`.
+
+**Suggested change:** when the first drawing has `hidden="until-found"` and the element in the page has no `hidden`, leave it so, and have the control open, as it does after a `beforematch`.
+
+## 35. The first control in a page makes the browser lay out all of it again
+
+**Expected:** a control that starts in a page from the server costs only what it changes.
+
+**What happened (0.8.3):** the first part that can be hidden adds `<style id="ui-sdk-hidden">` with a rule in `@layer ui-sdk`. `appendStyle` in `dist/foundation/platform/style.js` of `@ui-sdk/core` puts it before everything else in the head. Chrome then lays out all of the page again, and gives "Fonts changed" as the reason for each text. When the browser is idle, `ui-sdk-popover-reset` goes in right after it, with the same effect. In a long conversation of this app that is twice 7,361 objects, and one took 11 ms by itself. The same rule at the end of the head cost nothing, and so did one without `@layer`. The rule is in `layer.css` too, which the guide has an app import first, so by then the page has it.
+
+**Reproduction:** draw one `Fold` above 3,000 paragraphs, and record a load in the Performance panel. It has two layouts of all 6,010 objects. The second comes when the fold starts.
+
+**Where:** the `head` in `src/screens/shell/shell.ts` draws a `meta` with the `id` of that style. The SDK puts its style in the place of what has the `id`, so it comes after the app's style sheets, and its next one after that. Neither has the page laid out again then.
+
+**Suggested change:** put the style at the end of the head once the page has the layer `ui-sdk`, or let the server send it with the document.
+
+## 36. No `Collapsible` sleeps, so many closed ones make a page slow to start
+
+**Expected:** a closed fold costs little until somebody opens it. The SDK means it so: "Closed and uncontrolled, it waits for a press or a mounted panel."
+
+**What happened (0.8.3):** `Collapsible.Panel` is in the page while it is closed too, with `hidden`. So there always is a mounted panel, and it wakes the control at once, also one without `open` and without `hiddenUntilFound`. Each closed fold then has 11 listeners and an observer of its own. A page with 320 of them and nothing else, the median of 20 loads:
+
+| | Script | Memory | Listeners |
+| --- | --- | --- | --- |
+| `details` | 45 ms | 5 MB | 10 |
+| `Collapsible` | 70 ms | 15 MB | 3,536 |
+
+**Reproduction:** draw 320 `Fold`s, each with an `id` of its own, and compare with 320 `details` in the Performance monitor.
+
+**Where:** no workaround. A long conversation of this app has 320 folds. `disclosure` draws its own root, since `Collapsible.Root` would only say again whether it is open.
+
+**Suggested change:** let a closed panel sleep too. All it has to hear is `beforematch`, and one listener on the document can hear that for every panel of the page. Its size matters only once it opens.
+
+## 37. The guides don't say what becomes of a first drawing that differs from the server's
+
+**Expected:** to learn whether a view may draw what only the browser knows, such as what a reader had unfolded, when it takes over the server's page.
+
+**What happened (0.8.3):** the README has a part about hydration, and wants a component's initializer "pure and deterministic". Neither it nor a skill says what comes of a difference. So the plan for these folds took it that the browser then throws the server's page away. Each fold got a ref that opened it after the first drawing, which made a page with 320 of them slower to start.
+
+It isn't so. `patch` in `dist/renderer/template/TemplateDom.js` puts right what differs, such as a text, an attribute or one element more. Only an element of another kind is replaced. All others stay, the console says nothing, and `get_trace` has the `plan` "adopt".
+
+**Reproduction:** the page shows "browser", in the `p` that the server sent:
+
+```ts
+view: (_, ui) => ui.el("p", {}, typeof document === "undefined" ? "server" : "browser")
+```
+
+**Where:** no workaround is needed. `turnFold` in `src/screens/place/folds.ts` counts on it: a fold that the reader had opened in this tab is open in the first drawing.
+
+**Suggested change:** say in the part about hydration that the browser keeps the server's elements and puts right what differs. In development, name the first difference in the console, since most are mistakes.
 
 ## What worked
 

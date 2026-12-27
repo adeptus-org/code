@@ -103,7 +103,7 @@ const List = Page.component({ state: keepThread }, ({ end, ...props }: ThreadsPr
   return ui.el("div", { class: "threads", ...around },
     ...(groups.length ? [] : [ui.el("p", { class: "empty" }, "No threads yet.")]),
     ...groups.map(({ name, crews }) => name === "inactive"
-      ? disclosure(ui, { key: name, head: "group", words: [groupNames[name], ui.el("small", {}, String(crews.length))] }, rows(crews))
+      ? disclosure(ui, { id: "threads-" + name, key: name, head: "group", words: [groupNames[name], ui.el("small", {}, String(crews.length))] }, rows(crews))
       : ui.el("section", { key: name, "aria-label": groupNames[name] },
         ui.el("h2", { class: "group" },
           groupNames[name],

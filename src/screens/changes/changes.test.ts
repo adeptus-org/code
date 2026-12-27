@@ -87,7 +87,10 @@ it.effect("draws whose changes they are, and where each thread works", () =>
     const lead = panel(yield* read("/t/a1?panel=changes"))
     expect([...lead.matchAll(/class="helper-changes" href="([^"]+)"/g)].map(([, href]) => href)).toEqual(["/t/w1?panel=changes", "/t/m1?panel=changes"])
     // The shared files are one folded line, with the form that commits them inside it.
-    expect(lead).toMatch(/<details(?![^>]* open)[^>]*><summary.*?1 uncommitted file on main, shared by all threads here.*?value="commit".*?<\/details>/s)
+    const [line, folded] = lead.slice(lead.indexOf('id="panel-shared-trigger"')).split("</button>", 2)
+    expect(line).toMatch(/^[^>]* aria-expanded="false".*1 uncommitted file on main, shared by all threads here/s)
+    expect(folded).toMatch(/^<div[^>]* hidden="until-found"/)
+    expect(lead.slice(lead.indexOf('id="panel-shared-panel"'))).toContain('value="commit"')
     const own = panel(yield* read("/t/m1?panel=changes", "sidebar", merged))
     expect(own).toContain("Diff of src/b.ts")
     expect(own).toContain("Merged as abc1234.")

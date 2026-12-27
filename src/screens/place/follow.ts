@@ -2,11 +2,12 @@ import { Effect, Option, Schema } from "effect"
 import type { ClientNeedsOf, NeedsOf } from "@adeptus/core/renderer/template"
 import { Page } from "@adeptus/core/web"
 import type { Pane } from "../../model/turn"
-import { type Anchor, anchorAt, type Block, foldsAfter, isOpen, Left, nowhere, scrollFor } from "./place"
+import { type Anchor, anchorAt, type Block, Left, nowhere, scrollFor } from "./place"
 import { Landmarks } from "../parts/landmarks"
 import { threadHref } from "../parts/links"
 import { readStored, saveStored } from "../parts/storage"
 import { WayBack } from "./back"
+import { Folds } from "./folds"
 
 /** The parts of a turn that a place in it is told by. They are the same while it runs and after, and none
  * of them is a step, since those fold away. */
@@ -21,24 +22,13 @@ const turnParts = ({ element: conversation, history: find }: Turns, turn: number
   if (turn !== (history?.childElementCount ?? 0) + 1) return []
   return [...conversation.children].filter((part) => part !== history && !part.matches(".queued"))
 }
-// ADEPTUS-WORKAROUND: Refs can't hold what Markdown draws, so these two search for what they measure.
+// ADEPTUS-WORKAROUND: Refs can't hold what Markdown draws, so this searches for what it measures.
 const blocksIn = (conversation: Turns, turn: number): ReadonlyArray<Block> => {
   const { top } = conversation.element.getBoundingClientRect()
   return turnParts(conversation, turn).flatMap((part) => [...(part.matches(turnBlocks) ? [part] : []), ...part.querySelectorAll(turnBlocks)]).map((block) => {
     const at = block.getBoundingClientRect()
     // What is folded away can still have a box.
     return { top: at.top - top, height: at.height, shown: block.checkVisibility() }
-  })
-}
-
-/** What can be folded away in turn `turn`, by a name that stays the same while the turn grows. */
-const foldsIn = (conversation: Turns, turn: number): ReadonlyArray<readonly [string, HTMLDetailsElement]> => {
-  const seen = new Map<string, number>()
-  return turnParts(conversation, turn).flatMap((part) => [...part.querySelectorAll<HTMLDetailsElement>("details.disclosure")]).map((fold) => {
-    const name = fold.className + "/" + (fold.children[1]?.className ?? "")
-    const before = seen.get(name) ?? 0
-    seen.set(name, before + 1)
-    return [name + before, fold]
   })
 }
 
@@ -55,13 +45,14 @@ const decodeLeft = Schema.decodeUnknownOption(leftWire)
  *
  * A reader who comes back finds the conversation where they left it, for as long as the tab is open. It is
  * held there until the reader scrolls or writes. */
-const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane: Pane; readonly heard: Heard; readonly sent: { free: (() => void) | undefined } }>()((element, { id, pane, heard, sent }) => Effect.flatMap(Effect.all([WayBack, Landmarks]), ([way, landmarks]) =>
+const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane: Pane; readonly heard: Heard; readonly sent: { free: (() => void) | undefined } }>()((element, { id, pane, heard, sent }) => Effect.flatMap(Effect.all([WayBack, Landmarks, Folds]), ([way, landmarks, folds]) =>
   Effect.asVoid(
     Effect.acquireRelease(
       Effect.sync(() => {
         const key = placeKey(pane, id)
         const history = () => landmarks.find(`history ${pane}`)
         const conversation: Turns = { element, history }
+        const unfolded = folds.of(pane, id)
         let left = Option.getOrElse(Option.flatMap(readStored(key), decodeLeft), () => nowhere)
         const leave = (at: Partial<Left>) => {
           left = { ...left, ...at }
@@ -113,18 +104,6 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           const at = exchanges.findIndex((exchange) => exchange.getBoundingClientRect().bottom > top)
           const turn = at < 0 ? exchanges.length + 1 : at + 1
           leave({ anchor: atEnd ? undefined : anchorAt(turn, blocksIn(conversation, turn)) })
-        }
-        /** What each fold on the page was when it was last set to how the reader had it. A turn is drawn anew
-         * as it goes into the history, and an element can be used again for the next turn. */
-        const set = new WeakMap<HTMLDetailsElement, string>()
-        const unfold = () => {
-          for (const turn of new Set([...(left.folds ?? []).map(({ turn }) => turn), past() + 1])) for (const [name, fold] of foldsIn(conversation, turn)) {
-            const [was, is] = [set.get(fold), turn + "/" + name]
-            if (was === is) continue
-            set.set(fold, is)
-            const open = isOpen(left.folds, { turn, name })
-            if (open || was !== undefined) fold.open = open
-          }
         }
         const toLinked = () => {
           turns = past()
@@ -186,19 +165,6 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           byReader = false
           height = element.scrollHeight
         }
-        // What the reader unfolds is part of where they are. What the page unfolded for them is as they had it.
-        const onToggle = ({ target }: Event) => {
-          if (!(target instanceof HTMLDetailsElement)) return
-          const exchange = target.closest(".exchange")
-          const turn = exchange ? [...exchange.parentElement!.children].indexOf(exchange) + 1 : past() + 1
-          const name = foldsIn(conversation, turn).find(([, fold]) => fold === target)?.[0]
-          if (name === undefined || isOpen(left.folds, { turn, name }) === target.open) return
-          set.set(target, turn + "/" + name)
-          leave({ folds: foldsAfter(left.folds, { turn, name }, target.open) })
-          if (element.clientHeight === 0) return
-          free()
-          stay()
-        }
         const inputs = [
           ["wheel", reader],
           ["touchmove", reader],
@@ -208,8 +174,12 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           ["pointercancel", hold(false)],
         ] as const
         const grown = new MutationObserver(() => {
-          unfold()
-          toEnd()
+          // What the reader unfolds is part of where they are.
+          if (!unfolded.changed() || element.clientHeight === 0) return toEnd()
+          free()
+          stay()
+          // The browser's search unfolds what it found and then scrolls to it.
+          height = element.scrollHeight
         })
         // Also when the pane is shown, such as the phone's Beside tab: while hidden it had no height.
         let hidden = element.clientHeight === 0
@@ -220,12 +190,10 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           toEnd()
         })
         heard.scroll = onScroll
-        // ADEPTUS-WORKAROUND: It doesn't bubble, and `on` has no capture phase.
-        element.addEventListener("toggle", onToggle, { capture: true })
         for (const [name, listener] of inputs) element.addEventListener(name, listener, { passive: true })
         // What the reader writes takes them to it, as any new turn does unless it is held.
         sent.free = free
-        grown.observe(element, { childList: true, subtree: true, characterData: true, attributeFilter: ["aria-busy"] })
+        grown.observe(element, { childList: true, subtree: true, characterData: true, attributeFilter: ["aria-busy", "hidden"] })
         resized.observe(element)
         // ADEPTUS-WORKAROUND: `on` can't hear the window.
         window.addEventListener("hashchange", followLink)
@@ -237,7 +205,6 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           followLink()
         }
         window.navigation?.addEventListener("currententrychange", followEntry)
-        unfold()
         toEnd()
         return () => {
           window.removeEventListener("hashchange", followLink)
@@ -246,7 +213,6 @@ const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane:
           resized.disconnect()
           if (sent.free === free) sent.free = undefined
           if (heard.scroll === onScroll) heard.scroll = undefined
-          element.removeEventListener("toggle", onToggle, { capture: true })
           for (const [name, listener] of inputs) element.removeEventListener(name, listener)
         }
       }),
@@ -261,5 +227,5 @@ const Kept = Page.component({ state: (): Heard => ({ scroll: undefined }) }, ({ 
   ui.el("div", { class: "conversation", ref: followNewest({ id, pane, sent, heard: ui.state.value }), on: { scroll: () => ui.state.value.scroll?.() } }, ...content))
 /** The turns of a thread, which scroll in its pane. It keeps the reader's place in them. */
 // ADEPTUS-WORKAROUND: Page.component can't be generic. See ../../design/dialog/dialog.ts.
-export const conversation = <const T extends ReadonlyArray<Page.TemplateNode<unknown, unknown>>>(ui: Page.TemplateUI, props: { readonly key?: string; readonly id: string; readonly pane: Pane; /** Hears that something was sent in the pane. */ readonly sent: { free: (() => void) | undefined } }, ...content: T): Page.TemplateRoot<NeedsOf<T[number]>, ClientNeedsOf<T[number]> | Landmarks | WayBack> =>
+export const conversation = <const T extends ReadonlyArray<Page.TemplateNode<unknown, unknown>>>(ui: Page.TemplateUI, props: { readonly key?: string; readonly id: string; readonly pane: Pane; /** Hears that something was sent in the pane. */ readonly sent: { free: (() => void) | undefined } }, ...content: T): Page.TemplateRoot<NeedsOf<T[number]>, ClientNeedsOf<T[number]> | Landmarks | WayBack | Folds> =>
   Kept(ui, { ...props, content: content as ReadonlyArray<Page.TemplateNode> })

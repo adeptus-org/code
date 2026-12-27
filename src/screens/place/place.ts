@@ -16,14 +16,14 @@ export const Anchor = Schema.Struct({
 export type Anchor = typeof Anchor.Type
 
 /** Something that the reader unfolded, such as the steps of a turn: the turn, and its name there. */
-const Fold = Schema.Struct({ turn: Schema.Finite, name: Schema.String })
+export const Fold = Schema.Struct({ turn: Schema.Finite, name: Schema.String })
 export type Fold = typeof Fold.Type
 /** How many of them a conversation keeps, about 5 kB. */
 export const mostFolds = 100
 const isFold = ({ turn, name }: Fold) => (other: Fold) => other.turn === turn && other.name === name
-export const isOpen = (folds: ReadonlyArray<Fold> = [], fold: Fold) => folds.some(isFold(fold))
+export const isOpen = (folds: ReadonlyArray<Fold>, fold: Fold) => folds.some(isFold(fold))
 /** What is unfolded once `fold` opened or closed. Past the most, the one opened longest ago goes. */
-export const foldsAfter = (folds: ReadonlyArray<Fold> = [], fold: Fold, open: boolean): ReadonlyArray<Fold> => {
+export const foldsAfter = (folds: ReadonlyArray<Fold>, fold: Fold, open: boolean): ReadonlyArray<Fold> => {
   const others = folds.filter((other) => !isFold(fold)(other))
   return open ? [...others, fold].slice(-mostFolds) : others
 }
@@ -36,8 +36,6 @@ export const Left = Schema.Struct({
   read: Schema.Finite,
   /** The links to a turn that were followed already, by their entry in the browser's history. */
   links: Schema.Array(Schema.String),
-  /** What they had unfolded, in every turn. A place counts its height, so it is unfolded again first. */
-  folds: Schema.optional(Schema.Array(Fold)),
 })
 export type Left = typeof Left.Type
 export const nowhere: Left = { read: 0, links: [] }

@@ -33,7 +33,7 @@ it("is used only through its entry", () => {
 
 // A screen that needs one of these takes the library's part, or gives the library what it lacks.
 it("is where the headless controls get their looks", () => {
-  const wrapped = /from "@adeptus\/ui\/(?:button|field|input|dialog|alert-dialog|drawer|tooltip|hover-card)"/
+  const wrapped = /from "@adeptus\/ui\/(?:button|field|input|dialog|alert-dialog|drawer|tooltip|hover-card|collapsible)"/
   const around = files("src").filter((file) => !file.startsWith("src/design/") && file.endsWith(".ts"))
   expect(around).toEqual(expect.arrayContaining(["src/app.ts", "src/screens/thread/thread.ts"]))
   expect(around.filter((file) => wrapped.test(readFileSync(file, "utf8")))).toEqual([])
@@ -89,9 +89,10 @@ it.effect("keys every control by its id, unless the screen gives a key", () => E
     Drawer(ui, { id: "drawer", title: "Crew", look: "side", open: false, onOpenChange: nothing, content: () => [ui.el("p", {})] }),
     Tooltip(ui, { ...float, words: [ui.el("p", {})], content: [ui.el("p", {})], id: "tooltip", anchor: "a", host: "host", end: [ui.el("p", {})] }),
     HoverCard<never, never, never>(ui, { ...float, words: [ui.el("p", {})], content: [ui.el("p", {})], id: "card", disabled: false, host: {} }),
+    disclosure(ui, { id: "fold", words: ["2 done"] }, ui.el("p", {})),
     Button(ui, { id: "other", key: "own", text: "Send" })))
   expect(Array.from(text.matchAll(/data-router-key="([^"]+)"/g), ([, key]) => key))
-    .toEqual(["button", "icon", "input", "field", "dialog", "confirm", "drawer", "tooltip", "card", "own"])
+    .toEqual(["button", "icon", "input", "field", "dialog", "confirm", "drawer", "tooltip", "card", "fold", "own"])
 }))
 
 it.effect("names each field, and says what is wrong with it", () => Effect.gen(function* () {
@@ -118,22 +119,49 @@ it.effect("opens dialogs and drawers under their name, and draws none that is cl
   expect(yield* draw(false)).not.toMatch(/In the dialog|Close the crew/)
 }))
 
-it.effect("has menus, tabs, folds and messages that work without JavaScript", () => Effect.gen(function* () {
+it.effect("has menus, tabs and messages that work without JavaScript", () => Effect.gen(function* () {
   const text = yield* html((ui) => ui.el("div", {},
     choices(ui, { look: "flat", text: ["Effort"], group: "Effort" },
       ...["low", "high"].map((value) => choice(ui, { id: "effort", name: "effort", value, chosen: value === "high", label: value, onChoose: nothing }))),
-    disclosure(ui, { words: ["2 done"], open: true }, ui.el("p", {}, "Both")),
-    disclosure(ui, { words: ["Waits"], class: "own", chevron: false }, ui.el("p", {}, "All")),
     tabs(ui, { label: "Views", items: [{ href: "/now", text: "Now", current: true }, { href: "/history", text: "History", current: false }] }),
     notice(ui, ""), notice(ui, "Saved", { tone: "ok" })))
   expect(text).toMatch(/<details[^>]*class="choices"[^>]*><summary/)
   expect(tag(text, 'value="high"')).toMatch(/type="radio".*\schecked/)
   expect(tag(text, 'value="low"')).not.toMatch(/\schecked/)
-  expect(tag(text, 'class="disclosure"')).toMatch(/^<details.*\sopen/)
-  // A line that the screen draws by itself has neither the chevron nor the look of the others.
-  expect(text).toMatch(/<details[^>]*class="own"[^>]*><summary[^>]*>Waits<\/summary><p[^>]*>All/)
   expect(tag(text, 'href="/now"')).toContain('aria-current="true"')
   expect(tag(text, 'href="/history"')).not.toContain("aria-current")
   // It is there before it has something to say, so that a screen reader hears it.
   expect(text.match(/role="status"/g)).toHaveLength(2)
+}))
+
+/** The button of the fold `id`, and what it shows. */
+const foldOf = (text: string, id: string) => ({ button: tag(text, `id="${id}-trigger"`), panel: tag(text, `id="${id}-panel"`) })
+
+it.effect("sends all that is folded away, where the browser's search finds it and a page without JavaScript shows it", () => Effect.gen(function* () {
+  const text = yield* html((ui) => ui.el("form", {},
+    disclosure(ui, { id: "open", words: ["2 done"], open: true }, ui.el("p", {}, "Both")),
+    disclosure(ui, { id: "closed", words: ["3 done"], look: "row", class: "own", head: "group" }, ui.el("p", {}, "All three"))))
+  const [open, closed] = [foldOf(text, "open"), foldOf(text, "closed")]
+  expect(open.button).toContain('aria-expanded="true"')
+  expect(open.panel).not.toContain("hidden")
+  expect(closed.button).toMatch(/^<button.*aria-expanded="false"/)
+  expect(closed.panel).toContain('hidden="until-found"')
+  expect(text.slice(text.indexOf(closed.panel))).toMatch(/^[^>]*><p[^>]*>All three<\/p>/)
+  // It stands in forms too, which it doesn't send.
+  expect(closed.button).toContain('type="button"')
+  expect(closed.button).toContain('class="group"')
+  expect(tag(text, 'class="disclosure own"')).toContain('data-look="row"')
+  // What the last rule of the styles shows is a child of the fold with this attribute.
+  expect(text).toMatch(/<\/button><div[^>]*id="closed-panel"[^>]*>/)
+  expect(readFileSync("src/design/disclosure/disclosure.css", "utf8")).toMatch(/@media \(scripting: none\) \{\s*\.disclosure > \[hidden\] \{ display: block; content-visibility: visible; \}/)
+}))
+
+it.effect("keeps a link in a fold's first line out of its button, which says the whole line", () => Effect.gen(function* () {
+  const text = yield* html((ui) => ui.el("div", {}, disclosure(ui, { id: "waits", over: true, head: "line", words: [ui.el("a", { href: "/helper" }, "Theme types"), " Then stop."] }, ui.el("p", {}, "All"))))
+  const { button } = foldOf(text, "waits")
+  expect(text).toContain(button + "</button>")
+  expect(tag(text, `id="${button.match(/aria-labelledby="([^"]+)"/)?.[1]}"`)).toContain('class="disclosure-over line"')
+  expect(text).toMatch(/<\/button><a[^>]*href="\/helper"[^>]*>Theme types<\/a> Then stop\.<\/div>/)
+  // Such a line has no chevron.
+  expect(text).not.toContain("<svg")
 }))

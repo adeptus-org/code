@@ -110,7 +110,7 @@ export const CrewNow = Page.component(
     const foldSteps = (key: string, steps: ReadonlyArray<PlannedStep>, words: string) => {
       const numbers = steps.flatMap(({ number }) => number ?? [])
       const named = numbers.length === steps.length && isRun(numbers) ? stepNames(numbers) : ""
-      return steps.length === 0 ? [] : [disclosure(ui, { key, look: "row", class: "steps-done", words: [words, ...(named ? [ui.el("small", {}, named[0]!.toUpperCase() + named.slice(1))] : [])] },
+      return steps.length === 0 ? [] : [disclosure(ui, { id: "crew-now-" + key, key, look: "row", class: "steps-done", words: [words, ...(named ? [ui.el("small", {}, named[0]!.toUpperCase() + named.slice(1))] : [])] },
         ui.el("ol", { class: "steps-now" }, ...rows(steps)))]
     }
     const key = (kind: string, words: string) => ui.el("span", {}, ui.svg("svg", { class: "pulse", width: kind === "wait" ? "15" : "3", height: "14", viewBox: `0 0 ${kind === "wait" ? 15 : 3} 14`, "aria-hidden": "true" },

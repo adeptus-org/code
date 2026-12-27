@@ -45,6 +45,7 @@ export const closeTo = (nav: Navigator["Service"], closed: string) => Effect.sus
     : nav.go(closed, { history: "replace" })
 })
 
-/** `href` with one more field. The shell's own fields aren't in the types of its pages. */
-export const withField = (href: string, name: "panel" | "details", value: string) => href + (href.includes("?") ? "&" : "?") + name + "=" + encodeURIComponent(value)
+/** `href` with one more field. The shell's own fields aren't in the types of its pages. And a long thread links to thousands
+ * of steps, so those don't each write the whole address. */
+export const withField = (href: string, name: "panel" | "details" | "step", value: string) => href + (href.includes("?") ? "&" : "?") + name + "=" + encodeURIComponent(value)
 export const panelHref = (href: string, panel: "crew" | "changes") => withField(href, "panel", panel)

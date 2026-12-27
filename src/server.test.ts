@@ -72,7 +72,7 @@ it.effect("follows a message about a helper until that has read it, with a card 
       ["eleven", "Stopping its step to read this"], ["twelve", "Stopping Theme switch to read this"],
     ])
     // What waits for a helper at work lets the other go first.
-    expect(html.slice(html.indexOf('class="later"')).match(/Queued \w+/g)!.slice(0, 2)).toEqual(["Queued two", "Queued one"])
+    expect(html.slice(html.indexOf('class="disclosure later"')).match(/Queued \w+/g)!.slice(0, 2)).toEqual(["Queued two", "Queued one"])
     // The card is under its own message, not at the end of the turn.
     expect(conversation.match(/Words for four|Message (?:four|five)/g)).toEqual(["Message four", "Words for four", "Message five"])
     expect(conversation.match(/Words for \w+/g)).toEqual(["Words for four"])

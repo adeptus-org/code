@@ -90,9 +90,15 @@ export const shell = App.layout({
   path: "/",
   query: () => Route.query(Workspace, {}),
   search: shellSearch,
-  // The tabs' width follows their names, so another font would move them after the first paint.
-  head: (page) => page._tag === "Ready" && page.data.layout === "sides"
-    ? { links: ["Regular", "Medium"].map((weight) => ({ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: `/fonts/allo/Allo-${weight}.woff2` })) } : {},
+  head: (page) => ({
+    // ADEPTUS-WORKAROUND: The first control in a page puts a style sheet before all others, and the browser then lays out all
+    // of the page again. It takes the place of what has its id, so with this one it comes last, which costs nothing.
+    meta: [{ id: "ui-sdk-hidden", name: "ui-sdk-hidden", content: "The controls put their style here" }],
+    // The tabs' width follows their names, so another font would move them after the first paint.
+    ...(page._tag === "Ready" && page.data.layout === "sides" && {
+      links: ["Regular", "Medium"].map((weight) => ({ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: `/fonts/allo/Allo-${weight}.woff2` })),
+    }),
+  }),
   provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Tabs.layer, Dictation.layer, WayBack.layer, TabClick.layer, RightPart.layer, Landmarks.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
   actions: { commit, merge, putAway, closeTabs },

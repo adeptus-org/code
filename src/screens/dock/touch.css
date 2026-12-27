@@ -18,10 +18,10 @@
   .about .helper-chip { height: 24px; }
   .about .helper-chip a { position: relative; }
   .about .helper-chip a::after { position: absolute; inset: -11px; content: ""; }
-  .strip, .later > summary, .later li { padding-inline: 18px; }
-  .later > summary { min-height: 44px; padding-block: 12px; }
+  .strip, .later-line, .later li { padding-inline: 18px; }
+  .later-line { min-height: 44px; padding-block: 12px; }
   .dock:has(.send-when > [open]) { --menu: 256px; }
-  .dock:has(.later[open]) { --opened: clamp(60px, 100cqh - 264px - var(--chip) - var(--menu), 320px); }
+  .dock { --opened: clamp(60px, 100cqh - 264px - var(--chip) - var(--menu), 320px); }
   @container thread (max-height: 536px) {
     .dock:has(.send-when > [open]) :is(.strip, .later) { display: none; }
     .send-when > .choices[open] > .menu { max-height: calc(100cqh - 232px - var(--chip)); }

@@ -26,9 +26,9 @@
 .crew-now[data-long] .steps-now > li { padding: 9px 0; }
 .crew-now[data-long] .step-told { margin-top: 6px; }
 .crew-now[data-long] .step-of > span { color: var(--text3); font-size: 11px; line-height: 16px; }
-.crew-now[data-long] .steps-done > summary { min-height: 40px; }
-.crew-now[data-plan] .steps-done > summary { gap: 28px; }
-.crew-now[data-plan] .steps-done > summary small { margin-left: -4px; }
+.crew-now[data-long] .steps-done > button { min-height: 40px; }
+.crew-now[data-plan] .steps-done > button { gap: 28px; }
+.crew-now[data-plan] .steps-done > button small { margin-left: -4px; }
 /* Beside the step's first line. */
 .step-number { align-self: start; color: var(--text3); font-variant-numeric: tabular-nums; line-height: 20px; }
 .step-of > small { display: block; margin-top: 2px; color: var(--text3); font-size: 11px; line-height: 16px; }
@@ -98,6 +98,6 @@
   .crew-now[data-plan] .steps-now > li { grid-template-columns: 16px minmax(0, 1fr); column-gap: 12px; }
   .crew-now[data-goals] .steps-now .health { grid-row: 4; grid-column: 1; max-width: none; text-align: start; }
   .crew-now[data-plan] .steps-now .health { grid-column: 2; }
-  .crew-now[data-plan] .steps-done > summary { gap: 16px; }
+  .crew-now[data-plan] .steps-done > button { gap: 16px; }
   .goals-box { grid-template-columns: minmax(0, 1fr); }
 }

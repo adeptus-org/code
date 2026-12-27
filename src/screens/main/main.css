@@ -35,11 +35,11 @@
 
 .main-own { margin-bottom: 22px; }
 .main-own:empty { display: none; }
-.main-own summary.main-row { cursor: pointer; list-style: none; }
-.main-own summary.main-row > .octicon { justify-self: center; }
+.main-own button.main-row > .octicon { justify-self: center; }
 .main-own .files, .main-own .commit { margin-left: 24px; }
-/* Its form below has the button then. */
-.own-files[open] > summary .button { visibility: hidden; }
+/* Its form below has the button then. Without JavaScript that always shows. */
+.own-files[data-open] > button .button { visibility: hidden; }
+@media (scripting: none) { .own-files > button .button { visibility: hidden; } }
 
 .main-line { display: flex; align-items: center; gap: 12px; margin: 26px 0 14px; }
 .main-own + .main-line { margin-top: 26px; }
@@ -49,10 +49,10 @@
 .main-line + .main-group { margin-bottom: 8px; }
 .main-folds { padding-top: 6px; border-top: 1px solid var(--line); }
 .main-folds:empty { display: none; }
-.main-folds > .disclosure > summary { display: flex; align-items: center; gap: 7px; padding: 8px 0; border-radius: 5px; cursor: pointer; color: var(--text2); }
-.main-folds > .disclosure > summary > .octicon { flex: none; color: var(--text3); }
-.main-folds > .disclosure > summary > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 20px; }
-.main-folds > .disclosure > ul { padding: 0 0 8px; }
+.main-folds > .disclosure > button { display: flex; align-items: center; gap: 7px; padding: 8px 0; border-radius: 5px; color: var(--text2); }
+.main-folds > .disclosure > button > .octicon { flex: none; color: var(--text3); }
+.main-folds > .disclosure > button > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 20px; }
+.main-folds > .disclosure > div > ul { padding: 0 0 8px; }
 
 @container main-view (max-width: 860px) {
   .main-row { grid-template-columns: 18px minmax(0, 1fr) minmax(0, 1fr) 76px 92px; column-gap: 12px; }

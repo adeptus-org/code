@@ -204,7 +204,7 @@ export const holding = (hold: (id: string | undefined) => Effect.Effect<void>) =
     relatedTarget instanceof Element && !relatedTarget.closest("li[data-helper]") ? hold(undefined) : Effect.void,
   focusin: ({ target }: Event) => Effect.suspend(() => {
     if (!(target instanceof HTMLElement) || !target.matches(":focus-visible")) return Effect.void
-    return hold(target.closest("details, [data-done]") ? undefined : target.closest<HTMLElement>("li[data-helper]")?.dataset.helper)
+    return hold(target.closest(".disclosure, [data-done]") ? undefined : target.closest<HTMLElement>("li[data-helper]")?.dataset.helper)
   }),
 })
 

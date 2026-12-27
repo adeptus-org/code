@@ -1,7 +1,6 @@
-import { Effect } from "effect"
 import { Page } from "@adeptus/core/web"
 import { tokenWords, took } from "../../model/groups"
-import { buttonLink, disclosure, icon } from "../../design"
+import { buttonLink, icon } from "../../design"
 import { editsOf, isRefused, type Step, stepsSentence } from "../../model/step"
 import type { Pane, ReadThread, Status } from "../../model/turn"
 import { Effort, type Mode, providerOf, type ThreadState } from "../../model/threads"
@@ -9,7 +8,8 @@ import { effortLabel, modeLabel, modelName } from "../composer/models"
 import { counted, fileName } from "../parts/files"
 import { seconds } from "../parts/times"
 import { linked } from "../parts/words"
-import { panes, problem, stateOf } from "./panes"
+import { turnFold, type TurnPart } from "../place/folds"
+import { newestPart, panes, problem, stateOf } from "./panes"
 
 /** What a turn ran on and what it took. It shows with the opened steps. */
 const turnFacts = ({ model, mode, effort, status }: { readonly model: string; readonly mode: Mode; readonly effort: Effort | undefined; readonly status: Status }) => {
@@ -63,27 +63,11 @@ const StepRow = Page.component({ uses: {} }, ({ step, end, href, current }: {
   )
 })
 
-/** Tells whether the list is unfolded once the page is in a browser. */
-const tellFold = Page.ref<HTMLDetailsElement, { readonly tell: (unfolded: boolean) => Effect.Effect<void> }>()((fold, { tell }) => Effect.suspend(() => tell(fold.open)))
-
-/** The list of a turn's steps, below their sentence. Each step of a turn that runs draws the whole list again, so
- * while it is folded it has no rows then. The server draws them always, for a page without JavaScript. */
-const StepList = Page.component(
-  { state: () => true },
-  ({ steps, total, links, over, words, facts }: { readonly steps: ReadonlyArray<Step>; readonly total: number; readonly links: StepLinks; readonly over: boolean; readonly words: ReadonlyArray<Page.TemplateNode>; readonly facts: string | undefined }, _services, ui) =>
-    disclosure(ui, { look: "line", class: "trace", words, ...(!over && { attrs: { ref: tellFold({ tell: ui.state.set }), on: {
-      // The rows are there before it unfolds, so that the conversation knows how high it is by then.
-      click: () => ui.state.set(true),
-      toggle: ({ currentTarget }: Event) => ui.state.set((currentTarget as HTMLDetailsElement).open),
-    } } }) },
-      ui.el("ol", { class: "steps" }, ...(over || ui.state.value ? steps.map((step) => StepRow(ui, { key: step.id, step, end: step.ended ?? total, href: links.href, current: links.open === step.id })) : [])),
-      ...(facts === undefined ? [] : [ui.el("p", { class: "turn-facts" }, facts)])),
-)
-
 /** A turn's steps in one sentence, which opens to the list, and the files it edited. The code itself
  * is a tap away, in each step and in Changes, so it never buries the answer. */
 export const drawTrace = (
   ui: Page.TemplateUI,
+  at: TurnPart,
   { steps, status, elapsed, ...ran }: { readonly steps: ReadonlyArray<Step>; readonly status: Status; readonly elapsed: number; readonly model: string; readonly mode: Mode; readonly effort?: Effort | undefined },
   links: StepLinks,
   /** How the turn went, when something else on the page says that. */
@@ -104,12 +88,15 @@ export const drawTrace = (
   const chips = [...edits].map(([path, { step, added, removed }]) =>
     ui.el("li", { key: path }, buttonLink(ui, { look: "chip", href: links.href(step), icon: "fileDiff", text: [fileName(ui, path), ...counted(ui, added, removed)], attrs: { title: path } })))
   return ui.el("div", { class: "turn-tools", "data-status": status._tag },
-    ...(steps.length ? [StepList(ui, { key: steps[0]!.id, steps, total, links, over, facts: goesOn ? undefined : turnFacts({ ...ran, effort: ran.effort, status }),
-      words: [ui.el("span", {}, stepsSentence(steps)), ...(over || goesOn || from > 0 ? [ui.el("small", {}, took((to ?? elapsed) - from))] : [])] })] : []),
+    // Each step of a turn that runs draws the whole list again, so while it is folded it has no rows then.
+    ...(steps.length ? [turnFold(ui, { at, kind: "steps", class: "trace", lazy: !over,
+      words: [ui.el("span", {}, stepsSentence(steps)), ...(over || goesOn || from > 0 ? [ui.el("small", {}, took((to ?? elapsed) - from))] : [])],
+      content: (drawn) => [
+        ui.el("ol", { class: "steps" }, ...(drawn ? steps.map((step) => StepRow(ui, { key: step.id, step, end: step.ended ?? total, href: links.href, current: links.open === step.id })) : [])),
+        ...(goesOn ? [] : [ui.el("p", { class: "turn-facts" }, turnFacts({ ...ran, effort: ran.effort, status }))])] })] : []),
     // A few files show at once. More would push the answer away.
     ...(chips.length === 0 ? [] : chips.length <= 3 ? [ui.el("ul", { class: "chips", key: "edits" }, ...chips)]
-      : [disclosure(ui, { key: "edits", look: "line", class: "trace", words: [ui.el("span", {}, `${chips.length} files changed`)] },
-        ui.el("ul", { class: "chips" }, ...chips))]),
+      : [turnFold(ui, { at, kind: "edits", class: "trace", words: [ui.el("span", {}, `${chips.length} files changed`)], content: () => [ui.el("ul", { class: "chips" }, ...chips)] })]),
     ...said)
 }
 
@@ -120,7 +107,7 @@ export const drawCut = (ui: Page.TemplateUI, steps: ReadonlyArray<Step>) => step
 /** The newest turn's steps. The dock says why it failed. `crewed` in a helper, the end of its thread says
  * who stopped it instead. */
 export const Trace = Page.component(
-  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ steps: turns[pane].of(log).steps, said: turns[pane].of(log).said, status: turns[pane].of(log).status, elapsed: turns[pane].of(log).elapsed, model: turns[pane].of(log).model, mode: turns[pane].of(log).mode, effort: turns[pane].of(log).effort }) },
-  ({ crewed, log: _log, ...links }: StepLinks & { readonly crewed: boolean; readonly log: ReadThread["log"] }, _services, ui, { said, steps, ...turn }) =>
-    drawTrace(ui, { ...turn, steps: steps.slice(said.at(-1)?.steps ?? 0) }, links, crewed ? "stopped" : "failed", { from: said.at(-1)?.at ?? 0 }),
+  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ history: turns[pane].of(log).history, steps: turns[pane].of(log).steps, said: turns[pane].of(log).said, status: turns[pane].of(log).status, elapsed: turns[pane].of(log).elapsed, model: turns[pane].of(log).model, mode: turns[pane].of(log).mode, effort: turns[pane].of(log).effort }) },
+  ({ crewed, log, ...links }: StepLinks & { readonly crewed: boolean; readonly log: ReadThread["log"] }, _services, ui, { history, said, steps, ...turn }) =>
+    drawTrace(ui, newestPart(links.pane, log, history, said), { ...turn, steps: steps.slice(said.at(-1)?.steps ?? 0) }, links, crewed ? "stopped" : "failed", { from: said.at(-1)?.at ?? 0 }),
 )

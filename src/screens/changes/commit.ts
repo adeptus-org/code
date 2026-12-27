@@ -62,7 +62,7 @@ export const SharedFiles = Page.component(
   ({ at, files, checkout, intent, phone }: { readonly at: PanelPlace; readonly files: ReadonlyArray<FileChange>; readonly checkout: Place; readonly intent: Intent<"commit">; readonly phone?: boolean | undefined }, _services, ui, { run }) => {
     const Commit = at === "panel" ? PanelCommit : DrawerCommit
     return ui.el("div", { class: "shared", ...ui.state.value.around },
-      files.length ? disclosure(ui, { key: "files", look: "row", words: [ui.el("span", {}, sharedWords(files.length, checkout))], open: run._tag !== "Idle" && run._tag !== "Succeeded" },
+      files.length ? disclosure(ui, { id: at + "-shared", key: "files", look: "row", words: [ui.el("span", {}, sharedWords(files.length, checkout))], open: run._tag !== "Idle" && run._tag !== "Succeeded" },
         fileList(ui, at, files), Commit(ui, { intent, checkout, files: files.length, phone }))
       : run._tag === "Succeeded" ? ui.el("p", { key: "said", ref: ui.state.value.parts.ref(), class: "notice", role: "status", "data-tone": "ok", tabindex: "-1" }, committed(run.result, checkout)) : "")
   },

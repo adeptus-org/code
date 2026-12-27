@@ -1,7 +1,8 @@
 import { Effect, Match } from "effect"
 import { withBack } from "../../model/limits"
-import { backgroundCommands, type Exchange, type Pane, SideTurn, type Status, Turn, type TurnReader } from "../../model/turn"
+import { backgroundCommands, type Exchange, type Pane, type ReadThread, SideTurn, type Status, Turn, type TurnReader } from "../../model/turn"
 import type { ThreadState } from "../../model/threads"
+import type { TurnPart } from "../place/folds"
 
 /** A thread page's two turns: its own, and the one opened beside it. A component follows
  * the one its `pane` prop names. */
@@ -32,5 +33,9 @@ export const legsOf = ({ steps, reply, said }: Pick<Exchange, "steps" | "reply" 
     const words = reply.slice(before?.parts ?? 0, next?.parts)
     return { said: before, from: before?.at ?? 0, to: next?.at, steps: steps.slice(before?.steps ?? 0, next?.steps), ...(before ? { answer: words[0], reply: words.slice(1) } : { answer: undefined, reply: words }) }
   })
+
+/** Where the last part of the newest turn stands. */
+export const newestPart = (pane: Pane, log: ReadThread["log"], history: ReadonlyArray<Exchange>, said: Exchange["said"]): TurnPart =>
+  ({ pane, thread: log?.id ?? "", turn: history.length + 1, part: said.length })
 
 export const turnIn = (pane: Pane): Effect.Effect<TurnReader, never, Turn | SideTurn> => panes[pane]

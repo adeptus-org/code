@@ -18,7 +18,7 @@ button.file > .octicon, .file-mark { flex: none; color: var(--text3); }
 .helper-changes > .counts { display: flex; gap: 5px; font: 11px/16px var(--mono); }
 /* What belongs to no helper stands apart from what does. */
 .shared { margin-top: 8px; }
-.shared > .disclosure > summary { padding: 8px 10px; }
+.shared > .disclosure > button { padding: 8px 10px; }
 .shared .commit { margin: 4px -10px 0; }
 .shared > .notice { padding: 12px 10px; }
 

@@ -1,11 +1,12 @@
 import { Effect } from "effect"
 import { Page } from "@adeptus/core/web"
-import { disclosure, type Held, IconButton } from "../../design"
+import { type Held, IconButton } from "../../design"
 import { markdown } from "../../model/markdown"
 import type { Pane, ReadThread } from "../../model/turn"
 import { type Landmark, Landmarks } from "../parts/landmarks"
 import { sentAt } from "../parts/times"
-import { panes } from "./panes"
+import { turnFold, type TurnPart } from "../place/folds"
+import { newestPart, panes } from "./panes"
 
 /** The agent's first words after a message that it read in the middle of a turn. They stay right under it. */
 export const drawAnswer = (ui: Page.TemplateUI, answer: string | undefined, held?: ReturnType<Held["ref"]>) =>
@@ -13,7 +14,7 @@ export const drawAnswer = (ui: Page.TemplateUI, answer: string | undefined, held
 
 // No aria-live on a reply: it would re-announce it on every token. The progress line
 // announces when the turn ends, and aria-busy tells readers the reply is still coming.
-export const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, busy: boolean, goesOn = false, held?: ReturnType<Held["ref"]>) => {
+export const drawReply = (ui: Page.TemplateUI, at: TurnPart, reply: ReadonlyArray<string>, busy: boolean, goesOn = false, held?: ReturnType<Held["ref"]>) => {
   // Once the turn ends, what the agent said on the way folds away. The answer starts at its longest
   // part, so one followed by a last tool call and a closing line still shows.
   // With `goesOn` it is only what was said between two messages, so all of it folds.
@@ -24,15 +25,15 @@ export const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, bus
   return ui.el(
     "div",
     { class: "reply", ...(held && { ref: held }), "aria-busy": busy ? "true" : "false" },
-    ...(notes.length ? [disclosure(ui, { look: "line", class: "notes", words: [`${notes.length} ${notes.length === 1 ? "note" : "notes"} while working`] }, ...notes)] : []),
+    ...(notes.length ? [turnFold(ui, { at, kind: "notes", class: "notes", words: [`${notes.length} ${notes.length === 1 ? "note" : "notes"} while working`], content: () => notes })] : []),
     ...parts.slice(answer),
   )
 }
 
 export const Reply = Page.component(
-  { uses: { ...panes, landmarks: Landmarks }, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ reply: turns[pane].of(log).reply, said: turns[pane].of(log).said, status: turns[pane].of(log).status }) },
-  ({ pane }: { readonly pane: Pane; readonly log: ReadThread["log"] }, { landmarks }, ui, { reply, said, status }) =>
-    drawReply(ui, said.length ? reply.slice(said.at(-1)!.parts + 1) : reply, status._tag === "Running" || status._tag === "Connecting", false, landmarks.ref(`reply ${pane}` satisfies Landmark)),
+  { uses: { ...panes, landmarks: Landmarks }, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ history: turns[pane].of(log).history, reply: turns[pane].of(log).reply, said: turns[pane].of(log).said, status: turns[pane].of(log).status }) },
+  ({ pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }, { landmarks }, ui, { history, reply, said, status }) =>
+    drawReply(ui, newestPart(pane, log, history, said), said.length ? reply.slice(said.at(-1)!.parts + 1) : reply, status._tag === "Running" || status._tag === "Connecting", false, landmarks.ref(`reply ${pane}` satisfies Landmark)),
 )
 
 /** The same in the newest turn, for the last message that was read. */

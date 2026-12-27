@@ -25,6 +25,7 @@ import { rememberPair } from "../parts/pair"
 import { sidePanelHead } from "../parts/side-panel"
 import { crewStill, leadOf } from "../parts/standing"
 import { plural, titleOf } from "../parts/words"
+import { Folds } from "../place/folds"
 import { conversation } from "../place/follow"
 import { everyThread } from "../sidebar/threads"
 import { paneSection } from "./focus"
@@ -68,7 +69,7 @@ export const threadPage = Page.define({
   search: threadSearch,
   query: ({ params, search }: QueryContext<{ readonly id: string }, { readonly with?: string; readonly step?: string }>) =>
     Route.query(Opened, { id: params.id, with: search.with, step: search.step }),
-  provides: Layer.mergeAll(Turn.layer, SideTurn.layer, Picks.layer, Drafts.layer),
+  provides: Layer.mergeAll(Turn.layer, SideTurn.layer, Picks.layer, Drafts.layer, Folds.layer),
   // A new name shows at once, and goes back if the server refuses it.
   actions: ({ action }) => ({
     reply: action({ ...reply }),
@@ -128,7 +129,7 @@ export const threadPage = Page.define({
     const tabs = { now: page.hrefSelf({ search: { with: side, panel: "now", about } }), history: page.hrefSelf({ search: { with: side, panel: "history", about } }), ...(sides && { changes: page.hrefSelf({ search: { with: side, panel: "changes", about } }), ...(jobs && { crew: crewHref }) }) }
     // Closing the thread beside also closes its step, if one is open.
     const alone = page.hrefSelf({ search: { panel: !sides || panel === "crew" ? panel : crew || jobs ? "now" : "changes", about } })
-    const links = (pane: Pane): StepLinks => ({ pane, href: (step) => page.hrefSelf({ search: { ...keep, step } }), open: page.search.step })
+    const links = (pane: Pane): StepLinks => ({ pane, href: (step) => withField(closed, "step", step), open: page.search.step })
     const dock = { answer: page.intent("answer"), retry: page.intent("retry"), about, address }
     const part = !sides || side !== undefined || panel === "changes" ? undefined : panel === "crew" && jobs ? "crew" as const : crew ? view ?? "now" : jobs ? "now" as const : undefined
     const { data } = page

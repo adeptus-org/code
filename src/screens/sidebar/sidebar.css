@@ -24,8 +24,8 @@
 .group small { font-size: inherit; font-weight: 400; }
 .group a { display: flex; align-items: center; align-self: stretch; text-decoration: none; }
 .group a:hover { color: var(--text2); text-decoration: underline; }
-summary.group { margin-top: 8px; border-radius: var(--inner); }
-summary.group:hover { color: var(--text2); }
+button.group { margin-top: 8px; border-radius: var(--inner); }
+button.group:hover { color: var(--text2); }
 
 .row { display: flex; align-items: center; border-radius: var(--inner); }
 .row:hover, .row:has([aria-current="page"]) { background: var(--raised); }

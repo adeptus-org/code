@@ -78,7 +78,7 @@ const OwnRow = Page.component(
   { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(commit) }), state: () => followFocus() },
   ({ files, checkout, intent }: { readonly files: ReadonlyArray<FileChange>; readonly checkout: Place; readonly intent: Intent<"commit"> }, _services, ui, { run }) =>
     ui.el("section", { class: "main-own", ...ui.state.value.around },
-      files.length ? disclosure(ui, { key: "files", class: "own-files", head: "main-row", open: run._tag !== "Idle" && run._tag !== "Succeeded", words: [
+      files.length ? disclosure(ui, { id: "main-own-files", key: "files", class: "own-files", head: "main-row", open: run._tag !== "Idle" && run._tag !== "Succeeded", words: [
           ui.el("span", { class: "words" }, ui.el("span", { class: "title" }, "Your changes in the main folder"), ui.el("small", {}, plural(files.length, "file"))),
           ui.el("span", { class: "words" }, ui.el("span", { class: "state" }, "Not committed"), ui.el("small", {}, checkout.branch === undefined ? "On no branch" : "On " + checkout.branch)),
           ui.el("span", { class: "counts" }, ...changeCount(ui, files)),
@@ -117,10 +117,10 @@ const MainScreen = Page.component(
       ...(view.today.length === 0 ? [] : [ui.el("section", { key: "today", class: "main-group", "aria-labelledby": "main-today" },
         ui.el("h2", { id: "main-today" }, `On ${main} today `, ui.el("small", {}, String(view.today.length))), landedRows(view.today))]),
       ui.el("div", { class: "main-folds" },
-        ...view.days.map(({ name, words, rows }) => disclosure(ui, { key: name, words: [name, ui.el("small", {}, words)] }, landedRows(rows))),
-        ...(view.none.length === 0 ? [] : [disclosure(ui, { key: "none", words: ["Finished without changes", ui.el("small", {}, firstOf(view.none))] },
+        ...view.days.map(({ name, words, rows }) => disclosure(ui, { id: "main-day-" + name.replaceAll(" ", "-"), key: name, words: [name, ui.el("small", {}, words)] }, landedRows(rows))),
+        ...(view.none.length === 0 ? [] : [disclosure(ui, { id: "main-none", key: "none", words: ["Finished without changes", ui.el("small", {}, firstOf(view.none))] },
           ui.el("ul", {}, ...view.none.map(({ id, title }) => ui.el("li", { key: id, class: "main-row landed" }, ui.el("span", { class: "mark" }, mainMark(ui, "done")), ui.el("a", { class: "title", href: threadHref(id) }, titleOf(title))))))]),
-        ...(view.away.length === 0 ? [] : [disclosure(ui, { key: "away", words: [`${view.away.length} put away`] },
+        ...(view.away.length === 0 ? [] : [disclosure(ui, { id: "main-away", key: "away", words: [`${view.away.length} put away`] },
           ui.el("ul", {}, ...view.away.map(({ thread: { id, title, conversation }, lines }) => ui.el("li", { key: id, class: "main-row landed" }, ui.el("span", { class: "mark" }, mainMark(ui, "point")),
             ui.el("a", { class: "title", href: threadHref(id) }, titleOf(title)), ui.el("span", { class: "pieces" }, conversation?.branch ?? ""), lineCounts(ui, lines),
             ui.el("span", { class: "does" }, awayForm(ui, "back-" + id, id, "back", away, Button(ui, { id: "take-back-" + id, submit: true, look: "flat", text: "Take back", attrs: { ...away, "aria-label": "Take back " + titleOf(title) } })))))))])))
