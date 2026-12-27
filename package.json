@@ -11,7 +11,7 @@
     "build": "vp build",
     "preview": "vp preview",
     "typecheck": "adeptus sync && tsc --noEmit",
-    "lint": "vp lint",
+    "lint": "effect-tsgo vp lint",
     "test": "vp test run",
     "fixture": "node scripts/fixture.mjs",
     "start": "node dist/server/start.mjs",
@@ -32,6 +32,7 @@
   },
   "devDependencies": {
     "@adeptus/devtools": "0.8.3",
+    "@effect/tsgo": "0.78.0",
     "@effect/vitest": "4.2.1",
     "@types/node": "^24.12.0",
     "typescript": "7.0.2",

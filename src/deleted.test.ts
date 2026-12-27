@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
-import { drawing, find, hold, paneOf, run, textOf, type Drawn } from "./testing/page.fake"
+import { drawing, find, hold, mounting, paneOf, run, textOf, type Drawn } from "./testing/page.fake"
 import type { Layout } from "./model/threads"
 import { fakeThreads, panes, thread } from "./testing/threads.fake"
 
@@ -21,7 +21,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
       for (const [name, id] of [["main", "a1"], ["side", "b2"]] as const) {
         removed.clear()
         const open = yield* draw(pair)
-        const [body, box, focus, mounted] = [{}, { isConnected: true, closest: () => null }, vi.fn(), new AbortController()]
+        const [body, box, focus, mounted] = [{}, { isConnected: true, closest: () => null }, vi.fn(), yield* mounting]
         const doc = Object.assign(new EventTarget(), { body, activeElement: box as object })
         yield* run(paneOf(open, name), Object.assign(new EventTarget(), { ownerDocument: doc, contains: (node: unknown) => node === box }), mounted.signal)
 
@@ -29,12 +29,12 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         removed.add(id)
         box.isConnected = false
         doc.activeElement = body
-        mounted.abort()
+        yield* mounted.left
         const gone = yield* draw(pair, open)
         expect(find(paneOf(gone, name), (node) => /^h[12]$/.test(node.tag))).toMatchObject({ attributes: { tabindex: "-1" } })
-        const missing = new AbortController()
-        yield* hold(find(paneOf(gone, name), (node) => /^h[12]$/.test(node.tag))!, { isConnected: true, focus }, missing.signal)
-        yield* run(noticeOf(gone, name), { ownerDocument: doc }, missing.signal)
+        const missing = yield* Effect.abortSignal
+        yield* hold(find(paneOf(gone, name), (node) => /^h[12]$/.test(node.tag))!, { isConnected: true, focus }, missing)
+        yield* run(noticeOf(gone, name), { ownerDocument: doc }, missing)
         expect(focus).toHaveBeenCalledTimes(1)
 
         let page = gone
@@ -48,7 +48,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
       const link = "/t/a1?with=never"
       removed.clear()
       const wrong = yield* draw(link)
-      yield* run(noticeOf(wrong, "side"), { ownerDocument: { body: {} } }, new AbortController().signal)
+      yield* run(noticeOf(wrong, "side"), { ownerDocument: { body: {} } }, yield* Effect.abortSignal)
       expect(said(yield* draw(link, wrong), "side")).toBe("This thread was deleted or the link is incorrect.")
     }).pipe(Effect.provide(panes)),
   )

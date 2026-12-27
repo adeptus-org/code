@@ -1,7 +1,7 @@
 import { Match, Option, Schema } from "effect"
 
 /** The lines that an edit changed, by file. */
-const Edits = Schema.optional(Schema.Array(Schema.Struct({ path: Schema.String, added: Schema.Number, removed: Schema.Number })))
+const Edits = Schema.optional(Schema.Array(Schema.Struct({ path: Schema.String, added: Schema.Finite, removed: Schema.Finite })))
 /** What a list of steps shows of a call. */
 export const Called = Schema.Struct({ kind: Schema.String, server: Schema.optional(Schema.String), label: Schema.String,
   /** The file it reads or changes. */
@@ -12,15 +12,15 @@ export const Called = Schema.Struct({ kind: Schema.String, server: Schema.option
 })
 /** What it shows of the tool's answer: how many numbered lines it has, whether more were cut off, whether the server
  * refused the call, and what an edit changed, when only the answer tells. */
-export const Answered = Schema.Struct({ lines: Schema.optional(Schema.Number), more: Schema.optional(Schema.Boolean), refused: Schema.optional(Schema.Boolean), edits: Edits })
+export const Answered = Schema.Struct({ lines: Schema.optional(Schema.Finite), more: Schema.optional(Schema.Boolean), refused: Schema.optional(Schema.Boolean), edits: Edits })
 
 const stepFields = {
   id: Schema.String,
   name: Schema.String,
   /** Seconds since the turn started when the tool was called. */
-  at: Schema.Number,
+  at: Schema.Finite,
   /** Seconds since the turn started when the tool reported back, or the turn ended. */
-  ended: Schema.optional(Schema.Number),
+  ended: Schema.optional(Schema.Finite),
   state: Schema.Literals(["running", "done", "failed"]),
 }
 /** A tool call as the page lists it. */

@@ -3,6 +3,7 @@ import { TestClock } from "effect/testing"
 import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { Turn } from "../../model/turn"
+import { mounting } from "../../testing/page.fake"
 import { panes, thread } from "../../testing/threads.fake"
 import { paneFocus } from "./focus"
 import { noticeFor } from "./missing"
@@ -29,15 +30,15 @@ it.effect("recovers a deleted pane's draft and moves only the focus its removal 
         ownerDocument: doc,
         contains: (node: unknown) => node === field,
       }) as unknown as HTMLElement
-      const controller = new AbortController()
+      const mounted = yield* mounting
       const { on, track } = paneFocus()
       for (const [name, hears] of Object.entries(on)) pane.addEventListener(name, hears as (event: Event) => void)
-      track(pane, turn, controller.signal)
+      track(pane, turn, mounted.signal)
       doc.activeElement = location === "other pane" ? {} : body
       pane.dispatchEvent(new Event("focusout"))
       if (location === "blurred") yield* Effect.yieldNow
       field.isConnected = false
-      controller.abort()
+      yield* mounted.left
       expect(yield* noticeFor(turn, "a1", doc as unknown as Document, () => ({ focus }))).toEqual({ deleted: true, draft: "Keep this draft" })
       expect(focus).toHaveBeenCalledTimes(location === "composer" ? 1 : 0)
     }

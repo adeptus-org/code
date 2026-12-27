@@ -262,7 +262,7 @@ live("starts a job of the person's own with their words, holds the merge for it,
     const crew = CrewId.make(lead)
     const jobs = Effect.map(person.CrewJobs.get(crew), (known) => known!.jobs.slice(3))
     const words = { name: " Design  check ", does: "Compare each screen.\r\n\r\n- In \"dark\" too", may: "read", starts: "builders" } as const
-    expect(yield* Effect.flip(person.SaveJob({ crew, ...words, name: "TESTER", does: " ", model: "commander" }))).toMatchObject({ name: "This crew already has a job called Tester.", does: expect.stringContaining("Say what the job does") })
+    expect(yield* Effect.flip(person.SaveJob({ crew, ...words, name: "TESTER", does: " ", model: "commander" }))).toMatchObject({ aboutName: "This crew already has a job called Tester.", aboutDoes: expect.stringContaining("Say what the job does") })
     yield* person.SaveJob({ crew, ...words, model: "haiku", effort: "low" })
     yield* person.SaveJob({ crew, name: "Changelog", does: "Write it down.", may: "change", starts: "merge", model: "commander" })
     yield* person.SaveJob({ crew, name: "Licenses", does: "Add the headers.", may: "change", starts: "merge", model: "commander" })

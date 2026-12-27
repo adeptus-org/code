@@ -1,5 +1,5 @@
 import { isAbsolute, join, sep } from "node:path"
-import { Cache, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Layer, Match, Option, Schedule, Schema, Scope, Semaphore, Stream, SubscriptionRef, type PlatformError } from "effect"
+import { Cache, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Layer, Match, Option, Schedule, Schema, Scope, Semaphore, Stream, SubscriptionRef, type PlatformError } from "effect"
 import { Accounts } from "../agents/accounts.server"
 import { clip, toolsFor } from "../agents/agent.server"
 import { claudeBrowser } from "../agents/browser.server"
@@ -182,7 +182,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
           )
     /** When a thread's file was last read and written. */
     const timesOf = (file: string) => Effect.map(files.stat(file), ({ atime, mtime }) => {
-      const written = Option.getOrElse(mtime, () => new Date(0))
+      const written = Option.getOrElse(mtime, () => DateTime.toDateUtc(DateTime.makeUnsafe(0)))
       return { atime: Option.getOrElse(atime, () => written), mtime: written }
     })
     /** Adds one entry to thread `id`'s file. Appends run in order, as the turn reports them. */
@@ -256,7 +256,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
 
     /** The plans that ran out. A restart forgets none. */
     let outs: Limits = dir === undefined ? [] : yield* files.readFileString(join(dir, limitsFile)).pipe(
-      Effect.map((text) => Option.getOrElse(Schema.decodeUnknownOption(LimitsFile)(text), (): Limits => [])), Effect.orElseSucceed((): Limits => []))
+      Effect.map((text) => Option.getOrElse(Schema.decodeOption(LimitsFile)(text), (): Limits => [])), Effect.orElseSucceed((): Limits => []))
     const keepOuts = (next: Limits) => Effect.suspend(() => {
       if (next.length === outs.length && next.every((limit) => outs.includes(limit))) return Effect.void
       outs = next
@@ -817,7 +817,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
      * come, then news of helpers in trouble. */
     const news = (id: string, run: Run) => Effect.flatMap(outNow(run), (out) => out ? Effect.succeedNone : newsOf(id, run))
     const newsOf = (id: string, run: Run) => [goOnTurn, keptTurn, fixTurn, stopTurn, delivery, checkTurn, lineTurn, failsAsked, dueTurn, unansweredTurn, noticeTurn].reduce<Effect.Effect<Option.Option<Request>, string>>(
-      (before, next) => Effect.flatMap(before, (found) => Option.isSome(found) ? Effect.succeed(found) : next(id, run)), Effect.succeedNone)
+      (before, next) => Effect.filterOrElse(before, Option.isSome, () => next(id, run)), Effect.succeedNone)
 
     /** Whether a helper still has work to do, also when it rests until an answer comes or its plan is back. */
     const hasWork = (run: Run, log: Log) => run.claimed === true || run.halting !== undefined || stateOf(log) === "running" || isParked(log.entries) || isBack(log.entries) ||
@@ -971,7 +971,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       })
     }, (work) => Effect.ignore(Effect.uninterruptible(work)))
 
-    /** Write the prompt before acknowledging a start. The returned work owns the CLI, not the request. */
+    /** Write the prompt before acknowledging a start. The returned `turn` owns the CLI, not the request. */
     const prepare = Effect.fn("Turns.prepare")(function* (id: string, run: Run, request: Request) {
       const { readers } = run
       const { prompt, choice, hops, senders, forwarded = false, from, parent, results, notices, stops, decision, approved, queued, about, unready, line, due, gated, resumes, anyway, again = false } = request
@@ -1002,10 +1002,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const forgotten = Effect.gen(function* () {
         while (true) {
           yield* until(false)
-          const idle = yield* Effect.raceFirst(
-            Effect.as(Effect.sleep(idleAfter), true),
-            Effect.as(until(true), false),
-          )
+          const idle = yield* Effect.as(until(true), false).pipe(Effect.timeoutOrElse({ duration: idleAfter, orElse: () => Effect.succeed(true) }))
           const { entries } = yield* SubscriptionRef.get(log)
           if (idle && !parent && !entries.some(({ event }) => event._tag === "child")) return
         }
@@ -1110,7 +1107,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       }))
       const work = Effect.matchEffect(opened, {
         onFailure: (reason) => append(id, run, { _tag: "failed", reason }),
-        onSuccess: (notes) => Effect.flatMap(into ? worktrees!.conversations!.home(place, into, home && branchOf(id)) : Effect.succeed(undefined), Effect.fnUntraced(function* (around) {
+        onSuccess: (notes) => Effect.flatMap(into ? worktrees!.conversations!.home(place, into, home && branchOf(id)) : Effect.undefined, Effect.fnUntraced(function* (around) {
           // They can change a page, so a plan has none. A builder with a worktree of its own has no port for them.
           run.devtools = !messages || choice.mode === "plan" ? undefined : around?.devtools ?? (home === undefined && !into ? yield* Effect.provideService(devtoolsOf(cwd), FileSystem.FileSystem, files) : undefined)
           yield* Stream.runForEach(streamOf(continuation(before, provider, [...notes, ...crewNote, ...named, prompt].join("\n\n"), resumes?.restart), around).pipe(Stream.provideService(Mail, mail.box)), hear)
@@ -1120,7 +1117,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const out = lined || !forwarded ? undefined : yield* heldBy({ model: choice.model, anyway })
       const placed = lined ? Effect.andThen(inPlace(leader, id, run), work)
         : out ? append(id, run, ranOut(provider, { ...(out.models && { models: out.models }), ...(out.until !== undefined && { until: out.until }) })) : work
-      return Effect.suspend(() => {
+      const turn = Effect.suspend(() => {
         tokens.set(token, id)
         run.hops = hops
         run.approved = approved
@@ -1140,6 +1137,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
         Effect.ensuring(Effect.ignore(closeBook(id, run, true))),
         Effect.andThen(lined ? Effect.andThen(changed, goOn(leader)) : Effect.void),
       )
+      return { turn }
     })
 
     // ---------------------------------------------------------------- The line
@@ -1300,7 +1298,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const inbox = kept(before, request.from)
       run.inbox = inbox
       const apart = worktrees !== undefined && ((request.worktree ?? promptsOf(before)[0]?.worktree) || (request.conversation ?? conversationIn(before)) !== undefined)
-      const first = yield* prepare(id, run, request)
+      const { turn: first } = yield* prepare(id, run, request)
 
       const following = Effect.gen(function* () {
         if (run.halting || stateOf(yield* current(run)) === "stopped") return Option.none<Request>()
@@ -1324,9 +1322,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
           if (Option.isNone(next)) return
           // Finish recording the next prompt before Stop can interrupt its CLI.
           yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
-            const work = yield* prepare(id, run, next.value)
+            const { turn } = yield* prepare(id, run, next.value)
             yield* changed
-            yield* restore(work)
+            yield* restore(turn)
           }))
         }
       }).pipe(
@@ -1925,7 +1923,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
         log.entries.slice(0, log.over || stateOf(log) === "running" ? undefined : Math.max(0, log.entries.findLastIndex(terminal))).reduce(readOn, unread(id))))
 
     /** What the tool of call `step` of thread `id` was given, and answered. Nothing follows once it is `over`. */
-    const call = (id: string, step: string) => Option.match(find(id), { onNone: () => Effect.succeed(undefined), onSome: (run) => Effect.map(Effect.orDie(current(run)), ({ entries }) => {
+    const call = (id: string, step: string) => Option.match(find(id), { onNone: () => Effect.undefined, onSome: (run) => Effect.map(Effect.orDie(current(run)), ({ entries }) => {
       const at = entries.findIndex(({ event }) => event._tag === "tool" && event.id === step)
       const event = entries[at]?.event
       if (event?._tag !== "tool") return undefined
@@ -2319,7 +2317,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
         Effect.repeat({ until: ({ entries }) => !queuedOf(entries).some(({ id, about }) => about === to && box.isPosted(id)), schedule: Schedule.spaced("10 millis") }),
         Effect.timeoutOption("500 millis"))
       const summaryOf = (id: string) =>
-        Option.match(get(id), { onNone: () => Effect.fail("That thread is not on the server any more."), onSome: (read) => read })
+        Option.getOrElse(get(id), () => Effect.fail("That thread is not on the server any more."))
       const sender = yield* summaryOf(from)
       const receiver = yield* summaryOf(to)
       const { entries: before } = yield* current(runs.get(to)!)
@@ -2402,10 +2400,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
 
     /** The thread whose running turn holds `token`. */
     const caller = (token: string) =>
-      Option.match(Option.fromUndefinedOr(tokens.get(token)), {
-        onNone: () => Effect.fail("This turn has ended, so it can't reach other threads."),
-        onSome: Effect.succeed,
-      })
+      Effect.mapError(Effect.fromNullishOr(tokens.get(token)), () => "This turn has ended, so it can't reach other threads.")
 
     /** What the agent of a running turn, holding `token`, sends to thread `to`. */
     const message = Effect.fn("Turns.message")(function* (token: string, to: string, text: string, needsReply = false, passesOn?: ReadonlyArray<number>) {
@@ -2783,7 +2778,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
         Effect.timeoutOption("2 seconds"),
         Effect.flatMap(Option.match({
           onNone: () => Effect.succeedNone,
-          onSome: () => Effect.map(worktrees === undefined ? work : worktrees.still(work), Option.some),
+          onSome: () => Effect.asSome(worktrees === undefined ? work : worktrees.still(work)),
         })),
         Effect.scoped,
       )

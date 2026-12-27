@@ -5,13 +5,13 @@ import { Effect, Layer, Schema } from "effect"
 export const JarId = Schema.String.pipe(Schema.brand("JarId"))
 export const jar = (id: string) => JarId.make(id)
 
-export class CoinsDropped extends Domain.Event("CoinsDropped", { coins: Schema.Number }) {}
+export class CoinsDropped extends Domain.Event("CoinsDropped", { coins: Schema.Finite }) {}
 export class JarEmptied extends Domain.Event("JarEmptied", {}) {}
-export class JarFull extends Domain.Rejection("JarFull", { room: Schema.Number }) {}
-export class DropCoins extends Domain.Command("DropCoins", { input: { jar: JarId, coins: Schema.Number }, events: [CoinsDropped], rejects: [JarFull] }) {}
+export class JarFull extends Domain.Rejection("JarFull", { room: Schema.Finite }) {}
+export class DropCoins extends Domain.Command("DropCoins", { input: { jar: JarId, coins: Schema.Finite }, events: [CoinsDropped], rejects: [JarFull] }) {}
 export class EmptyJar extends Domain.Command("EmptyJar", { input: { jar: JarId }, events: [JarEmptied] }) {}
 
-const State = Schema.Struct({ coins: Schema.Number })
+const State = Schema.Struct({ coins: Schema.Finite })
 type State = typeof State.Type
 const evolve = {
   CoinsDropped: ({ coins }: State, event: CoinsDropped) => ({ coins: coins + event.coins }),

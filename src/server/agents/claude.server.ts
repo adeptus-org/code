@@ -39,10 +39,10 @@ const Line = Schema.fromJsonString(
     Schema.Struct({
       type: Schema.Literal("result"),
       is_error: Schema.optional(Schema.Boolean),
-      duration_ms: Schema.optional(Schema.Number),
-      num_turns: Schema.optional(Schema.Number),
+      duration_ms: Schema.optional(Schema.Finite),
+      num_turns: Schema.optional(Schema.Finite),
       usage: Schema.optional(Schema.Unknown),
-      total_cost_usd: Schema.optional(Schema.Number),
+      total_cost_usd: Schema.optional(Schema.Finite),
       modelUsage: Schema.optional(Schema.Unknown),
     }),
   ]),
@@ -56,8 +56,8 @@ const ToolResult = Schema.Struct({
   content: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.Unknown)])),
 })
 const usage = Schema.decodeUnknownOption(Schema.Struct({
-  input_tokens: Schema.Number, output_tokens: Schema.Number,
-  cache_creation_input_tokens: Schema.optional(Schema.Number), cache_read_input_tokens: Schema.optional(Schema.Number),
+  input_tokens: Schema.Finite, output_tokens: Schema.Finite,
+  cache_creation_input_tokens: Schema.optional(Schema.Finite), cache_read_input_tokens: Schema.optional(Schema.Finite),
 }))
 
 const tokensOf = (of: unknown) => Option.getOrUndefined(Option.map(usage(of), (u) =>
@@ -71,7 +71,7 @@ const Told = Schema.Struct({ id: Schema.String, usage: Schema.Unknown })
 const callLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([
   Schema.Struct({ type: Schema.Literal("assistant"), ...parent, message: Told }),
   Schema.Struct({ type: Schema.Literal("stream_event"), ...parent, event: Schema.Struct({ type: Schema.Literal("message_start"), message: Told }) }),
-  Schema.Struct({ type: Schema.Literal("stream_event"), ...parent, event: Schema.Struct({ type: Schema.Literal("message_delta"), usage: Schema.Struct({ output_tokens: Schema.Number }) }) }),
+  Schema.Struct({ type: Schema.Literal("stream_event"), ...parent, event: Schema.Struct({ type: Schema.Literal("message_delta"), usage: Schema.Struct({ output_tokens: Schema.Finite }) }) }),
 ])))
 
 /** Counts what a turn's calls to the model use, from its lines. Several lines can tell of one message,
@@ -106,7 +106,7 @@ const makeSpending = () => {
   return { add, total }
 }
 
-const seconds = Schema.optional(Schema.NullOr(Schema.Number))
+const seconds = Schema.optional(Schema.NullOr(Schema.Finite))
 const words = Schema.optional(Schema.NullOr(Schema.String))
 /** The lines that tell of the plan's limits. Claude Code says after each call to the model how the plan stands: `status` is
  * `rejected` once a window is used up, and `allowed_warning` close to that. `resetsAt` is in seconds. `unifiedWindows`, which
@@ -116,7 +116,7 @@ const limitLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union(
     status: Schema.String, resetsAt: seconds, rateLimitType: words,
     unifiedWindows: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Struct({ status: words, resetsAt: seconds })))),
   }) }),
-  Schema.Struct({ type: Schema.Literal("result"), is_error: Schema.optional(Schema.Boolean), api_error_status: Schema.optional(Schema.NullOr(Schema.Number)), result: words }),
+  Schema.Struct({ type: Schema.Literal("result"), is_error: Schema.optional(Schema.Boolean), api_error_status: Schema.optional(Schema.NullOr(Schema.Finite)), result: words }),
 ])))
 /** The windows that are for all models. The others are for a family, or for what only the turn's own model is known to use. */
 const shared = ["five_hour", "seven_day", "overage"]
@@ -153,7 +153,7 @@ const makePlanWatch = (model: Model) => {
   return { add, out: () => refused }
 }
 
-const windows = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Struct({ contextWindow: Schema.Number, cacheReadInputTokens: Schema.Number })))
+const windows = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Struct({ contextWindow: Schema.Finite, cacheReadInputTokens: Schema.Finite })))
 /** How many tokens the context of a turn's model holds. A turn can use other models too, such as a
  * subagent's, and Claude Code plans on Sonnet when it is asked for Haiku. So without `model`, it is the
  * one that read the most. */

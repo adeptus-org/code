@@ -44,7 +44,7 @@ export class Crew extends Domain.Aggregate("Crew", {
       // From the command's own ID, so that deciding it again gives the same job.
       const id = known ?? newJobId(name, (Hash.string(commandId) >>> 0) / 2 ** 32)
       const after = changeJob(jobs, id, { words: { name, does, may, starts }, model, effort })
-      if ("refused" in after) return after.why === "words" ? new WrongWords({ message: after.refused, ...after.issues }) : new BuiltInJob({ message: after.refused })
+      if ("refused" in after) return after.why === "words" ? new WrongWords({ message: after.refused, aboutName: after.issues.name, aboutDoes: after.issues.does }) : new BuiltInJob({ message: after.refused })
       return sameJobs(jobs, after.jobs) ? [] : after.jobs.filter((job) => job.id === id).map((job) => new JobSaved({ job }))
     },
     DropJob: (crew, { job }) => {

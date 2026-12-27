@@ -148,7 +148,7 @@ const makeDictation = Effect.gen(function* () {
     if (begun) return Effect.void
     begun = true
     window.addEventListener("pagehide", () => {
-      const all = Effect.runSync(SubscriptionRef.get(boxes))
+      const all = SubscriptionRef.getUnsafe(boxes)
       save(Object.keys(all).filter((box) => {
         const phase = all[box]!
         return phase === lost || phase._tag !== "Quiet" && (phase._tag !== "Failed" || phase.again)
@@ -327,15 +327,16 @@ const makeDictation = Effect.gen(function* () {
         if ((yield* SubscriptionRef.get(able)) === "unknown") yield* SubscriptionRef.set(able,
           !window.isSecureContext ? "insecure" : navigator.mediaDevices && "MediaRecorder" in window ? "yes" : "no")
         // After the draft is back, which else would think that it isn't needed.
-        yield* Effect.sleep(0)
+        yield* Effect.yieldNow
         yield* deliver(box)
+        const fork = Effect.runForkWith(yield* Effect.context())
         return yield* Effect.callback<never>(() => {
           const keys = (event: KeyboardEvent) => {
             if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !parts.find("cancel") || !nothingOpen(document)) return
             // The page may use Escape too, to stop what runs. It hears so only while the key is handled.
             event.preventDefault()
             goOn(box)
-            Effect.runFork(cancel(box, "Cancelled."))
+            fork(cancel(box, "Cancelled."))
           }
           // ADEPTUS-WORKAROUND: `on` can't hear the document, and Escape cancels wherever the focus is.
           document.addEventListener("keydown", keys)

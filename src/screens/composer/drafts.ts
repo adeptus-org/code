@@ -5,7 +5,7 @@ import type { OpenThread } from "../../model/threads"
 export const decodeDraft = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   ...Choice,
   text: Schema.String,
-  turns: Schema.optional(Schema.Number),
+  turns: Schema.optional(Schema.Finite),
   submitted: Schema.optional(Schema.String),
   // The messages that waited when `submitted` was sent, so it is told from one with the same words.
   known: Schema.optional(Schema.Array(Schema.String)),

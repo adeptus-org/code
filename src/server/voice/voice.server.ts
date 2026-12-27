@@ -5,7 +5,7 @@ import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
-import { ByteSize, Context, Data, Deferred, Effect, Layer, Option, RcRef, Schema } from "effect"
+import { ByteSize, Clock, Context, Deferred, Effect, Layer, Option, RcRef, Schema } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { installed, planEnv } from "../agents/accounts.server"
 import { agentProcess, clip } from "../agents/agent.server"
@@ -34,7 +34,12 @@ const off = [
 const endings: Readonly<Record<string, string>> = { "audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg" }
 
 /** Why there is no text, and what to do, in words for the person. */
-export class NoText extends Data.TaggedError("NoText")<{ readonly status: number; readonly reason: string; /** For the server's output. */ readonly detail?: string }> {}
+export class NoText extends Schema.TaggedError<NoText, { readonly brand: unique symbol }>()("NoText", {
+  status: Schema.Int,
+  reason: Schema.String,
+  /** For the server's output. */
+  detail: Schema.optional(Schema.String),
+}) {}
 const broken = (detail: string) => new NoText({
   status: 502, detail,
   reason: "Codex could not take the recording. How it takes audio isn't documented, so an update of Codex may have changed it. Try again, or type your message.",
@@ -49,7 +54,7 @@ const Answer = Schema.Struct({
   sandbox: Schema.optional(Schema.Struct({ type: Schema.String })),
 })
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
-  id: Schema.optional(Schema.Union([Schema.Number, Schema.String])),
+  id: Schema.optional(Schema.Union([Schema.Finite, Schema.String])),
   method: Schema.optional(Schema.String),
   error: Schema.optional(Schema.Struct({ message: Schema.String })),
   result: Schema.optional(Answer),
@@ -82,18 +87,17 @@ const exits = ["exit", "SIGINT", "SIGTERM", "SIGHUP"] as const
  * the server is stopped meanwhile. */
 const ownFolder = (parent: string) => Effect.acquireRelease(
   Effect.tryPromise({
-    try: async () => {
-      const dir = await mkdtemp(join(parent, folder))
-      const onExit = (signal: unknown) => {
-        rmSync(dir, { recursive: true, force: true })
-        // Listening for a signal replaces Node's default of exiting on it, so exit as it would.
-        if (typeof signal === "string" && process.listenerCount(signal) === 0) process.kill(process.pid, signal)
-      }
-      for (const name of exits) process.once(name, onExit)
-      return { dir, onExit }
-    },
+    try: () => mkdtemp(join(parent, folder)),
     catch: (error) => broken("No folder for recordings: " + error),
-  }),
+  }).pipe(Effect.map((dir) => {
+    const onExit = (signal: unknown) => {
+      rmSync(dir, { recursive: true, force: true })
+      // Listening for a signal replaces Node's default of exiting on it, so exit as it would.
+      if (typeof signal === "string" && process.listenerCount(signal) === 0) process.kill(process.pid, signal)
+    }
+    for (const name of exits) process.once(name, onExit)
+    return { dir, onExit }
+  })),
   ({ dir, onExit }) => Effect.promise(() => {
     for (const name of exits) process.off(name, onExit)
     return rm(dir, { recursive: true, force: true })
@@ -186,17 +190,19 @@ export interface VoiceOptions {
 
 /** Deletes what a server left that was killed. Its folder was last written to longer ago than a
  * server keeps one that it doesn't use. */
-const sweep = (parent: string, idle: number) => Effect.tryPromise(async () => {
-  for (const name of await readdir(parent)) {
+const sweep = Effect.fnUntraced(function* (parent: string, idle: number) {
+  const asked = <A>(ask: () => Promise<A>) => Effect.tryPromise({ try: ask, catch: (error) => broken("An old folder for recordings stays: " + error) })
+  const now = yield* Clock.currentTimeMillis
+  for (const name of yield* asked(() => readdir(parent))) {
     const path = join(parent, name)
-    if (name.startsWith(folder) && Date.now() - (await stat(path)).mtimeMs > idle * 2) await rm(path, { recursive: true, force: true })
+    if (name.startsWith(folder) && now - (yield* asked(() => stat(path))).mtimeMs > idle * 2) yield* asked(() => rm(path, { recursive: true, force: true }))
   }
-}).pipe(Effect.ignore)
+}, (sweeping) => Effect.ignore(sweeping))
 
 export const makeVoice = ({ command, parent = tmpdir(), limit = 90_000, idle = 300_000 }: VoiceOptions = {}) => Effect.gen(function* () {
   yield* sweep(parent, idle)
   const warm = yield* RcRef.make({ acquire: openCodex(parent, command), idleTimeToLive: idle })
-  const ready = Effect.flatMap(RcRef.get(warm), (codex) => codex.open() ? Effect.succeed(codex) : Effect.andThen(RcRef.invalidate(warm), RcRef.get(warm)))
+  const ready = Effect.filterOrElse(RcRef.get(warm), (codex) => codex.open(), () => Effect.andThen(RcRef.invalidate(warm), RcRef.get(warm)))
 
   /** The words in a recording, which is on disk only meanwhile. */
   const transcribe = Effect.fn("Voice.transcribe")(function* (recording: Uint8Array, ending: string) {

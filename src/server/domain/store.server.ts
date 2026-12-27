@@ -5,7 +5,7 @@ import { DateTime, Effect, FileSystem, Predicate, Schedule, Schema, type Duratio
 import type { ListOptions } from "alchemy/Workers/ObjectHost"
 
 /** The file of a domain can't be used: another server has it, or it can't be opened as one. */
-export class DomainFileError extends Schema.TaggedError<DomainFileError>()("DomainFileError", {
+export class DomainFileError extends Schema.TaggedError<DomainFileError, { readonly brand: unique symbol }>()("DomainFileError", {
   file: Schema.String,
   reason: Schema.Literals(["in-use", "unusable"]),
   cause: Schema.Defect(),

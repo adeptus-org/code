@@ -32,7 +32,7 @@ const inFile = (file: string, sql: string) => Effect.sync(() => {
     db.close()
   }
 })
-const other = join(import.meta.dirname, "other.fake.mjs")
+const other = join(import.meta.dirname, "other.fake.ts")
 /** Runs another process with the domain in `file` until it is killed. */
 const killed = (file: string, how: string) => Effect.sync(() => {
   const { signal, stdout, stderr } = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", other, file, how], { encoding: "utf8" })
@@ -101,7 +101,7 @@ live("has everything after a restart, and gives a new view and policy their plac
       expect(yield* api.JarCoins.get(jar("tithe"))).toBe(null)
       // The steps of that work aren't in the server's log.
       expect(lines).toEqual([])
-    }).pipe(Effect.scoped, Effect.provide(hosted(file)), Effect.provide(Logger.layer([logger])), Effect.provideService(References.MinimumLogLevel, "Info"))
+    }).pipe(Effect.scoped, Effect.provide(hosted(file).pipe(Layer.provideMerge(Logger.layer([logger])))), Effect.provideService(References.MinimumLogLevel, "Info"))
     yield* Effect.gen(function* () {
       const api = yield* SavingsApi.clientInProcess
       expect(yield* api.EveryDrop.get("all")).toEqual({ coins: 12 })

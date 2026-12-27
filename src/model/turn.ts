@@ -94,27 +94,27 @@ export const TurnEvent = Schema.Union([
   // they were kept read as empty.
   // `used` is how many tokens of its context the agent had used by then, and `limit` how many it can.
   // A page gets `called` and `answered` in place of the texts, which can be long. No log has them.
-  Schema.TaggedStruct("tool", { id: Schema.String, name: Schema.String, detail: Schema.String, input: kept, called: Schema.optional(Called), used: Schema.optional(Schema.Number), limit: Schema.optional(Schema.Number) }),
+  Schema.TaggedStruct("tool", { id: Schema.String, name: Schema.String, detail: Schema.String, input: kept, called: Schema.optional(Called), used: Schema.optional(Schema.Finite), limit: Schema.optional(Schema.Finite) }),
   Schema.TaggedStruct("tool-done", { id: Schema.String, ok: Schema.Boolean, output: kept, answered: Schema.optional(Answered) }),
   // The agent has answered, but stays for the commands it left running in the background. It
   // continues with another `start` when one ends.
-  Schema.TaggedStruct("waiting", { tasks: Schema.Number }),
+  Schema.TaggedStruct("waiting", { tasks: Schema.Finite }),
   // What the turn has used so far, each time that grows, so that one cut short keeps it. Each replaces
   // the one before, and the numbers of `done` replace them all: never add two of them. `tokens` is
   // everything the model read and wrote, and `cached` the part of it that came from the cache.
-  Schema.TaggedStruct("spent", { tokens: Schema.Number, cached: Schema.optional(Schema.Number) }),
+  Schema.TaggedStruct("spent", { tokens: Schema.Finite, cached: Schema.optional(Schema.Finite) }),
   Schema.TaggedStruct("done", {
     ok: Schema.Boolean,
     // How many background commands were stopped with the turn, because they ran for too long.
-    left: Schema.optional(Schema.Number),
-    ms: Schema.Number,
-    turns: Schema.optional(Schema.Number),
+    left: Schema.optional(Schema.Finite),
+    ms: Schema.Finite,
+    turns: Schema.optional(Schema.Finite),
     // As in `spent`, for the whole turn. Older logs don't have `cached`, or leave out what subagents used.
-    tokens: Schema.optional(Schema.Number),
-    cached: Schema.optional(Schema.Number),
-    cost: Schema.optional(Schema.Number),
+    tokens: Schema.optional(Schema.Finite),
+    cached: Schema.optional(Schema.Finite),
+    cost: Schema.optional(Schema.Finite),
     // How many tokens the model's context can hold.
-    limit: Schema.optional(Schema.Number),
+    limit: Schema.optional(Schema.Finite),
   }),
   // `limit` when its plan ran out. Such a turn is no fail of the agent's.
   Schema.TaggedStruct("failed", { reason: Schema.String, limit: Schema.optional(Out) }),
@@ -142,12 +142,12 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("merge", {
     state: Schema.Literals(["asked", "started", "done", "refused"]), head: Schema.String, main: Schema.String,
     commit: Schema.optional(Schema.String), reason: Schema.optional(Schema.String),
-    added: Schema.optional(Schema.Number), removed: Schema.optional(Schema.Number), packages: Schema.optional(Schema.Boolean),
+    added: Schema.optional(Schema.Finite), removed: Schema.optional(Schema.Finite), packages: Schema.optional(Schema.Boolean),
   }),
   // The person put it away, or took it back.
   Schema.TaggedStruct("away", { away: Schema.Boolean }),
   // The person closed the thread's tab, or it is back because they opened the thread. `at` is when, by the clock.
-  Schema.TaggedStruct("closed", { closed: Schema.Boolean, at: Schema.Number }),
+  Schema.TaggedStruct("closed", { closed: Schema.Boolean, at: Schema.Finite }),
   // The thread's new name. It belongs to the thread, not a turn, so turns skip it.
   Schema.TaggedStruct("title", { text: Schema.String }),
   // A thread this one's agent created.
@@ -161,7 +161,7 @@ export const TurnEvent = Schema.Union([
   // What a commander sent to a helper from the person's message about it. The helper's log has it only
   // once it is read, which a Stop or a restart can prevent. `of` are the messages that it put in other words. Older logs
   // don't have it.
-  Schema.TaggedStruct("passed", { thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String, of: Schema.optional(Schema.Array(Schema.Struct({ turn: Schema.Number, id: Schema.optional(Schema.String) }))) }),
+  Schema.TaggedStruct("passed", { thread: Schema.String, turn: Schema.Finite, at: Schema.Finite, text: Schema.String, of: Schema.optional(Schema.Array(Schema.Struct({ turn: Schema.Finite, id: Schema.optional(Schema.String) }))) }),
   // A commander's plan, each time it sets it, and its report for the person. A step is based on others,
   // by their numbers from 1.
   Schema.TaggedStruct("plan", { steps: Schema.Array(PlanStep) }),
@@ -169,10 +169,10 @@ export const TurnEvent = Schema.Union([
   // The jobs of the conversation's crew, each time they are set: all of them, as they are from then on.
   Schema.TaggedStruct("crew", { jobs: Jobs }),
   // A helper marked goal `goal`, counted from 1, as done, or its commander undid that.
-  Schema.TaggedStruct("goal", { goal: Schema.Number, done: Schema.Boolean }),
+  Schema.TaggedStruct("goal", { goal: Schema.Finite, done: Schema.Boolean }),
   // The agent asked `thread` something, and can't go on without the answer. `at` is that message's time.
   // That thread's log has the message only once it reads it.
-  Schema.TaggedStruct("asked", { thread: Schema.String, at: Schema.Number, text: Schema.optional(Schema.String) }),
+  Schema.TaggedStruct("asked", { thread: Schema.String, at: Schema.Finite, text: Schema.optional(Schema.String) }),
   // The thread was stopped, whatever it did then: by the person, with its crew or by its commander. It
   // stays so until its next prompt. A turn that ran also ends with `failed` or `landed`.
   Schema.TaggedStruct("halted", { by: StoppedBy }),
@@ -184,7 +184,7 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("read", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String) }),
   // What its commander wrote to a helper that was busy. It reads it at its next step, or as its next turn, also after a
   // restart. `hops` is how many messages between threads led to it.
-  Schema.TaggedStruct("posted", { id: Schema.String, from: Message, hops: Schema.Number, mode: Choice.mode }),
+  Schema.TaggedStruct("posted", { id: Schema.String, from: Message, hops: Schema.Finite, mode: Choice.mode }),
   // A helper read what its commander wrote, in the same way.
   Schema.TaggedStruct("heard", { id: Schema.String, from: Message }),
 ])
@@ -195,7 +195,7 @@ export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
-export const Entry = Schema.Struct({ at: Schema.Number, began: Schema.optional(Schema.Number), event: TurnEvent })
+export const Entry = Schema.Struct({ at: Schema.Finite, began: Schema.optional(Schema.Finite), event: TurnEvent })
 export type Entry = typeof Entry.Type
 export const wire = Schema.fromJsonString(Entry)
 
@@ -211,10 +211,10 @@ export const shortened = (entry: Entry): Entry => ({ ...entry, event: Match.valu
 
 export const Status = Schema.Union([
   Schema.TaggedStruct("Connecting", {}),
-  Schema.TaggedStruct("Running", { model: Schema.String, waiting: Schema.optional(Schema.Number) }),
+  Schema.TaggedStruct("Running", { model: Schema.String, waiting: Schema.optional(Schema.Finite) }),
   Schema.TaggedStruct("Done", {
-    ok: Schema.Boolean, left: Schema.optional(Schema.Number), ms: Schema.Number, turns: Schema.optional(Schema.Number),
-    tokens: Schema.optional(Schema.Number), cached: Schema.optional(Schema.Number), cost: Schema.optional(Schema.Number),
+    ok: Schema.Boolean, left: Schema.optional(Schema.Finite), ms: Schema.Finite, turns: Schema.optional(Schema.Finite),
+    tokens: Schema.optional(Schema.Finite), cached: Schema.optional(Schema.Finite), cost: Schema.optional(Schema.Finite),
   }),
   Schema.TaggedStruct("Failed", { reason: Schema.String, limit: Schema.optional(Out) }),
 ])
@@ -301,7 +301,7 @@ const entries = (id: string, turns: number, after: number) =>
 
 /** What a turn is as its log says so far, or was in the end. */
 const turnFields = {
-  began: Schema.optional(Schema.Number),
+  began: Schema.optional(Schema.Finite),
   asked: Asked,
   mode: Mode,
   /** The effort it was asked to run at, if its log says. */
@@ -311,11 +311,11 @@ const turnFields = {
   reply: Schema.Array(Schema.String),
   /** What the agent read in the middle of it, and how many steps and parts of the reply came before. The person wrote it, or
    * else the thread that `from` names. */
-  said: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), from: Schema.optional(Message), steps: Schema.Number, parts: Schema.Number, at: Schema.Number })),
+  said: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), from: Schema.optional(Message), steps: Schema.Finite, parts: Schema.Finite, at: Schema.Finite })),
   /** The model the CLI reported, once it has. */
   model: Schema.String,
   /** Seconds since the turn started, as of its latest step or its end. */
-  elapsed: Schema.Number,
+  elapsed: Schema.Finite,
   landed: Schema.optional(Landed),
 }
 /** A turn that has ended, kept as it was last drawn. */
@@ -326,20 +326,20 @@ export type Exchange = typeof Exchange.Type
  * loads one, and each entry that follows makes the next. */
 export const Reading = Schema.Struct({
   id: Schema.String,
-  seen: Schema.Number,
+  seen: Schema.Finite,
   /** How many turns have ended. */
-  ended: Schema.Number,
+  ended: Schema.Finite,
   history: Schema.Array(Exchange),
   ...turnFields,
   /** What the newest turn was asked, as the agent got it. Empty before the first one. */
   prompt: Schema.String,
   /** How many parts of the reply came before the newest step. */
-  partsAtTool: Schema.Number,
+  partsAtTool: Schema.Finite,
   /** The newest turn's session with Claude, and what each session had cost by its last turn. */
   session: Schema.optional(Schema.String),
-  costs: Schema.Record(Schema.String, Schema.Number),
+  costs: Schema.Record(Schema.String, Schema.Finite),
   /** How many seconds the newest turn waited in the line before it began. That isn't work, so its times start after it. */
-  waited: Schema.Number,
+  waited: Schema.Finite,
 })
 export type Reading = typeof Reading.Type
 

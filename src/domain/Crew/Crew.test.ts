@@ -112,16 +112,16 @@ it.effect("a job of the person's own is reworded and stays off", () => story(
 it.effect("refuses a name that is taken and a job that says nothing, both at once", () => {
   const [name, does] = ["This crew already has a job called Tester.", "Say what the job does. Its helper gets this word for word."]
   return story(
-    started(), Story.when(new SaveJob({ ...words, name: "TESTER", does: " " })), Story.rejected(new WrongWords({ message: name + " " + does, name, does })),
+    started(), Story.when(new SaveJob({ ...words, name: "TESTER", does: " " })), Story.rejected(new WrongWords({ message: name + " " + does, aboutName: name, aboutDoes: does })),
   )
 })
 it.effect("refuses an empty name", () => story(
-  started(), Story.when(new SaveJob({ ...words, name: "  " })), Story.rejected(new WrongWords({ message: "Give the job a name.", name: "Give the job a name." })),
+  started(), Story.when(new SaveJob({ ...words, name: "  " })), Story.rejected(new WrongWords({ message: "Give the job a name.", aboutName: "Give the job a name.", aboutDoes: undefined })),
 ))
 it.effect("refuses words that are too long", () => {
   const [name, does] = ["Use 40 characters or fewer. It has 41.", "Use 2000 characters or fewer. It has 2001."]
   return story(
-    started(), Story.when(new SaveJob({ ...words, name: "n".repeat(41), does: "d".repeat(2001) })), Story.rejected(new WrongWords({ message: name + " " + does, name, does })),
+    started(), Story.when(new SaveJob({ ...words, name: "n".repeat(41), does: "d".repeat(2001) })), Story.rejected(new WrongWords({ message: name + " " + does, aboutName: name, aboutDoes: does })),
   )
 })
 it.effect("refuses to reword a job that every crew has", () => story(

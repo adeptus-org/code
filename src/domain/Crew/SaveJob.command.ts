@@ -11,8 +11,9 @@ import { NotOnServer } from "./NotOnServer.rejection"
 /** A job of the person's own, as it is from then on. */
 export class JobSaved extends Domain.Event("JobSaved", { job: Job }) {}
 
-/** Both can be wrong at once, so they come together, each by its field. */
-export class WrongWords extends Domain.Rejection("WrongWords", { message: Schema.String, name: Schema.optional(Schema.String), does: Schema.optional(Schema.String) },
+/** Both can be wrong at once, so they come together: `aboutName` is what is wrong with the name, and `aboutDoes` with
+ * what the job does. */
+export class WrongWords extends Domain.Rejection("WrongWords", { message: Schema.String, aboutName: Schema.optional(Schema.String), aboutDoes: Schema.optional(Schema.String) },
   { httpApiStatus: 422, description: "The name or what the job does is missing, too long or taken." }) {}
 
 /** Adds a job of the person's own, or changes `job`. */

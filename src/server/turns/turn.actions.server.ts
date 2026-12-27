@@ -68,7 +68,7 @@ export default [
   // The page without the form shows what became of it. After a refusal, the form keeps what was typed.
   ServerActions.bind(threadPage, "saveJob", saveJob, ({ input: { thread, ...job }, params }) =>
     person(({ SaveJob }) => SaveJob({ ...job, crew: CrewId.make(thread) })).pipe(
-      Effect.mapError((refused) => refused._tag === "WrongWords" ? { name: refused.name, does: refused.does } : { form: refused.message }),
+      Effect.mapError((refused) => refused._tag === "WrongWords" ? { name: refused.aboutName, does: refused.aboutDoes } : { form: refused.message }),
       Effect.as(params.id)), {
     redirect: crewOf, fields: ["thread", "job", "name", "does", "may", "starts", "model", "effort"],
   }),

@@ -26,11 +26,11 @@ export const Out = Schema.Struct({
   /** The only models it ran out for. Without them, it did for all. */
   models: Schema.optional(Schema.Array(Model)),
   /** When it is back, by the clock. Missing when the agent didn't say. */
-  until: Schema.optional(Schema.Number),
+  until: Schema.optional(Schema.Finite),
 })
 export type Out = typeof Out.Type
 /** A plan that ran out, and since when the server knows. */
-export const Limit = Schema.Struct({ ...Out.fields, provider: Provider, since: Schema.Number })
+export const Limit = Schema.Struct({ ...Out.fields, provider: Provider, since: Schema.Finite })
 export type Limit = typeof Limit.Type
 export const Limits = Schema.Array(Limit)
 export type Limits = typeof Limits.Type
@@ -87,17 +87,17 @@ export type Worktree = typeof Worktree.Type
 export const ConversationMerge = Schema.Struct({
   /** The full commit. `git revert -m 1` undoes it. */
   commit: Schema.String,
-  at: Schema.Number,
+  at: Schema.Finite,
   /** Whether it is still on the main branch: a reset can take it away. Missing while git wasn't asked yet. */
   on: Schema.optional(Schema.Boolean),
-  added: Schema.optional(Schema.Number),
-  removed: Schema.optional(Schema.Number),
+  added: Schema.optional(Schema.Finite),
+  removed: Schema.optional(Schema.Finite),
   /** It changed which packages the project needs, so the main folder needs an install. */
   packages: Schema.optional(Schema.Boolean),
   /** The helpers that ended work between the merge before it and this one, and the lines each brought, once git has
    * told them. Only on the thread's own page. */
   crew: Schema.optional(Schema.Array(Schema.Struct({
-    thread: Schema.String, end: Schema.Literals(["done", "fault", "stopped"]), added: Schema.optional(Schema.Number), removed: Schema.optional(Schema.Number),
+    thread: Schema.String, end: Schema.Literals(["done", "fault", "stopped"]), added: Schema.optional(Schema.Finite), removed: Schema.optional(Schema.Finite),
   }))),
 })
 export type ConversationMerge = typeof ConversationMerge.Type
@@ -126,14 +126,14 @@ export const Conversation = Schema.Struct({
   clean: Schema.optional(Schema.Boolean),
   /** How many commits it has that the main branch doesn't, and the other way around. These, and the lines with
    * what isn't committed yet, are missing until the server has asked git, soon after it started. */
-  ahead: Schema.optional(Schema.Number),
-  behind: Schema.optional(Schema.Number),
-  added: Schema.optional(Schema.Number),
-  removed: Schema.optional(Schema.Number),
+  ahead: Schema.optional(Schema.Finite),
+  behind: Schema.optional(Schema.Finite),
+  added: Schema.optional(Schema.Finite),
+  removed: Schema.optional(Schema.Finite),
   /** How many times in a row it wasn't ready. After three, the server waits for the person. */
-  tries: Schema.Number,
+  tries: Schema.Finite,
   /** When it was last checked. */
-  checkedAt: Schema.optional(Schema.Number),
+  checkedAt: Schema.optional(Schema.Finite),
   /** Why a job of the crew, such as a test, has still to pass before it can be merged. It is also the `why` when nothing
    * else holds it back. */
   needs: Schema.optional(Schema.String),
@@ -227,39 +227,39 @@ export type Ask = typeof Ask.Type
 
 /** A step of a commander's plan, and the numbers of the steps it is based on, from 1. `done` is the
  * commander's word for a step that it does itself: a helper's step goes by what became of its work. */
-export const PlanStep = Schema.Struct({ title: Schema.String, based_on: Schema.Array(Schema.Number), done: Schema.optional(Schema.Boolean) })
+export const PlanStep = Schema.Struct({ title: Schema.String, based_on: Schema.Array(Schema.Finite), done: Schema.optional(Schema.Boolean) })
 export type PlanStep = typeof PlanStep.Type
 
 /** A result that a commander expects from a helper, and when the helper said it was reached. */
-export const Goal = Schema.Struct({ text: Schema.String, done: Schema.optional(Schema.Number) })
+export const Goal = Schema.Struct({ text: Schema.String, done: Schema.optional(Schema.Finite) })
 export type Goal = typeof Goal.Type
 
 /** What a helper did, and how it is doing. */
 export const Pulse = Schema.Struct({
   /** When the server read it. */
-  now: Schema.Number,
+  now: Schema.Finite,
   /** Its newest actions, oldest first, a letter for each: `r` for one that only reads or does something
    * else, `c` for a change, `o` for one outside its brief, `p` and `f` for a check that passed or failed. */
   bars: Schema.String,
   /** How many actions it took in all. */
-  count: Schema.Number,
+  count: Schema.Finite,
   health: Schema.Struct({
     /** The last five are how its turn ended, for one that isn't at work. `Built` is a builder whose work still has to pass a test. */
     word: Schema.Literals(["Done", "In circles", "Off its brief", "Quiet", "Waiting", "Running low", "Steady", "Failed", "Stopped", "Not merged", "Not finished", "Built", "Finished"]),
     reason: Schema.String,
     /** The time the reason speaks of. */
-    at: Schema.optional(Schema.Number),
+    at: Schema.optional(Schema.Finite),
     /** The plan that it waits for. */
     limit: Schema.optional(Limit),
   }),
   /** How many of its newest actions go in circles, from the first failure on. */
-  circles: Schema.optional(Schema.Number),
+  circles: Schema.optional(Schema.Finite),
   /** What its commander last wrote to it, after its job. */
-  told: Schema.optional(Schema.Struct({ text: Schema.String, at: Schema.Number })),
+  told: Schema.optional(Schema.Struct({ text: Schema.String, at: Schema.Finite })),
   /** The thread's `tokens` and `cached` by then. They grow while it works, which its summary on screen
    * only shows once that is read again. */
-  tokens: Schema.optional(Schema.Number),
-  cached: Schema.optional(Schema.Number),
+  tokens: Schema.optional(Schema.Finite),
+  cached: Schema.optional(Schema.Finite),
 })
 export type Pulse = typeof Pulse.Type
 export const Pulses = Schema.Record(Schema.String, Pulse)
@@ -268,24 +268,24 @@ export type Pulses = typeof Pulses.Type
 /** One action of a helper, in words: a bar of its pulse. */
 export const Act = Schema.Struct({
   /** Its place in everything the helper did, from 0. */
-  number: Schema.Number,
+  number: Schema.Finite,
   kind: Schema.Literals(["read", "change", "check", "other"]),
   /** Whether it worked. Missing while it runs. */
   ok: Schema.optional(Schema.Boolean),
   /** What it did, such as "Changed", and to what: a file or a command. A command that ended has no verb. */
   verb: Schema.optional(Schema.String),
   code: Schema.String,
-  at: Schema.optional(Schema.Number),
+  at: Schema.optional(Schema.Finite),
   /** In seconds. */
-  took: Schema.optional(Schema.Number),
-  added: Schema.optional(Schema.Number),
-  removed: Schema.optional(Schema.Number),
+  took: Schema.optional(Schema.Finite),
+  added: Schema.optional(Schema.Finite),
+  removed: Schema.optional(Schema.Finite),
   /** The first error of a check, and how many times in a row it has come. */
   error: Schema.optional(Schema.String),
-  times: Schema.optional(Schema.Number),
+  times: Schema.optional(Schema.Finite),
   /** How many of the files it changed its brief doesn't name. */
-  outside: Schema.optional(Schema.Number),
-  turn: Schema.Number,
+  outside: Schema.optional(Schema.Finite),
+  turn: Schema.Finite,
   /** The step in its thread. */
   step: Schema.optional(Schema.String),
 })
@@ -294,7 +294,7 @@ export type Act = typeof Act.Type
 /** What the bars of a helper's pulse were, newest last. Read only while someone points at them. */
 export class Actions extends Query.Service<Actions>()("harness/Actions", {
   args: { id: Schema.String },
-  success: Schema.Struct({ now: Schema.Number, acts: Schema.Array(Act) }),
+  success: Schema.Struct({ now: Schema.Finite, acts: Schema.Array(Act) }),
   error: Query.TransportError,
 }) {}
 
@@ -305,7 +305,7 @@ export type StoppedBy = typeof StoppedBy.Type
 /** Where a helper is in the line of those that need the files of the conversation's worktree to stay still. */
 export const InLine = Schema.Struct({
   /** 1 for the one that is next. */
-  place: Schema.Number,
+  place: Schema.Finite,
   /** Whom it waits for: the one before it in the line, or else what `why` says. */
   thread: Schema.String,
   name: Schema.String,
@@ -327,28 +327,28 @@ export const ThreadSummary = Schema.Struct({
   preview: Schema.optional(Schema.String),
   inactive: Schema.optional(Schema.Boolean),
   /** When it was started, and when its newest turn began and last did something. */
-  created: Schema.optional(Schema.Number),
-  began: Schema.optional(Schema.Number),
-  updated: Schema.optional(Schema.Number),
+  created: Schema.optional(Schema.Finite),
+  began: Schema.optional(Schema.Finite),
+  updated: Schema.optional(Schema.Finite),
   /** Milliseconds its agent worked, over all turns, up to `workingSince` if that is set. An agent works
    * from when its CLI starts until it has answered, tools included. Waiting for a commit, for
    * background commands it left running, and for the merge and its checks is not work. A turn that ended
    * counts the longer of what its log and its agent say, so the total never goes back at its end. */
-  worked: Schema.optional(Schema.Number),
+  worked: Schema.optional(Schema.Finite),
   /** Since when it works without a break. Only set while it does, so at any time `now` its total is
    * `worked + (workingSince === undefined ? 0 : now - workingSince)`. */
-  workingSince: Schema.optional(Schema.Number),
+  workingSince: Schema.optional(Schema.Finite),
   /** Tokens it used over all turns, the running one included. Each call to the model counts everything
    * it read, so most of them are usually `cached`: read again from the cache. A turn that was cut short
    * before logs kept a running count adds none. `cached` is missing when a turn's log doesn't tell it. */
-  tokens: Schema.optional(Schema.Number),
-  cached: Schema.optional(Schema.Number),
-  turns: Schema.Number,
+  tokens: Schema.optional(Schema.Finite),
+  cached: Schema.optional(Schema.Finite),
+  turns: Schema.Finite,
   state: ThreadState,
   /** The thread whose agent created this one. */
   parent: Schema.optional(Schema.String),
   /** How many threads are working for this one now. It continues when they finish. */
-  helpers: Schema.optional(Schema.Number),
+  helpers: Schema.optional(Schema.Finite),
   /** The start of what a helper was asked to do, which is all that a card shows of it. */
   brief: Schema.optional(Schema.String),
   /** What a helper was started for. */
@@ -366,16 +366,16 @@ export const ThreadSummary = Schema.Struct({
    * stopped or didn't pass the checks. The line waits until it goes on or its work is set aside. */
   stuck: Schema.optional(Schema.Boolean),
   /** Its commander set its work aside, with the commit that took it back if there was any. */
-  aside: Schema.optional(Schema.Struct({ at: Schema.Number, commit: Schema.optional(Schema.String) })),
+  aside: Schema.optional(Schema.Struct({ at: Schema.Finite, commit: Schema.optional(Schema.String) })),
   /** Who stopped it and when, until its next turn. */
-  stopped: Schema.optional(Schema.Struct({ by: StoppedBy, at: Schema.Number })),
+  stopped: Schema.optional(Schema.Struct({ by: StoppedBy, at: Schema.Finite })),
   /** Why its newest turn failed, in the agent's words. */
   failure: Schema.optional(Schema.String),
   /** The plan that ran out, if that is why. */
   limit: Schema.optional(Limit),
   /** What its agent asked the user, until they write to the thread again. */
   ask: Schema.optional(Ask),
-  askedAt: Schema.optional(Schema.Number),
+  askedAt: Schema.optional(Schema.Finite),
   /** Its work on a branch of its own, which the server merges. */
   worktree: Schema.optional(Worktree),
   /** Only for a thread that leads a conversation with a branch of its own. */
@@ -431,20 +431,20 @@ const repository = { project: Schema.String, providers: Providers, layout: Layou
 // A failed background refresh keeps the last screen. Missing panes are successful reads
 // so the router can replace their composers even when the other pane is still live.
 /** A helper's name and mark, for a commander's message box and its messages. */
-export const HelperName = Schema.Struct({ id: Schema.String, title: Schema.String, model: Model, state: ThreadState, /** Whether it only waits in the line. */ waiting: Schema.optional(Schema.Boolean), /** When it last went on after the person had stopped it. */ again: Schema.optional(Schema.Number), parent: Schema.String })
+export const HelperName = Schema.Struct({ id: Schema.String, title: Schema.String, model: Model, state: ThreadState, /** Whether it only waits in the line. */ waiting: Schema.optional(Schema.Boolean), /** When it last went on after the person had stopped it. */ again: Schema.optional(Schema.Finite), parent: Schema.String })
 export type HelperName = typeof HelperName.Type
 
 /** What a commander passed on to a helper from the person, in its own words, and what came of it.
  * It is `lost` when the helper was stopped, or the server restarted, before it read that.
  * `turn` is the commander's. */
 export const Passed = Schema.Struct({
-  turn: Schema.Number, thread: Schema.String, at: Schema.Number, text: Schema.String,
+  turn: Schema.Finite, thread: Schema.String, at: Schema.Finite, text: Schema.String,
   /** The person's messages that it passes on: the turn of the commander that read each, and its ID if that turn was at work. */
-  of: Schema.Array(Schema.Struct({ turn: Schema.Number, id: Schema.optional(Schema.String) })),
+  of: Schema.Array(Schema.Struct({ turn: Schema.Finite, id: Schema.optional(Schema.String) })),
   /** Whether the commander put it in other words than the person. */
   changed: Schema.Boolean,
   /** When the helper read it. */
-  read: Schema.optional(Schema.Number),
+  read: Schema.optional(Schema.Finite),
   state: Schema.Literals(["waiting", "working", "done", "held", "failed", "stopped", "lost"]),
 })
 export type Passed = typeof Passed.Type
@@ -483,25 +483,25 @@ export const CrewEvent = Schema.Struct({
   kind: Schema.Literals(["question", "reply", "missed", "asked", "answered", "approved", "refused", "started", "wrote", "back", "passed", "asks", "wants", "held", "merged", "finished", "failed", "stopped", "aside"]),
   by: Schema.optional(Schema.String),
   to: Schema.Array(Schema.String),
-  at: Schema.Number,
+  at: Schema.Finite,
   /** The turn behind it, counted from 1. */
-  open: Schema.Struct({ thread: Schema.String, turn: Schema.Number }),
+  open: Schema.Struct({ thread: Schema.String, turn: Schema.Finite }),
   /** What was written, or why work wasn't merged. */
   text: Schema.optional(Schema.String),
   /** How many milliseconds the turn took until then, and whether that was more work on the same job. */
-  took: Schema.optional(Schema.Number),
+  took: Schema.optional(Schema.Finite),
   more: Schema.optional(Schema.Boolean),
   commit: Schema.optional(Schema.String),
   /** The first error that kept work from being merged, and how many times in a row it did. */
   error: Schema.optional(Schema.String),
-  times: Schema.optional(Schema.Number),
+  times: Schema.optional(Schema.Finite),
 })
 export type CrewEvent = typeof CrewEvent.Type
 
 /** A commander and the helpers it started, oldest first, with what happened between them. */
 export const CrewView = Schema.Struct({
   /** When the server read it. */
-  now: Schema.Number,
+  now: Schema.Finite,
   lead: ThreadSummary,
   helpers: Schema.Array(ThreadSummary),
   /** What each one that runs a tool now does with it, by thread. */
@@ -509,7 +509,7 @@ export const CrewView = Schema.Struct({
   events: Schema.Array(CrewEvent),
   /** The commander's newest plan and report, if it has set them. */
   plan: Schema.Array(PlanStep),
-  report: Schema.optional(Schema.Struct({ text: Schema.String, at: Schema.Number })),
+  report: Schema.optional(Schema.Struct({ text: Schema.String, at: Schema.Finite })),
 })
 export type CrewView = typeof CrewView.Type
 // The crew is that of the page's own thread, if it is in one.
@@ -535,14 +535,14 @@ export const DiffLine = Schema.Struct({
   sign: Schema.Literals([" ", "+", "-", "@"]),
   code: Schema.String,
   /** Its number in the file: as it is now, or for a removed line, as it was. */
-  line: Schema.optional(Schema.Number),
+  line: Schema.optional(Schema.Finite),
 })
 export type DiffLine = typeof DiffLine.Type
 
 export const FileChange = Schema.Struct({
   path: Schema.String,
-  added: Schema.Number,
-  removed: Schema.Number,
+  added: Schema.Finite,
+  removed: Schema.Finite,
   lines: Schema.Array(DiffLine),
   /** True when the diff was cut short for size. */
   cut: Schema.Boolean,
@@ -552,12 +552,12 @@ export const FileChange = Schema.Struct({
 })
 export type FileChange = typeof FileChange.Type
 
-export const Versions = Schema.Struct({ threads: Schema.Number, tree: Schema.Number, accounts: Schema.Number, places: Schema.Number })
+export const Versions = Schema.Struct({ threads: Schema.Finite, tree: Schema.Finite, accounts: Schema.Finite, places: Schema.Finite })
 export type Versions = typeof Versions.Type
 
 /** A merge of a helper's work, with its commit in short. `on` is whether the main branch has it now, which only
  * git knows: a reset can take it away. */
-export const Piece = Schema.Struct({ commit: Schema.String, at: Schema.optional(Schema.Number), on: Schema.Boolean, added: Schema.Number, removed: Schema.Number })
+export const Piece = Schema.Struct({ commit: Schema.String, at: Schema.optional(Schema.Finite), on: Schema.Boolean, added: Schema.Finite, removed: Schema.Finite })
 export type Piece = typeof Piece.Type
 
 export const HelperChanges = Schema.Struct({
@@ -591,7 +591,7 @@ export const MainBranch = Schema.Struct({
   read: Schema.Boolean,
   /** What its remote doesn't have, as of the last fetch or push: how many of the app's merges, and how many
    * commits in all. Missing without a remote. */
-  unpushed: Schema.optional(Schema.Struct({ merges: Schema.Number, commits: Schema.Number })),
+  unpushed: Schema.optional(Schema.Struct({ merges: Schema.Finite, commits: Schema.Finite })),
 })
 export type MainBranch = typeof MainBranch.Type
 
@@ -633,14 +633,14 @@ export class Plans extends Query.Service<Plans>()("harness/Plans", {
 }) {}
 
 /** Committing found no change against HEAD, say because another tab committed first. */
-export class NothingToCommit extends Schema.TaggedError<NothingToCommit>()("NothingToCommit", {}, { httpApiStatus: 409 }) {
+export class NothingToCommit extends Schema.TaggedError<NothingToCommit, { readonly brand: unique symbol }>()("NothingToCommit", {}, { httpApiStatus: 409 }) {
   get message() {
     return "There is nothing to commit."
   }
 }
 
 /** Committing was refused: a turn is still editing, or git itself said no, such as a hook. */
-export class CommitRefused extends Schema.TaggedError<CommitRefused>()(
+export class CommitRefused extends Schema.TaggedError<CommitRefused, { readonly brand: unique symbol }>()(
   "CommitRefused",
   { reason: Schema.String },
   { httpApiStatus: 409 },

@@ -1,4 +1,4 @@
-import { Effect, Layer, Option, Result } from "effect"
+import { Effect, Exit, Layer, Option, Result, Scope } from "effect"
 import { ViewRenderer } from "@adeptus/core/renderer"
 import { describe, renderer, type Description, type TemplateRoot } from "@adeptus/core/renderer/template"
 import { Testing } from "@adeptus/core/testing"
@@ -23,6 +23,13 @@ export const find = (node: Drawn, wanted: (node: Drawn) => boolean): Drawn | und
   wanted(node) ? node : childrenOf(node).map((child) => find(child, wanted)).find((found) => found !== undefined)
 export const textOf = (node: Description): string => node._tag === "Text" ? node.text : node.children.map(textOf).join("")
 export const paneOf = (page: Drawn, name: string) => find(page, (node) => node.attributes["data-pane"] === name)!
+
+/** The time that an element is on the page: its `signal`, which aborts once it has `left`. */
+export const mounting = Effect.gen(function* () {
+  const scope = yield* Scope.make()
+  const signal = yield* Effect.provideService(Effect.abortSignal, Scope.Scope, scope)
+  return { signal, left: Scope.close(scope, Exit.void) }
+})
 
 /** Gives a stand-in for the element of `node` to what holds that one, and lets it hear nothing. */
 export const hold = (node: Drawn, element: object, signal: AbortSignal) =>

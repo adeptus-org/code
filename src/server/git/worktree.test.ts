@@ -172,7 +172,8 @@ live("removes a worktree, and keeps the branch only when it has work that was no
     const trees = yield* makeWorktrees({ root: dir, checks: [] })
     const merged = "44444444-four"
     const unfinished = "55555555-five"
-    yield* Effect.promise(async () => write(await Effect.runPromise(trees.open(merged)), "b.txt", "b\n"))
+    const first = yield* trees.open(merged)
+    yield* Effect.promise(() => write(first, "b.txt", "b\n"))
     yield* land(trees, merged)
     const cwd = yield* trees.open(unfinished)
     yield* Effect.promise(() => writeFile(join(cwd, "c.txt"), "c\n"))
@@ -1451,7 +1452,7 @@ live("merges a conversation once when new services start while the old ones are 
     yield* Effect.sync(() => existsSync(asked)).pipe(Effect.delay("5 millis"), Effect.repeat({ until: (there) => there }), Effect.timeout("30 seconds"))
     // As a dev server does after an edit of a server file.
     const log = text(join(dir, ".adeptus-code/threads"), id + ".jsonl")
-    const [, [two, before]] = yield* Effect.all([one.shutdown, Effect.flatMap(start(), (two) => Effect.map(log, (before) => [two, before] as const))], { concurrency: 2 })
+    const [, [two, before]] = yield* Effect.all([one.shutdown, Effect.zipWith(start(), log, (two, before) => [two, before] as const)], { concurrency: 2 })
     git(dir, "config", "--unset", "core.fsmonitor")
     // They begin with all that the old ones wrote.
     expect(before).toContain('"state":"done"')
@@ -1987,8 +1988,8 @@ live("leaves main to whoever merged first when two copies of the app merge at on
     // Two copies that merge the same conversation make one commit of it.
     git(dir, "reset", "-q", "--hard", base)
     let begun = 0
-    const both = yield* Effect.all([one, two].map(({ conversations }) =>
-      conversations.deliver("main", "One", checked[0]!, () => Effect.sync(() => { begun++ }))), { concurrency: 2 })
+    const both = yield* Effect.forEach([one, two], ({ conversations }) =>
+      conversations.deliver("main", "One", checked[0]!, () => Effect.sync(() => { begun++ })), { concurrency: 2 })
     expect(both.map(({ ok, made }) => [ok, made?.commit])).toEqual([[true, git(dir, "rev-parse", "main")], [true, git(dir, "rev-parse", "main")]])
     expect(begun).toBe(1)
     expect(git(dir, "log", "--first-parent", "--format=%s", base + "..main")).toBe("One")

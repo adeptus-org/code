@@ -1,7 +1,7 @@
-import { Effect, Layer, Scope } from "effect"
+import { Effect, type Scope } from "effect"
 import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
-import { drawing, find, hold, paneOf, run, textOf, type Drawn } from "./testing/page.fake"
+import { drawing, find, hold, mounting, paneOf, run, textOf, type Drawn } from "./testing/page.fake"
 import type { Layout } from "./model/threads"
 import { fakeThreads, panes, thread } from "./testing/threads.fake"
 
@@ -54,7 +54,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         const open = (kind: "textarea" | "input") =>
           Effect.gen(function* () {
             const page = pages[kind]
-            const [body, elsewhere, stop, mounted] = [{}, {}, { isConnected: true, closest: () => stop, contains: (node: unknown) => node === stop }, new AbortController()]
+            const [body, elsewhere, stop, mounted] = [{}, {}, { isConnected: true, closest: () => stop, contains: (node: unknown) => node === stop }, yield* mounting]
             const doc = Object.assign(new EventTarget(), { body, activeElement: stop as object, querySelectorAll: () => [] })
             const focus = (element: object) => {
               doc.activeElement = element
@@ -98,10 +98,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
                 if (doc.activeElement === stop) doc.activeElement = body
                 for (const told of watching) told()
               },
-              leave: () => {
-                watching.clear()
-                mounted.abort()
-              },
+              leave: Effect.andThen(Effect.sync(() => watching.clear()), mounted.left),
             }
           })
 
@@ -116,7 +113,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         yield* stopped.connect
         for (const told of watching) told()
         expect(stopped.doc.activeElement).toBe(stopped.body)
-        stopped.leave()
+        yield* stopped.leave
 
         // Someone who went on to write somewhere else stays there.
         const writing = yield* open("textarea")
@@ -124,7 +121,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         writing.focus(writing.elsewhere)
         writing.end()
         expect(writing.doc.activeElement).toBe(writing.elsewhere)
-        writing.leave()
+        yield* writing.leave
 
         // A key was pressed just before a request came. That its Enter is held doesn't change with Stop.
         const asked = yield* open("input")
@@ -137,7 +134,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         asked.field.dispatchEvent(first)
         asked.field.dispatchEvent(second)
         expect([first.defaultPrevented, second.defaultPrevented]).toEqual([true, false])
-        asked.leave()
+        yield* asked.leave
 
         // A finger opens no keyboard. A screen reader can click without a press, or press as a mouse without pressure.
         const finger = { type: "pointerdown", pointerType: "touch", pressure: 0.5 }
@@ -153,7 +150,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
           for (const first of presses) pressed.press(first)
           pressed.end()
           expect(pressed.doc.activeElement, JSON.stringify(presses)).toBe(pressed[to])
-          pressed.leave()
+          yield* pressed.leave
         }
 
         // A tapped control can go at once, by its own handler, as when a recording is tried again.
@@ -161,7 +158,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         yield* gone.connect
         gone.press(finger, gone.end)
         expect(gone.doc.activeElement).toBe(gone.heading)
-        gone.leave()
+        yield* gone.leave
 
         // Escape cancelled a recording while Stop had focus. It pressed nothing, so the next click isn't its own.
         const cancelled = yield* open("textarea")
@@ -172,7 +169,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         cancelled.press()
         cancelled.end()
         expect(cancelled.doc.activeElement).toBe(cancelled.heading)
-        cancelled.leave()
+        yield* cancelled.leave
 
         // A request takes the message box's place as the tapped Stop goes. Its number answers it, but not from the pane's name.
         const tapped = yield* open("input")
@@ -191,7 +188,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         one()
         expect(tapped.answer.click).toHaveBeenCalledTimes(1)
         clock.mockRestore()
-        tapped.leave()
+        yield* tapped.leave
       }
     }).pipe(Effect.provide(panes)),
   )
@@ -210,7 +207,7 @@ it.effect("moves focus from a helper's Stop to its name when the helper ends by 
       const doc = Object.assign(new EventTarget(), { body: {}, activeElement: {} as object })
       const at = { stop: control(".side-stop"), back: control(".thread-title"), body: doc.body, elsewhere: {}, name: { ownerDocument: doc, closest: () => ({}), focus: () => { doc.activeElement = at.name } } }
       doc.activeElement = at[had]
-      const mounted = new AbortController()
+      const mounted = yield* mounting
       yield* run(side, Object.assign(new EventTarget(), { ownerDocument: doc, contains: (node: unknown) => node === at[had] }), mounted.signal)
       yield* run(find(side, (node) => node.tag === "h2")!, at.name, mounted.signal)
       doc.activeElement = at[then]
@@ -218,7 +215,7 @@ it.effect("moves focus from a helper's Stop to its name when the helper ends by 
       at.stop.isConnected = at.back.isConnected = false
       for (const told of watching) told()
       expect(doc.activeElement, had + " to " + then).toBe(at[to])
-      mounted.abort()
+      yield* mounted.left
     }
   }).pipe(Effect.provide(panes)),
 )
@@ -253,7 +250,7 @@ const pressing = (node: Drawn, watching: ReadonlySet<() => void>) =>
     answers.push(place)
     /** The page holds the answers that are on it now, as it does once it has drawn them. */
     const heldNow = new Map<Made, AbortController>()
-    const scope = Layer.succeed(Scope.Scope, yield* Scope.Scope)
+    const holds = Effect.runSyncWith(yield* Effect.context<Scope.Scope | Effect.Services<ReturnType<typeof hold>>>())
     const drawnAnswer = find(node, ({ attributes }) => "data-answer" in attributes)!
     const holdAnswers = () => {
       for (const [answer, gone] of heldNow) if (!answers.includes(answer)) {
@@ -263,7 +260,7 @@ const pressing = (node: Drawn, watching: ReadonlySet<() => void>) =>
       for (const answer of answers) if (!heldNow.has(answer)) {
         const gone = new AbortController()
         heldNow.set(answer, gone)
-        Effect.runSync(Effect.provide(hold(drawnAnswer, answer, gone.signal), [panes, scope]))
+        holds(hold(drawnAnswer, answer, gone.signal))
       }
     }
     holdAnswers()
@@ -271,7 +268,7 @@ const pressing = (node: Drawn, watching: ReadonlySet<() => void>) =>
     const list = Object.assign(new EventTarget(), box, { closest: () => null })
     const around = Object.assign(new EventTarget(), box)
     const scroller = inbox ? around : list
-    const mounted = new AbortController()
+    const mounted = yield* mounting
     if (inbox) yield* run(find(node, ({ attributes }) => attributes.class === "welcome plans inbox")!, list, mounted.signal)
     yield* Effect.forkScoped(run(node, scroller, mounted.signal), { startImmediately: true })
     const send = (type: string, at: number, about: object, target: object) => {
@@ -321,10 +318,7 @@ const pressing = (node: Drawn, watching: ReadonlySet<() => void>) =>
         scroller.dispatchEvent(Object.assign(new Event(type), about))
       },
       doc,
-      leave: () => {
-        clock.mockRestore()
-        mounted.abort()
-      },
+      leave: Effect.andThen(Effect.sync(() => clock.mockRestore()), mounted.left),
     }
   })
 
@@ -345,7 +339,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         expect(answer.press(2000)).toBe(true)
         answer.redraw(3000, 40)
         expect([answer.press(3100), answer.press(3700)]).toEqual([false, true])
-        answer.leave()
+        yield* answer.leave
       }
     }).pipe(Effect.provide(panes)),
   )
@@ -361,7 +355,7 @@ it.effect("holds back a press on an inbox answer that moved up to where another 
     expect([answer.press(100), answer.press(700)]).toEqual([false, true])
     answer.redraw(5000, -200)
     expect([answer.press(5010), answer.press(4990, 5700), answer.press(5700)]).toEqual([false, false, true])
-    answer.leave()
+    yield* answer.leave
   }).pipe(Effect.provide(panes)),
 )
 
@@ -388,7 +382,7 @@ it.effect("holds back a press on an inbox answer that a jump of the page brought
     answer.place.tall = 28
     answer.place.top += 2
     expect(answer.press(9000)).toBe(true)
-    answer.leave()
+    yield* answer.leave
   }).pipe(Effect.provide(panes)),
 )
 
@@ -400,7 +394,7 @@ it.effect("holds back a press on an inbox answer that slid down as the list got 
     answer.scroller.scrollHeight -= 250
     answer.scroll(5000, -250)
     expect([answer.press(5010), answer.press(5500), answer.press(5610)]).toEqual([false, false, true])
-    answer.leave()
+    yield* answer.leave
   }).pipe(Effect.provide(panes)),
 )
 
@@ -426,7 +420,7 @@ it.effect("gives an inbox answer at the first press after the person's own scrol
     answer.key(13_000, { key: "Enter" })
     answer.scroll(13_020, -100)
     expect(answer.press(13_060)).toBe(false)
-    answer.leave()
+    yield* answer.leave
   }).pipe(Effect.provide(panes)),
 )
 
@@ -436,7 +430,7 @@ const guarded = (name: string, does: (answer: Effect.Success<typeof scrolled>) =
     answer.draws(1500)
     answer.draws(1600)
     does(answer)
-    answer.leave()
+    yield* answer.leave
   }).pipe(Effect.provide(panes)))
 
 guarded("holds back a press after an item went and another came, which the browser's own scroll makes look like the wheel", (answer) => {
@@ -515,7 +509,7 @@ it.live("holds back a press on an answer after the dialog over it closed", () =>
     answer.dialogs.pop()
     yield* Effect.sleep("120 millis")
     expect([answer.press(9100), answer.press(9700)]).toEqual([false, true])
-    answer.leave()
+    yield* answer.leave
   }).pipe(Effect.provide(panes)),
 )
 
@@ -569,7 +563,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         const doc = Object.assign(new EventTarget(), { body: {}, activeElement: tapped as object })
         const heading = { isConnected: true, closest: () => null, focus: () => { doc.activeElement = heading } }
         const pane = Object.assign(new EventTarget(), { ownerDocument: doc, closest: () => null, contains: (node: unknown) => node === tapped || node === heading })
-        const mounted = new AbortController()
+        const mounted = yield* mounting
         yield* hold(find(paneOf(page, name), (node) => /^h[12]$/.test(node.tag))!, heading, mounted.signal)
         yield* run(paneOf(page, name), pane, mounted.signal)
         pane.dispatchEvent(Object.defineProperty(new Event("click"), "target", { value: tapped }))
@@ -587,7 +581,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         doc.dispatchEvent(new Event("focusout"))
         yield* settle
         expect(hints(yield* draw(url, quiet))).toEqual([true, true])
-        mounted.abort()
+        yield* mounted.left
       }
     }).pipe(Effect.provide(panes)),
   )

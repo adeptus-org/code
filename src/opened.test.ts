@@ -160,7 +160,7 @@ it.effect("downloads a thread again that was closed beside, though its page stay
     expect((yield* router.state).screen).toMatchObject({ data: { beside: { log: { seen: 2 } } } })
     expect(server.logs).toBe(1)
     const alone = yield* (yield* drawing(fakeThreads()))("/t/a1")
-    yield* run(alone, {}, new AbortController().signal)
+    yield* run(alone, {}, yield* Effect.abortSignal)
     yield* router.navigate("/connect")
     yield* TestClock.adjust("1 second")
     yield* router.navigate("/t/a1?with=b2")

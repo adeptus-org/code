@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { lstat, readFile, readdir, readlink, realpath } from "node:fs/promises"
 import { connect } from "node:net"
 import { basename, dirname, join, resolve, sep } from "node:path"
-import { Effect, Fiber, FileSystem, Option, Result, Schedule, Semaphore } from "effect"
+import { Clock, DateTime, Effect, Fiber, FileSystem, Option, Result, Schedule, Schema, Semaphore } from "effect"
 import { agentProcess } from "../agents/agent.server"
 import { devtoolsOf } from "../agents/devtools.server"
 import { Git, type Answer } from "./git.server"
@@ -136,32 +136,37 @@ const runs = (pid: number) => {
 
 /** Whether a git runs in the folder `cwd` now, also one that nobody waits for any more. Where that can't be told,
  * it does. */
-const gitRuns = (cwd: string) => Effect.promise(async () => {
-  const folder = await realpath(cwd).catch(() => cwd)
-  return await new Promise<boolean>((answer) =>
+const gitRuns = Effect.fnUntraced(function* (cwd: string) {
+  const folder = yield* Effect.promise(() => realpath(cwd).catch(() => cwd))
+  return yield* Effect.callback<boolean>((resume) => {
     execFile("lsof", ["-w", "-a", "-c", "git", "-d", "cwd", "-Fn"], { env: { ...process.env, PATH: `${process.env.PATH}:/usr/sbin` } }, (error, out) =>
       // It also ends with 1 when it finds none.
-      answer((error !== null && error.code !== 1) || out.split("\n").some((line) => line === "n" + folder || line.startsWith("n" + folder + sep)))))
+      resume(Effect.succeed((error !== null && error.code !== 1) || out.split("\n").some((line) => line === "n" + folder || line.startsWith("n" + folder + sep)))))
+  })
 })
 
 /** Folders that a tool fills, and can fill again, and files that nobody wrote. */
 const madeAgain = /^(node_modules|dist|build|coverage|\.cache|\.vite|\.vp|\.turbo|\.next|\.cloudflare|\.adeptus|__pycache__|\.DS_Store|Thumbs\.db|.*\.tsbuildinfo)$/
 
+/** A file or folder can't be read. */
+class Unreadable extends Schema.TaggedError<Unreadable, { readonly brand: unique symbol }>()("Unreadable", { cause: Schema.Defect() }) {}
+const reading = <A>(read: () => Promise<A>) => Effect.tryPromise({ try: read, catch: (cause) => new Unreadable({ cause }) })
+
 /** What is at `path` in the folder `cwd` and isn't the same in the folder `root`: the file, or in a folder, whatever
  * differs there. */
-const onlyIn = async (cwd: string, root: string, path: string): Promise<ReadonlyArray<string>> => {
+const onlyIn = Effect.fnUntraced(function* (cwd: string, root: string, path: string): Effect.fn.Return<ReadonlyArray<string>, Unreadable> {
   if (madeAgain.test(basename(path))) return []
   const [here, there] = [join(cwd, path), join(root, path)]
-  const [mine, theirs] = [await lstat(here), await lstat(there).catch(() => undefined)]
+  const [mine, theirs] = [yield* reading(() => lstat(here)), yield* Effect.promise(() => lstat(there).catch(() => undefined))]
   if (mine.isDirectory()) {
-    const inside = (await Promise.all((await readdir(here)).map((name) => onlyIn(cwd, root, join(path, name))))).flat()
+    const inside = (yield* Effect.forEach(yield* reading(() => readdir(here)), (name) => onlyIn(cwd, root, join(path, name)), { concurrency: "unbounded" })).flat()
     return theirs === undefined && inside.length > 0 ? [path] : inside
   }
   const same = mine.isSymbolicLink()
-    ? theirs?.isSymbolicLink() === true && (await readlink(here)) === (await readlink(there))
-    : mine.isFile() && theirs?.isFile() === true && mine.size === theirs.size && (await Promise.all([readFile(here), readFile(there)]).then(([a, b]) => a.equals(b), () => false))
+    ? theirs?.isSymbolicLink() === true && (yield* reading(() => readlink(here))) === (yield* reading(() => readlink(there)))
+    : mine.isFile() && theirs?.isFile() === true && mine.size === theirs.size && (yield* Effect.promise(() => Promise.all([readFile(here), readFile(there)]).then(([a, b]) => a.equals(b), () => false)))
   return same ? [] : [path]
-}
+})
 
 /** Whether something listens on `port` of this machine. */
 const listens = (port: number) => Effect.callback<boolean>((resume) => {
@@ -381,8 +386,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
 
     /** The branch that is checked out at `cwd`, or "" for none. Git's own short name isn't one once a tag has it too. */
     const branchAt = (cwd: string) => Effect.map(git(cwd, "symbolic-ref", "HEAD"), ({ out }) => out.replace(/^refs\/heads\//, ""))
-    const currentBranch = Effect.flatMap(branchAt(root), (out) =>
-      out !== "" ? Effect.succeed(out) : Effect.fail("The main checkout isn't on a branch, so a builder has nowhere to merge its work."))
+    const currentBranch = Effect.filterOrFail(branchAt(root), (out) => out !== "", () => ("The main checkout isn't on a branch, so a builder has nowhere to merge its work."))
 
     // Every read of the thread list names each builder's target, so git is asked once, also when it
     // has none. Only `aim` changes it.
@@ -412,7 +416,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     })
     /** Where builder `id`'s work goes. A builder from before `aim` tried again can have no record. One of a
      * conversation always goes to the `branch` of that. */
-    const aimed = (id: string, branch?: string) => Effect.flatMap(targetOf(tools, root, branchOf(id)), (name) => (name === "" || (branch !== undefined && name !== branch) ? aim(id, branch) : Effect.succeed(name)))
+    const aimed = (id: string, branch?: string) => Effect.filterOrElse(targetOf(tools, root, branchOf(id)), (name) => name !== "" && (branch === undefined || name === branch), () => aim(id, branch))
 
     // Two worktrees made at once may not get the same port.
     const numbering = yield* Semaphore.make(1)
@@ -455,7 +459,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       const look = Effect.promise(() => lstat(lock).catch(() => undefined))
       const first = yield* look
       if (first === undefined) return
-      yield* Effect.sleep(`${Math.max(0, Math.min(1000, first.mtimeMs + 1000 - Date.now()))} millis`)
+      yield* Effect.sleep(`${Math.max(0, Math.min(1000, first.mtimeMs + 1000 - (yield* Clock.currentTimeMillis)))} millis`)
       if (yield* gitRuns(cwd)) return
       const last = yield* look
       if (last?.ino === first.ino && last.mtimeMs === first.mtimeMs) yield* Effect.ignore(files.remove(lock, { force: true }))
@@ -653,13 +657,14 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         // A copy that was killed leaves it behind. One step takes seconds, so an old one is nobody's either.
         const holder = Number(yield* Effect.orElseSucceed(files.readFileString(lock), () => ""))
         const since = yield* Effect.option(files.stat(lock))
-        const age = Option.flatMap(since, ({ mtime }) => mtime).pipe(Option.map((at) => Date.now() - at.getTime()), Option.getOrElse(() => 0))
+        const now = yield* Clock.currentTimeMillis
+        const age = Option.flatMap(since, ({ mtime }) => mtime).pipe(Option.map((at) => now - at.getTime()), Option.getOrElse(() => 0))
         if (age > 120_000 || (holder > 0 && !runs(holder))) yield* Effect.ignore(files.remove(lock))
         return false
       })
       yield* take.pipe(Effect.repeat({ until: (taken) => taken, schedule: Schedule.spaced("50 millis") }))
       // The hooks of a commit can take longer than a lock may be old.
-      const renew = Effect.suspend(() => Effect.ignore(files.utimes(lock, new Date(), new Date())))
+      const renew = Effect.flatMap(DateTime.nowAsDate, (now) => Effect.ignore(files.utimes(lock, now, now)))
       const renewing = yield* Effect.forkChild(Effect.interruptible(Effect.forever(Effect.delay(renew, "30 seconds"))))
       return yield* use.pipe(Effect.ensuring(Effect.andThen(Fiber.interrupt(renewing), Effect.ignore(files.remove(lock)))))
     }).pipe(Effect.uninterruptible)
@@ -781,7 +786,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       const apart = yield* Effect.filter(inner, (name) => exists(join(cwd, name, ".git")))
       const found = yield* Effect.forEach(ignored.filter((name) => !name.split("/").some((part) => madeAgain.test(part))), (name) =>
         // What can't be read is there.
-        Effect.promise(() => onlyIn(cwd, root, name).catch(() => [name])), { concurrency: 8 })
+        Effect.orElseSucceed(onlyIn(cwd, root, name), () => [name]), { concurrency: 8 })
       const all = [...new Set([...found.flat(), ...apart])]
       // Git names a folder and also what is in it.
       return all.filter((name) => !all.some((other) => name.startsWith(other + "/")))
@@ -990,8 +995,8 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       const [head, main] = [heads.get(branch), heads.get(target)]
       const here = yield* exists(join(cwd, ".git"))
       const [status, merging] = yield* Effect.all([
-        here ? Effect.map(git(cwd, "status", "--porcelain=v2", "--branch"), trust) : Effect.succeed(undefined),
-        here ? mergeHead(tools, cwd) : Effect.succeed(undefined),
+        here ? Effect.map(git(cwd, "status", "--porcelain=v2", "--branch"), trust) : Effect.undefined,
+        here ? mergeHead(tools, cwd) : Effect.undefined,
       ], { concurrency: 2 })
       const landed = merges.filter((commit) => there.get(target)?.includes(commit))
       const said = status?.out.split("\n") ?? []

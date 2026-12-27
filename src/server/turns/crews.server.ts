@@ -57,7 +57,7 @@ const takeUsual = Effect.fnUntraced(function* (file: string) {
   if (Option.isSome(yield* jobs.get(ref))) return
   const text = yield* Effect.option(files.readFileString(file))
   if (Option.isNone(text)) return
-  const read = Schema.decodeUnknownOption(UsualFile)(text.value)
+  const read = Schema.decodeOption(UsualFile)(text.value)
   if (Option.isNone(read)) return yield* Effect.logWarning(`${file} can't be read as a crew, so the built-in one counts.`)
   // Imported, so that no policy takes it for news.
   const receipt = yield* usual.import(ref, [new UsualCrewKept({ jobs: completeJobs(read.value.jobs) })], { commandId: "crew.json" })

@@ -22,7 +22,7 @@ const claudeStatus = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Str
   loggedIn: Schema.Boolean, authMethod: Schema.optional(Schema.String), apiProvider: Schema.optional(Schema.String),
 })))
 const codexLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
-  id: Schema.optional(Schema.Number),
+  id: Schema.optional(Schema.Finite),
   method: Schema.optional(Schema.String),
   error: Schema.optional(Schema.Struct({ message: Schema.String })),
   result: Schema.optional(Schema.Struct({ verificationUrl: Schema.optional(Schema.String), userCode: Schema.optional(Schema.String) })),

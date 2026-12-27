@@ -1,4 +1,4 @@
-import { Effect, FileSystem } from "effect"
+import { Effect, FileSystem, Layer } from "effect"
 import { McpClient, McpProtocol } from "effect/ai"
 import { FetchHttpClient } from "effect/http"
 import { join } from "node:path"
@@ -31,8 +31,7 @@ export const askDevtools = (url: string, tool?: string, input: Readonly<Record<s
   const said = content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n")
   return yield* isError ? Effect.fail(said) : Effect.succeed(said)
 }).pipe(
-  Effect.provide(McpClient.layerHttp({ name: "adeptus-code", version: "1.0.0", url, protocol: McpProtocol.v2025_06_18, timeout: "10 seconds" })),
-  Effect.provide(FetchHttpClient.layer),
+  Effect.provide(McpClient.layerHttp({ name: "adeptus-code", version: "1.0.0", url, protocol: McpProtocol.v2025_06_18, timeout: "10 seconds" }).pipe(Layer.provide(FetchHttpClient.layer))),
   Effect.catchTag("McpClientError", ({ message, cause }) => Effect.fail(
     // An error with a code is their answer, such as one about the arguments.
     (cause._tag === "ProtocolError" || cause._tag === "HttpError") && cause.code !== undefined ? cause.description ?? message

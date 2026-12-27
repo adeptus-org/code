@@ -80,7 +80,7 @@ export const TopBar = Page.component(
       const keyed = document.activeElement?.matches(".tab-close:focus-visible")
       const strip = (event.currentTarget as HTMLElement).closest<HTMLElement>(".tab-strip")!
       return Effect.andThen(keepWidths(event, strip.scrollLeft > 0 ? strip.lastElementChild!.getBoundingClientRect().width : 0),
-        Effect.andThen(nav.go(last!.href), !keyed ? Effect.void : Effect.andThen(Effect.sleep(0), focusTab(last!.thread.id))))
+        Effect.andThen(nav.go(last!.href), !keyed ? Effect.void : Effect.andThen(Effect.yieldNow, focusTab(last!.thread.id))))
     })
     /** Under a mouse no tab moves until it leaves the bar: each keeps its width, and a closed one its place. */
     const keepWidths = (event: MouseEvent, room = 0) =>
@@ -104,7 +104,7 @@ export const TopBar = Page.component(
       return Effect.andThen(keepWidths(event), Effect.andThen(focus, leaves
         // The tab doesn't wait for the next page to load. The server hears of it only after that: a tab that it has closed
         // while its page still shows would come back.
-        ? Effect.andThen(hide(closing), Effect.andThen(Effect.ensuring(nav.go(goes.href), close(closing, to)), Effect.andThen(Effect.sleep(0), focus)))
+        ? Effect.andThen(hide(closing), Effect.andThen(Effect.ensuring(nav.go(goes.href), close(closing, to)), Effect.andThen(Effect.yieldNow, focus)))
         : close(closing, to)))
     })
     const tabFor = (crew: TabCrew) => {

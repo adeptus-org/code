@@ -23,7 +23,7 @@ const SendMessage = Tool.make("send_message", {
     thread: Schema.String.annotate({ description: "The id of the thread to message, from list_threads." }),
     text: Schema.String.check(Schema.isNonEmpty()).annotate({ description: "The message, written for the other agent." }),
     needs_reply: Schema.Boolean.annotate({ description: "true when you can't go on without its answer. The user then sees that you wait for that thread. false for everything else." }),
-    passes_on: Schema.optionalKey(Schema.Array(Schema.Number)).annotate({ description: "Leave it out unless this tool asks for it. The numbers of the user's messages that this text passes on, such as [2]. [] when it passes on none of them." }),
+    passes_on: Schema.optionalKey(Schema.Array(Schema.Int)).annotate({ description: "Leave it out unless this tool asks for it. The numbers of the user's messages that this text passes on, such as [2]. [] when it passes on none of them." }),
   }),
   success: Schema.String,
   failure: Schema.String,
@@ -58,7 +58,7 @@ const createThread = (branched: boolean) => Tool.make("create_thread", {
       description: "The files and folders it may change, from the repository's root, such as [\"src/theme.ts\", \"docs\"]. You are told when it changes another. Leave the list empty when you can't know them.",
     }),
     job: Schema.String.check(Schema.isNonEmpty()).annotate({ description: "The job it is started for, by its id, such as \"builder\" or \"tester\". Your instructions list those that the user has turned on. Any other is refused." }),
-    step: Schema.optionalKey(Schema.Number).annotate({ description: "The number of the step in your plan that it does." }),
+    step: Schema.optionalKey(Schema.Int).annotate({ description: "The number of the step in your plan that it does." }),
     model: Schema.optionalKey(Model).annotate({ description: "The model to use: claude-opus-5-6, claude-sonnet-5-6, sonnet (which is Sonnet 5.5) and haiku are Claude, the gpt- models are Codex. One that the user set for the job wins over this. Leave it out to use that one, or else yours." }),
     effort: Schema.optionalKey(Effort).annotate({ description: "How hard the thread thinks, from low to max. Codex runs max as xhigh. One that the user set for the job wins over this. Leave it out to use that one, or else yours." }),
     mode: Schema.optionalKey(Mode.pick(["plan", "build"])).annotate({ description: "plan only reads; build can also edit files and run commands. Leave it out to use yours. A job that only reads and runs is always in build, without the tools that edit files." }),
@@ -79,7 +79,7 @@ const SetPlan = Tool.make("set_plan", {
   parameters: Schema.Struct({
     steps: Schema.Array(Schema.Struct({
       title: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(80)).annotate({ description: "What gets done, in a few words, such as \"Save preferences between visits\"." }),
-      based_on: Schema.Array(Schema.Number).annotate({ description: "The numbers of the earlier steps that it needs first, counted from 1. Empty when it needs none." }),
+      based_on: Schema.Array(Schema.Int).annotate({ description: "The numbers of the earlier steps that it needs first, counted from 1. Empty when it needs none." }),
       done: Schema.optionalKey(Schema.Boolean).annotate({ description: "true for a step you did yourself, also when you finished it for a helper. The others are marked for you." }),
     })).check(Schema.isMinLength(1), Schema.isMaxLength(40)).annotate({ description: "All steps, also those you do yourself." }),
   }),
@@ -135,7 +135,7 @@ const ChangeModel = Tool.make("change_model", {
 
 const GoalDone = Tool.make("goal_done", {
   description: "Mark one of the goals of your job as reached, once you have checked that it is. The thread that gave you the job and the user see it.",
-  parameters: Schema.Struct({ goal: Schema.Number.annotate({ description: "The goal's number, from 1, as your job lists it." }) }),
+  parameters: Schema.Struct({ goal: Schema.Int.annotate({ description: "The goal's number, from 1, as your job lists it." }) }),
   success: Schema.String,
   ...turnTool,
 }).annotate(Tool.Readonly, true)
@@ -154,7 +154,7 @@ const Verdict = Tool.make("verdict", {
 
 const ReopenGoal = Tool.make("reopen_goal", {
   description: "Undo that a thread you created marked a goal as reached, when you found that it isn't.",
-  parameters: Schema.Struct({ thread: helperId, goal: Schema.Number.annotate({ description: "The goal's number, from 1." }) }),
+  parameters: Schema.Struct({ thread: helperId, goal: Schema.Int.annotate({ description: "The goal's number, from 1." }) }),
   success: Schema.String,
   ...turnTool,
 })

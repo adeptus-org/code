@@ -61,7 +61,7 @@ export const remove = FormAction.define({ input: Schema.Struct({}), success: Sch
 /** Has a thread go on after its turn failed or its work wasn't merged. It names the turn, so a stale
  * page can't start another. */
 export const retry = FormAction.define({
-  input: Schema.Struct({ thread: Schema.String, turns: Schema.NumberFromString, model: Schema.optional(Model), effort: Schema.optional(Effort) }),
+  input: Schema.Struct({ thread: Schema.String, turns: Schema.FiniteFromString.check(Schema.isInt()), model: Schema.optional(Model), effort: Schema.optional(Effort) }),
   success: Schema.String,
   error: Schema.String,
 })

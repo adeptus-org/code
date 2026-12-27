@@ -583,8 +583,7 @@ live("answers two follow-ups sent to a thread at the same moment one after the o
     yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
     // Two tabs, say, both answering the finished thread. The
     // thread itself makes the second wait.
-    const sent = yield* Effect.all(
-      ["one", "two"].map((prompt) => post(entry, "/t/" + id, "reply", { prompt })),
+    const sent = yield* Effect.forEach(["one", "two"], (prompt) => post(entry, "/t/" + id, "reply", { prompt }),
       { concurrency: "unbounded" },
     )
     expect(sent.map(({ status }) => status)).toEqual([303, 303])

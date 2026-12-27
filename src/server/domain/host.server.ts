@@ -57,7 +57,7 @@ const runtime: RuntimeContext["Service"] = {
   Type: "AdeptusCode",
   id: "adeptus-code",
   env: {},
-  get: () => Effect.succeed(undefined),
+  get: () => Effect.undefined,
   set: (id) => Effect.succeed(id),
 }
 

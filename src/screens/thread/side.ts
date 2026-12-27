@@ -91,7 +91,7 @@ const takeFocus = Page.ref<HTMLElement, { readonly right: RightPart["Service"]; 
   right.shown = true
   if (first) return
   const landmarks = yield* Landmarks
-  yield* Effect.sleep(0)
+  yield* Effect.yieldNow
   if (document.activeElement === document.body) landmarks.find(to)?.focus()
 }))
 /** The top of what the right part shows of a crew. */
