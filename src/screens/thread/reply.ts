@@ -1,18 +1,19 @@
 import { Effect } from "effect"
 import { Page } from "@adeptus/core/web"
-import { disclosure, IconButton } from "../../design"
+import { disclosure, type Held, IconButton } from "../../design"
 import { markdown } from "../../model/markdown"
 import type { Pane, ReadThread } from "../../model/turn"
+import { type Landmark, Landmarks } from "../parts/landmarks"
 import { sentAt } from "../parts/times"
 import { panes } from "./panes"
 
 /** The agent's first words after a message that it read in the middle of a turn. They stay right under it. */
-export const drawAnswer = (ui: Page.TemplateUI, answer: string | undefined) =>
-  ui.el("div", { class: "answer" }, ...(answer?.trim() ? [ui.el("div", { class: "reply" }, ui.el("div", { class: "part" }, ...markdown(ui, answer)))] : []))
+export const drawAnswer = (ui: Page.TemplateUI, answer: string | undefined, held?: ReturnType<Held["ref"]>) =>
+  ui.el("div", { class: "answer" }, ...(answer?.trim() ? [ui.el("div", { class: "reply" }, ui.el("div", { class: "part", ...(held && { ref: held }) }, ...markdown(ui, answer)))] : []))
 
 // No aria-live on a reply: it would re-announce it on every token. The progress line
 // announces when the turn ends, and aria-busy tells readers the reply is still coming.
-export const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, busy: boolean, goesOn = false) => {
+export const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, busy: boolean, goesOn = false, held?: ReturnType<Held["ref"]>) => {
   // Once the turn ends, what the agent said on the way folds away. The answer starts at its longest
   // part, so one followed by a last tool call and a closing line still shows.
   // With `goesOn` it is only what was said between two messages, so all of it folds.
@@ -22,22 +23,22 @@ export const drawReply = (ui: Page.TemplateUI, reply: ReadonlyArray<string>, bus
   const notes = parts.slice(0, answer)
   return ui.el(
     "div",
-    { class: "reply", "aria-busy": busy ? "true" : "false" },
+    { class: "reply", ...(held && { ref: held }), "aria-busy": busy ? "true" : "false" },
     ...(notes.length ? [disclosure(ui, { look: "line", class: "notes", words: [`${notes.length} ${notes.length === 1 ? "note" : "notes"} while working`] }, ...notes)] : []),
     ...parts.slice(answer),
   )
 }
 
 export const Reply = Page.component(
-  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ reply: turns[pane].of(log).reply, said: turns[pane].of(log).said, status: turns[pane].of(log).status }) },
-  (_: { readonly pane: Pane; readonly log: ReadThread["log"] }, _services, ui, { reply, said, status }) =>
-    drawReply(ui, said.length ? reply.slice(said.at(-1)!.parts + 1) : reply, status._tag === "Running" || status._tag === "Connecting"),
+  { uses: { ...panes, landmarks: Landmarks }, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ reply: turns[pane].of(log).reply, said: turns[pane].of(log).said, status: turns[pane].of(log).status }) },
+  ({ pane }: { readonly pane: Pane; readonly log: ReadThread["log"] }, { landmarks }, ui, { reply, said, status }) =>
+    drawReply(ui, said.length ? reply.slice(said.at(-1)!.parts + 1) : reply, status._tag === "Running" || status._tag === "Connecting", false, landmarks.ref(`reply ${pane}` satisfies Landmark)),
 )
 
 /** The same in the newest turn, for the last message that was read. */
 export const Answer = Page.component(
-  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ reply: turns[pane].of(log).reply, said: turns[pane].of(log).said }) },
-  (_: { readonly pane: Pane; readonly log: ReadThread["log"] }, _services, ui, { reply, said }) => drawAnswer(ui, said.length ? reply[said.at(-1)!.parts] : undefined),
+  { uses: { ...panes, landmarks: Landmarks }, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ reply: turns[pane].of(log).reply, said: turns[pane].of(log).said }) },
+  ({ pane }: { readonly pane: Pane; readonly log: ReadThread["log"] }, { landmarks }, ui, { reply, said }) => drawAnswer(ui, said.length ? reply[said.at(-1)!.parts] : undefined, landmarks.ref(`answer ${pane}` satisfies Landmark)),
 )
 
 /** Under a reply that has ended: copy it, and when it came. */

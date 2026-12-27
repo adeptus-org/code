@@ -3,6 +3,7 @@ import { sinceOf } from "../../model/main"
 import type { Exchange, Pane, ReadThread } from "../../model/turn"
 import type { Worktree } from "../../model/threads"
 import { landedCard } from "../dock/merging"
+import { type Landmark, Landmarks } from "../parts/landmarks"
 import { drawMerges, type MergedInto } from "./merges"
 import { drawPassed, drawPrompt, drawSaid, type In, type Known } from "./messages"
 import { legsOf, panes, stateOf } from "./panes"
@@ -35,11 +36,11 @@ export const Earlier = Page.component(
 
 /** The turns before the newest, drawn once each as they end. */
 export const History = Page.component(
-  { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ history: turns[pane].of(log).history, began: turns[pane].of(log).began, newest: turns[pane].of(log).asked }) },
-  ({ known, target, helps, shared, into, log: _log, ...links }: StepLinks & { readonly log: ReadThread["log"] } & { readonly known: Known; readonly into: MergedInto } & Pick<Worktree, "target" | "helps" | "shared">, _services, ui, { history, began, newest }) =>
+  { uses: { ...panes, landmarks: Landmarks }, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ history: turns[pane].of(log).history, began: turns[pane].of(log).began, newest: turns[pane].of(log).asked }) },
+  ({ known, target, helps, shared, into, log: _log, ...links }: StepLinks & { readonly log: ReadThread["log"] } & { readonly known: Known; readonly into: MergedInto } & Pick<Worktree, "target" | "helps" | "shared">, { landmarks }, ui, { history, began, newest }) =>
     ui.el(
       "div",
-      { class: "history" },
+      { class: "history", ref: landmarks.ref(`history ${links.pane}` satisfies Landmark) },
       ...history.map((exchange, index) =>
         ui.el(
           "div",

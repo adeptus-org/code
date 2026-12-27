@@ -25,7 +25,7 @@ import { rememberPair } from "../parts/pair"
 import { sidePanelHead } from "../parts/side-panel"
 import { crewStill, leadOf } from "../parts/standing"
 import { plural, titleOf } from "../parts/words"
-import { followNewest } from "../place/follow"
+import { conversation } from "../place/follow"
 import { everyThread } from "../sidebar/threads"
 import { watch } from "./focus"
 import { HeadLine, HelperSwitch, leadLink, OpenBeside, paneActions, placeLine, titleMark } from "./head"
@@ -172,9 +172,7 @@ export const threadPage = Page.define({
       ...(sides ? [] : crew && view === "now" ? [CrewNow(ui, { key: "now", crew, shown: page.data.id, tabs, stop: page.intent("stopBeside") })]
         : crew && view === "history" ? [CrewHistory(ui, { key: "history", crew, tabs })] : []),
       // The styles hide it where the crew view takes its place, which isn't so on a phone.
-      ui.el(
-        "div",
-        { class: "conversation", key: "conversation", ref: followNewest({ id: page.params.id, pane: "main" }) },
+      conversation(ui, { key: "conversation", id: page.params.id, pane: "main" },
         History(ui, { ...links("main"), log: page.data.log, known: knownOf(page.data), into: mergedInto(page.data), target: page.data.worktree?.target, helps: page.data.worktree?.helps, shared: page.data.worktree?.shared }),
         Asked(ui, { pane: "main", thread: page.data }),
         Earlier(ui, { ...links("main"), log: page.data.log, known: knownOf(page.data) }),

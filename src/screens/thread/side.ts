@@ -19,7 +19,7 @@ import { pairHref, threadHref } from "../parts/links"
 import { spentLine } from "../parts/spent"
 import { crewStill, leadOf } from "../parts/standing"
 import { titleOf } from "../parts/words"
-import { followNewest } from "../place/follow"
+import { conversation } from "../place/follow"
 import { healthWords, newest, PulseBars, stripOf } from "../pulse/pulse"
 import { droppedIn, watch } from "./focus"
 import { HelperSwitch, leadLink, paneActions, placeLine, sideHead } from "./head"
@@ -67,9 +67,7 @@ export const SidePane = (
       ...(helps ? {} : { open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }) }) : sideHead(ui, { title: titleOf(thread.title), place: thread.place, shares: thread.shares, close: props.close,
       // The commander takes the helper's place, unless it is the thread on the left.
       ...(lead && { lead: leadLink(ui, lead, props.main === null || props.main === lead.id ? threadHref(lead.id) : pairHref(props.main, lead.id)) }), open: props.open, ...(props.main && { swap: pairHref(thread.id, props.main) }) }),
-    ui.el(
-      "div",
-      { class: "conversation", ref: followNewest({ id: thread.id, pane: "side" }) },
+    conversation(ui, { id: thread.id, pane: "side" },
       History(ui, { ...props.links, log: thread.log, known: knownOf(thread), into: mergedInto(thread), target: thread.worktree?.target, helps: thread.worktree?.helps, shared: thread.worktree?.shared }),
       Asked(ui, { pane: "side", thread }),
       Earlier(ui, { ...props.links, log: thread.log, known: knownOf(thread) }),
