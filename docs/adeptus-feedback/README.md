@@ -580,7 +580,7 @@ ui.el("section", { on: { toggle: () => console.log("folded") } },
   ui.el("details", {}, ui.el("summary", {}, "More"), "Hidden words"))
 ```
 
-**Where:** `src/screens/place/follow.ts` hears the folds of a conversation, which the Markdown inside it can draw too. `src/screens/place/back.ts` hears the scroll of the thread around a view. `src/screens/thread/focus.ts` and `src/screens/parts/guard.ts` see a press before its control does.
+**Where:** `src/screens/place/follow.ts` hears the folds of a conversation, which the Markdown inside it can draw too. `src/screens/place/back.ts` hears the scroll of the thread around a view. `src/screens/thread/focus.ts` hears a click before the control, which can take itself off the page, and `src/screens/parts/guard.ts` holds back a press on what only just appeared, before anything on the page hears it. `guard.ts` also hears `wheel` and `touchmove` as passive, since a phone's scrolling would wait for a listener that isn't.
 
 **Suggested change:** let `on` take `{ handler, capture, passive }` beside a function, such as `on: { toggle: { capture: true, handler } }`.
 
@@ -598,7 +598,7 @@ The rule also goes by a literal name only. The same listener passes with its nam
 document.addEventListener("click", close, { signal })
 ```
 
-**Where:** `closeOutside` in `src/design/menu/menu.ts`, `noticeReturn` in `src/screens/place/back.ts`, `hashchange` in `src/screens/place/follow.ts`, `visualViewport` in `src/screens/shell/shell.ts`, and the keys in `src/screens/dock/keys.ts` and `src/screens/voice/voice.ts`.
+**Where:** `closeOutside` in `src/design/menu/menu.ts`, `noticeReturn` in `src/screens/place/back.ts`, `hashchange` in `src/screens/place/follow.ts`, `visualViewport` in `src/screens/shell/shell.ts`, the keys in `src/screens/dock/keys.ts` and `src/screens/voice/voice.ts`, what `guardOf` in `src/screens/parts/guard.ts` hears of the whole page, and `focusin` and `keyup` in `src/screens/thread/focus.ts`: the focus can go elsewhere after its control is gone, and then the pane hears nothing.
 
 **Suggested change:** let a component say what it hears from outside, such as `Page.component({ window: { hashchange }, document: { keydown } }, …)`, ended with the component. Export the press outside that the controls of `@adeptus/ui` use. Tell a service whether a navigation came from Back or Forward. Until then, let the rule allow listeners on the window and the document that have the ref's `signal`.
 
@@ -624,7 +624,7 @@ It still can't hold what the app doesn't draw itself, such as the paragraphs of 
 
 **Reproduction:** hear Escape on the document while a `Dialog` is open. The handler can only search the page for `[role='dialog']`.
 
-**Where:** `nothingOpen` in `src/design/dialog/dialog.ts` searches the page for every kind of layer.
+**Where:** `nothingOpen` in `src/design/dialog/dialog.ts` searches the page for every kind of layer, and `covered` in `src/screens/parts/guard.ts` for dialogs.
 
 **Suggested change:** export a service such as `Layers`, with the open layers or only whether there are any.
 
@@ -641,9 +641,9 @@ Related: a component inside a form can't hear the form being sent, so the form h
 
 **Reproduction:** move a `Page.ref` that adds `pointerdown`, `pointermove` and `pointerup` to `on`, and use it on two elements of different components.
 
-**Where:** `held.ts` joins refs. `followFocus` and `keepFocus` in `src/screens/parts/focus.ts`, `showTab` in `src/screens/topbar/edges.ts` and `holdForDetails` in `src/screens/card/details.ts` are made in `state`. `messageForm` in `src/screens/composer/keep-draft.ts` draws the form.
+**Where:** `held.ts` joins refs. `followFocus` and `keepFocus` in `src/screens/parts/focus.ts`, `showTab` in `src/screens/topbar/edges.ts` and `holdForDetails` in `src/screens/card/details.ts` are made in `state`. So are `answersOf` in `src/screens/parts/guard.ts`, `makeKeys` in `src/screens/dock/keys.ts` and `paneSection` in `src/screens/thread/focus.ts`, whose handlers do nothing until their ref tells them what to act on. `messageForm` in `src/screens/composer/keep-draft.ts` draws the form.
 
-**Suggested change:** a `Page.behavior(options, (element, input) => ({ on, ref }))` with state of its own, and `use: [a(), b()]` on an element for several of them.
+**Suggested change:** a `Page.behavior(options, (element, input) => ({ on, ref }))` with state of its own, and `use: [a(), b()]` on an element for several of them. `@adeptus/ui` already joins its own ref with the app's, in `partRef` of `dist/primitive.js`, so exporting that would help with refs.
 
 ## 31. The type of `routes` refuses a service that `appLayer` has, when a library needs it to build the handlers
 
