@@ -18,22 +18,32 @@
 .later > summary:focus-visible { outline-offset: -3px; border-radius: var(--inner); }
 .later .octicon { flex: none; margin-top: 2px; color: var(--text3); }
 .later .words { flex: 1; min-width: 0; color: var(--text); overflow-wrap: anywhere; white-space: pre-wrap; }
-.later:not([open]) .words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A helper's chip starts a little before the words. */
+.later:not([open]) .words { margin-left: -4px; padding-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .later .helper-chip { max-width: 45%; margin: -2px 0 -2px -4px; }
 .later small { flex: none; color: var(--text3); font-size: 11px; line-height: 20px; }
-.later ul { max-height: 30vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.later ul { margin: 0; padding: 0; list-style: none; }
 .later li { padding-top: 0; }
 /* Beside what it waits for, a message has too little room here, so that goes below it. */
 @container later (max-width: 337.98px) {
   .later > summary, .later li { flex-wrap: wrap; row-gap: 0; }
   .later small { width: 100%; padding-left: 26px; line-height: 16px; }
 }
-@container later (max-width: 230px) {
-  .later > summary, .later li { padding-inline: 12px; }
+@container thread (max-width: 280px) {
+  .strip, .later > summary, .later li { padding-inline: 12px; }
 }
+/* What the text gives up on a low screen: for a helper's name on a line of its own, and for the opened row. */
+.dock { --chip: 0px; --rows: 0px; }
+@container thread (max-width: 480px) { .dock:has(.about:not(:empty)) { --chip: 40px; } }
+.dock:has(.later[open]) { --opened: clamp(60px, 100cqh - 250px - var(--chip), 320px); --rows: calc(var(--opened) - 44px); }
+.dock:has(.later[open]):has(.send-when > [open]) { --opened: clamp(60px, 100cqh - 450px - var(--chip), 320px); }
+.later[open] { max-height: var(--opened); overflow-y: auto; }
 /* The open choices of Send take the room of these on a low screen, so that the buttons stay in it. */
 @container thread (max-height: 480px) and (max-width: 527px) {
   .dock:has(.send-when > [open]) :is(.strip, .later) { display: none; }
+}
+@container thread (max-height: 540px) and (max-width: 480px) {
+  .dock:has(.about:not(:empty)):has(.send-when > [open]) :is(.strip, .later) { display: none; }
 }
 
 /* What takes the message box's place: a question, an approval, a failure or a blocked merge. When it

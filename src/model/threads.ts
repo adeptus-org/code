@@ -431,7 +431,7 @@ const repository = { project: Schema.String, providers: Providers, layout: Layou
 // A failed background refresh keeps the last screen. Missing panes are successful reads
 // so the router can replace their composers even when the other pane is still live.
 /** A helper's name and mark, for a commander's message box and its messages. */
-export const HelperName = Schema.Struct({ id: Schema.String, title: Schema.String, model: Model, state: ThreadState, /** Whether it only waits in the line. */ waiting: Schema.optional(Schema.Boolean), parent: Schema.String })
+export const HelperName = Schema.Struct({ id: Schema.String, title: Schema.String, model: Model, state: ThreadState, /** Whether it only waits in the line. */ waiting: Schema.optional(Schema.Boolean), /** When it last went on after the person had stopped it. */ again: Schema.optional(Schema.Number), parent: Schema.String })
 export type HelperName = typeof HelperName.Type
 
 /** What a commander passed on to a helper from the person, in its own words, and what came of it.

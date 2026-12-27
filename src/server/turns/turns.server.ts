@@ -26,10 +26,10 @@ import { defaultEffort, Jobs, lesserMode, Limits, pinnedModel, providerOf, type 
 import { branchOf, inTheWay, makeWorktrees, noTarget, resolveMarkers, worktreesDir, type Facts, type Home, type Survey, type Worktrees } from "../git/worktree.server"
 import { conversationIn, decodeEntry, encodeEntry, givenOf, heardOf, intoOf, isAside, isShared, lastReply, lastTurnEntry, leadOf, type Log, nameOf, ownChoice, parentOf, postedOf, type Prompt, promptsOf, queuedOf, readsOf, replyParts, type Request, titleOf, turnsOf } from "./log/log.server"
 import { askedAtOf, askOf, waitsOf } from "./log/asks.server"
-import { aboutsOf, keptFor, passesOf, readingOf, repeatedIn } from "./log/passes.server"
+import { aboutsOf, openFor, passesOf, readingOf, repeatedIn } from "./log/passes.server"
 import { effortOf, isInactive, timesIn, writtenAt } from "./log/times.server"
 import { asideOf, landedOf, type Made, mergingOf, openedAt, standingOf, unfinishedSince, unlanded } from "./log/work.server"
-import { cancelled, cancelledMerge, halted, haltedMerge, haltOf, isByPerson, isCut, isStopped, personMerge, reasonOf, restarted, stopped, stoppedMerge } from "./log/stops.server"
+import { againOf, cancelled, cancelledMerge, halted, haltedMerge, haltOf, isByPerson, isCut, isStopped, personMerge, reasonOf, restarted, stopped, stoppedMerge } from "./log/stops.server"
 import { afterRestart, cutOf, cutOff, givenBack, isBack, isParked, outOf, restartOf, resumption } from "./log/resumes.server"
 import { closedOf, isWaiting, needIn, stateOf, turnState, workOf } from "./log/state.server"
 import { jobsIn, pastOf, planOf, reportOf, toldJobs, verdictOf } from "./log/crew.server"
@@ -2222,7 +2222,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const named = new Set([...prompts.flatMap((prompt) => namedIn(readPrompt(prompt))), ...(prompts[0]?.parent ? [prompts[0].parent] : [])])
       const children = yield* childrenOf(entries)
       const helpers = yield* Effect.forEach(children.filter(({ log }) => askOf(log.entries)), ({ id, run }) => readable(summary(id, run)))
-      const crewed = children.map(({ id: helper, log }): HelperName => ({ id: helper, title: titleOf(log.entries), model: promptsOf(log.entries).at(-1)?.model ?? "default", state: stateOf(log), waiting: isWaiting(log.entries) || undefined, parent: id }))
+      const crewed = children.map(({ id: helper, log }): HelperName => ({ id: helper, title: titleOf(log.entries), model: promptsOf(log.entries).at(-1)?.model ?? "default", state: stateOf(log), waiting: isWaiting(log.entries) || undefined, again: againOf(log.entries), parent: id }))
       const passed = passesOf(entries).flatMap(({ thread, turn, at, text, of, changed }): ReadonlyArray<Passed> => {
         const helper = children.find((child) => child.id === thread)
         if (helper === undefined) return []
@@ -2366,10 +2366,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       const asked = promptsOf(sending).at(-1)
       const wroteOf = readsOf(turnsOf(sending).at(-1) ?? []).some(({ about }) => about === to)
       const same = repeatedIn(aboutsOf(sending), to, text)
-      const keeps = job && isByPerson(haltOf(before)) && !same ? keptFor(sending, from, to, before) : []
-      const yours = by === "agent" && (keeps.length > 0 || wroteOf || (!asked?.forwarded && asked?.about === to) || same) ? true : undefined
+      const open = job && !same ? openFor(sending, from, to, before) : []
+      const yours = by === "agent" && (open.length > 0 || wroteOf || (!asked?.forwarded && asked?.about === to) || same) ? true : undefined
       const message: Message = { thread: from, turn: sender.turns, at: yield* stamp, text, yours, asks, answers }
-      const pass = yours ? append(from, runs.get(from)!, { _tag: "passed", thread: to, turn: message.turn, at: message.at, text, ...(keeps.length > 0 && { of: keeps.map(({ turn, id }) => ({ turn, id })) }) })
+      const pass = yours ? append(from, runs.get(from)!, { _tag: "passed", thread: to, turn: message.turn, at: message.at, text, ...(!same && { of: open.map(({ turn, id }) => ({ turn, id })) }) })
         : asks ? append(from, runs.get(from)!, { _tag: "asked", thread: to, at: message.at, text }) : Effect.void
       const thenWait = "The answer arrives as your next prompt. Finish what doesn't depend on it, then end your turn. Don't wait or poll."
       if (by === "agent") yield* refuseStopped(from, to, job)

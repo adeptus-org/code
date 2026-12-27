@@ -38,8 +38,8 @@ const passedStates: Record<Passed["state"], readonly [string, IconName]> = {
 /** Which turn of a thread a message was read in, and whether that is over. */
 export interface In { readonly turn: number; readonly over: boolean }
 /** How far what the person wrote about a helper has come: to the commander, to the helper, and read by it. The check is only
- * for the last. `id` is the message's, unless it began the turn. */
-const wayOf = ({ crewed, passed }: Known, { turn, over }: In, about: string | undefined, id?: string): readonly [IconName, string] | undefined => {
+ * for the last. `id` is the message's, unless it began the turn, and the commander `got` it at that time. */
+const wayOf = ({ crewed, passed }: Known, { turn, over }: In, about: string | undefined, got: number | undefined, id?: string): readonly [IconName, string] | undefined => {
   if (about === undefined) return undefined
   const helper = crewed.find((helper) => helper.id === about)
   // Whether it read this went with its log.
@@ -47,12 +47,13 @@ const wayOf = ({ crewed, passed }: Known, { turn, over }: In, about: string | un
   const name = titleOf(helper.title)
   const passes = passed.filter(({ thread, of }) => thread === about && of.some((message) => message.turn === turn && message.id === id))
   const pass = passes.find(({ read }) => read !== undefined) ?? passes.at(-1)
-  return Match.value({ pass, over, stopped: helper.state === "stopped" }).pipe(
+  // The commander keeps a message for one that was stopped, also once another message has that go on.
+  const kept = helper.state === "stopped" || (got !== undefined && helper.again !== undefined && got < helper.again)
+  return Match.value({ pass, over, kept }).pipe(
     Match.withReturnType<readonly [IconName, string]>(),
     Match.when({ pass: { read: Match.number } }, ({ pass }) => ["check", `${name} read this at ${sentAt(pass.read)}`]),
     Match.when({ pass: { state: "waiting" } }, () => ["hourglass", `${name} reads this ${helper.waiting ? "when it starts" : "at its next step"}`]),
-    // The commander keeps a message for one that was stopped, until the person wants it to go on.
-    Match.when({ pass: undefined, over: false, stopped: false }, () => ["hourglass", "The commander passes this on at its next step"]),
+    Match.when({ pass: undefined, over: false, kept: false }, () => ["hourglass", "The commander passes this on at its next step"]),
     Match.orElse(() => ["alert", `${name} never read this`]),
   )
 }
@@ -100,7 +101,7 @@ export const Queued = Page.component(
 /** What the person, or a helper's commander, wrote in the middle of a turn that `began` then, once the agent has read it. */
 export const drawSaid = (ui: Page.TemplateUI, said: ReadExchange["said"][number], known: Known, at: In, began: number | undefined) =>
   said.from ? ui.el("div", { class: "notes-in", key: said.id }, drawNote(ui, said.from, known)) : ui.el("div", { class: "said", key: said.id }, drawWords(ui, said, known.crewed),
-    drawWay(ui, wayOf(known, at, said.about, said.id) ?? ["check", ["Read", ...(began === undefined ? [] : ["at", sentAt(began + said.at * 1000)])].join(" ")]),
+    drawWay(ui, wayOf(known, at, said.about, began === undefined ? undefined : began + said.at * 1000, said.id) ?? ["check", ["Read", ...(began === undefined ? [] : ["at", sentAt(began + said.at * 1000)])].join(" ")]),
     ...cardsUnder(ui, known, at.turn, said.id))
 
 /** The name of a thread that a message came from, as a link while it exists. */
@@ -222,7 +223,7 @@ const drawDue = (ui: Page.TemplateUI, { moment, jobs }: Due, { others, since }: 
 export const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { turn, over, began, ...known }: Known & In & { readonly began: number | undefined }) =>
   Match.valueTags(asked, {
     Words: (words) => {
-      const way = wayOf(known, { turn, over }, words.about)
+      const way = wayOf(known, { turn, over }, words.about, began)
       return way ? ui.el("div", { class: "said" }, drawWords(ui, words, known.crewed), drawWay(ui, way), ...cardsUnder(ui, known, turn)) : drawWords(ui, words, known.crewed)
     },
     Unready: (unready) => drawCheck(ui, unready, known.parent !== undefined),

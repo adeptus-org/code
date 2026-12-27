@@ -752,6 +752,32 @@ live("asks before a message starts a helper again that was stopped with its crew
     expect((yield* received).filter(({ prompt }) => prompt.includes("Then document it"))).toHaveLength(1)
   }), 60_000)
 
+live("doesn't count what a commander kept for a stopped helper as passed on with a later message", () =>
+  Effect.gen(function* () {
+    const { server, turn, act } = yield* setup(undefined, undefined, true)
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const helper = yield* turns.create(lead.token, { title: "Theme switch", job: "builder", brief: "Add the switch" })
+    yield* turn("Add the switch")
+    yield* turns.stop(helper.id)
+    const view = Option.getOrThrow(turns.open(id))
+    const tell = (text: string) => Effect.gen(function* () {
+      yield* turns.reply(id, text, build, helper.id)
+      yield* act(lead, "Read", { file_path: "a.ts" })
+      yield* view.pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ queued }) => queued.length === 0 }), Effect.timeout("30 seconds"))
+      return (yield* Option.getOrThrow(turns.soFar(id))).said.at(-1)!.id
+    })
+    yield* tell("Use the dark blue")
+    const again = yield* tell("Start again")
+    yield* turns.message(lead.token, helper.id, "Start again")
+    yield* turn("Start again")
+    const other = yield* tell("Another thing")
+    yield* turns.message(lead.token, helper.id, "Put the system option first")
+    expect((yield* view).passed.map(({ of }) => of)).toEqual([[{ turn: 1, id: again }], [{ turn: 1, id: other }]])
+    expect((yield* view).crewed[0]!.again).toBeGreaterThan(0)
+  }), 60_000)
+
 live("knows what a commander passes on before its CLI has said that it read that", () =>
   Effect.gen(function* () {
     const { server, turn, act } = yield* setup(undefined, undefined, true)

@@ -14,6 +14,12 @@ export const haltOf = (entries: ReadonlyArray<Entry>) => {
 /** Whether the person ended it, alone or with its crew. It then stays so until they want it to go on. */
 export const isByPerson = (halt: ReturnType<typeof haltOf>) => halt !== undefined && halt.by !== "commander"
 
+/** When a thread that the person had stopped last went on. */
+export const againOf = (entries: ReadonlyArray<Entry>) => {
+  const halt = entries.findLastIndex(({ event }) => event._tag === "halted" && event.by !== "commander")
+  return halt < 0 ? undefined : entries.slice(halt).find(({ event }) => event._tag === "prompt")?.began
+}
+
 /** Why a turn was cut short. A result cut short by a restart is delivered; one that Stop on the
  * asking thread cancelled is not, since a person ended that work. */
 export const stopped = "Stopped."

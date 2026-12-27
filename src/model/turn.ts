@@ -159,8 +159,8 @@ export const TurnEvent = Schema.Union([
   // The server took that question back: the plan is back, so there is nothing left to decide.
   Schema.TaggedStruct("unasked", {}),
   // What a commander sent to a helper from the person's message about it. The helper's log has it only
-  // once it is read, which a Stop or a restart can prevent. `of` are the messages that it kept while that helper was
-  // stopped, if it starts the helper again with those in other words.
+  // once it is read, which a Stop or a restart can prevent. `of` are the messages that it put in other words. Older logs
+  // don't have it.
   Schema.TaggedStruct("passed", { thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String, of: Schema.optional(Schema.Array(Schema.Struct({ turn: Schema.Number, id: Schema.optional(Schema.String) }))) }),
   // A commander's plan, each time it sets it, and its report for the person. A step is based on others,
   // by their numbers from 1.

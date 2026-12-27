@@ -1,6 +1,7 @@
 import type { Message } from "../../../model/prompt"
 import type { Passed } from "../../../model/threads"
 import type { Entry, TurnEvent } from "../../../model/turn"
+import { againOf, haltOf, isByPerson } from "./stops.server"
 
 // How what the person wrote about a helper gets to that helper: the commander reads it, passes it on, and the helper reads that.
 
@@ -58,9 +59,15 @@ export const readingOf = (entries: ReadonlyArray<Entry>, same: (message: Message
   return { due }
 }
 
-/** What the person wrote about helper `to` that its commander `from`, with `entries`, still keeps while that helper, with `its`
- * entries, is stopped: all that it read since the last turn that the helper began, and that didn't reach the helper. */
-export const keptFor = (entries: ReadonlyArray<Entry>, from: string, to: string, its: ReadonlyArray<Entry>) => {
+/** What the person wrote about helper `to`, with `its` entries, that its commander `from`, with `entries`, passes on now if it uses
+ * other words. For a helper that they stopped, that is all it read since the last turn that the helper began and that didn't
+ * reach it. For one at work, it is what this turn read since the helper last went on and didn't pass on. */
+export const openFor = (entries: ReadonlyArray<Entry>, from: string, to: string, its: ReadonlyArray<Entry>) => {
+  if (!isByPerson(haltOf(its))) {
+    const [turn, again] = [entries.filter(({ event }) => event._tag === "prompt").length, againOf(its) ?? 0]
+    const done = passesOf(entries).flatMap(({ of }) => of)
+    return aboutsOf(entries).filter((about) => about.thread === to && about.turn === turn && about.at >= again && !done.some(({ turn, id }) => turn === about.turn && id === about.id))
+  }
   const began = its.slice(0, its.findLastIndex(({ event }) => event._tag === "start") + 1).findLast(({ event }) => event._tag === "prompt")?.began ?? 0
   const reached = passesOf(entries).filter(({ thread, at, text }) => thread === to && readingOf(its, (message) => message.thread === from && message.at === at && message.text === text).at !== undefined)
   return aboutsOf(entries).filter(({ thread, at, turn, id }) => thread === to && at > began && !reached.some(({ of }) => of.some((message) => message.turn === turn && message.id === id)))
