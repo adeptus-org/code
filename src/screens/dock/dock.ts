@@ -7,6 +7,7 @@ import { backgroundCommands, type Pane, type ReadThread } from "../../model/turn
 import type { ThreadSummary } from "../../model/threads"
 import { StopWhileRecording } from "../voice/voice"
 import { Composer } from "../composer/composer"
+import { messageForm } from "../composer/keep-draft"
 import { answer, reply, replyBeside, retry, stop, stopBeside } from "../parts/actions"
 import { refusalOf, threadField } from "../parts/forms"
 import { glyph } from "../parts/glyph"
@@ -142,7 +143,7 @@ export const Dock = Page.component(
         Match.when("checking", () => ui.el("section", { class: "dock", key: "checking", "aria-label": "Merge" },
           dockHead(ui, "checking", "Checking and merging", "", stopButton("text", "stop")), mergeSteps(ui, mergingOf(thread), true))),
         Match.when("held", () => heldDock(ui, props, busy, said || (own ? refusalOf(replied) : ""), early, field)),
-        Match.when("message", () => ui.el("form", { method: "post", class: "dock", key: "message" },
+        Match.when("message", () => messageForm(ui, { class: "dock", key: "message", content: (draft) => [
           ...(pane === "side" ? [threadField(ui, thread.id)] : []),
           ...(!writing ? []
             : request ? [setAside(ui, request.ask?.command === undefined ? "question" : "terminal", [ui.el("span", { class: "who" }, titleOf(request.title)), ui.el("span", {}, " needs you")], "See the request", props.address())]
@@ -151,6 +152,7 @@ export const Dock = Page.component(
           ...strip,
           later,
           Composer(ui, {
+            draft,
             at: pane === "main" ? "" : "side-",
             providers: props.providers,
             limits: props.limits,
@@ -162,7 +164,7 @@ export const Dock = Page.component(
             placeholder: running ? "Add something while it works" : props.placeholder ?? "Ask for a follow-up",
             choice: thread,
             ...(running && { stop: stopping }),
-          }))),
+          })] })),
         Match.exhaustive,
       ))
   },

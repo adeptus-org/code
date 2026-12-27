@@ -11,7 +11,7 @@ import { threadHref } from "../parts/links"
 import { Room } from "../parts/room"
 import { linked, titleOf } from "../parts/words"
 import { newDraft } from "./drafts"
-import { keepDraft, nameOpen } from "./keep-draft"
+import { type Draft, keepDraft, nameOpen } from "./keep-draft"
 import { type Asked, backOf, effortItems, effortLabel, modelName, modelOptions, modelPicker, modeOptions, setup } from "./models"
 import { Picks, runsNext } from "./picks"
 
@@ -90,6 +90,7 @@ export const Composer = Page.component(
   (
     props: {
       readonly at: string
+      readonly draft: Draft
       readonly intent: Intent<"start" | "reply" | "replyBeside">
       readonly placeholder: string
       readonly choice: Asked
@@ -201,6 +202,7 @@ export const Composer = Page.component(
       {
         class: "composer",
         ref: keepDraft({
+          draft: props.draft, field: textarea,
           id: box, turns: props.thread?.turns ?? 0, latest: props.thread?.latest ?? "", queued: props.thread?.queued ?? [], mode, model, effort,
           accepted: run._tag === "Succeeded" ? run.input.prompt : undefined,
           refused: run._tag === "Refused",
@@ -210,7 +212,7 @@ export const Composer = Page.component(
           restore: ({ about, mode, model, effort }) => Effect.andThen(picks.pick(box, { model, effort }, props.choice), ui.state.update((s) => ({ ...s, mode, named: props.about?.helpers.find(({ id }) => id === about) }))),
         }),
       },
-      ui.el("div", { class: "write", id: props.at + "write", ...(props.about && { ref: nameOpen({ draft: props.thread?.id, opened }) }) },
+      ui.el("div", { class: "write", id: props.at + "write", ...(props.about && { ref: nameOpen({ draft: props.thread?.id, field: textarea, opened }) }) },
       ui.el("div", { class: "about" }, ...(helper ? [
         ui.el("input", { type: "hidden", name: "about", value: helper.id }),
         ui.el("span", { class: "helper-chip", key: helper.id, ...(chosen && { ref: writeNext({ pane }) }) }, ...helperChip(ui, helper,
@@ -229,11 +231,14 @@ export const Composer = Page.component(
         ...(found.length > 0 && { "aria-autocomplete": "list", "aria-controls": props.at + "mentions", "aria-activedescendant": `${props.at}mention-${active}` }),
         on: {
           keydown: keys,
+          input: (event: Event) => Effect.suspend(() => {
+            // Before the message box draws itself again, which begins the draft anew.
+            props.draft.written()
+            if (!props.about?.helpers.length) return Effect.void
+            const typed = mentionIn(event.currentTarget as HTMLTextAreaElement)
+            return typed === undefined && mention === null ? Effect.void : offer(typed === undefined ? null : { typed, active: 0 })
+          }),
           ...(props.about?.helpers.length && {
-            input: (event: Event) => {
-              const typed = mentionIn(event.currentTarget as HTMLTextAreaElement)
-              return typed === undefined && mention === null ? Effect.void : offer(typed === undefined ? null : { typed, active: 0 })
-            },
             blur: () => (mention === null ? Effect.void : offer(null)),
           }),
         },

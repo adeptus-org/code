@@ -1,4 +1,5 @@
 import { Effect, Option } from "effect"
+import type { ClientNeedsOf, NeedsOf } from "@adeptus/core/renderer/template"
 import { Page } from "@adeptus/core/web"
 import { Choice } from "../../model/turn"
 import type { OpenThread } from "../../model/threads"
@@ -9,9 +10,9 @@ import { decodeDraft, leftOf, newDraft, unsavedDrafts } from "./drafts"
 import { picksKey, readPicks } from "./picks"
 
 /** Tells the message box which helper is open, and whether a message is being written: that one stays about what it was. */
-export const nameOpen = Page.ref<HTMLElement, { readonly draft: string | undefined; readonly opened: (writing: boolean) => Effect.Effect<void> }>()((write, { draft, opened }) => Effect.suspend(() => {
+export const nameOpen = Page.ref<HTMLElement, { readonly draft: string | undefined; readonly field: () => HTMLTextAreaElement | undefined; readonly opened: (writing: boolean) => Effect.Effect<void> }>()((_, { draft, field, opened }) => Effect.suspend(() => {
   const saved = draft === undefined ? undefined : Option.getOrUndefined(Option.flatMap(readStored("adeptus-code:draft:" + draft), decodeDraft))
-  return opened(Boolean(write.querySelector("textarea")?.value || saved?.text))
+  return opened(Boolean(field()?.value || saved?.text))
 }))
 
 /** Once its message has started a conversation, New thread begins anew: with the usual crew and models. */
@@ -21,7 +22,35 @@ const forgetNew = Effect.sync(() => {
   saveStored(newCrewKey, "")
   saveStored(jobsKey(newDraft), "")
 })
+
+/** Tells the draft what its message box and the form around that hear. `messageForm` makes it, since an element inside a form
+ * doesn't hear that one's submit. */
+export interface Draft {
+  /** Someone wrote in the field. */
+  readonly written: () => void
+  readonly submitted: () => void
+  readonly hear: (now: Pick<Draft, "written" | "submitted">, signal: AbortSignal) => void
+}
+const makeDraft = (): Draft => {
+  let heard: Pick<Draft, "written" | "submitted"> | undefined
+  return {
+    written: () => heard?.written(), submitted: () => heard?.submitted(),
+    hear: (now, signal) => {
+      heard = now
+      signal.addEventListener("abort", () => { if (heard === now) heard = undefined })
+    },
+  }
+}
+const MessageForm = Page.component({ state: makeDraft }, ({ class: own, content }: { readonly class: string; readonly content: (draft: Draft) => ReadonlyArray<Page.TemplateNode> }, _services, ui) =>
+  ui.el("form", { method: "post", class: own, on: { submit: () => Effect.sync(ui.state.value.submitted) } }, ...content(ui.state.value)))
+/** The form around a message box, which gets its draft from `content`. */
+// ADEPTUS-WORKAROUND: Page.component can't be generic. See ../../design/dialog/dialog.ts.
+export const messageForm = <const T extends ReadonlyArray<Page.TemplateNode<unknown, unknown>>>(ui: Page.TemplateUI, props: { readonly key?: string; readonly class: string; readonly content: (draft: Draft) => T }): Page.TemplateRoot<NeedsOf<T[number]>, ClientNeedsOf<T[number]>> =>
+  MessageForm(ui, props as unknown as Parameters<typeof MessageForm>[1])
+
 export const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" | "latest" | "queued"> & Choice & {
+  draft: Draft
+  field: () => HTMLTextAreaElement | undefined
   about: string | undefined
   restore: (choice: Choice & { readonly about: string | undefined }) => Effect.Effect<void>
   /** The last message that the server took, which can be a moment before the page has read it. Until
@@ -32,9 +61,10 @@ export const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" |
   /** Runs once the server has the message. */
   sent: Effect.Effect<void>
 }>()(
-  (composer, { id, turns, latest, queued, mode, model, effort, about, restore, accepted, refused, sent }, _, signal) => Effect.gen(function* () {
+  (composer, { draft, field: find, id, turns, latest, queued, mode, model, effort, about, restore, accepted, refused, sent }, _, signal) => Effect.gen(function* () {
     const key = "adeptus-code:draft:" + id
-    const field = composer.querySelector<HTMLTextAreaElement>('textarea[name="prompt"]')!
+    const field = find()
+    if (!field) return
     const saved = Option.getOrUndefined(Option.flatMap(readStored(key), decodeDraft))
     let submitted = refused ? undefined : saved?.submitted
     if (saved?.submitted !== submitted) saveStored(key, JSON.stringify({ ...saved, submitted }))
@@ -81,12 +111,14 @@ export const keepDraft = Page.ref<HTMLElement, Pick<OpenThread, "id" | "turns" |
     } else if (saved && differs(saved)) {
       write()
     }
-    // Before the message box draws itself again, which ends this listener.
-    field.addEventListener("input", write, { capture: true, signal })
-    field.form!.addEventListener("submit", () => {
-      submitted = field.value
-      known = queued.map(({ id }) => id)
-      write()
-    }, { capture: true, signal })
+    // Only now, since what it brought back here isn't written by anyone.
+    draft.hear({
+      written: write,
+      submitted: () => {
+        submitted = field.value
+        known = queued.map(({ id }) => id)
+        write()
+      },
+    }, signal)
   }),
 )
