@@ -8,6 +8,7 @@ import type { Jobs, PlanStates, ThreadSummary } from "../model/threads"
 import { makeTurns } from "../server/turns/turns.server"
 import { makeWorktrees } from "../server/git/worktree.server"
 import { personOf } from "./crews.fake"
+import { ownScope } from "./live.fake"
 
 // What the tests of worktrees and conversations share: a repository, a server for it, and an agent that does as its prompt says.
 
@@ -115,9 +116,7 @@ export const conversing = Effect.gen(function* () {
   const named = (name: string) => ["sh", "-c", `while [ -e '${gate}' ]; do sleep 0.02; done; echo ${name} >> '${ran}'; if [ -e broken ]; then echo "a.test.ts broke"; exit 1; fi`]
   /** Without `jobs`, the crew has nobody that tests, so that a builder's work is done once it is in. */
   const start = (branches = true, keepFor?: "0 millis", jobs: Jobs = builtInJobs.map((job) => ({ ...job, on: job.id === "builder" })), plans?: PlanStates) => Effect.gen(function* () {
-    const scope = yield* Scope.make()
-    // Also when the test ends without its shutdown, or no one would end the agents that hold.
-    yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+    const scope = yield* ownScope
     const worktrees = yield* makeWorktrees({ root: dir, checks: [named("types"), named("tests")] })
     const turns = yield* Scope.provide(makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir: join(kept, "threads"), messages: true, worktrees, branches, ...(keepFor && { keepFor }), ...(plans && { plans: Effect.sync(() => plans) }) }), scope)
     const person = yield* Scope.provide(personOf(turns), scope)

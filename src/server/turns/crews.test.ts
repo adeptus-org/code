@@ -13,7 +13,7 @@ import { usualCrew } from "../../domain/Crew/UsualCrew.id"
 import { PersonApi } from "../../domain/PersonApi.api"
 import { builtInJobs } from "../../model/crew"
 import { layoutCookie, type Job, type Jobs } from "../../model/threads"
-import { live } from "../../testing/live.fake"
+import { live, ownScope } from "../../testing/live.fake"
 import { Accounts, makeAccounts } from "../agents/accounts.server"
 import { Git } from "../git/git.server"
 import { makeWorkingTree, WorkingTree } from "../git/tree.server"
@@ -52,7 +52,7 @@ const threads = Effect.gen(function* () {
 })
 /** The turns with their crews, until `stop`. No agent ever works in them. */
 const run = (dir: string) => Effect.gen(function* () {
-  const scope = yield* Effect.acquireRelease(Scope.make(), (scope) => Scope.close(scope, Exit.void))
+  const scope = yield* ownScope
   const context = yield* Layer.buildWithMemoMap(personLayer.pipe(
     Layer.provideMerge(Layer.effect(Turns, makeTurns({ command: ["false"], grace: 0, dir, messages: true }))),
     Layer.provideMerge(crewsLayer(dir)), Layer.provide(NodeServices.layer),

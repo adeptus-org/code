@@ -5,7 +5,7 @@ import { Clock, Effect, Exit, Fiber, Option, Scope, Stream, type Duration } from
 import { expect } from "@effect/vitest"
 import { CrewId } from "../../domain/Crew/Crew.id"
 import { personOf } from "../../testing/crews.fake"
-import { live } from "../../testing/live.fake"
+import { live, ownScope } from "../../testing/live.fake"
 import { needsYou } from "../../model/threads"
 import { makeTurns } from "./turns.server"
 import type { Worktrees } from "../git/worktree.server"
@@ -276,7 +276,7 @@ live("delivers after a restart what was still owed, and not what was already act
   Effect.gen(function* () {
     const { server, received, turn, finish } = yield* setup()
     const start = Effect.gen(function* () {
-      const scope = yield* Scope.make()
+      const scope = yield* ownScope
       const turns = yield* Scope.provide(server, scope)
       // As the first request does.
       yield* turns.resume
@@ -351,7 +351,7 @@ live("starts only jobs that are on, on the model that is set for them, and tells
   Effect.gen(function* () {
     const { dir, server, turn, finish } = yield* setup()
     const start = Effect.gen(function* () {
-      const scope = yield* Scope.make()
+      const scope = yield* ownScope
       const turns = yield* Scope.provide(server, scope)
       return { turns, shutdown: Scope.close(scope, Exit.void) }
     })
@@ -453,7 +453,7 @@ live("keeps what a person writes to a busy thread, and has its commander pass on
   Effect.gen(function* () {
     const { server, received, turn, finish } = yield* setup()
     const start = Effect.gen(function* () {
-      const scope = yield* Scope.make()
+      const scope = yield* ownScope
       const turns = yield* Scope.provide(server, scope)
       yield* turns.resume
       return { turns, shutdown: Scope.close(scope, Exit.void) }
@@ -1375,7 +1375,7 @@ live("ends a crew's waits when a person stops it, also after a restart, but tell
   Effect.gen(function* () {
     const { server, received, turn, finish } = yield* setup()
     const start = Effect.gen(function* () {
-      const scope = yield* Scope.make()
+      const scope = yield* ownScope
       const turns = yield* Scope.provide(server, scope)
       yield* turns.resume
       return { turns, shutdown: Scope.close(scope, Exit.void) }
@@ -1509,7 +1509,7 @@ live("totals what a helper worked and used, while it runs and however its turns 
   Effect.gen(function* () {
     const { dir, server, turn, finish, write } = yield* setup()
     const start = Effect.gen(function* () {
-      const scope = yield* Scope.make()
+      const scope = yield* ownScope
       return { turns: yield* Scope.provide(server, scope), shutdown: Scope.close(scope, Exit.void) }
     })
     const one = yield* start

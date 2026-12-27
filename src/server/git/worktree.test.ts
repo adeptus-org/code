@@ -13,7 +13,7 @@ import { PersonApi } from "../../domain/PersonApi.api"
 import { options } from "../../app.server"
 import { builtInJobs } from "../../model/crew"
 import { Held } from "../../model/turn"
-import { live } from "../../testing/live.fake"
+import { live, ownScope } from "../../testing/live.fake"
 import { threadServices } from "../turns/threads.server"
 import { makeWorkingTree, WorkingTree } from "./tree.server"
 import { makeTurns, ServerOrigin, Turns as TurnsService } from "../turns/turns.server"
@@ -600,7 +600,7 @@ live("runs a created builder in its worktree, and tells the lead how the merge w
     const gate = join(dir, ".adeptus-code", "gate")
     const slow = [process.execPath, "-e", `setInterval(() => { if (require("node:fs").existsSync(${JSON.stringify(gate)})) process.exit(0) }, 10)`]
     const start = Effect.gen(function* () {
-      const scope = yield* Scope.make()
+      const scope = yield* ownScope
       const worktrees = yield* makeWorktrees({ root: dir, checks: [slow] })
       const turns = yield* Scope.provide(
         makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir: threads, messages: true, worktrees, browsers }), scope)
@@ -819,7 +819,7 @@ live("stops the checks of a crew for good, also when one helper asked another", 
       })`
     const slow = [process.execPath, "-e", "setInterval(() => {}, 1000)"]
     const start = Effect.gen(function* () {
-      const scope = yield* Scope.make()
+      const scope = yield* ownScope
       const worktrees = yield* makeWorktrees({ root: dir, checks: [slow] })
       const turns = yield* Scope.provide(makeTurns({ command: [process.execPath, "-e", script, "--"], grace: 0, dir: join(dir, "node_modules", "threads"), messages: true, worktrees }), scope)
       yield* turns.resume
