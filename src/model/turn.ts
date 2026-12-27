@@ -182,6 +182,9 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("queued", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), after: Schema.optional(Schema.Boolean), done: Schema.optional(Schema.Boolean), ...Choice }),
   // The agent read the message `id` of that queue in the middle of its turn, and goes on with both.
   Schema.TaggedStruct("read", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String) }),
+  // The person had the agent read the message `id` at once, so its step was ended: the calls `steps`, of which `what` says
+  // the first, `after` that many seconds. The turn goes on with the message, so this is neither a stop nor a failure.
+  Schema.TaggedStruct("cut", { id: Schema.String, steps: Schema.Array(Schema.String), what: Schema.optional(Schema.String), after: Schema.optional(Schema.Number) }),
   // What its commander wrote to a helper that was busy. It reads it at its next step, or as its next turn, also after a
   // restart. `hops` is how many messages between threads led to it.
   Schema.TaggedStruct("posted", { id: Schema.String, from: Message, hops: Schema.Number, mode: Choice.mode }),
@@ -191,7 +194,7 @@ export const TurnEvent = Schema.Union([
 export type TurnEvent = typeof TurnEvent.Type
 
 export const backgroundCommands = (count: number) => `${count} background ${count === 1 ? "command" : "commands"}`
-export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "read", "posted", "heard", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew", "begun", "worked", "aside", "verdict", "out", "unasked"] as const
+export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done", "waiting", "done", "failed", "landed", "title", "child", "ask", "passed", "queued", "read", "cut", "posted", "heard", "plan", "report", "goal", "asked", "halted", "spent", "checked", "merge", "away", "closed", "crew", "begun", "worked", "aside", "verdict", "out", "unasked"] as const
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */

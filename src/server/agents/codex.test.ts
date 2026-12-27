@@ -6,12 +6,14 @@ import { Effect, Option, Stream } from "effect"
 import { codexTurn as turnWithMail } from "./codex.server"
 import { codexGuardKey } from "./guard.server"
 import { Mail } from "./mail.server"
+import type { TurnEvent } from "../../model/turn"
 
 const codexTurn = (...args: Parameters<typeof turnWithMail>) => Stream.provide(turnWithMail(...args), Mail.layer)
 
 // Exercise the stdio boundary, including the order of login, permission checks and prompt delivery.
 const run = (scenario: string) => Effect.provide(withMail(scenario), Mail.layer)
-const withMail = (scenario: string) => turnWithMail(
+const withMail = (scenario: string) => Stream.runCollect(turnOf(scenario))
+const turnOf = (scenario: string) => turnWithMail(
   "review", { mode: scenario === "build" || scenario === "delivery" || scenario === "unreviewed" ? "build" : scenario === "full" ? "full" : "plan", model: "gpt-6.2-sol", effort: "max" }, Option.some("saved"),
   { url: "http://localhost/api/mcp", token: "fixture", replyTo: scenario === "build" || scenario === "full" ? undefined : ["verified-sender"], env: {} },
   [process.execPath, "-e", `
@@ -56,6 +58,7 @@ const withMail = (scenario: string) => turnWithMail(
       }
       if (method === 'account/rateLimits/read') process.exit(0)
       if (method === 'turn/steer') return steered(id, params)
+      if (steered && scenario.startsWith('now')) return steered(id, method, params)
       if (method !== 'turn/start' || params.input[0].text !== 'review' || params.effort !== 'xhigh' || routed !== (scenario === 'delivery')) process.exit(1)
       result({turn:{id:'now'}})
       const notify = (method, data) => send({method,params:{threadId:'saved', ...data}})
@@ -69,6 +72,32 @@ const withMail = (scenario: string) => turnWithMail(
           notify('item/completed',{item:{type:'agentMessage', id:'r', text:'Read: ' + input[0].text}})
         }
         notify('turn/completed',{turn:{status:'completed', durationMs:450}})
+      }
+      if (scenario.startsWith('now')) {
+        const command = (id, processId) => ({type:'commandExecution', id, processId, command:id})
+        const usage = totalTokens => notify('thread/tokenUsage/updated',{tokenUsage:{total:{totalTokens}, last:{totalTokens:1}}})
+        notify('item/started',{item:command('server', '1')})
+        usage(1)
+        notify('item/started',{item:command('npm test', '2')})
+        notify('item/started',{item:command('npm run lint', '3')})
+        const killed = []
+        return steered = (id, method, params) => {
+          if (method === 'turn/interrupt') {
+            if (params.threadId !== 'saved' || params.turnId !== 'now') process.exit(1)
+            send({id, result:{}})
+            return notify('turn/completed',{turn:{status: scenario === 'now-late' ? 'completed' : 'interrupted', durationMs:450}})
+          }
+          if (method === 'thread/backgroundTerminals/terminate') {
+            killed.push(params.processId)
+            send(scenario === 'now-refused' ? {id, error:{message:'unknown method'}} : {id, result:{terminated:true}})
+            return notify('item/completed',{item:{...command(params.processId === '2' ? 'npm test' : 'npm run lint', params.processId), status:'failed'}})
+          }
+          if (method !== 'turn/start' || params.effort !== 'xhigh') process.exit(1)
+          send({id, result:{turn:{id:'next'}}})
+          notify('item/completed',{item:{type:'userMessage', id:'u', clientId:params.clientUserMessageId, content:[]}})
+          notify('item/completed',{item:{type:'agentMessage', id:'r', text:killed.join() + ' ' + params.input[0].text}})
+          notify('turn/completed',{turn:{status:'completed', durationMs:50}})
+        }
       }
       if (scenario.startsWith('ask')) {
         const colour = {title:'Which colour?', options:['Blue (Recommended)','Green']}
@@ -95,7 +124,7 @@ const withMail = (scenario: string) => turnWithMail(
       if (scenario === 'cut') return notify('turn/completed',{turn:{status:'interrupted'}})
       notify('turn/completed',{turn:{status:'completed', durationMs:450}})
     })`, scenario], 0,
-).pipe(Stream.runCollect)
+)
 
 it.live("resumes a ChatGPT session with read-only tools and emits streamed text once", () =>
   Effect.gen(function* () {
@@ -136,6 +165,32 @@ it.live("hands over a message in the middle of a turn, and says so only once the
     expect(yield* steer("steer")).toEqual([expect.objectContaining({ _tag: "start" }), event, { _tag: "text-start" }, { _tag: "text", text: "Read: Note: also this" }, { _tag: "done", ok: true, ms: 450 }])
     // One that Codex refuses stays unread, and the turn is fine.
     expect(yield* steer("steer-late")).toEqual([expect.objectContaining({ _tag: "start" }), { _tag: "done", ok: true, ms: 450 }])
+  }),
+)
+
+it.live("cuts the commands that the agent waits for, leaves its dev server, and goes on with the message", () =>
+  Effect.gen(function* () {
+    const event = { _tag: "read" as const, id: "one", text: "Use blue" }
+    const cut = (scenario: string) => Effect.gen(function* () {
+      const mail = yield* Mail
+      const seen: Array<TurnEvent> = []
+      yield* turnOf(scenario).pipe(Stream.runForEach((event) => {
+        seen.push(event)
+        return event._tag === "tool" && event.name === "Bash" && event.detail === "npm run lint" ? mail.post({ event: { _tag: "read", id: "one", text: "Use blue" }, input: "Use blue", now: true }) : Effect.void
+      }))
+      return seen.filter(({ _tag }) => !["start", "tool", "spent", "text-start"].includes(_tag))
+    }).pipe(Effect.provide(Mail.layer), Effect.timeout("15 seconds"))
+    // None of the commands counts as failed, and neither does the turn.
+    const cutShort = [
+      { _tag: "cut", id: "one", steps: ["npm test", "npm run lint"], what: "npm test", after: 0 }, event,
+      { _tag: "text", text: expect.stringMatching(/^2,3 Note from the server: .*Cut short: `npm test`[^]*Use blue$/) },
+      { _tag: "done", ok: true, ms: 500, tokens: 1 },
+    ]
+    expect(yield* cut("now")).toEqual(cutShort)
+    // A Codex without that call goes on all the same.
+    expect(yield* cut("now-refused")).toEqual(cutShort)
+    // The turn was over before the cut, so the message stays for the next one.
+    expect(yield* cut("now-late")).toEqual([{ _tag: "done", ok: true, ms: 450, tokens: 1 }])
   }),
 )
 
