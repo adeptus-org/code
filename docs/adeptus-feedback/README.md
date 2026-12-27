@@ -772,7 +772,7 @@ const Fold = Page.component({ state: ({ id }: { readonly id: string }) => ({ ope
 
 **Reproduction:** draw 320 `Fold`s, each with an `id` of its own, and compare with 320 `details` in the Performance monitor.
 
-**Where:** no workaround. A long conversation of this app has 320 folds. `disclosure` draws its own root, since `Collapsible.Root` would only say again whether it is open.
+**Where:** no workaround. A conversation of this app with 120 turns has 320 folds. Drawn with `Collapsible`, its script takes 10 to 30 ms longer to start than with `details`, although the same change saved work elsewhere. With item 35 worked around, a load in a new window takes 2 to 5% more of the processor's time, 6 to 16 ms. `disclosure` draws its own root, since `Collapsible.Root` would only say again whether it is open.
 
 **Suggested change:** let a closed panel sleep too. All it has to hear is `beforematch`, and one listener on the document can hear that for every panel of the page. Its size matters only once it opens.
 
