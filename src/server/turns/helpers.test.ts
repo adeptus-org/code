@@ -3,7 +3,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Clock, Effect, Exit, Fiber, Option, Scope, Stream, type Duration } from "effect"
 import { expect } from "@effect/vitest"
-import { builtInJobs } from "../../model/crew"
+import { CrewId } from "../../domain/Crew/Crew.id"
+import { personOf } from "../../testing/crews.fake"
 import { live } from "../../testing/live.fake"
 import { needsYou } from "../../model/threads"
 import { makeTurns } from "./turns.server"
@@ -353,7 +354,9 @@ live("starts only jobs that are on, on the model that is set for them, and tells
     })
     const one = yield* start
     const { turns } = one
+    const person = yield* personOf(turns)
     const id = yield* turns.start("Lead", build)
+    const crew = CrewId.make(id)
     const lead = yield* turn("Lead")
     const job = { title: "Job", brief: "Do it" }
     const off = yield* Effect.flip(turns.create(lead.token, { ...job, job: "reviewer" }))
@@ -367,25 +370,26 @@ live("starts only jobs that are on, on the model that is set for them, and tells
     expect(tester.note).toContain("It runs on claude-sonnet-5-6 at medium effort, which the user set for the job Tester. That wins over what you named.")
     expect(yield* summary(tester.id)).toMatchObject({ model: "claude-sonnet-5-6", effort: "medium", mode: "build", job: { id: "tester", name: "Tester" } })
     expect((yield* turn("Test it")).prompt).toContain("Your job is Tester: Tests what was changed")
-    expect(yield* Effect.flip(turns.setJob(id, "tester", { model: "commander" }))).toContain("always runs on the model that is set here")
+    expect((yield* Effect.flip(person.SetJob({ crew, job: "tester", model: "commander" }))).message).toContain("always runs on the model that is set here")
     // Until one is set, the commander's word counts for a builder.
     const free = yield* turns.create(lead.token, { title: "Free", brief: "Build one", job: "builder", model: "haiku" })
     expect(free.note).toContain("It runs on haiku at medium effort.")
-    expect(yield* Effect.flip(turns.setJob(id, "builder", { effort: "high" }))).toContain("Pick a model first")
-    expect(yield* Effect.flip(turns.setJob(free.id, "builder", { on: false }))).toContain("no crew of its own")
-    yield* turns.setJob(id, "builder", { model: "default", effort: "high" })
+    expect((yield* Effect.flip(person.SetJob({ crew, job: "builder", effort: "high" }))).message).toContain("Pick a model first")
+    expect((yield* Effect.flip(person.SetJob({ crew: CrewId.make(free.id), job: "builder", on: false }))).message).toContain("no crew of its own")
+    yield* person.SetJob({ crew, job: "builder", model: "default", effort: "high" })
     const set = yield* turns.create(lead.token, { title: "Set", brief: "Build two", job: "builder", model: "haiku" })
     expect(yield* summary(set.id)).toMatchObject({ model: "claude-opus-5-6", effort: "high" })
     // The one at work stays on its model.
     expect(yield* summary(free.id)).toMatchObject({ model: "haiku" })
 
     // The commander hears of it with its next turn, and a restart keeps it.
-    yield* turns.setJob(id, "tester", { on: false })
+    yield* person.SetJob({ crew, job: "tester", on: false })
     yield* one.shutdown
     const two = yield* start
-    const { jobs } = yield* Option.getOrThrow(two.turns.open(id))
-    expect(jobs?.usual).toBe(false)
-    expect(jobs?.list.map(({ id, on, runs }) => [id, on, runs?.model, runs?.effort])).toEqual([["builder", true, "claude-opus-5-6", "high"], ["tester", false, "claude-sonnet-5-6", "medium"], ["reviewer", false, undefined, undefined]])
+    // The turns go by the copy in the log, also when the old ones ended before they wrote it.
+    const copy = Effect.map(two.turns.crewIn(id), ({ jobs }) => jobs)
+    const jobs = yield* copy.pipe(Effect.delay("10 millis"), Effect.repeat({ until: (jobs) => jobs[1]?.on === false }), Effect.timeout("30 seconds"))
+    expect(jobs.map(({ id, on, runs }) => [id, on, runs?.model, runs?.effort])).toEqual([["builder", true, "claude-opus-5-6", "high"], ["tester", false, "claude-sonnet-5-6", "medium"], ["reviewer", false, undefined, undefined]])
     yield* two.turns.reply(id, "Go on", build)
     const next = yield* turn("Go on")
     expect(next.prompt).toContain("these are the jobs of your crew now")
@@ -397,41 +401,6 @@ live("starts only jobs that are on, on the model that is set for them, and tells
     // A log of its own has the job of each helper.
     expect(yield* Effect.promise(() => readFile(join(dir, tester.id + ".jsonl"), "utf8"))).toContain('"job":{"id":"tester","name":"Tester","may":"read","starts":"builders"}')
     yield* two.shutdown
-  }))
-
-live("starts a conversation with the usual crew, which a person can replace, and does without a file that is broken", () =>
-  Effect.gen(function* () {
-    const { dir } = yield* setup()
-    const crewFile = join(dir, "kept", "crew.json")
-    const command = [process.execPath, "-e", "process.stdin.resume(); setInterval(() => {}, 1000)", "--"]
-    const start = Effect.gen(function* () {
-      const scope = yield* Scope.make()
-      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
-      return { turns: yield* Scope.provide(makeTurns({ command, grace: 0, dir, crewFile, messages: true }), scope), shutdown: Scope.close(scope, Exit.void) }
-    })
-    const jobsOf = (turns: Turns, id: string) => Effect.map(Option.getOrThrow(turns.open(id)), ({ jobs }) => jobs!)
-    const one = yield* start
-    expect(yield* one.turns.usualJobs).toEqual(builtInJobs)
-    const [first, second] = [yield* one.turns.start("First", build), yield* one.turns.start("Second", build)]
-    yield* one.turns.setJob(first, "reviewer", { on: true, model: "gpt-6.3-astra" })
-    expect((yield* jobsOf(one.turns, first)).usual).toBe(false)
-    yield* one.turns.keepCrew(first)
-    const kept = (yield* jobsOf(one.turns, first))
-    expect(kept.usual).toBe(true)
-    // Conversations that exist keep theirs.
-    expect((yield* jobsOf(one.turns, second)).list).toEqual(builtInJobs)
-    yield* one.shutdown
-
-    const two = yield* start
-    expect(yield* two.turns.usualJobs).toEqual(kept.list)
-    expect((yield* jobsOf(two.turns, yield* two.turns.start("Third", build))).list).toEqual(kept.list)
-    expect((yield* jobsOf(two.turns, yield* two.turns.start("With its own", build, builtInJobs))).list).toEqual(builtInJobs)
-    // Before a conversation has it, too. The built-in jobs can't be left out or renamed.
-    yield* two.turns.keepUsual([{ ...builtInJobs[0]!, name: "Other", on: false }])
-    expect(yield* two.turns.usualJobs).toEqual([{ ...builtInJobs[0]!, on: false }, ...builtInJobs.slice(1)])
-    yield* Effect.promise(() => writeFile(crewFile, "{ broken"))
-    expect(yield* two.turns.usualJobs).toEqual(builtInJobs)
-    expect((yield* jobsOf(two.turns, first)).list).toEqual(kept.list)
   }))
 
 live("reads logs from before there were jobs, with their testers and builders, and gives them the usual crew", () =>
@@ -456,7 +425,8 @@ live("reads logs from before there were jobs, with their testers and builders, a
     const lead = yield* turn("Go on")
     expect(yield* log).not.toContain('"_tag":"crew"')
     yield* turns.create(lead.token, { title: "New", job: "tester", brief: "Look at it" })
-    expect(yield* log).toContain('"_tag":"crew"')
+    // Its log gets a copy from the domain.
+    yield* log.pipe(Effect.delay("10 millis"), Effect.repeat({ until: (text) => text.includes('"_tag":"crew"') }), Effect.timeout("30 seconds"))
     // The old tester is still one when it gets more work.
     yield* turns.message(lead.token, "tests", "Check the fix")
     yield* turn("Check the fix")

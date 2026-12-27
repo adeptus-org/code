@@ -1,6 +1,10 @@
-import { Effect, Option } from "effect"
+import { Effect, Option, type Context } from "effect"
+import { RpcClientError } from "effect/rpc/RpcClientError"
+import * as Domain from "@alchemy.run/domain"
 import { ServerActions } from "@adeptus/core/server"
 import { app } from "../../app"
+import { CrewId } from "../../domain/Crew/Crew.id"
+import { PersonApi } from "../../domain/PersonApi.api"
 import { connectPage } from "../../screens/connect/connect"
 import { inboxPage } from "../../screens/inbox/inbox"
 import { newThread } from "../../screens/new-thread/new-thread"
@@ -18,10 +22,20 @@ const start = ({ input: { prompt, crew, ...choice } }: { readonly input: { reado
 // After a turn starts, the browser moves to its thread's page, with or without JavaScript.
 const toThread = { start: { redirect: (id: string) => app.href(threadPage, { id }) } }
 
+/** What `ask` sends to the crews. It fails only with a refusal, whose `message` is what the page says. */
+const person = <A, E, R>(ask: (person: Context.Service.Shape<typeof PersonApi.Client>) => Effect.Effect<A, E, R>) =>
+  Effect.flatMap(PersonApi.Client, ask).pipe(
+    Effect.asVoid,
+    // It is saved, and only the page can be late to show it.
+    Effect.catchIf((error) => error instanceof Domain.ConsistencyTimeout, () => Effect.void),
+    Effect.catchIf((error) => error instanceof Domain.CommandIdReused || error instanceof RpcClientError, Effect.die),
+  )
+const says = Effect.mapError(({ message }: { readonly message: string }) => message)
+
 const crewOf = (id: string) => app.href(threadPage, { id }, { search: { panel: "crew" } })
 
 export default [
-  ...ServerActions.forPage(newThread, { start, keepJobs: ({ input }) => Effect.flatMap(Turns, (turns) => turns.keepUsual(input.crew)) }, toThread),
+  ...ServerActions.forPage(newThread, { start, keepJobs: ({ input }) => person(({ KeepJobs }) => KeepJobs({ jobs: input.crew })) }, toThread),
   ...ServerActions.forPage(connectPage, {
     connect: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.connect(input.provider)),
     finish: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.finish(input.code)),
@@ -49,16 +63,18 @@ export default [
   ServerActions.bind(threadPage, "rename", rename, ({ input, params }) => Effect.flatMap(Turns, (turns) => turns.rename(params.id, input.title)), {
     fields: ["title"],
   }),
-  ServerActions.bind(threadPage, "setJob", setJob, ({ input: { thread, job, on, ...runs } }) =>
-    Effect.flatMap(Turns, (turns) => turns.setJob(thread, job, { ...runs, on: on === undefined ? undefined : on === "on" })), { fields: ["thread", "job"] }),
+  ServerActions.bind(threadPage, "setJob", setJob, ({ input: { thread, on, ...rest } }) =>
+    says(person(({ SetJob }) => SetJob({ ...rest, crew: CrewId.make(thread), ...(on && { on: on === "on" }) }))), { fields: ["thread", "job"] }),
   // The page without the form shows what became of it. After a refusal, the form keeps what was typed.
-  ServerActions.bind(threadPage, "saveJob", saveJob, ({ input: { thread, job, name, does, may, starts, ...runs }, params }) =>
-    Effect.flatMap(Turns, (turns) => Effect.as(turns.saveJob(thread, job, { ...runs, words: { name, does, may, starts } }), params.id)), {
+  ServerActions.bind(threadPage, "saveJob", saveJob, ({ input: { thread, ...job }, params }) =>
+    person(({ SaveJob }) => SaveJob({ ...job, crew: CrewId.make(thread) })).pipe(
+      Effect.mapError((refused) => refused._tag === "WrongWords" ? { name: refused.name, does: refused.does } : { form: refused.message }),
+      Effect.as(params.id)), {
     redirect: crewOf, fields: ["thread", "job", "name", "does", "may", "starts", "model", "effort"],
   }),
   ServerActions.bind(threadPage, "dropJob", dropJob, ({ input: { thread, job }, params }) =>
-    Effect.flatMap(Turns, (turns) => Effect.as(turns.setJob(thread, job, { gone: true }), params.id)), { redirect: crewOf, fields: ["thread", "job"] }),
-  ServerActions.bind(threadPage, "keepCrew", keepCrew, ({ input }) => Effect.flatMap(Turns, (turns) => turns.keepCrew(input.thread)), { fields: ["thread"] }),
+    Effect.as(says(person(({ DropJob }) => DropJob({ crew: CrewId.make(thread), job }))), params.id), { redirect: crewOf, fields: ["thread", "job"] }),
+  ServerActions.bind(threadPage, "keepCrew", keepCrew, ({ input }) => says(person(({ KeepCrew }) => KeepCrew({ crew: CrewId.make(input.thread) }))), { fields: ["thread"] }),
   // A deleted thread has no page, so the browser goes on to a new one.
   ServerActions.bind(threadPage, "remove", remove, ({ params }) => Effect.flatMap(Turns, (turns) => turns.remove(params.id)), {
     redirect: () => app.href(newThread),

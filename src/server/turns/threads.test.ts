@@ -10,6 +10,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Git } from "../git/git.server"
 import { Accounts, makeAccounts } from "../agents/accounts.server"
 import { app } from "../../app"
+import { PersonApi } from "../../domain/PersonApi.api"
+import { personOf } from "../../testing/crews.fake"
 import { options } from "../../app.server"
 import { Held } from "../../model/turn"
 import { live } from "../../testing/live.fake"
@@ -59,7 +61,7 @@ live("reads a deleted thread as missing in its own pane, and never one that is o
     const accounts = Layer.effect(Accounts, makeAccounts({ commands: { claude: ["false"], codex: ["false"] } }))
     const server = yield* Testing.server(app, {
       ...options,
-      services: threadServices.pipe(Layer.provide(Layer.mergeAll(Layer.succeed(Turns, turns), tree, accounts)), Layer.provide(Git.layer), Layer.provide(NodeServices.layer), Layer.merge(Held.layer)),
+      services: threadServices.pipe(Layer.provide(Layer.mergeAll(Layer.succeed(Turns, turns), Layer.succeed(PersonApi.Client, yield* personOf(turns)), tree, accounts)), Layer.provide(Git.layer), Layer.provide(NodeServices.layer), Layer.merge(Held.layer)),
     })
     /** The status, whether the sidebar links to "old", and the title in each pane. */
     const page = (path: string) =>

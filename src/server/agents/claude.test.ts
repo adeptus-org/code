@@ -17,6 +17,8 @@ import { threadServices } from "../turns/threads.server"
 import { Accounts, makeAccounts } from "./accounts.server"
 import { WorkingTree } from "../git/tree.server"
 import { routes } from "../turns/routes.server"
+import { crewsLayer } from "../turns/crews.server"
+import { personLayer } from "../turns/person.server"
 import { makeTurns, Turns } from "../turns/turns.server"
 import { messagingRoutes } from "../turns/messages.server"
 
@@ -363,11 +365,11 @@ const serve = (
     Effect.sync(() =>
       createServerEntry(app, {
         routes: Layer.mergeAll(routes, messagingRoutes),
-        appLayer: threadServices.pipe(Layer.provideMerge(Layer.mergeAll(
+        appLayer: threadServices.pipe(Layer.provideMerge(personLayer), Layer.provideMerge(Layer.mergeAll(
           Layer.effect(Turns, makeTurns({ command: fake(script), grace: 200, idleAfter, dir, messages })),
           Layer.effect(Accounts, makeAccounts({ commands: { claude: ["false"], codex: ["false"] } })),
           Layer.succeed(WorkingTree, { version: Stream.runHead(tree).pipe(Effect.map(Option.getOrThrow)), changes: tree, edited: () => 0, place: () => undefined, placed: Effect.succeed(0), moves: Stream.concat(Stream.make(0), Stream.never), builders: Stream.never, touch: Effect.void, commit: () => Effect.succeed("abc1234") }),
-        )), Layer.provide(Git.layer), Layer.provide(NodeServices.layer)),
+        )), Layer.provideMerge(crewsLayer()), Layer.provide(Git.layer), Layer.provide(NodeServices.layer)),
         requestLayer: services,
         actions,
       }),

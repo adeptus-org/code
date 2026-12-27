@@ -7,6 +7,10 @@ import { Git } from "../git/git.server"
 import { knownCommits } from "../git/worktree.server"
 import { WorkingTree } from "../git/tree.server"
 import type { Made } from "./log/work.server"
+import { CrewId } from "../../domain/Crew/Crew.id"
+import { usualCrew } from "../../domain/Crew/UsualCrew.id"
+import { PersonApi } from "../../domain/PersonApi.api"
+import { builtInJobs, completeJobs, sameJobs } from "../../model/crew"
 import { Turns } from "./turns.server"
 import { branchOf, mergeRanges, openWorktrees, worktreesDir } from "../git/worktree.server"
 import { Actions, layoutIn, Merged, Plans, Thread, Workspace, type Conversation, type ConversationMerge, type DiffLine, type FileChange, type HelperChanges, type MainBranch, type Piece, type Place, type ThreadSummary } from "../../model/threads"
@@ -262,6 +266,7 @@ const snapshot = Effect.gen(function* () {
 // reuse it; the TTL bounds reuse if the filesystem watcher misses an edit.
 const reads = Layer.unwrap(Effect.gen(function* () {
   const turns = yield* Turns
+  const person = yield* PersonApi.Client
   const tree = yield* WorkingTree
   const accounts = yield* Accounts
   const conversations = yield* followConversations
@@ -330,6 +335,14 @@ const reads = Layer.unwrap(Effect.gen(function* () {
     told = now
     return turns.touch
   })), Effect.forkScoped)
+  const usualJobs = Effect.map(Effect.orDie(person.UsualJobs.get(usualCrew)), (usual) => usual === null ? builtInJobs : completeJobs(usual.jobs))
+  /** The jobs of the crew that thread `id` is in. One that the domain doesn't know yet has them in its log. */
+  const jobsOf = (id: string) => Effect.gen(function* () {
+    const { lead, jobs } = yield* turns.crewIn(id)
+    const known = yield* person.CrewJobs.get(CrewId.make(lead))
+    const list = known === null ? jobs : completeJobs(known.jobs)
+    return { list, usual: sameJobs(list, yield* usualJobs) }
+  })
   return Layer.mergeAll(Workspace.toLayer(() => Effect.gen(function* () {
     // Read the counts first so changes during the read are replayed on connection.
     const versions = { threads: yield* turns.version, tree: yield* tree.version, accounts: yield* accounts.version, places: yield* tree.placed }
@@ -340,7 +353,7 @@ const reads = Layer.unwrap(Effect.gen(function* () {
     const all = [...listed, ...rest ?? []]
     const whole = (thread: ThreadSummary) => thread.conversation ? { ...thread, conversation: wholeOf(thread.conversation, all.filter(({ parent }) => parent === thread.id)) } : thread
     const [threads, older] = [listed.map(whole), rest?.map(whole)]
-    return { ...repository, layout: picked, versions, ...gitState, checkout: placeOf(tree, "", false), plans: yield* accounts.known, limits: yield* turns.limits, builders: helpers(), read: builders.read() && merges.read(), main: mainOf([...threads, ...older ?? []]), usualJobs: yield* turns.usualJobs, threads, ...(older && { older }) }
+    return { ...repository, layout: picked, versions, ...gitState, checkout: placeOf(tree, "", false), plans: yield* accounts.known, limits: yield* turns.limits, builders: helpers(), read: builders.read() && merges.read(), main: mainOf([...threads, ...older ?? []]), usualJobs: yield* usualJobs, threads, ...(older && { older }) }
   })),
   Thread.toLayer(({ id, with: other }) =>
     Effect.gen(function* () {
@@ -348,7 +361,7 @@ const reads = Layer.unwrap(Effect.gen(function* () {
         onSome: (open) => Effect.gen(function* () {
           const thread = yield* Effect.orDie(open)
           const helpers = thread.conversation ? Option.getOrUndefined(yield* turns.crew(key))?.helpers ?? [] : []
-          return { ...thread, ...(thread.conversation && { conversation: wholeOf(thread.conversation, helpers, true) }), place: placeOf(tree, thread.shares ?? key, thread.apart === true || thread.shares !== undefined, thread.conversation?.branch) }
+          return { ...thread, jobs: yield* Effect.orDie(jobsOf(key)), ...(thread.conversation && { conversation: wholeOf(thread.conversation, helpers, true) }), place: placeOf(tree, thread.shares ?? key, thread.apart === true || thread.shares !== undefined, thread.conversation?.branch) }
         }) })
       const thread = yield* read(id)
       const beside = other === undefined || other === id ? null : yield* read(other)

@@ -86,7 +86,10 @@ Everything else has a folder:
 - `src/design/`: the design system, the parts that every screen is built from. See below.
 - `src/screens/`: what only the pages draw or use, a folder for each screen or large part. See below.
 - `src/model/`: types and logic that the pages and the server share, such as `threads.ts`, `turn.ts` with the events of a turn, `prompt.ts` and `crew.ts`. It imports nothing from the other folders.
-- `src/domain/`: the model of the app's data in `@alchemy.run/domain`: aggregates with their commands and events, views, policies, and the `Domain.Api` that publishes them. Each file is named by its kind, such as `Crew.aggregate.ts`. It imports only `@alchemy.run/domain`, `effect` and `src/model`. Only `src/server` and tests import it: never `src/model`, and never anything that the browser loads. Nothing is in it yet.
+- `src/domain/`: the model of the app's data in `@alchemy.run/domain`: aggregates with their commands and events, views, policies, and the `Domain.Api` that publishes them. Each file is named by its kind, such as `Crew.aggregate.ts`. It imports only `@alchemy.run/domain`, `effect` and `src/model`. Only `src/server` and tests import it: never `src/model`, and never anything that the browser loads. `src/domain/imports.test.ts` checks both.
+  - It decides one thing so far: the jobs of a crew. `Crew/` has a file for each block, `AdeptusCode.model.ts` puts them together, and `PersonApi.api.ts` says what a person reaches. Everything else about a conversation is still in its thread's log.
+  - The rules themselves stay in `src/model/crew.ts`, which the pages use too. `decide` calls them, and gives each refusal a rejection of its own with the words that the page shows.
+  - An event is kept for good, with what its schema had then. Only add optional fields, and never take a model out of `Model` in `src/model/threads.ts`. When the `evolve` of a view changes, raise its version: nothing warns of that.
 - `src/server/`: what runs only on the server. Adeptus refuses to load anything in it in the browser. Keep the `.server.ts` suffix too: `src/design/design.test.ts` goes by it.
   - `agents/`: running Claude Code and Codex, their accounts, instructions and browser, and the guard over their commands.
   - `git/`: git, the worktrees and the state of the working tree.
@@ -95,10 +98,13 @@ Everything else has a folder:
     - `log/`: what a thread's log says, in functions that read its entries and nothing else, a file for each subject: `log` for the basics, `asks`, `times`, `work` with the merges, `stops`, `resumes` after a restart or a plan that ran out, `state`, and `crew` with the verdicts.
     - `run.server.ts`: the type of a thread that the server has in memory. `notes.server.ts`: what the server writes to the agents.
     - `routes.server.ts`: the event streams at `/api/events` and `/api/turns/:id/events`, and `sameApp`, which keeps other sites out.
+    - `crews.server.ts`: runs the domain for `Turns`. `CrewPost` brings its news there, since the two can't know each other. It also keeps `crew.json`.
+    - `person.server.ts`: the client of `PersonApi` for the forms and pages, and the same as plain HTTP under `/api/person`, with its document at `/api/person/openapi.json`. A request needs the header `sec-fetch-site: same-origin`.
+    - A crew has two places. The domain decides. The `crew` entries in the log, and `crew.json` for the usual one, are copies: the turns go by them, an older version of the app reads them, and a domain that lost its file gets its crews back from them. Don't write them anywhere but where the domain's news arrives, `hearCrew`, and at the start of a conversation.
     - Import from the file that defines a name. `log/` imports nothing from the rest of `turns/`.
-  - `domain/`: the host of the model in `src/domain`. It runs it in this process and keeps it in one SQLite file, `domain.db`, beside the threads folder. It knows no word of the model, and the app doesn't use it yet.
-    - `host.server.ts`: `layerDomainHost(file)`, which stands where Alchemy's guides have `Domain.InMemory` or a cloud. The objects in memory, their calls and their one timer.
-    - `storage.server.ts`: an object's storage and its transactions. `store.server.ts`: the file, its lock and its alarms, and `domainFile` for its place.
+  - `domain/`: the host of the model in `src/domain`. It runs it in this process and keeps it in one SQLite file, `domain.db`, beside the threads folder. It knows no word of the model.
+    - `host.server.ts`: `layerDomainHost(file)`, which stands where Alchemy's guides have `Domain.InMemory` or a cloud. The objects in memory, their calls and their one timer. With `replace`, a file that is broken is put aside under another name, for a domain that has copies.
+    - `storage.server.ts`: an object's storage and its transactions. `store.server.ts`: the file, its lock and its alarms, and `domainFile` for its place. `kept.server.ts`: what `npm run stable` never deletes.
     - `savings.fake.ts`: a small model for the tests. `other.fake.mjs`: another process with it, to kill.
     - Before you change `src/domain` or this folder, read `node_modules/@alchemy.run/domain/skills/alchemy-domain/SKILL.md`. Its parts about a monorepo, deploying and foldkit don't apply here. Never run `alchemy deploy`, `alchemy dev` or a sign-in.
     - `alchemy` and `@alchemy.run/domain` stay at the same exact version. The host builds on parts of them that can change in any release, so run its tests after an update.

@@ -1,5 +1,6 @@
 import { Effect, Layer } from "effect"
 import { Query } from "@adeptus/core"
+import { PersonApi } from "../domain/PersonApi.api"
 import type { connectWords } from "../screens/connect/plans"
 import { CallTexts, Held, Log, readOn, SideTurn, Turn, unread, type Entry } from "../model/turn"
 import { Actions, Merged, Plans, Thread, Workspace, type Layout, type HelperChanges, type Place, type ThreadSummary } from "../model/threads"
@@ -22,6 +23,8 @@ export const logOf = ({ title, state, turns, mode, model, effort }: ThreadSummar
 const repository = { project: "demo", providers: { claude: true, codex: false }, layout: "sidebar" as Layout }
 export const fakeThreads = (removed = new Set<string>(), current = thread, offline = (_path: string) => false, { layout, threads, helper = false, builders = [], plans = {} }: { readonly layout: Layout; readonly threads: ReadonlyArray<ThreadSummary>; /** Whether the thread beside is a helper of the page's own. */ readonly helper?: boolean; readonly builders?: ReadonlyArray<HelperChanges>; readonly plans?: Parameters<typeof connectWords>[0] } = { layout: "sidebar", threads: [thread] }) => Layer.mergeAll(
   Held.layer,
+  // Only the forms of a crew use it, and no test over this data sends one.
+  Layer.succeed(PersonApi.Client, {} as never),
   Workspace.toLayer(() =>
     offline("/_data/workspace") ? Effect.fail(new Query.TransportError({ path: "/_data/workspace", message: "offline" })) : Effect.succeed({
       ...repository,

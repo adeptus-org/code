@@ -9,6 +9,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Git } from "./git.server"
 import { Accounts, makeAccounts } from "../agents/accounts.server"
 import { app } from "../../app"
+import { PersonApi } from "../../domain/PersonApi.api"
 import { options } from "../../app.server"
 import { builtInJobs } from "../../model/crew"
 import { Held } from "../../model/turn"
@@ -2036,11 +2037,11 @@ live("shows what a conversation changed and whether git has it on the main branc
     git(dir, "init", "-q", "--bare", remote)
     git(dir, "remote", "add", "origin", remote)
     git(dir, "push", "-q", "origin", "main")
-    const { turns } = yield* start()
+    const { turns, person } = yield* start()
     const server = yield* Testing.server(app, {
       ...options,
       services: threadServices.pipe(
-        Layer.provide(Layer.mergeAll(Layer.succeed(TurnsService, turns), Layer.effect(WorkingTree, makeWorkingTree({ cwd: dir })),
+        Layer.provide(Layer.mergeAll(Layer.succeed(TurnsService, turns), Layer.succeed(PersonApi.Client, person), Layer.effect(WorkingTree, makeWorkingTree({ cwd: dir })),
           Layer.effect(Accounts, makeAccounts({ commands: { claude: ["false"], codex: ["false"] } })))),
         Layer.provide(Git.layer), Layer.provide(NodeServices.layer), Layer.merge(Held.layer)),
     })
