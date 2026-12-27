@@ -29,14 +29,14 @@ export const Earlier = Page.component(
     const { history, began, steps, reply, said, status, model, mode, effort, elapsed } = turns[pane].of(log)
     return { history, began, steps, reply, said, status, model, mode, effort, elapsed }
   } },
-  ({ known, log: _, ...links }: StepLinks & { readonly log: ReadThread["log"]; readonly known: Known }, _services, ui, { history, ...turn }) =>
+  ({ known, log: _log, ...links }: StepLinks & { readonly log: ReadThread["log"]; readonly known: Known }, _services, ui, { history, ...turn }) =>
     ui.el("div", { class: "earlier" }, ...(turn.said.length === 0 ? [] : drawLegs(ui, turn, known, { turn: history.length + 1, over: stateOf(turn.status) !== "running" }, links, false))),
 )
 
 /** The turns before the newest, drawn once each as they end. */
 export const History = Page.component(
   { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ history: turns[pane].of(log).history, began: turns[pane].of(log).began, newest: turns[pane].of(log).asked }) },
-  ({ known, target, helps, shared, into, log: _, ...links }: StepLinks & { readonly log: ReadThread["log"] } & { readonly known: Known; readonly into: MergedInto } & Pick<Worktree, "target" | "helps" | "shared">, _services, ui, { history, began, newest }) =>
+  ({ known, target, helps, shared, into, log: _log, ...links }: StepLinks & { readonly log: ReadThread["log"] } & { readonly known: Known; readonly into: MergedInto } & Pick<Worktree, "target" | "helps" | "shared">, _services, ui, { history, began, newest }) =>
     ui.el(
       "div",
       { class: "history" },

@@ -1,5 +1,5 @@
 import { Page } from "@adeptus/core/web"
-import { icon } from "../../design"
+import { disclosure, icon } from "../../design"
 import type { Pane, ReadThread } from "../../model/turn"
 import { drawChip } from "../composer/composer"
 import { panes } from "../thread/panes"
@@ -17,8 +17,7 @@ export const Later = Page.component(
     /** What a message waits for. The chip in it names the helper. */
     const until = ({ done }: typeof next) => done ? "When it's done" : "After this turn"
     const line = ({ text, about }: typeof next) => [icon(ui, "hourglass"), ui.el("span", { class: "words" }, ...drawChip(ui, about, crewed), text)]
-    return ui.el("details", { class: "later" },
-      ui.el("summary", {}, ...line(next), ui.el("small", {}, until(next) + (others.length ? `, and ${others.length} more` : ""))),
+    return disclosure(ui, { class: "later", chevron: false, words: [...line(next), ui.el("small", {}, until(next) + (others.length ? `, and ${others.length} more` : ""))] },
       ...(others.length ? [ui.el("ul", {}, ...others.map((message) => ui.el("li", { key: message.id }, ...line(message), ...(until(message) === until(next) ? [] : [ui.el("small", {}, until(message))]))))] : []))
   },
 )

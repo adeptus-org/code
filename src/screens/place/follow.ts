@@ -4,7 +4,7 @@ import type { Pane } from "../../model/turn"
 import { type Anchor, anchorAt, type Block, foldsAfter, isOpen, Left, nowhere, scrollFor } from "./place"
 import { threadHref } from "../parts/links"
 import { readStored, saveStored } from "../parts/storage"
-import { returning } from "./back"
+import { WayBack } from "./back"
 
 /** The parts of a turn that a place in it is told by. They are the same while it runs and after, and none
  * of them is a step, since those fold away. */
@@ -50,7 +50,7 @@ const decodeLeft = Schema.decodeUnknownOption(leftWire)
  *
  * A reader who comes back finds the conversation where they left it, for as long as the tab is open. It is
  * held there until the reader scrolls or writes. */
-export const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane: Pane }>()((element, { id, pane }) =>
+export const followNewest = Page.ref<HTMLElement, { readonly id: string; readonly pane: Pane }>()((element, { id, pane }) => Effect.flatMap(WayBack, (way) =>
   Effect.asVoid(
     Effect.acquireRelease(
       Effect.sync(() => {
@@ -78,7 +78,7 @@ export const followNewest = Page.ref<HTMLElement, { readonly id: string; readonl
         const entry = () => { const at = window.navigation?.currentEntry?.key; return at && at + location.hash }
         let linked = linkedTurn()
         let link = entry()
-        if (linked && left.anchor && (link ? left.links.includes(link) : returning)) linked = 0
+        if (linked && left.anchor && (link ? left.links.includes(link) : way.returning)) linked = 0
         /** The place that it is held at. */
         let kept = linked ? undefined : left.anchor
         const free = () => {
@@ -245,5 +245,5 @@ export const followNewest = Page.ref<HTMLElement, { readonly id: string; readonl
       }),
       (stop) => Effect.sync(stop),
     ),
-  ),
+  )),
 )

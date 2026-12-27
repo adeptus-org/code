@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Match } from "effect"
 import { Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { Button, buttonLink, ConfirmDialog, Dialog, dialogForm, notice, TextField } from "../../design"
 import { type Intent, remove, rename } from "../parts/actions"
@@ -41,17 +41,16 @@ export const ThreadActions = Page.component(
     const prefill = props.title.split("\n")[0]!.trim().slice(0, 120)
     const issues = Form.field(renamed, { name: "title", id: "rename-title" })
     const said =
-      renamed._tag === "Invalid"
-        ? "Not renamed: " + issues.issues.map((issue) => issue.message).join(" ")
-        : renamed._tag === "Refused"
-          ? "Not renamed: " + renamed.error
-          : renamed._tag === "Failed"
-            ? "Not renamed: " + renamed.message
-            : removed._tag === "Refused"
-              ? "Not deleted: " + removed.error
-              : removed._tag === "Failed"
-                ? "Not deleted: " + removed.message
-                : ""
+      Match.value(renamed).pipe(
+        Match.tag("Invalid", () => "Not renamed: " + issues.issues.map((issue) => issue.message).join(" ")),
+        Match.tag("Refused", ({ error }) => "Not renamed: " + error),
+        Match.tag("Failed", ({ message }) => "Not renamed: " + message),
+        Match.orElse(() => ""),
+      ) || Match.value(removed).pipe(
+        Match.tag("Refused", ({ error }) => "Not deleted: " + error),
+        Match.tag("Failed", ({ message }) => "Not deleted: " + message),
+        Match.orElse(() => ""),
+      )
     return ui.el(
       "div",
       { class: "thread-actions" },

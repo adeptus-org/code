@@ -13,7 +13,7 @@ import { CrewHistory } from "../crew/history"
 import { CrewJobs } from "../crew/jobs"
 import { CrewNow, nowAlone } from "../crew/now"
 import { CrewPanel } from "../crew/panel"
-import { crewTabs, toCrewButton, viewLink } from "../crew/tabs"
+import { toCrewButton, viewLink } from "../crew/tabs"
 import { Dock } from "../dock/dock"
 import type { Lead } from "../dock/requests"
 import { answer, remove, rename, reply, replyBeside, retry, sendBack, sendBeside, stop, stopBeside } from "../parts/actions"
@@ -36,7 +36,7 @@ import { Asked, knownOf, NewestPassed, Queued } from "./messages"
 import { missingPane, NotLoaded } from "./missing"
 import { Answer, NewestEnd, Reply } from "./reply"
 import { SendBeside } from "./send-over"
-import { PaneTabs, SidePane, takeFocus } from "./side"
+import { PaneTabs, PartTop, SidePane } from "./side"
 import { StepInspector } from "./step"
 import { type StepLinks, Trace } from "./trace"
 
@@ -57,7 +57,7 @@ const besideLead = ({ params, search, url }: { readonly params: { readonly id: s
   next.set("with", params.id)
   // The way back from one that was opened in the crew's list of jobs leads there.
   if (search.panel !== "changes" && search.panel !== "crew") next.delete("panel")
-  return yield* Route.redirect(`/t/${encodeURIComponent(lead)}?${next}${url.hash}`)
+  return yield* Route.redirect(threadHref(lead) + `?${next}${url.hash}`)
 })
 
 export const threadPage = Page.define({
@@ -200,7 +200,7 @@ export const threadPage = Page.define({
         ref: rememberPair({ id: page.params.id, with: page.search.with, pair: page.data.id !== null && page.data.beside !== null }) },
       ...(side === undefined
         ? [main, ...(part && page.data.id !== null ? [ui.el("section", { class: "thread crew-part", key: "crew", "aria-label": "Crew" },
-            toolbar(ui, { ref: takeFocus() }, crewTabs(ui, part, crew ? tabs : { ...tabs, history: undefined }, true)),
+            PartTop(ui, { shown: part, hrefs: crew ? tabs : { ...tabs, history: undefined } }),
             part === "crew" ? CrewJobs(ui, { key: "jobs", lead: crew?.lead ?? page.data, helpers: crew?.helpers ?? [], jobs: jobs!, providers: page.data.providers, plans: page.data.plans, limits: page.data.limits, set: page.intent("setJob"), keep: page.intent("keepCrew"),
               edit: { save: page.intent("saveJob"), drop: page.intent("dropJob") }, open: page.search.job, href: (job) => page.hrefSelf({ search: { with: side, panel, about, job } }) })
               : crew === null ? nowAlone(ui, page.data) : part === "now" ? CrewNow(ui, { key: "now", crew, shown: page.data.id ?? "", stop: page.intent("stopBeside") })

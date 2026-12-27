@@ -1,6 +1,7 @@
 import { lstatSync } from "node:fs"
 import { basename, join } from "node:path"
 import { defineConfig } from "vite-plus"
+import { recommended } from "@adeptus/core/lint"
 import { adeptus } from "@adeptus/core/vite"
 
 // `npm run link:adeptus` replaces @adeptus/* with links to ../adeptus. While they are linked,
@@ -29,6 +30,22 @@ export default defineConfig({
   // times in a row, at about 4 s each when it was measured under load. Builders' worktrees in
   // .adeptus-code have their own copies of the tests, which are not this checkout's to run.
   test: { include: ["src/**/*.test.ts"], globalSetup: "./scripts/test-queue.mjs", testTimeout: 300_000 },
+  // The practices of Adeptus as lint rules, for the app without its tests. `npm run lint` checks them.
+  lint: {
+    jsPlugins: ["@adeptus/core/lint", "@adeptus/ui/lint"],
+    overrides: [
+      {
+        files: ["src/**"],
+        excludeFiles: ["src/**/*.test.ts"],
+        rules: {
+          ...recommended,
+          "adeptus-dom/no-raw-control": "error",
+          // A warning only until the screens stop driving the DOM by hand. Then it becomes an error.
+          "adeptus-dom/no-imperative-dom": "warn",
+        },
+      },
+    ],
+  },
   plugins: [
     adeptus({ devtools: true }),
   ],

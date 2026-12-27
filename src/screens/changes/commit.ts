@@ -1,3 +1,4 @@
+import { Match } from "effect"
 import { Form, Page, RouterStatus } from "@adeptus/core/web"
 import { Button, disclosure, notice, TextField } from "../../design"
 import type { FileChange, Place } from "../../model/threads"
@@ -28,14 +29,12 @@ const commitForm = (place: PanelPlace) =>
       const issues = Form.field(run, { name: "message", id: `${place}-commit-message` })
       // What a refused post sent, so the server's redraw keeps it; a commit starts empty.
       const typed = run._tag === "Idle" || run._tag === "Succeeded" ? "" : (run.input.message ?? "")
-      const said =
-        run._tag === "Succeeded"
-          ? committed(run.result, props.checkout)
-          : run._tag === "Refused"
-            ? run.error.message
-            : run._tag === "Failed"
-              ? run.message
-              : ""
+      const said = Match.value(run).pipe(
+        Match.tag("Succeeded", ({ result }) => committed(result, props.checkout)),
+        Match.tag("Refused", ({ error }) => error.message),
+        Match.tag("Failed", ({ message }) => message),
+        Match.orElse(() => ""),
+      )
       return ui.el(
         "form",
         { method: "post", class: "commit" },

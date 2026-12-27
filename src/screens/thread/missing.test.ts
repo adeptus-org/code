@@ -3,7 +3,7 @@ import { TestClock } from "effect/testing"
 import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { Turn } from "../../model/turn"
-import { thread } from "../../testing/threads.fake"
+import { panes, thread } from "../../testing/threads.fake"
 import { trackPaneFocus } from "./focus"
 import { noticeFor } from "./missing"
 
@@ -40,5 +40,5 @@ it.effect("recovers a deleted pane's draft and moves only the focus its removal 
       expect(yield* noticeFor(turn, "a1", pane)).toEqual({ deleted: true, draft: "Keep this draft" })
       expect(focus).toHaveBeenCalledTimes(location === "composer" ? 1 : 0)
     }
-  }).pipe(Effect.provide(Turn.layer)),
+  }).pipe(Effect.provide(panes)),
 )

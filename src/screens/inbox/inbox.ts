@@ -5,7 +5,7 @@ import { Button, codeBlock, notice, TextInput } from "../../design"
 import { needsYou, type ThreadSummary, Workspace } from "../../model/threads"
 import { answer, type Intent } from "../parts/actions"
 import { focusHere, keepFocus } from "../parts/focus"
-import { threadField } from "../parts/forms"
+import { refusalOf, threadField } from "../parts/forms"
 import { answering, heldPress, isHeld, standsIn } from "../parts/guard"
 import { threadHref } from "../parts/links"
 import { titleOf } from "../parts/words"
@@ -27,8 +27,7 @@ const InboxItem = Page.component(
   }, _services, ui, { run }) => {
     const { question, recommended, others, command } = thread.ask ?? { question: "", recommended: "Try again from where you stopped.", others: [], command: undefined }
     const mine = run._tag !== "Idle" && run.input.thread === thread.id
-    const said = !mine ? "" : run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message
-      : run._tag === "Invalid" ? run.issues.map(({ message }) => message).join(" ") : ""
+    const said = mine ? refusalOf(run) : ""
     // An answer starts a turn, and a thread runs one at a time.
     const busy = thread.state === "running" || (mine && run._tag === "Pending")
     const asks = `${thread.id} ${thread.turns} ${thread.askedAt} ${JSON.stringify(thread.ask)}`

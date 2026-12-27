@@ -1,21 +1,21 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
-import { appendFile, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { appendFile, mkdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { Effect, Exit, Fiber, Layer, Option, Schedule, Scope } from "effect"
 import { expect, it, vi } from "@effect/vitest"
 import { Testing } from "@adeptus/core/testing"
 import * as NodeServices from "@effect/platform-node/NodeServices"
+import { Git } from "./git.server"
 import { Accounts, makeAccounts } from "../agents/accounts.server"
 import { app } from "../../app"
 import { options } from "../../app.server"
 import { builtInJobs } from "../../model/crew"
+import { Held } from "../../model/turn"
 import { live } from "../../testing/live.fake"
 import { threadServices } from "../turns/threads.server"
 import { makeWorkingTree, WorkingTree } from "./tree.server"
 import { makeTurns, ServerOrigin, Turns as TurnsService } from "../turns/turns.server"
-import type { ThreadSummary } from "../../model/threads"
 import { build, commits, conversing, landed, older, press, reach, repository, rests, stands, text, type Turns } from "../../testing/worktree.fake"
 import { branchName, branchOf, keptDir, makeWorktrees, mergeRanges, openWorktrees } from "./worktree.server"
 
@@ -2042,7 +2042,7 @@ live("shows what a conversation changed and whether git has it on the main branc
       services: threadServices.pipe(
         Layer.provide(Layer.mergeAll(Layer.succeed(TurnsService, turns), Layer.effect(WorkingTree, makeWorkingTree({ cwd: dir })),
           Layer.effect(Accounts, makeAccounts({ commands: { claude: ["false"], codex: ["false"] } })))),
-        Layer.provide(NodeServices.layer)),
+        Layer.provide(Git.layer), Layer.provide(NodeServices.layer), Layer.merge(Held.layer)),
     })
     const page = (path: string, wanted: (html: string) => boolean) => Effect.flatMap(server.fetch(path), (response) => Effect.promise(() => response.text())).pipe(
       Effect.delay("50 millis"), Effect.repeat({ until: wanted }), Effect.timeout("60 seconds"))

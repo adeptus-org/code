@@ -522,7 +522,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
      * git says of it. `isDue` is whether its commander is to be told to start such a job. */
     const gating = Effect.fnUntraced(function* (run: Run, entries: ReadonlyArray<Entry>, facts: Facts | undefined = run.facts) {
       const none: Gates = { building: false, busy: false, builders: [], merge: [], untested: new Set() }
-      if (conversationIn(entries) === undefined || parentOf(entries) !== undefined) return { ...none, isDue: (_: Gate) => false }
+      if (conversationIn(entries) === undefined || parentOf(entries) !== undefined) return { ...none, isDue: (_gate: Gate) => false }
       const written = writtenAt(entries)
       const crew = (yield* childrenOf(entries)).filter(({ log }) => log.entries.length > 0).map(({ id, run, log }): Crewed => {
         const { entries } = log
@@ -860,7 +860,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         yield* mail.box.post({ event: { _tag: "read", id, text, about }, input: [...(yield* aboutNote(about)), text].join("\n\n") })
       }
       // An answer to what a helper asked is a turn of its own. So is what lets it do less than now.
-      for (const { id, message, parent, mode: its } of [...(run.inbox ?? [])]) {
+      for (const { id, message, parent, mode: its } of Array.from(run.inbox ?? [])) {
         if (message.thread !== parent || message.answers !== undefined || its !== mode) continue
         yield* mail.box.post({ event: { _tag: "heard", id, from: message }, input: steerNote(message.thread, message.text) })
       }
@@ -2054,6 +2054,19 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       yield* Effect.forEach(askers, wake, { discard: true })
     })
 
+    /** What of the reply an event has. */
+    const replyIn = Match.type<TurnEvent>().pipe(
+      Match.tag("text", ({ text }) => text),
+      Match.tag("text-start", () => "\n"),
+      Match.orElse(() => ""),
+    )
+    /** The messages from other threads that came with an event. */
+    const messagesIn = Match.type<TurnEvent>().pipe(
+      Match.withReturnType<ReadonlyArray<Message>>(),
+      Match.tag("prompt", ({ from = [] }) => from),
+      Match.tag("heard", ({ from }) => [from]),
+      Match.orElse(() => []),
+    )
     const summary = (id: string, run: Run) =>
       Effect.gen(function* (): Effect.fn.Return<ThreadSummary, string> {
         const log = yield* current(run)
@@ -2065,9 +2078,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         const last = lastTurnEntry(log.entries)
         const effort = effortOf(log.entries)
         const now = yield* Clock.currentTimeMillis
-        const reply = log.entries.slice(index + 1).map(({ event }) =>
-          event._tag === "text" ? event.text : event._tag === "text-start" ? "\n" : "",
-        ).join("")
+        const reply = log.entries.slice(index + 1).map(({ event }) => replyIn(event)).join("")
         const work = workOf(log, state)
         const parent = prompts[0]?.parent
         const leads = leadOf(log.entries, id) === id
@@ -2099,7 +2110,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         const limit = inLine?.limit ?? (inLine && latest ? yield* heldBy(latest) : state === "failed" ? yield* limitOf(log.entries) : undefined)
         const waitsForPlan = parent !== undefined && (inLine?.limit !== undefined || isParked(log.entries)) ? limit : undefined
         // Its first message is its job.
-        const told = log.entries.slice(log.entries.findIndex(({ event }) => event._tag === "prompt") + 1).flatMap(({ event }) => event._tag === "prompt" ? event.from ?? [] : event._tag === "heard" ? [event.from] : []).findLast(({ thread }) => thread === parent)
+        const told = log.entries.slice(log.entries.findIndex(({ event }) => event._tag === "prompt") + 1).flatMap(({ event }) => messagesIn(event)).findLast(({ thread }) => thread === parent)
         return {
           id,
           title: titleOf(log.entries),
@@ -2162,7 +2173,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
       // Looked for first, so that what the newest logs say of a model's limit is learned last.
       const older = yield* needy
       const ids = new Set([...[...runs.keys()].slice(-recent).reverse(), ...older])
-      for (const id of [...ids]) {
+      // As they are now: those that it adds aren't looked at.
+      for (const id of Array.from(ids)) {
         const run = runs.get(id)
         if (run === undefined) continue
         for (const { entries } of yield* readable(current(run))) {
@@ -2792,7 +2804,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
     /** Tells commanders at rest about helpers in trouble. One that works hears of it when its turn ends. */
     const watchHelpers = Effect.gen(function* () {
       yield* Effect.flatMap(limitsNow, keepOuts)
-      for (const id of [...parked]) {
+      for (const id of Array.from(parked)) {
         const run = runs.get(id)
         if (run?.claimed) continue
         const [log] = run ? yield* readable(current(run)) : []

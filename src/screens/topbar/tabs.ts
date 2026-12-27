@@ -16,6 +16,8 @@ export class Tabs extends Context.Service<Tabs, {
   readonly measure: (strip: HTMLElement) => Effect.Effect<void>
   /** The tab that has the focus, which is the strip's one stop for the Tab key meanwhile. */
   readonly held: SubscriptionRef.SubscriptionRef<string | undefined>
+  /** The tab that the pointer moved on. A tab that scrolls under a resting pointer isn't pointed at. */
+  readonly pointer: { on: string | undefined }
   /** The widths of the tabs since one was closed with the pointer, until it leaves the bar. */
   readonly kept: SubscriptionRef.SubscriptionRef<Kept | undefined>
   /** The tabs that were closed here, until the server has said so too. */
@@ -55,6 +57,7 @@ export class Tabs extends Context.Service<Tabs, {
         Effect.asVoid(Effect.forkIn(Effect.ensuring(tell(threads, to), without(threads)), scope))),
       opened: (thread, closed) => Effect.flatMap(SubscriptionRef.get(shut), (all) => !closed && !all.includes(thread) ? Effect.void
         : Effect.andThen(without([thread]), Effect.asVoid(Effect.forkIn(tell([thread], "back"), scope)))),
+      pointer: { on: undefined },
       held: yield* SubscriptionRef.make<string | undefined>(undefined),
       kept: yield* SubscriptionRef.make<Kept | undefined>(undefined),
       still: yield* SubscriptionRef.make<NavigationStatus>({ _tag: "Idle" }),

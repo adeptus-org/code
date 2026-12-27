@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, open, readFile, rm, stat, symlink, utimes, write
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import * as NodeServices from "@effect/platform-node/NodeServices"
+import { Git } from "../git/git.server"
 import { Duration, Effect, Layer, Option, Schedule, Stream, SubscriptionRef } from "effect"
 import { expect, it } from "@effect/vitest"
 import { live } from "../../testing/live.fake"
@@ -366,7 +367,7 @@ const serve = (
           Layer.effect(Turns, makeTurns({ command: fake(script), grace: 200, idleAfter, dir, messages })),
           Layer.effect(Accounts, makeAccounts({ commands: { claude: ["false"], codex: ["false"] } })),
           Layer.succeed(WorkingTree, { version: Stream.runHead(tree).pipe(Effect.map(Option.getOrThrow)), changes: tree, edited: () => 0, place: () => undefined, placed: Effect.succeed(0), moves: Stream.concat(Stream.make(0), Stream.never), builders: Stream.never, touch: Effect.void, commit: () => Effect.succeed("abc1234") }),
-        )), Layer.provide(NodeServices.layer)),
+        )), Layer.provide(Git.layer), Layer.provide(NodeServices.layer)),
         requestLayer: services,
         actions,
       }),

@@ -1,9 +1,10 @@
-import { Effect } from "effect"
+import { Context, Effect, Layer } from "effect"
 import { Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { Button, buttonLink, notice, Press, spacer, toolbar } from "../../design"
 import { LiveFeed, type Pane, type ReadThread } from "../../model/turn"
 import type { CrewView, Limits, OpenThread, Providers, ThreadSummary } from "../../model/threads"
 import { jobName } from "../card/card"
+import { crewTabs, type PartTabs } from "../crew/tabs"
 import { Dock } from "../dock/dock"
 import type { DockProps, Lead } from "../dock/requests"
 import { type Intent, stopBeside } from "../parts/actions"
@@ -82,16 +83,22 @@ export const SidePane = (
   )
 }
 
+/** Whether anything has been open in the right part since the app loaded. */
+export class RightPart extends Context.Service<RightPart, { shown: boolean }>()("harness/RightPart") {
+  static readonly layer = Layer.sync(RightPart, () => ({ shown: false }))
+}
 /** What opens in the right part takes the focus that was in what it replaces. The router leaves it, since
  * the page stays the same. The first one on a page that loads doesn't. */
-let partShown = false
-export const takeFocus = Page.ref<HTMLElement>()((part) => Effect.gen(function* () {
-  const first = !partShown
-  partShown = true
+const takeFocus = Page.ref<HTMLElement, { readonly right: RightPart["Service"] }>()((part, { right }) => Effect.gen(function* () {
+  const first = !right.shown
+  right.shown = true
   if (first) return
   yield* Effect.sleep(0)
   if (document.activeElement === document.body) part.querySelector<HTMLElement>("h2, [aria-current]")?.focus()
 }))
+/** The top of what the right part shows of a crew. */
+export const PartTop = Page.component({ uses: { right: RightPart } }, ({ shown, hrefs }: { readonly shown: keyof PartTabs; readonly hrefs: PartTabs }, { right }, ui) =>
+  toolbar(ui, { ref: takeFocus({ right }) }, crewTabs(ui, shown, hrefs, true)))
 /** A phone shows a helper on its own page. The server can't tell a phone when it opens the first one. */
 const aloneOnPhone = Page.ref<HTMLElement, { readonly id: string }>()((_, { id }) => Effect.flatMap(Navigator, (nav) =>
   matchMedia("(max-width: 760px)").matches ? nav.go(threadHref(id) + location.hash, { history: "replace" }) : Effect.void))
@@ -107,11 +114,11 @@ const takeStop = Page.ref<HTMLElement>()((name, _, signal) => Effect.gen(functio
 /** The top of what is open beside a thread in the layout without a sidebar. For a helper it also has its
  * Stop, what it did, its goals and its health. */
 const SideTop = Page.component(
-  { uses: { feed: LiveFeed, router: RouterStatus }, follows: ({ feed, router }) => ({ live: feed.pulses, stopped: router.form(stopBeside) }) },
+  { uses: { feed: LiveFeed, router: RouterStatus, right: RightPart }, follows: ({ feed, router }) => ({ live: feed.pulses, stopped: router.form(stopBeside) }) },
   ({ thread, helps, crew, back, open, swap, stop }: {
     readonly thread: OpenThread; readonly helps: boolean; readonly crew: CrewView | null; readonly back: { readonly href: string; readonly words: string }
     readonly open?: string; readonly swap?: string; readonly stop: "stopBeside"
-  }, _services, ui, { live, stopped }) => {
+  }, { right }, ui, { live, stopped }) => {
     const title = titleOf(thread.title)
     const pulse = newest(thread, live)
     const stops = helps && (thread.state === "running" || pulse?.health.word === "Waiting")
@@ -121,7 +128,7 @@ const SideTop = Page.component(
       if (target instanceof Element && target.contains(document.activeElement)) target.closest("header")?.querySelector("h2")?.focus()
     })
     return ui.el("div", { class: "side-top", ...(helps && { ref: aloneOnPhone({ id: thread.id }) }) },
-      toolbar(ui, { key: thread.id, ref: takeFocus() },
+      toolbar(ui, { key: thread.id, ref: takeFocus({ right }) },
         ui.el("div", { class: "thread-title" },
           buttonLink(ui, { look: "flat", class: "side-back", href: back.href, icon: "chevronLeft", text: back.words }),
           glyph(ui, thread, true),

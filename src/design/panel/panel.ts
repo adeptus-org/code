@@ -10,7 +10,7 @@ export const toolbar = <const C extends ReadonlyArray<Page.TemplateNode<unknown,
 
 /** The top of a panel or drawer: an `h2` or `tabs`, and at its end the actions, with the one that closes
  * it last. */
-export const panelHead = (ui: Page.TemplateUI, start: ReadonlyArray<Page.TemplateNode>, ...end: ReadonlyArray<Page.TemplateNode>) =>
+export const panelHead = <const C extends ReadonlyArray<Page.TemplateNode<unknown, unknown>>>(ui: Page.TemplateUI, start: C, ...end: ReadonlyArray<Page.TemplateNode>) =>
   ui.el("div", { class: "panel-head" }, ...start, spacer(ui), ...end)
 
 export interface Tab extends Pick<ButtonWords, "end"> {

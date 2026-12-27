@@ -113,7 +113,7 @@ const openCodex = (parent: string, command: ReadonlyArray<string> | undefined) =
   const close = (why: string) => {
     closed = true
     const gone = broken(why + (errors && ": " + errors))
-    for (const waiting of [...asked.values()]) Deferred.doneUnsafe(waiting, Effect.fail(gone))
+    for (const waiting of Array.from(asked.values())) Deferred.doneUnsafe(waiting, Effect.fail(gone))
     for (const { over } of heard.values()) Deferred.doneUnsafe(over, Effect.fail(gone))
   }
   child.stderr.on("data", (chunk) => { errors = (errors + chunk).slice(-1000) })

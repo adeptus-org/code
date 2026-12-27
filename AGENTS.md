@@ -28,7 +28,7 @@ Then report it with send_thread_message to the Adeptus intake thread, https://am
 
 It is an Amp thread: from a thread in Adeptus Code you can't reach it, so the feedback file is the report. Name the new items in your reply.
 
-When the intake thread reports that a fix has landed, update Adeptus, remove the matching `ADEPTUS-WORKAROUND` (find them with `rg ADEPTUS-WORKAROUND`), mark its item in the feedback file as fixed, and run `npm run typecheck` and `npm test`.
+When the intake thread reports that a fix has landed, update Adeptus, remove the matching `ADEPTUS-WORKAROUND` (find them with `rg ADEPTUS-WORKAROUND`), mark its item in the feedback file as fixed, and run `npm run typecheck`, `npm run lint` and `npm test`.
 
 ## Visual QA
 
@@ -64,19 +64,20 @@ These rules are for a thread of this app that a person started and that gives wo
 | --- | --- |
 | `npm run dev -- --port 5176 --strictPort` | Start the Vite dev server with DevTools and the MCP endpoint |
 | `npm run typecheck` | Generate the server imports with `adeptus sync`, then run `tsc --noEmit` |
+| `npm run lint` | Check the practices of Adeptus and `@adeptus/ui` in `src`, as `vite.config.ts` turns them on, and the usual mistakes everywhere |
 | `npm test` | Run the Vitest tests in `src/**/*.test.ts` |
 | `npm run build` | Build for production |
 | `npm run preview` | Serve the production build |
 | `npm start` | Run the built Node.js server |
 | `npm run stable` | Build the last commit and serve it on port 5180, with its own threads. Only a person runs this: it replaces the copy that agents may be running in |
 
-Run `npm run typecheck` and `npm test` after every change. Run `npm test`, `git add` and `git commit` as commands of their own: chained to others, they can be refused.
+Run `npm run typecheck`, `npm run lint` and `npm test` after every change. A lint message names what to write instead. Don't turn a rule off, neither in `vite.config.ts` nor with a comment: ask Felipe first. Two things are still open there. `adeptus-dom/no-imperative-dom` only warns until its findings are gone, and `src/design/menu` and `src/design/disclosure` have four errors of `adeptus-dom/no-raw-control`, because the controls of `@adeptus/ui` don't work without JavaScript (item 25 in `docs/adeptus-feedback/README.md`). Add no others. Run `npm test`, `git add` and `git commit` as commands of their own: chained to others, they can be refused.
 
 ## Files
 
 Adeptus looks for these at the root of `src`, so they stay there:
 
-- `src/app.ts`: puts the app together, and nothing else: `app` from the shell, and the `queries` that the browser may read.
+- `src/app.ts`: puts the app together, and nothing else: `app` from the shell, the `queries` that the browser may read, and `client`, the services that the whole app shares in the browser. The server needs its own of each in `src/app.server.ts`.
 - `src/style.css`: only the list of the style sheets, included automatically. Their order decides which of two rules wins.
 - `src/app.server.ts`: server-only `appLayer`, built once for the server, and `services`, a Layer or a function from `Request` to a Layer built for each request.
 
@@ -124,7 +125,7 @@ The main file of a folder has its name, such as `inbox/inbox.ts`. Its CSS and it
 - **A new page** gets a folder with its `Page.define`, and its place in `pages` in `shell/shell.ts`. If it has actions, bind them in `src/server/turns/turn.actions.server.ts`.
 - **A new part** goes into the folder of the screen that draws it. Once a second screen needs it, it moves to `parts/`, in a file named after what it does, or to `src/design` if it knows nothing about threads.
 - **Imports go one way:** `parts/`, then the parts of a screen, its page, `shell/`, and `src/app.ts`. Nothing in `src/screens` imports `src/app.ts`, except tests. For a link to a thread use `threadHref` in `parts/links.ts`, not `app.href`, which needs the whole app.
-- **State of a module**, such as a `WeakMap` or a `let`, stays in the one file that writes it.
+- **No state in a module**: every visitor of the server would share it. What one component needs is its `state`. What several share is a service, in the file that writes it: given with the `provides` of the page or of `shell/shell.ts`, such as `WayBack` in `place/back.ts`, or with `client` in `src/app.ts` when a query reads it too, such as `Held` in `src/model/turn.ts`. What the whole server shares is in a service that a Layer builds once, such as `Git` in `src/server/git/git.server.ts`, or in the closure that owns it. A few files still have a `Map`, `WeakMap` or `WeakSet` in the module, which lint doesn't see. Don't add another.
 - **A new style sheet** needs a line in `src/style.css`, before the ones for narrow windows and phones.
 - `src/screens/screens.test.ts` fails when files import each other in a circle, and when a style sheet isn't listed.
 

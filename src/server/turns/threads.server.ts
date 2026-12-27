@@ -3,7 +3,7 @@ import { basename, join } from "node:path"
 import { Cache, Effect, Exit, FileSystem, Layer, Option, Stream } from "effect"
 import { CurrentRequest } from "@adeptus/core/server"
 import { Accounts, installed } from "../agents/accounts.server"
-import { makeGit } from "../git/git.server"
+import { Git } from "../git/git.server"
 import { knownCommits } from "../git/worktree.server"
 import { WorkingTree } from "../git/tree.server"
 import type { Made } from "./log/work.server"
@@ -13,8 +13,8 @@ import { Actions, layoutIn, Merged, Plans, Thread, Workspace, type Conversation,
 
 // A git failure here is the server's fault, not the reader's, so it fails as a defect (a 500).
 // Only looks, so it never locks the index, which would make an agent's commit fail.
-const gitIn = (cwd: string) => Effect.map(makeGit, (git) => (...args: ReadonlyArray<string>) =>
-  Effect.flatMap(git(cwd, ["--no-optional-locks", ...args]), ({ ok, out, err }) => ok ? Effect.succeed(out) : Effect.die(new Error(`git ${args[0]} failed: ${err}`))))
+const gitIn = (cwd: string) => Effect.map(Git, ({ run }) => (...args: ReadonlyArray<string>) =>
+  Effect.flatMap(run(cwd, ["--no-optional-locks", ...args]), ({ ok, out, err }) => ok ? Effect.succeed(out) : Effect.die(new Error(`git ${args[0]} failed: ${err}`))))
 
 /** How many lines of one file's diff the panel shows. */
 const lineLimit = 400
@@ -214,7 +214,7 @@ const followConversations = Effect.gen(function* () {
  * once one of the two has moved. The app never fetches, so the remote's side is as old as the last fetch or push. */
 const followMain = Effect.gen(function* () {
   const tree = yield* WorkingTree
-  const git = yield* makeGit
+  const { run: git } = yield* Git
   const ask = (...args: ReadonlyArray<string>) => Effect.map(git(process.cwd(), args), ({ ok, out }) => ok ? out.trim() : "")
   let known: { readonly key: string; readonly name: string; readonly commits: ReadonlySet<string>; readonly unpushed: ReadonlySet<string> | undefined } | undefined
   const refresh = Effect.gen(function* () {

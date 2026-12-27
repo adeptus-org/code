@@ -1,10 +1,9 @@
-import { Effect, Layer } from "effect"
+import { Effect } from "effect"
 import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { drawing, find, paneOf, run, textOf, type Drawn } from "./testing/page.fake"
 import type { Layout } from "./model/threads"
-import { fakeThreads, thread } from "./testing/threads.fake"
-import { SideTurn, Turn } from "./model/turn"
+import { fakeThreads, panes, thread } from "./testing/threads.fake"
 
 /** What waits for the browser to draw. */
 let frames: Array<() => void> = []
@@ -172,7 +171,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         clock.mockRestore()
         tapped.leave()
       }
-    }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+    }).pipe(Effect.provide(panes)),
   )
 }
 
@@ -199,7 +198,7 @@ it.effect("moves focus from a helper's Stop to its name when the helper ends by 
       expect(doc.activeElement, had + " to " + then).toBe(at[to])
       mounted.abort()
     }
-  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+  }).pipe(Effect.provide(panes)),
 )
 
 const ask = { question: "This publishes a package.", command: "npm publish", recommended: "Yes, run it once", others: ["No, don't run it"] }
@@ -303,7 +302,7 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         expect([answer.press(3100), answer.press(3700)]).toEqual([false, true])
         answer.leave()
       }
-    }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+    }).pipe(Effect.provide(panes)),
   )
 }
 
@@ -318,7 +317,7 @@ it.effect("holds back a press on an inbox answer that moved up to where another 
     answer.redraw(5000, -200)
     expect([answer.press(5010), answer.press(4990, 5700), answer.press(5700)]).toEqual([false, false, true])
     answer.leave()
-  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+  }).pipe(Effect.provide(panes)),
 )
 
 const scrolled = Effect.gen(function* () {
@@ -345,7 +344,7 @@ it.effect("holds back a press on an inbox answer that a jump of the page brought
     answer.place.top += 2
     expect(answer.press(9000)).toBe(true)
     answer.leave()
-  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+  }).pipe(Effect.provide(panes)),
 )
 
 it.effect("holds back a press on an inbox answer that slid down as the list got shorter", () =>
@@ -357,7 +356,7 @@ it.effect("holds back a press on an inbox answer that slid down as the list got 
     answer.scroll(5000, -250)
     expect([answer.press(5010), answer.press(5500), answer.press(5610)]).toEqual([false, false, true])
     answer.leave()
-  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+  }).pipe(Effect.provide(panes)),
 )
 
 it.effect("gives an inbox answer at the first press after the person's own scrolling", () =>
@@ -383,7 +382,7 @@ it.effect("gives an inbox answer at the first press after the person's own scrol
     answer.scroll(13_020, -100)
     expect(answer.press(13_060)).toBe(false)
     answer.leave()
-  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+  }).pipe(Effect.provide(panes)),
 )
 
 const guarded = (name: string, does: (answer: Effect.Success<typeof scrolled>) => void) =>
@@ -393,7 +392,7 @@ const guarded = (name: string, does: (answer: Effect.Success<typeof scrolled>) =
     answer.draws(1600)
     does(answer)
     answer.leave()
-  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))))
+  }).pipe(Effect.provide(panes)))
 
 guarded("holds back a press after an item went and another came, which the browser's own scroll makes look like the wheel", (answer) => {
   answer.answers.push(answer.made("second", 310), answer.made("third", 620))
@@ -472,7 +471,7 @@ it.live("holds back a press on an answer after the dialog over it closed", () =>
     yield* Effect.sleep("120 millis")
     expect([answer.press(9100), answer.press(9700)]).toEqual([false, true])
     answer.leave()
-  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+  }).pipe(Effect.provide(panes)),
 )
 
 it.effect("says of one inbox item at most that it held a press back, until an answer is sent", () =>
@@ -495,7 +494,7 @@ it.effect("says of one inbox item at most that it held a press back, until an an
     const sent = find(page, (node) => node.attributes.class === "welcome plans inbox")!.on.submit!(new Event("submit"))
     if (Effect.isEffect(sent)) yield* sent
     expect(says(yield* draw("/inbox", page))).toEqual([false, false])
-  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+  }).pipe(Effect.provide(panes)),
 )
 
 it.effect("also marks the buttons that try again and that fix a merge", () =>
@@ -505,7 +504,7 @@ it.effect("also marks the buttons that try again and that fix a merge", () =>
       const page = yield* (yield* drawing(fakeThreads(new Set(), { ...thread, ...over })))("/t/a1")
       expect(answersIn(find(paneOf(page, "main"), (node) => node.attributes.class === "composer-area")!), JSON.stringify(over)).toBe(1)
     }
-  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+  }).pipe(Effect.provide(panes)),
 )
 
 for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
@@ -544,6 +543,6 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
         expect(hints(yield* draw(url, quiet))).toEqual([true, true])
         mounted.abort()
       }
-    }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+    }).pipe(Effect.provide(panes)),
   )
 }

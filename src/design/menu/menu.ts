@@ -4,6 +4,8 @@ import { buttonClass, buttonContent, iconAttrs, opens, type Look } from "../butt
 import { icon, type IconName } from "../icons"
 
 // Both menus are native disclosures, so they also work without JavaScript.
+// ADEPTUS-WORKAROUND: The Collapsible and RadioGroup of @adeptus/ui don't, so the native elements stay, and
+// adeptus-dom/no-raw-control shows them as errors.
 
 /** A choice made with the pointer, Enter and Escape close it. The arrow keys only move the choice. */
 const choiceMenu = Page.ref<HTMLDetailsElement>()((menu, _, signal) => Effect.sync(() => {

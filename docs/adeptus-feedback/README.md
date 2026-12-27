@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Sixteen findings are open: items 1, 6 to 17 and 20 to 22. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, items 4, 18, 19 and 23 in 0.8.2, and item 24 in 0.8.3, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Seventeen findings are open: items 1, 6 to 17, 20 to 22 and 25. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, items 4, 18, 19 and 23 in 0.8.2, and item 24 in 0.8.3, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -47,6 +47,7 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | A page whose read hung once can't be opened any more | Open, item 22 |
 | A component that follows a service describes its whole list again on every change | Fixed in 0.8.2, item 23. The app uses it |
 | An animation fills the recording of the DevTools panel, and its count stops at 5000 | Fixed in 0.8.3, item 24 |
+| `no-raw-control` asks for a `Collapsible` and a `Radio` that don't work without JavaScript | Open, item 25 |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -533,6 +534,26 @@ A test that imports only `strip.ts` fails with "Cannot read properties of undefi
 **Suggested change:** join repeated changes of the same attribute of an element, or give changes of the page a limit of their own. Show "5000+" once older events are gone.
 
 **Fixed in 0.8.3** ([pull request 71](https://github.com/adeptus-org/adeptus/pull/71)). In this app, two icons that a script turned for 10 seconds, over 601 frames, added 90 to the number instead of about 1200. Past 5000 the button should say "5000+", which was not tried here. `get_trace` never lost events to this, because it reads a list of its own.
+
+## 25. `no-raw-control` asks for a `Collapsible` and a `Radio` that don't work without JavaScript
+
+**Expected:** a control that the lint rule asks for does at least what the native one did. In the server's HTML, a `details` opens and a radio button can be chosen before the browser has loaded any JavaScript, or without it.
+
+**What happened (0.8.3):** `adeptus-dom/no-raw-control` refuses `ui.el("details", …)` and `ui.el("input", { type: "radio" })` and names `Collapsible` and `Radio`. Neither works without JavaScript, and neither package guide says so:
+
+- `Collapsible.Trigger` is a `<button type="button">`, and a closed `Collapsible.Panel` has `hidden`. Nothing opens it.
+- `RadioGroup.Root` is a `<button type="button" role="radio">`. A click on a label around it goes to that button. The native radio button that `RadioGroup.Input` draws has `aria-hidden="true"` and `tabindex="-1"`, so the keyboard and a screen reader don't reach it.
+
+**Reproduction:** draw a closed `Collapsible` and a `RadioGroup` as their examples do, and read the answer of `Testing.server(app).fetch("/")`:
+
+```html
+<div data-slot="collapsible" data-closed=""><button data-slot="collapsible-trigger" id="more-trigger" type="button" aria-expanded="false" data-closed="">Show</button><div data-slot="collapsible-panel" id="more-panel" hidden="" data-closed="">Hidden words</div></div>
+<label><button data-slot="radio" role="radio" type="button" aria-checked="false" tabindex="-1" data-unchecked=""></button><input data-slot="radio-input" type="radio" name="plan" value="a" aria-hidden="true" tabindex="-1" style="…">a</label>
+```
+
+**Where:** `src/design/menu/menu.ts` and `src/design/disclosure/disclosure.ts` keep the native elements, since both promise to work without JavaScript. The rule is on, so `npm run lint` shows four errors there. `Dialog` and `Switch` have ways around it, a link and a submit button. These two have none.
+
+**Suggested change:** let `Collapsible` draw a `details` with a `summary`, and `RadioGroup` native radio buttons that a label and the keyboard reach until the page is hydrated. Until then, say in both guides which controls need JavaScript, and let the rule allow `details` and radio buttons, or take an option for it. The message also names "Radio", while the export of `@adeptus/ui/radio` is `RadioGroup`.
 
 ## What worked
 

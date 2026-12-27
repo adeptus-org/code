@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Match, Schema } from "effect"
 
 // What a turn was asked, as a person reads it. A prompt that the server writes for an agent also
 // holds thread IDs and instructions, which are only for that agent.
@@ -177,11 +177,14 @@ export const readPrompt = ({ text, forwarded, from, results, notices, stops, dec
 
 /** The threads a prompt names. */
 export const namedIn = (asked: Asked): ReadonlyArray<string> =>
-  asked._tag === "Results" ? asked.results.map(({ thread }) => thread)
-    : asked._tag === "Notices" ? asked.notices.map(({ thread }) => thread)
-    : asked._tag === "Line" ? [asked.thread]
-    : asked._tag === "Stops" ? asked.stops.map(({ thread }) => thread)
-    : asked._tag === "Notes" ? asked.notes.flatMap(({ thread }) => thread ?? []) : []
+  Match.valueTags(asked, {
+    Results: ({ results }) => results.map(({ thread }) => thread),
+    Notices: ({ notices }) => notices.map(({ thread }) => thread),
+    Line: ({ thread }) => [thread],
+    Stops: ({ stops }) => stops.map(({ thread }) => thread),
+    Notes: ({ notes }) => notes.flatMap(({ thread }) => thread ?? []),
+    Words: () => [], Decision: () => [], Unready: () => [], Due: () => [], Resumes: () => [],
+  })
 
 /** A message and what came back, as either thread shows them. `thread` and `at` name the one that
  * arrived. */

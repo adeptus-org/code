@@ -74,7 +74,7 @@ export const Composer = Page.component(
   {
     uses: { status: RouterStatus, room: Room, nav: Navigator, picks: Picks },
     follows: ({ status, room, picks }) => ({ start: status.form(start), reply: status.form(reply), replyBeside: status.form(replyBeside), room, picked: picks.all }),
-    state: ({ at }: { readonly at: string }) => ({
+    state: () => ({
       mode: null as Mode | null,
       // Whether the next message waits for the turn that runs to end, or for the helper that it names to be done.
       when: "now" as When,
@@ -117,7 +117,12 @@ export const Composer = Page.component(
     const provider = providerOf(model)
     const pending = run._tag === "Pending"
     const issues = Form.field(run, { name: "prompt", id: props.at + "prompt" })
-    const refused = run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message : ""
+    const refused = Match.value(run).pipe(
+      Match.tag("Refused", ({ error }) => error),
+      Match.tag("Failed", ({ message }) => message),
+      // What the field got wrong shows below it.
+      Match.orElse(() => ""),
+    )
     const { label, icon: mark, start: starts } = modeOptions.find(({ value }) => value === mode)!
     const choose = {
       mode: (mode: Mode) => ui.state.update((s) => ({ ...s, mode })),

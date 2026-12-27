@@ -123,12 +123,15 @@ it.effect("has menus, tabs, folds and messages that work without JavaScript", ()
     choices(ui, { look: "flat", text: ["Effort"], group: "Effort" },
       ...["low", "high"].map((value) => choice(ui, { id: "effort", name: "effort", value, chosen: value === "high", label: value, onChoose: nothing }))),
     disclosure(ui, { words: ["2 done"], open: true }, ui.el("p", {}, "Both")),
+    disclosure(ui, { words: ["Waits"], class: "own", chevron: false }, ui.el("p", {}, "All")),
     tabs(ui, { label: "Views", items: [{ href: "/now", text: "Now", current: true }, { href: "/history", text: "History", current: false }] }),
     notice(ui, ""), notice(ui, "Saved", { tone: "ok" })))
   expect(text).toMatch(/<details[^>]*class="choices"[^>]*><summary/)
   expect(tag(text, 'value="high"')).toMatch(/type="radio".*\schecked/)
   expect(tag(text, 'value="low"')).not.toMatch(/\schecked/)
   expect(tag(text, 'class="disclosure"')).toMatch(/^<details.*\sopen/)
+  // A line that the screen draws by itself has neither the chevron nor the look of the others.
+  expect(text).toMatch(/<details[^>]*class="own"[^>]*><summary[^>]*>Waits<\/summary><p[^>]*>All/)
   expect(tag(text, 'href="/now"')).toContain('aria-current="true"')
   expect(tag(text, 'href="/history"')).not.toContain("aria-current")
   // It is there before it has something to say, so that a screen reader hears it.

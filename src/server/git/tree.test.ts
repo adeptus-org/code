@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { Effect, Fiber, Stream } from "effect"
 import { expect } from "@effect/vitest"
 import { live } from "../../testing/live.fake"
-import { makeGit } from "./git.server"
+import { Git } from "./git.server"
 import { makeWorkingTree } from "./tree.server"
 
 // A real repository in a temporary directory, with one commit and an ignored folder.
@@ -177,7 +177,7 @@ live("stops git when a read is cancelled, but finishes a commit that has begun",
     git("config", "user.email", "t@t")
     const appears = (name: string) =>
       Effect.tryPromise(() => access(join(dir, "logs", name))).pipe(Effect.eventually, Effect.timeout("10 seconds"))
-    const run = yield* makeGit
+    const { run } = yield* Git
     const reading = yield* Effect.forkScoped(run(dir, ["-c", "alias.wait=!echo $$ > logs/pid; touch logs/reading; exec sleep 60", "wait"]))
     yield* appears("reading")
     const pid = Number(yield* Effect.promise(() => readFile(join(dir, "logs/pid"), "utf8")))
@@ -208,7 +208,7 @@ live("starts the git that a wrapper would start, and the wrapper itself when tha
     })
     const before = process.env.PATH
     yield* Effect.addFinalizer(() => Effect.sync(() => { process.env.PATH = before }))
-    const run = yield* makeGit
+    const { run } = yield* Git
     const answer = Effect.map(run(dir, ["status"]), ({ out }) => out.trim())
     yield* put(bin, "wrapper")
     process.env.PATH = bin + ":" + before

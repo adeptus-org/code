@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve, sep } from "node:path"
 import { Effect, Fiber, FileSystem, Option, Result, Schedule, Semaphore } from "effect"
 import { agentProcess } from "../agents/agent.server"
 import { devtoolsOf } from "../agents/devtools.server"
-import { makeGit, type Answer } from "./git.server"
+import { Git, type Answer } from "./git.server"
 import { namesError } from "../../model/health"
 import type { Check } from "../../model/threads"
 
@@ -28,15 +28,16 @@ export const branchOf = (id: string) => "builder/" + id.slice(0, 8)
 export const keptDir = ".adeptus-code/kept"
 const pathOf = (root: string, id: string) => join(root, worktreesDir, id)
 
-/** What these functions use: git, with its answers trimmed, and the files. */
+/** What these functions use: git, with its answers trimmed, the merge bases it told before, and the files. */
 const makeTools = Effect.gen(function* () {
-  const run = yield* makeGit
+  const { run, bases } = yield* Git
   const files = yield* FileSystem.FileSystem
   return {
     // Without the flag a mere look, such as `status`, locks the index for a moment, and an agent's commit then fails.
     // A person's own settings can have `status` leave out new files, which would then be deleted as if nothing were there.
     git: (cwd: string, ...args: ReadonlyArray<string>) =>
       Effect.map(run(cwd, ["--no-optional-locks", "-c", "status.showUntrackedFiles=normal", ...args]), ({ ok, out, err }): Answer => ({ ok, out: out.trim(), err: err.trim() })),
+    bases,
     files,
     exists: (path: string) => Effect.orElseSucceed(files.exists(path), () => false),
   }
@@ -96,10 +97,8 @@ const mergeHead = Effect.fnUntraced(function* ({ git, files }: Tools, cwd: strin
   return ok ? out : undefined
 })
 
-/** The merge bases that git was asked for. Two commits always have the same one. */
-const bases = new Map<string, string>()
-/** The commit that `one` and `other`, both whole hashes, have in common, or "". */
-const mergeBase = Effect.fnUntraced(function* ({ git }: Pick<Tools, "git">, root: string, one: string, other: string) {
+/** The commit that `one` and `other`, both whole hashes, have in common, or "". Two commits always have the same one. */
+const mergeBase = Effect.fnUntraced(function* ({ git, bases }: Pick<Tools, "git" | "bases">, root: string, one: string, other: string) {
   if (one === other) return one
   const key = one + " " + other
   const known = bases.get(key)
@@ -177,9 +176,9 @@ const listens = (port: number) => Effect.callback<boolean>((resume) => {
 
 interface Merge { readonly commit: string; readonly base?: string | undefined }
 /** Which of `commits` git still has, in one call. */
-export const knownCommits = Effect.fnUntraced(function* (commits: ReadonlyArray<string>, root = process.cwd()): Effect.fn.Return<ReadonlySet<string>, never, Effect.Services<typeof makeGit>> {
+export const knownCommits = Effect.fnUntraced(function* (commits: ReadonlyArray<string>, root = process.cwd()): Effect.fn.Return<ReadonlySet<string>, never, Git> {
   if (commits.length === 0) return new Set()
-  const git = yield* makeGit
+  const { run: git } = yield* Git
   // One line for each, in the same order.
   const lines = (yield* git(root, ["cat-file", "--batch-check=%(objecttype)"], commits.map((commit) => commit + "^{commit}\n").join(""))).out.split("\n")
   return new Set(commits.filter((_, index) => lines[index] === "commit"))
@@ -190,7 +189,7 @@ export const knownCommits = Effect.fnUntraced(function* (commits: ReadonlyArray<
  * was. Without both commits, what was merged can't be told any more. `there` are
  * the commits of `made` that git has, if that was asked. */
 export const mergeRanges = Effect.fnUntraced(function* (made: ReadonlyArray<Merge>, target: string, root = process.cwd(), there?: ReadonlySet<string>) {
-  const git = yield* makeGit
+  const { run: git } = yield* Git
   const old = made.some(({ base }) => base === undefined) && target !== ""
   // Newest first.
   const moves = old ? (yield* git(root, ["log", "-g", "--format=%H", "refs/heads/" + target, "--"])).out.split("\n").filter(Boolean) : []

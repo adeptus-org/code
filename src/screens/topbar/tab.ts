@@ -2,7 +2,7 @@ import { Effect, Match } from "effect"
 import { Page } from "@adeptus/core/web"
 import { type Crew, heldReason } from "../../model/groups"
 import type { Stands } from "../../model/main"
-import { codeBlock, HoverCard, icon, unseen } from "../../design"
+import { codeBlock, HoverCard, IconButton, unseen } from "../../design"
 import { glyph } from "../parts/glyph"
 import { markBeside, stateTile } from "../parts/marks"
 import { Room } from "../parts/room"
@@ -39,11 +39,9 @@ const tabCard = (ui: Page.TemplateUI, { lead: { thread }, from, need }: TabCrew,
   ]
 }
 
-/** The tab that the pointer moved on. A tab that scrolls under a resting pointer isn't pointed at. */
-let pointed: string | undefined
 /** One conversation's tab: its name and state, and a card about it unless it is open. `stop` is whether the
- * Tab key stops at it. Where `stands` is known, its mark takes the icon's place. The strip hears the press on Close, since a
- * component for each of these buttons would make every switch slower. A tab that needs the person has none. */
+ * Tab key stops at it. Where `stands` is known, its mark takes the icon's place. The strip hears the
+ * press on Close. A tab that needs the person has none. */
 export const ThreadTab = Page.component(
   { uses: { tabs: Tabs, room: Room }, follows: ({ tabs, room }) => ({ reports: tabs.reports, room }), state: (): "closed" | "waits" | "open" => "closed" },
   ({ crew, words, stands, current, stop, width }: { readonly crew: TabCrew; readonly words: string; readonly stands: Stands | undefined; readonly current: boolean; readonly stop: boolean; readonly width: number | undefined }, { tabs }, ui, { reports, room }) => {
@@ -56,15 +54,15 @@ export const ThreadTab = Page.component(
       HoverCard(ui, {
         id: "tab-card-" + thread.id, class: "tab-card", side: "bottom", open: ui.state.value === "open" && !current, disabled: current || room === "phone",
         onOpenChange: (next, details) => Effect.suspend(() => {
-          const meant = pointed === thread.id || document.activeElement?.closest<HTMLElement>(".tab")?.dataset.thread === thread.id
+          const meant = tabs.pointer.on === thread.id || document.activeElement?.closest<HTMLElement>(".tab")?.dataset.thread === thread.id
           if (next && !meant) details.cancel()
           return Effect.andThen(ui.state.set(!next ? "closed" : meant ? "open" : "waits"), next ? read() : Effect.void)
         }),
         host: { class: "tab-host" },
         link: { class: "tab-link", href, ...(!stop && { tabindex: "-1" }), ...(current && { "aria-current": "page" as const }), on: {
-          pointerenter: () => Effect.suspend(() => { pointed = undefined; return read() }), focus: read,
+          pointerenter: () => Effect.suspend(() => { tabs.pointer.on = undefined; return read() }), focus: read,
           // Safari sends one after a scroll too, from a pointer that didn't move.
-          pointermove: ({ movementX, movementY }: PointerEvent) => Effect.suspend(() => { if (movementX === 0 && movementY === 0) return Effect.void; pointed = thread.id; return ui.state.value === "waits" ? ui.state.set("open") : Effect.void }),
+          pointermove: ({ movementX, movementY }: PointerEvent) => Effect.suspend(() => { if (movementX === 0 && movementY === 0) return Effect.void; tabs.pointer.on = thread.id; return ui.state.value === "waits" ? ui.state.set("open") : Effect.void }),
         } },
         words: [
           stands ? markBeside(ui, stands.mark, 0.94, 16) : glyph(ui, { model: thread.model, state: works ? "running" : "done" }),
@@ -73,6 +71,6 @@ export const ThreadTab = Page.component(
           ...(current ? [] : need ? [stateTile(ui, need, true)] : words ? [ui.el("small", {}, words)] : [])],
         content: tabCard(ui, crew, reports[thread.id] ?? "", stands),
       }),
-      ...(need ? [] : [ui.el("button", { type: "button", class: "icon-button tab-close", "aria-label": "Close the tab of " + title, title: "Close tab", ...(!stop && { tabindex: "-1" }) }, icon(ui, "x", { size: 12, alone: true }))]))
+      ...(need ? [] : [IconButton(ui, { id: "tab-close-" + thread.id, class: "tab-close", icon: "x", size: 12, label: "Close the tab of " + title, attrs: { title: "Close tab", ...(!stop && { tabindex: "-1" }) } })]))
   },
 )

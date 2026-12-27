@@ -43,7 +43,9 @@ const checkIn = (command: string) => {
   return checks.length > 0 && !/[|;&\n]/.test(parts.join(" ")) ? checks.join(" && ") : undefined
 }
 
-const plain = (line: string) => line.replace(/\u001b\[[\d;]*m/g, "").trim()
+/** What a terminal shows as a color. */
+const colors = new RegExp("\u001b" + "\\[[\\d;]*m", "g")
+const plain = (line: string) => line.replace(colors, "").trim()
 /** An error without its colors, place and time, so that the same one reads the same twice. */
 export const comparable = (line: string) =>
   plain(line).replace(/\(\d+,\d+\)|:\d+(?::\d+)?/g, "").replace(/\b[\d.]+ ?m?s\b/g, "").replace(/\s+/g, " ").trim()

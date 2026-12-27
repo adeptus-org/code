@@ -40,7 +40,7 @@ const pinned = ({ model, effort }: NonNullable<Job["runs"]>) => ({ model: pinned
 /** A crew that was saved or sent, with each of the built-in jobs, first and as they are now, and then the person's own. */
 export const completeJobs = (saved: Jobs): Jobs => {
   const known = new Map(saved.map((job) => [job.id, job]))
-  const withRuns = ({ runs: _, ...job }: Job, runs: Job["runs"]): Job => ({ ...job, ...(runs && { runs: pinned(runs) }) })
+  const withRuns = ({ runs: _runs, ...job }: Job, runs: Job["runs"]): Job => ({ ...job, ...(runs && { runs: pinned(runs) }) })
   return [
     ...builtInJobs.map((job) => {
       const its = known.get(job.id)

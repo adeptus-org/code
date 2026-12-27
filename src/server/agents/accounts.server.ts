@@ -2,7 +2,7 @@ import { execFile, type ChildProcess } from "node:child_process"
 import { accessSync, constants } from "node:fs"
 import { delimiter, join } from "node:path"
 import { createInterface } from "node:readline"
-import { Clock, Context, type Duration, Effect, Fiber, FiberMap, Layer, Match, Option, Schema, SubscriptionRef } from "effect"
+import { Clock, Context, type Duration, Effect, Fiber, FiberMap, Layer, Option, Schema, Struct, SubscriptionRef } from "effect"
 import { agentProcess } from "./agent.server"
 import type { Account, Provider } from "../../model/threads"
 
@@ -30,10 +30,7 @@ const codexLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct
 })))
 
 /** The environment of a login: without API keys, which would bill an account instead of the plan. */
-export const planEnv = () => {
-  const { ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, OPENAI_API_KEY, CODEX_API_KEY, ...env } = process.env
-  return env
-}
+export const planEnv = (): NodeJS.ProcessEnv => Struct.omit(process.env, ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"])
 
 interface Asked { readonly cwd?: string; readonly env: NodeJS.ProcessEnv; readonly patience: Duration.Input }
 /** What a program prints, or nothing when it didn't answer: it took longer than `patience`, didn't start
@@ -134,7 +131,7 @@ export const makeAccounts = ({ commands, fresh = 60_000, patience = "15 seconds"
       child.stdout!.on("data", (chunk) => {
         out += chunk
         // The link is also a terminal hyperlink, so it ends at an escape character.
-        const link = /https:\/\/claude\.(?:ai|com)\/[^\s\x07\x1b]+/.exec(out)?.[0]
+        const link = /https:\/\/claude\.(?:ai|com)\/[^\s\p{Cc}]+/u.exec(out)?.[0]
         if (url !== undefined || link === undefined || !/paste code/i.test(out)) return
         url = link
         report({ state: "connecting", url, paste: true })

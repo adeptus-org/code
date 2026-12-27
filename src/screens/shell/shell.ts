@@ -14,7 +14,7 @@ import { ChangesDrawer, changesLabel } from "../changes/drawer"
 import { changesPanel } from "../changes/panel"
 import { connectPage } from "../connect/connect"
 import { connectWords } from "../connect/plans"
-import { crewTabs, type PartTabs } from "../crew/tabs"
+import { crewTabs, type PartTabs, TabClick } from "../crew/tabs"
 import { inboxPage } from "../inbox/inbox"
 import { mainPage } from "../main/main"
 import { newThread } from "../new-thread/new-thread"
@@ -25,9 +25,10 @@ import { ReopenPair } from "../parts/pair"
 import { Room } from "../parts/room"
 import { sidePanelHead } from "../parts/side-panel"
 import { titleOf } from "../parts/words"
-import { noticeReturn } from "../place/back"
+import { noticeReturn, WayBack } from "../place/back"
 import { Brand, Crews, ThreadList } from "../sidebar/sidebar"
 import { everyThread, type ThreadsProps } from "../sidebar/threads"
+import { RightPart } from "../thread/side"
 import { threadPage } from "../thread/thread"
 import { Tabs } from "../topbar/tabs"
 import { TopBar } from "../topbar/topbar"
@@ -90,7 +91,7 @@ export const shell = App.layout({
   // The tabs' width follows their names, so another font would move them after the first paint.
   head: (page) => page._tag === "Ready" && page.data.layout === "sides"
     ? { links: ["Regular", "Medium"].map((weight) => ({ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: `/fonts/allo/Allo-${weight}.woff2` })) } : {},
-  provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Tabs.layer, Dictation.layer),
+  provides: Layer.mergeAll(LiveFeed.layer, Crews.layer, PickBeside.layer, Room.layer, Tabs.layer, Dictation.layer, WayBack.layer, TabClick.layer, RightPart.layer),
   // The Changes panel is part of the shell, so its commit form is the shell's, whichever page shows.
   actions: { commit, merge, putAway, closeTabs },
   pages: [newThread, connectPage, inboxPage, mainPage, threadPage],

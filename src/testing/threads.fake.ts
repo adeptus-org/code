@@ -1,8 +1,11 @@
 import { Effect, Layer } from "effect"
 import { Query } from "@adeptus/core"
 import type { connectWords } from "../screens/connect/plans"
-import { CallTexts, Log, readOn, unread, type Entry } from "../model/turn"
+import { CallTexts, Held, Log, readOn, SideTurn, Turn, unread, type Entry } from "../model/turn"
 import { Actions, Merged, Plans, Thread, Workspace, type Layout, type HelperChanges, type Place, type ThreadSummary } from "../model/threads"
+
+/** What reads the conversations of a page's two panes, with what they have. */
+export const panes = Layer.provideMerge(Layer.merge(Turn.layer, SideTurn.layer), Held.layer)
 
 /** The thread screen's reads over fixed data, for tests. They fail while `offline` says so. */
 export const thread: ThreadSummary = { id: "a1", title: "What does src/app.ts do?\nKeep it short.", turns: 1, state: "done", mode: "build", model: "sonnet", effort: "high" }
@@ -18,6 +21,7 @@ export const logOf = ({ title, state, turns, mode, model, effort }: ThreadSummar
 ]).flat()
 const repository = { project: "demo", providers: { claude: true, codex: false }, layout: "sidebar" as Layout }
 export const fakeThreads = (removed = new Set<string>(), current = thread, offline = (_path: string) => false, { layout, threads, helper = false, builders = [], plans = {} }: { readonly layout: Layout; readonly threads: ReadonlyArray<ThreadSummary>; /** Whether the thread beside is a helper of the page's own. */ readonly helper?: boolean; readonly builders?: ReadonlyArray<HelperChanges>; readonly plans?: Parameters<typeof connectWords>[0] } = { layout: "sidebar", threads: [thread] }) => Layer.mergeAll(
+  Held.layer,
   Workspace.toLayer(() =>
     offline("/_data/workspace") ? Effect.fail(new Query.TransportError({ path: "/_data/workspace", message: "offline" })) : Effect.succeed({
       ...repository,

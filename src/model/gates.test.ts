@@ -73,7 +73,7 @@ it("has what changes code go once and first, and what reads look after it, so th
   const [reads, writes, notes, log] = [job("reads", "read", "builders"), job("writes", "change", "builders"), job("notes", "change", "merge"), job("log", "change", "merge")]
   const helper = (job: Job, more: Partial<Crewed>): Crewed => ({ id: job.id, name: job.id, job, busy: false, barred: false, works: [], looks: [], ...more })
   const pass = (at: number, head: string): Look => ({ at, ended: at + 1, head, outcome: "pass" })
-  const at = (crew: ReadonlyArray<Crewed>, still = (_: string) => true) => gatesOf([reads, writes, notes, log], [helper(builtInJobs[0]!, { works: [{ from: "0", to: "1", at: 10 }] }), ...crew], { since: 0, written: 0, reviews: true, still, settled: () => true })
+  const at = (crew: ReadonlyArray<Crewed>, still = (_head: string) => true) => gatesOf([reads, writes, notes, log], [helper(builtInJobs[0]!, { works: [{ from: "0", to: "1", at: 10 }] }), ...crew], { since: 0, written: 0, reviews: true, still, settled: () => true })
   const states = (gates: ReturnType<typeof at>["builders"]) => gates.map(({ job, state }) => [job.id, state])
   expect(states(at([]).builders)).toEqual([["writes", "missing"], ["reads", "missing"]])
   // Its own commit asks for a look, and not for itself again.

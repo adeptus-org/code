@@ -2,7 +2,7 @@ import { appendFile, mkdtemp, readFile, rename, rm, utimes, writeFile } from "no
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Clock, Effect, Exit, Fiber, Option, Scope, Stream, type Duration } from "effect"
-import { expect, it } from "@effect/vitest"
+import { expect } from "@effect/vitest"
 import { builtInJobs } from "../../model/crew"
 import { live } from "../../testing/live.fake"
 import { needsYou } from "../../model/threads"

@@ -1,10 +1,9 @@
-import { Effect, Layer } from "effect"
+import { Effect } from "effect"
 import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { drawing, find, paneOf, run, textOf, type Drawn } from "./testing/page.fake"
 import type { Layout } from "./model/threads"
-import { fakeThreads, thread } from "./testing/threads.fake"
-import { SideTurn, Turn } from "./model/turn"
+import { fakeThreads, panes, thread } from "./testing/threads.fake"
 
 for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
   it.effect(`keeps saying that a thread was deleted, and catches the focus it had, in the layout "${layout}"`, () =>
@@ -49,6 +48,6 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
       const wrong = yield* draw(link)
       yield* run(noticeOf(wrong, "side"), { ownerDocument: { body: {} }, closest: () => null }, new AbortController().signal)
       expect(said(yield* draw(link, wrong), "side")).toBe("This thread was deleted or the link is incorrect.")
-    }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+    }).pipe(Effect.provide(panes)),
   )
 }

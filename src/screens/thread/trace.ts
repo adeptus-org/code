@@ -117,6 +117,6 @@ export const drawTrace = (
  * who stopped it instead. */
 export const Trace = Page.component(
   { uses: panes, follows: (turns, { pane, log }: { readonly pane: Pane; readonly log: ReadThread["log"] }) => ({ steps: turns[pane].of(log).steps, said: turns[pane].of(log).said, status: turns[pane].of(log).status, elapsed: turns[pane].of(log).elapsed, model: turns[pane].of(log).model, mode: turns[pane].of(log).mode, effort: turns[pane].of(log).effort }) },
-  ({ crewed, log: _, ...links }: StepLinks & { readonly crewed: boolean; readonly log: ReadThread["log"] }, _services, ui, { said, steps, ...turn }) =>
+  ({ crewed, log: _log, ...links }: StepLinks & { readonly crewed: boolean; readonly log: ReadThread["log"] }, _services, ui, { said, steps, ...turn }) =>
     drawTrace(ui, { ...turn, steps: steps.slice(said.at(-1)?.steps ?? 0) }, links, crewed ? "stopped" : "failed", { from: said.at(-1)?.at ?? 0 }),
 )

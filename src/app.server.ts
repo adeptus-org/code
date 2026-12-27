@@ -1,8 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
+import { Git } from "./server/git/git.server"
 import { Accounts } from "./server/agents/accounts.server"
 import { Posted } from "./screens/thread/thread"
 import { threadServices } from "./server/turns/threads.server"
 import { MissingThread } from "./model/threads"
+import { Held } from "./model/turn"
 import { Effect, Layer, Option, Schema } from "effect"
 import { guardRoute, messagingRoutes } from "./server/turns/messages.server"
 import { WorkingTree } from "./server/git/tree.server"
@@ -16,12 +18,12 @@ import { Voice, voiceRoute } from "./server/voice/voice.server"
 const branches = process.env.ADEPTUS_CODE_BRANCHES === "1"
 // Built once for the server and released on shutdown, which stops any running turn and the
 // working tree's watcher.
-export const appLayer = threadServices.pipe(Layer.provideMerge(Layer.mergeAll(Layer.provideMerge(Turns.layer(branches), Accounts.layer), WorkingTree.layer, Voice.layer)), Layer.provide(NodeServices.layer))
+export const appLayer = threadServices.pipe(Layer.provideMerge(Layer.mergeAll(Layer.provideMerge(Turns.layer(branches), Accounts.layer), WorkingTree.layer, Voice.layer)), Layer.provide(Git.layer), Layer.provide(NodeServices.layer))
 // A turn gives its CLI the request's origin to reach the messaging tools. The first request also
 // resumes work a restart left waiting. Any page can send that one, so only its port is trusted.
 export const services = (request: Request) => {
   const { origin, port } = new URL(request.url)
-  return Layer.merge(Layer.succeed(Posted, request.method === "POST"), Layer.effect(ServerOrigin, Effect.flatMap(Turns, (turns) => turns.resume).pipe(
+  return Layer.mergeAll(Held.layer, Layer.succeed(Posted, request.method === "POST"), Layer.effect(ServerOrigin, Effect.flatMap(Turns, (turns) => turns.resume).pipe(
     Effect.provideService(ServerOrigin, "http://localhost:" + port),
     Effect.as(origin),
   )))

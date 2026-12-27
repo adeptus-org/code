@@ -360,59 +360,53 @@ export const readOn = (was: Reading, { at: written, event, began }: Entry): Read
     ...now, status, elapsed: at, ended: was.ended + 1,
     steps: was.steps.map((step) => (step.state === "running" ? { ...step, state, ended: at } : step)),
   })
-  switch (event._tag) {
-    case "prompt": {
-      const { asked, mode, effort, status, steps, reply, said, model, elapsed, landed } = was
-      return {
-        ...now, ...newTurn, began, asked: readPrompt(event), prompt: event.text, mode: event.mode, effort: event.effort, model: event.model === "default" ? "" : event.model,
-        history: was.prompt ? [...was.history, { began: was.began, asked, mode, effort, status, steps, reply, said, model, elapsed, landed }] : was.history,
-      }
-    }
-    // What the agent wrote before stays above it, so no later step takes that as its caption.
-    case "read":
-    case "heard":
-      return { ...now, elapsed: at, partsAtTool: was.reply.length, said: [...was.said, { id: event.id, ...(event._tag === "read" ? { text: event.text, about: event.about } : { text: event.from.text, from: event.from }), steps: was.steps.length, parts: was.reply.length, at }] }
-    case "begun":
-      return { ...now, waited: written, began: was.began === undefined ? undefined : was.began + written * 1000 }
-    case "start":
-      return { ...now, session: event.provider === "claude" ? event.session : undefined, model: event.model, status: { _tag: "Running", model: event.model } }
-    case "text-start":
-      return { ...now, reply: [...was.reply, ""] }
-    case "text":
-      return { ...now, reply: [...was.reply.slice(0, -1), (was.reply.at(-1) ?? "") + event.text] }
-    // Only steps move the trace's clock, so a token of the reply never redraws it.
-    case "tool": {
-      const narration = was.reply.slice(was.partsAtTool).join(" ").trim()
-      // The first words after a message that it read are its answer to that.
-      const answers = was.said.at(-1)?.parts === was.partsAtTool
-      const caption = !answers && was.steps.length && narration.length < 80 && narration ? narration : undefined
-      // Its answer stands above all of the steps since that message, so the step keeps what was said right before it.
-      const spoken = was.said.length && narration ? was.reply.slice(was.partsAtTool).join("\n\n").trim() : undefined
-      return {
-        ...now, elapsed: at,
-        ...(caption ? { reply: was.reply.slice(0, was.partsAtTool) } : { partsAtTool: was.reply.length }),
-        steps: [...was.steps, { id: event.id, name: event.name, ...(event.called ?? calledOf(event)), at, state: "running", caption: caption ?? spoken }],
-      }
-    }
-    case "tool-done":
-      return { ...now, elapsed: at, steps: was.steps.map((step) => step.id === event.id ? { ...step, state: event.ok ? "done" : "failed", ended: at, answered: event.answered ?? answeredOf(event.output) } : step) }
-    case "waiting":
-      return { ...now, status: { _tag: "Running", model: was.model, waiting: event.tasks } }
-    case "done": {
-      const { _tag, limit: _, cost: total, ...result } = event
-      // Claude reports cumulative API-equivalent cost, including on replay of old logs.
-      const previous = was.session ? was.costs[was.session] ?? 0 : 0
-      const cost = total === undefined || total < previous ? total : total - previous
-      return { ...over(event.ok ? "done" : "failed", { _tag: "Done", ...result, cost }), ...(was.session && total !== undefined && { costs: { ...was.costs, [was.session]: total } }) }
-    }
-    case "failed":
-      return over("failed", { _tag: "Failed", reason: event.reason, limit: event.limit })
-    case "landed":
-      return { ...now, landed: event }
+  // What the agent wrote before stays above it, so no later step takes that as its caption.
+  const heard = (message: Pick<Reading["said"][number], "id" | "text" | "about" | "from">): Reading =>
+    ({ ...now, elapsed: at, partsAtTool: was.reply.length, said: [...was.said, { ...message, steps: was.steps.length, parts: was.reply.length, at }] })
+  return Match.value(event).pipe(
+    Match.withReturnType<Reading>(),
+    Match.tags({
+      prompt: (event) => {
+        const { asked, mode, effort, status, steps, reply, said, model, elapsed, landed } = was
+        return {
+          ...now, ...newTurn, began, asked: readPrompt(event), prompt: event.text, mode: event.mode, effort: event.effort, model: event.model === "default" ? "" : event.model,
+          history: was.prompt ? [...was.history, { began: was.began, asked, mode, effort, status, steps, reply, said, model, elapsed, landed }] : was.history,
+        }
+      },
+      read: ({ id, text, about }) => heard({ id, text, about }),
+      heard: ({ id, from }) => heard({ id, text: from.text, from }),
+      begun: () => ({ ...now, waited: written, began: was.began === undefined ? undefined : was.began + written * 1000 }),
+      start: (event) => ({ ...now, session: event.provider === "claude" ? event.session : undefined, model: event.model, status: { _tag: "Running", model: event.model } }),
+      "text-start": () => ({ ...now, reply: [...was.reply, ""] }),
+      text: ({ text }) => ({ ...now, reply: [...was.reply.slice(0, -1), (was.reply.at(-1) ?? "") + text] }),
+      // Only steps move the trace's clock, so a token of the reply never redraws it.
+      tool: (event) => {
+        const narration = was.reply.slice(was.partsAtTool).join(" ").trim()
+        // The first words after a message that it read are its answer to that.
+        const answers = was.said.at(-1)?.parts === was.partsAtTool
+        const caption = !answers && was.steps.length && narration.length < 80 && narration ? narration : undefined
+        // Its answer stands above all of the steps since that message, so the step keeps what was said right before it.
+        const spoken = was.said.length && narration ? was.reply.slice(was.partsAtTool).join("\n\n").trim() : undefined
+        return {
+          ...now, elapsed: at,
+          ...(caption ? { reply: was.reply.slice(0, was.partsAtTool) } : { partsAtTool: was.reply.length }),
+          steps: [...was.steps, { id: event.id, name: event.name, ...(event.called ?? calledOf(event)), at, state: "running", caption: caption ?? spoken }],
+        }
+      },
+      "tool-done": (event) => ({ ...now, elapsed: at, steps: was.steps.map((step) => step.id === event.id ? { ...step, state: event.ok ? "done" : "failed", ended: at, answered: event.answered ?? answeredOf(event.output) } : step) }),
+      waiting: ({ tasks }) => ({ ...now, status: { _tag: "Running", model: was.model, waiting: tasks } }),
+      done: ({ _tag, limit: _limit, cost: total, ...result }) => {
+        // Claude reports cumulative API-equivalent cost, including on replay of old logs.
+        const previous = was.session ? was.costs[was.session] ?? 0 : 0
+        const cost = total === undefined || total < previous ? total : total - previous
+        return { ...over(result.ok ? "done" : "failed", { _tag: "Done", ...result, cost }), ...(was.session && total !== undefined && { costs: { ...was.costs, [was.session]: total } }) }
+      },
+      failed: ({ reason, limit }) => over("failed", { _tag: "Failed", reason, limit }),
+      landed: (landed) => ({ ...now, landed }),
+    }),
     // The page reads the rest from its queries.
-    default:
-      return now
-  }
+    Match.orElse(() => now),
+  )
 }
 
 /** What of a reading the page draws. */
@@ -458,13 +452,16 @@ export interface TurnReader {
   readonly leave: Effect.Effect<void>
 }
 
-/** The conversations that a pane of this page reads on in, by thread. Only the browser watches, so on the server it is
- * empty. */
-const held = new Map<string, TurnState>()
+/** The conversations that the panes read on in, by thread. The browser has one for the whole app, since a page that
+ * loads asks what the panes of the page before have. The server gives each request an empty one: nothing watches there. */
+export class Held extends Context.Service<Held, Map<string, TurnState>>()("harness/Held") {
+  static readonly layer = Layer.sync(Held, () => new Map<string, TurnState>())
+}
 
 // Given with the page's `provides`: leaving the page closes the scope, which stops reading
 // and closes the connection. The turn itself runs on the server until it ends or is stopped.
-const makeTurn: Effect.Effect<TurnReader, never, Scope.Scope> = Effect.gen(function* () {
+const makeTurn: Effect.Effect<TurnReader, never, Held | Scope.Scope> = Effect.gen(function* () {
+  const held = yield* Held
   const states = new Map<string, TurnState>()
   const nothing = makeState(unread(""))
   const reading = yield* FiberHandle.make()
@@ -475,9 +472,9 @@ const makeTurn: Effect.Effect<TurnReader, never, Scope.Scope> = Effect.gen(funct
 
   const of: TurnReader["of"] = (log) => {
     if (!log) return nothing
-    const held = states.get(log.id)
+    const known = states.get(log.id)
     // The one on screen reads on by itself.
-    if (held && (watched === log.id || held.reading().seen >= log.seen)) return held
+    if (known && (watched === log.id || known.reading().seen >= log.seen)) return known
     const state = makeState(log)
     states.set(log.id, state)
     return state
@@ -555,7 +552,7 @@ export const ReadThread = Schema.Struct({ ...OpenThread.fields, log: Schema.Null
 export type ReadThread = typeof ReadThread.Type
 const panes = { ...MissingThread.fields, beside: Schema.NullOr(ReadThread), texts: CallTexts.definition.success }
 /** What a pane has of thread `id`, or else what the server has. */
-const logOf = (id: string) => Effect.suspend(() => Option.match(Option.fromUndefinedOr(held.get(id)), {
+const logOf = (id: string) => Effect.flatMap(Held, (held) => Option.match(Option.fromUndefinedOr(held.get(id)), {
   onNone: () => Log.get({ id }),
   onSome: (state) => Effect.succeed(state.reading()),
 }))
