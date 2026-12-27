@@ -13,5 +13,6 @@ export class CrewNews extends Domain.Policy("CrewNews", { from: CrewJobs, on: [C
 
 export const CrewNewsLive = CrewNews.toLayer(Effect.gen(function* () {
   const conversations = yield* Conversations
-  return ({ source, state }) => conversations.crewChanged({ crew: source.id, jobs: state?.jobs ?? [] })
+  // Without a state nothing is known of the jobs, and an empty crew would take the place of the one in the log.
+  return ({ source, state }) => state === null ? Effect.void : conversations.crewChanged({ crew: source.id, jobs: state.jobs })
 }))

@@ -20,7 +20,7 @@ These win over the rest of this file and over the boards.
 - **A model set for another job wins too** over one that the commander names. The helper starts on the set one, and the commander is told.
 - **"Read and run" isn't Plan mode**, which has no browser and, for Codex, a read-only sandbox. The turn is in Build mode, without Claude's edit tools. For both agents the server compares the worktree before and after, and tells the commander which files changed. It deletes nothing.
 - **Any number of helpers can work at once.** Felipe removed the limit of 3 on December 24, 2026.
-- **The usual crew** is in `crew.json` beside the threads folder. A conversation's crew is in its own log.
+- **The domain decides both the usual crew and a conversation's crew.** It keeps them in `domain.db` beside the threads folder. `crew.json` there and the conversation's own log have copies.
 
 ## Boards
 
