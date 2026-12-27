@@ -27,6 +27,12 @@ export const jobsIn = (entries: ReadonlyArray<Entry>) => {
   const event = entries.findLast(({ event }) => event._tag === "crew")?.event
   return event?._tag === "crew" ? completeJobs(event.jobs) : undefined
 }
+/** Whether the newest jobs in the log are none that the domain decided. An older version of the app wrote them, which knows
+ * no domain, and leaves out the mark. */
+export const isUndecided = (entries: ReadonlyArray<Entry>) => {
+  const event = entries.findLast(({ event }) => event._tag === "crew")?.event
+  return event?._tag === "crew" && event.decided !== true
+}
 /** The jobs that `provider`'s session of a commander was last told of. None if it has no session, and
  * undefined jobs if its log doesn't say. */
 export const toldJobs = (entries: ReadonlyArray<Entry>, provider: "claude" | "codex") => {

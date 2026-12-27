@@ -5,6 +5,7 @@ import { clip, toolsFor } from "../agents/agent.server"
 import { claudeBrowser } from "../agents/browser.server"
 import { Crew } from "../../domain/Crew/Crew.aggregate"
 import { CrewId } from "../../domain/Crew/Crew.id"
+import { CrewJobs } from "../../domain/Crew/CrewJobs.view"
 import { notOnServer } from "../../domain/Crew/NotOnServer.rejection"
 import { StartCrew } from "../../domain/Crew/StartCrew.command"
 import { UsualCrew } from "../../domain/Crew/UsualCrew.aggregate"
@@ -40,7 +41,7 @@ import { asideOf, landedOf, type Made, mergingOf, openedAt, standingOf, unfinish
 import { againOf, cancelled, cancelledMerge, halted, haltedMerge, haltOf, isByPerson, isCut, isStopped, personMerge, reasonOf, restarted, stopped, stoppedMerge } from "./log/stops.server"
 import { afterRestart, cutOf, cutOff, givenBack, isBack, isParked, outOf, restartOf, resumption } from "./log/resumes.server"
 import { closedOf, isWaiting, needIn, stateOf, turnState, workOf } from "./log/state.server"
-import { jobsIn, pastOf, planOf, reportOf, toldJobs, verdictOf } from "./log/crew.server"
+import { isUndecided, jobsIn, pastOf, planOf, reportOf, toldJobs, verdictOf } from "./log/crew.server"
 import { askersOf, holdOf, kept, moreWork, type Run, together } from "./run.server"
 import { approvedPrompt, dueOf, heldNote, jobNote, jobPrompt, jobSent, landedNote, leftNote, limitNote, noticeText, steered, steerNote, unblock, unblockFor } from "./notes.server"
 import { Refused } from "../refused.server"
@@ -129,7 +130,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
   Effect.gen(function* () {
     const files = yield* FileSystem.FileSystem
     // The domain, which decides who is in a crew.
-    const [crews, usual, post] = [yield* Crew, yield* UsualCrew, yield* CrewPost]
+    const [crews, crewJobs, usual, post] = [yield* Crew, yield* CrewJobs, yield* UsualCrew, yield* CrewPost]
     // Owns every turn. Closing it, on release or when new services take over, stops them.
     const scope = yield* Scope.make()
     let retired = false
@@ -165,6 +166,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
     // One request for the user at a time, so two that an agent sends together can't both find the
     // inbox free, which would hide the first.
     const asking = yield* Semaphore.make(1)
+    // One at a time, so that nobody takes jobs over from a log that someone else has settled meanwhile.
+    const settling = yield* Semaphore.make(1)
     // Helpers are started one after the other, though any number of them work at once, so that two calls
     // together can't both act on what only one of them may, such as the model of a helper that waits.
     const hiring = yield* Semaphore.make(1)
@@ -392,14 +395,35 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const own = jobsIn(entries)
       return own === undefined ? usualJobs : Effect.succeed(own)
     })
-    /** The crew that `thread` leads, as the domain has it now. One from before the domain starts there with the jobs in its log. */
-    const settleCrew = Effect.fnUntraced(function* (thread: string, entries: ReadonlyArray<Entry>) {
-      const crew = CrewId.make(thread)
-      const known = yield* crews.get(Crew.ref(crew))
-      if (known._tag === "Started") return completeJobs(known.jobs)
+    /** Copies the jobs that the domain has into the log of `thread`. */
+    const copyCrew = (thread: string, run: Run, jobs: Jobs) => {
+      const entry: Entry = { at: 0, event: { _tag: "crew", jobs, decided: true } }
+      // A copy that isn't in the file isn't in memory either, so that the domain tells it again.
+      return Effect.flatMap(run.log, (log) => record(log, () => entry, () => dir === undefined ? Effect.void : slip(thread, entry)(dir))).pipe(
+        Effect.mapError(({ message }) => new Refused({ message })), Effect.uninterruptible)
+    }
+    /** The crew that `thread` leads, as the domain has it now. One from before the domain starts there with the jobs in its log.
+     * So does one that an older version of the app changed since. Its log is then marked, before anybody can change more:
+     * from there on, a log that differs is only late. */
+    const settleCrew = Effect.fnUntraced(function* (thread: string, run: Run) {
+      const crew = Crew.ref(CrewId.make(thread))
+      const known = yield* crews.get(crew)
+      const { entries } = yield* current(run)
+      const newer = isUndecided(entries)
+      if (known._tag === "Started" && !newer) return completeJobs(known.jobs)
       const jobs = yield* jobsOf(entries)
-      yield* crews.send(new StartCrew({ crew, jobs }))
+      const receipt = yield* crews.send(new StartCrew({ crew: crew.id, jobs, newer }))
+      // A page reads the view next.
+      yield* Effect.ignore(crewJobs.get(crew, { atLeast: receipt }))
+      if (newer) yield* copyCrew(thread, run, jobs)
       return jobs
+    }, Semaphore.withPermit(settling))
+    /** Has the domain take the jobs in the log of `thread` over if an older version of the app changed them since it had them, and
+     * answers whether that was so. */
+    const takeOver = Effect.fnUntraced(function* (thread: string, run: Run, entries: ReadonlyArray<Entry>) {
+      if (!isUndecided(entries) || (yield* crews.get(Crew.ref(CrewId.make(thread))))._tag !== "Started") return false
+      yield* settleCrew(thread, run)
+      return true
     })
     /** Before a person changes the crew that `thread` leads: there is one, and the domain knows it. */
     const knowCrew = Effect.fn("Turns.knowCrew")(function* (thread: string) {
@@ -407,7 +431,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       if (run === undefined) return yield* notOnServer()
       const unreadable = ({ message }: Refused) => new LogUnreadable({ message })
       if (yield* Effect.mapError(helps(thread), unreadable)) return yield* new HelperHasNoCrew({ message: "A helper has no crew of its own. Change its commander's." })
-      yield* settleCrew(thread, (yield* Effect.mapError(current(run), unreadable)).entries)
+      yield* Effect.mapError(settleCrew(thread, run), unreadable)
     })
     /** The commander of the crew that thread `id` is in, and the jobs that its log tells of. */
     const crewIn = Effect.fnUntraced(function* (id: string) {
@@ -416,19 +440,21 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
         return run === undefined ? yield* new Refused({ message: notOnServer().message }) : (yield* current(run)).entries
       })
       const lead = (yield* helps(id)) ? parentOf(yield* log(id))! : id
-      return { lead, jobs: yield* jobsOf(yield* log(lead)) }
+      const entries = yield* log(lead)
+      yield* Effect.catch(takeOver(lead, runs.get(lead)!, entries), ({ message }) => Effect.logWarning(`The crew of thread ${lead} was changed by an older version of the app, and that isn't taken over yet: ${message}`))
+      return { lead, jobs: yield* jobsOf(entries) }
     })
-    /** Copies the jobs of the crew that `thread` leads into its log, and lets it go on by them. It can be told the same twice. */
+    /** Lets the conversation that `thread` leads go on by the jobs that the domain has now. It can be told the same twice. */
     const hearCrew = Effect.fn("Turns.hearCrew")(function* (thread: string, jobs: Jobs) {
       const run = runs.get(thread)
       // It was deleted, or it is new: `start` writes the first copy.
       if (run === undefined) return
-      const known = jobsIn((yield* current(run)).entries)
+      const { entries } = yield* current(run)
+      // The news can be from before that, when a server ended before it heard of it.
+      if (yield* takeOver(thread, run, entries)) return
+      const known = jobsIn(entries)
       if (known !== undefined && sameJobs(known, jobs)) return
-      const entry: Entry = { at: 0, event: { _tag: "crew", jobs } }
-      // A copy that isn't in the file isn't in memory either, so that the domain tells it again.
-      yield* record(yield* run.log, () => entry, () => dir === undefined ? Effect.void : slip(thread, entry)(dir)).pipe(
-        Effect.mapError(({ message }) => new Refused({ message })), Effect.uninterruptible)
+      yield* copyCrew(thread, run, jobs)
       yield* changed
       // Before the first request nothing goes on, and that one looks at every conversation.
       if (here === undefined) return
@@ -1894,7 +1920,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       if (messages) {
         const own = jobs === undefined ? yield* usualJobs : completeJobs(jobs)
         yield* crews.send(new StartCrew({ crew: CrewId.make(id), jobs: own }))
-        yield* append(id, run, { _tag: "crew", jobs: own })
+        yield* append(id, run, { _tag: "crew", jobs: own, decided: true })
       }
       yield* begin(id, run, { prompt, choice, hops: 0, conversation, gated: conversation === undefined ? undefined : true })
       return id
@@ -2481,7 +2507,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const plan = planOf(entries)
       if (step !== undefined && plan[step - 1] === undefined)
         return yield* new Refused({ message: plan.length ? `Your plan has steps 1 to ${plan.length}, not ${step}. Name one of those, or set the plan again with set_plan.` : "You have no plan yet, so there is no step to name. Call set_plan first, or leave step out." })
-      const jobs = yield* settleCrew(from, entries)
+      const jobs = yield* settleCrew(from, run)
       const job = jobs.find(({ id }) => id === jobId)
       if (!job?.on) {
         const on = jobs.filter(({ on }) => on)

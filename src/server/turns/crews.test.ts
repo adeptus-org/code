@@ -88,9 +88,9 @@ live("knows the crews and the usual one from before the domain, also after a res
     expect(yield* usualFile).toEqual(jobs)
     yield* one.stop
 
-    // The file was taken over once. What is written there by hand no longer counts.
+    // The file was taken over once. What is changed in it by hand no longer counts.
     const copy = yield* Effect.promise(() => readFile(join(root, "crew.json"), "utf8"))
-    yield* Effect.promise(() => writeFile(join(root, "crew.json"), JSON.stringify({ jobs: builtInJobs })))
+    yield* Effect.promise(() => writeFile(join(root, "crew.json"), JSON.stringify({ jobs: builtInJobs, decided: true })))
     const same = Effect.fnUntraced(function* (now: Effect.Success<ReturnType<typeof run>>) {
       expect(yield* now.usual).toEqual(jobs)
       expect((yield* now.turns.crewIn("lead")).jobs).toEqual(jobs)
@@ -110,6 +110,50 @@ live("knows the crews and the usual one from before the domain, also after a res
     expect(yield* three.jobs).toBeUndefined()
     yield* three.person.DropJob({ crew, job: own.id })
     expect(yield* three.jobs).toEqual(jobs.slice(0, 3))
+  }))
+
+live("takes over what an older version of the app changed since, but not a copy that is only late", () =>
+  Effect.gen(function* () {
+    const { root, dir, log, usualFile } = yield* threads
+    const file = join(dir, "lead.jsonl")
+    const one = yield* run(dir)
+    yield* one.person.SetJob({ crew, job: "tester", on: true })
+    yield* one.person.KeepCrew({ crew })
+    yield* until(one.turns.crewIn("lead"), ({ jobs }) => jobs[1]?.on === true)
+    yield* until(usualFile, (jobs) => jobs[1]?.on === true && jobs.length === 4)
+    yield* one.stop
+
+    // The older version knows neither the domain nor the mark of its copies.
+    const newer: Jobs = [builder, { ...tester, on: false }, { ...reviewer, on: true }]
+    yield* Effect.promise(async () => {
+      await writeFile(file, line({ _tag: "crew", jobs: newer }), { flag: "a" })
+      await writeFile(join(root, "crew.json"), JSON.stringify({ jobs: newer }))
+    })
+    const two = yield* run(dir)
+    expect(yield* two.usual).toEqual(newer)
+    expect((yield* two.turns.crewIn("helper")).jobs).toEqual(newer)
+    expect(yield* two.jobs).toEqual(newer)
+    yield* until(usualFile, (jobs) => jobs.length === 3)
+    const before = yield* log("lead")
+    yield* two.person.SetJob({ crew, job: "builder", on: false })
+    const jobs = [{ ...builder, on: false }, ...newer.slice(1)]
+    expect(yield* two.jobs).toEqual(jobs)
+    yield* until(two.turns.crewIn("lead"), ({ jobs }) => jobs[0]?.on === false)
+    yield* two.stop
+
+    // As after a server that ended between the change and its copy.
+    yield* Effect.promise(() => writeFile(file, before))
+    const three = yield* run(dir)
+    yield* three.turns.crewIn("lead")
+    expect(yield* three.jobs).toEqual(jobs)
+    expect(yield* three.usual).toEqual(newer)
+    yield* three.stop
+
+    // It ended before the older version changed more, and the domain tells of its own change only now.
+    yield* Effect.promise(() => writeFile(file, before + line({ _tag: "crew", jobs: builtInJobs })))
+    const four = yield* run(dir)
+    yield* four.post.give({ _tag: "Changed", thread: "lead", jobs })
+    expect([yield* four.jobs, (yield* four.turns.crewIn("lead")).jobs]).toEqual([builtInJobs, builtInJobs])
   }))
 
 live("starts a conversation with the usual crew or with its own, and leaves the others as they are", () =>

@@ -3,11 +3,12 @@ import { Context, Deferred, Effect, FileSystem, Layer, Option, Queue, Schema } f
 import * as Domain from "@alchemy.run/domain"
 import { AdeptusCode, AdeptusCodeHandlers } from "../../domain/AdeptusCode.model"
 import { Conversations } from "../../domain/Crew/Conversations.external"
+import { KeepJobs } from "../../domain/Crew/KeepJobs.command"
 import { UsualCrew } from "../../domain/Crew/UsualCrew.aggregate"
 import { usualCrew } from "../../domain/Crew/UsualCrew.id"
 import { UsualCrewKept } from "../../domain/Crew/UsualCrewKept.event"
 import { UsualJobs } from "../../domain/Crew/UsualJobs.view"
-import { completeJobs } from "../../model/crew"
+import { completeJobs, sameJobs } from "../../model/crew"
 import { Jobs } from "../../model/threads"
 import { layerDomainHost } from "../domain/host.server"
 import { domainFile } from "../domain/store.server"
@@ -40,29 +41,38 @@ export class CrewPost extends Context.Service<CrewPost, {
 }
 
 /** The usual crew in a file of its own, `crew.json`. It was kept only there before the domain had it. Now it is a copy, for an
- * older version of the app and for a domain that lost its file. An edit of it by hand no longer counts. */
-const UsualFile = Schema.fromJsonString(Schema.Struct({ jobs: Jobs }))
+ * older version of the app and for a domain that lost its file. One that isn't `decided` was written by such a version, which
+ * leaves out that mark, so it is newer than what the domain has. An edit by hand that keeps the mark doesn't count. */
+const UsualFile = Schema.fromJsonString(Schema.Struct({ jobs: Jobs, decided: Schema.optional(Schema.Boolean) }))
 const writeUsual = Effect.fnUntraced(function* (file: string, jobs: Jobs) {
   const files = yield* FileSystem.FileSystem
   // Written whole before it takes the place of the old one.
   yield* files.makeDirectory(dirname(file), { recursive: true }).pipe(
-    Effect.andThen(files.writeFileString(file + ".part", JSON.stringify({ jobs }, null, 2) + "\n")),
+    Effect.andThen(files.writeFileString(file + ".part", JSON.stringify({ jobs, decided: true }, null, 2) + "\n")),
     Effect.andThen(files.rename(file + ".part", file)),
     Effect.catch((error) => Effect.logWarning("Could not save " + file, error.message)),
     Effect.uninterruptible,
   )
 })
-/** Takes the usual crew over from `file`, unless the domain has one. */
+/** Takes the usual crew over from `file`, unless the domain has one that is as new. */
 const takeUsual = Effect.fnUntraced(function* (file: string) {
   const [files, usual, jobs, ref] = [yield* FileSystem.FileSystem, yield* UsualCrew, yield* UsualJobs, UsualCrew.ref(usualCrew)]
-  if (Option.isSome(yield* jobs.get(ref))) return
+  const known = yield* jobs.get(ref)
   const text = yield* Effect.option(files.readFileString(file))
   if (Option.isNone(text)) return
   const read = Schema.decodeOption(UsualFile)(text.value)
-  if (Option.isNone(read)) return yield* Effect.logWarning(`${file} can't be read as a crew, so the built-in one counts.`)
+  if (Option.isNone(read)) return yield* Option.isSome(known) ? Effect.void : Effect.logWarning(`${file} can't be read as a crew, so the built-in one counts.`)
+  const kept = completeJobs(read.value.jobs)
+  if (Option.isSome(known)) {
+    if (read.value.decided === true) return
+    // The news of it writes the file again, with its mark.
+    if (!sameJobs(completeJobs(known.value.jobs), kept)) return yield* jobs.get(ref, { atLeast: yield* usual.send(new KeepJobs({ jobs: kept })) })
+    return yield* writeUsual(file, kept)
+  }
   // Imported, so that no policy takes it for news.
-  const receipt = yield* usual.import(ref, [new UsualCrewKept({ jobs: completeJobs(read.value.jobs) })], { commandId: "crew.json" })
+  const receipt = yield* usual.import(ref, [new UsualCrewKept({ jobs: kept })], { commandId: "crew.json" })
   yield* jobs.get(ref, { atLeast: receipt })
+  yield* writeUsual(file, kept)
 }, Effect.catchTags({
   // The domain has one already, and its view is only late.
   UnexpectedVersion: () => Effect.void, ConsistencyTimeout: () => Effect.void,

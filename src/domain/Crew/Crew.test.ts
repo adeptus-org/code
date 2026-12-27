@@ -47,6 +47,15 @@ it.effect("a crew that started keeps its jobs", () => story(
   started(), Story.when(new StartCrew({ crew: crew.id, jobs: [own] })), Story.then(crew),
 ))
 
+it.effect("a crew that an older version changed since goes by that, once", () => story(
+  started(),
+  Story.when(new StartCrew({ crew: crew.id, jobs: [own], newer: true })),
+  Story.then(crew, new CrewStarted({ jobs: [...builtInJobs, own] })),
+  heard(...builtInJobs, own), well,
+  Story.view(CrewJobs, crew, { jobs: [...builtInJobs, own] }),
+  Story.when(new StartCrew({ crew: crew.id, jobs: [own], newer: true })),
+  Story.then(crew),
+))
 it.effect("a job is turned off, once", () => story(
   started(),
   Story.when(new SetJob({ crew: crew.id, job: "tester", on: false })),

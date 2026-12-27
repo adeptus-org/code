@@ -26,7 +26,7 @@ export class Crew extends Domain.Aggregate("Crew", {
   commands: [StartCrew, SetJob, SaveJob, DropJob],
   keyOf: ({ crew }) => crew,
   decide: {
-    StartCrew: (crew, { jobs }) => crew._tag === "Started" ? [] : [new CrewStarted({ jobs: completeJobs(jobs) })],
+    StartCrew: (crew, { jobs, newer }) => crew._tag === "Started" && (!newer || sameJobs(completeJobs(crew.jobs), completeJobs(jobs))) ? [] : [new CrewStarted({ jobs: completeJobs(jobs) })],
     SetJob: (crew, { job: id, on, model, effort }) => {
       if (crew._tag !== "Started") return notOnServer()
       const jobs = completeJobs(crew.jobs)

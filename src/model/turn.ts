@@ -168,7 +168,7 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("plan", { steps: Schema.Array(PlanStep) }),
   Schema.TaggedStruct("report", { text: Schema.String }),
   // The jobs of the conversation's crew, each time they are set: all of them, as they are from then on.
-  Schema.TaggedStruct("crew", { jobs: Jobs }),
+  Schema.TaggedStruct("crew", { jobs: Jobs, decided: Schema.optional(Schema.Literal(true)) }),
   // A helper marked goal `goal`, counted from 1, as done, or its commander undid that.
   Schema.TaggedStruct("goal", { goal: Schema.Finite, done: Schema.Boolean }),
   // The agent asked `thread` something, and can't go on without the answer. `at` is that message's time.
