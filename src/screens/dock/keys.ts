@@ -24,11 +24,13 @@ interface Connects {
 }
 interface Heard { readonly keydown: (event: KeyboardEvent) => Effect.Effect<void>; readonly click: (event: Event) => Effect.Effect<void> }
 
-/** The dock's keys, and its focus. Escape stops the turn, and a number presses the answer it marks.
+/** The dock's keys, and its focus. Escape stops the turn, or the crew of a commander that rests while
+ * nothing is written to it, and a number presses the answer it marks.
  * `shows` changes with what the dock asks: when a control that had focus went away with the last one,
  * focus moves to the new text field, where a key that is being typed can't approve anything. After a
  * touch it moves to the pane's name instead, which opens no keyboard, and a number approves nothing there.
- * Made in the dock's `state`. It holds its field, its Stop and the command that it asks about in `parts`. */
+ * Made in the dock's `state`. In `parts` it holds its field, the command that it asks about, and its Stop:
+ * `stop crew` while a commander rests, and else `stop`. */
 export const makeKeys = () => {
   const [parts, answers] = [held(), answersOf()]
   let heard: Heard | undefined
@@ -96,7 +98,12 @@ export const makeKeys = () => {
       if (!mine || event.defaultPrevented || event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !nothingOpen(doc)) return
       // The first Escape cancels a recording, wherever it is. See `Dictation`.
       if (event.key === "Escape" && cancels()) return
-      if (event.key === "Escape") return parts.find("stop")?.click()
+      if (event.key === "Escape") {
+        // Nobody who drops what they are writing means to stop a whole crew. Its Stop button still does.
+        const crew = parts.find("stop crew")
+        const writes = dock.contains(active) && (parts.find("field") as HTMLInputElement | HTMLTextAreaElement | undefined)?.value.trim()
+        return crew && writes ? undefined : (parts.find("stop") ?? crew)?.click()
+      }
       if (active && (parked.has(active) || active.matches("input:not([type='hidden']), textarea, select, [contenteditable]"))) return
       const answer = answers.parts.all().find(({ dataset }) => dataset["digit"] === event.key)
       const command = parts.find("command")

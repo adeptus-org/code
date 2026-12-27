@@ -105,7 +105,7 @@ export const Dock = Page.component(
     const otherStop = "input" in stopped && ((stopped.input.thread !== undefined && stopped.input.thread !== thread.id)
       || (stopped.input.turns !== undefined && stopped.input.turns !== String(thread.turns)))
     const notStopped = stoppable && !otherStop ? refusalOf(stopped) : ""
-    const stopping = { ...props.stop, form: pane + "-stop", ref: parts.ref("stop") }
+    const stopping = { ...props.stop, form: pane + "-stop", ref: parts.ref(waiting ? "stop crew" : "stop") }
     const stopButton = (look: "text" | "plain", name: string) => Button(ui, { id: pane + "-stop-turn", submit: true, look, class: name, text: "Stop", attrs: stopping })
 
     const announced = Match.value(shows).pipe(

@@ -586,3 +586,32 @@ for (const layout of ["sidebar", "sides"] satisfies ReadonlyArray<Layout>) {
     }).pipe(Effect.provide(panes)),
   )
 }
+
+it.effect("stops the crew of a commander that rests at Escape, unless its message box has unsent words", () => Effect.gen(function* () {
+  yield* watched
+  for (const [state, words, on, stops] of [
+    ["done", "Then test", "field", false], ["done", "Then test", "mode", false], ["done", " \n", "field", true], ["done", "", "field", true], ["done", "Then test", "body", true],
+    ["running", "Then test", "field", true],
+  ] as const) {
+    const lead = { ...thread, state, helpers: 2 }
+    const page = yield* Effect.flatMap(drawing(fakeThreads(new Set(), lead)), (draw) => draw("/t/a1"))
+    const [mounted, body] = [yield* mounting, {} as object]
+    const inside = (name: string) => ({ name, isConnected: true, matches: () => false, closest: () => null, click: vi.fn() })
+    const [stop, mode] = [inside("stop"), inside("mode")]
+    const doc = Object.assign(new EventTarget(), { body, activeElement: body, querySelectorAll: () => [], querySelector: () => null })
+    const field = Object.assign(new Control(), { ownerDocument: doc, isConnected: true, closest: () => ({}), matches: () => true, focus: () => {} })
+    field.value = words
+    const contains = (node: unknown) => ([stop, mode, field] as ReadonlyArray<unknown>).includes(node)
+    const section = { contains, closest: () => null }
+    Object.assign(body, { contains: () => true, matches: () => false })
+    const area = Object.assign(new EventTarget(), { ownerDocument: doc, children: [], contains, closest: () => section })
+    const dock = find(paneOf(page, "main"), (node) => node.attributes.class === "composer-area")!
+    yield* hold(find(dock, ({ tag }) => tag === "textarea")!, field, mounted.signal)
+    yield* hold(find(dock, (node) => node.tag === "button" && node.attributes.form === "main-stop" && textOf(node).startsWith("Stop"))!, stop, mounted.signal)
+    yield* Effect.forkScoped(run(dock, area, mounted.signal), { startImmediately: true })
+    doc.activeElement = { field, mode, body }[on]
+    doc.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }))
+    expect(stop.click.mock.calls.length, JSON.stringify([state, words, on])).toBe(stops ? 1 : 0)
+    yield* mounted.left
+  }
+}).pipe(Effect.provide(panes)))
