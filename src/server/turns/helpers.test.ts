@@ -1402,7 +1402,9 @@ live("totals what a helper worked and used, while it runs and however its turns 
     expect(stopped).toMatchObject({ state: "stopped", tokens: 221, cached: 210, workingSince: undefined })
     expect(stopped.worked).toBeGreaterThan(again.worked!)
 
-    // The server restarts in its next turn.
+    // The server restarts in its next turn. A person takes a while to write after a Stop. Within the same millisecond, what they
+    // write doesn't count as later, and the helper stays stopped.
+    yield* Effect.sleep("10 millis")
     yield* one.turns.reply(lead, "Go on", build)
     yield* one.turns.message((yield* turn("Go on")).token, id, "Finish the form")
     yield* write(yield* turn("Finish the form"), ...uses("c", 5, 0))
