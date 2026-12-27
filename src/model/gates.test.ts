@@ -120,7 +120,7 @@ live("keeps a tester's verdict with the commit it looked at, and tells the comma
     const testing = yield* call("Test it")
     expect(testing.prompt).toContain("call verdict once")
     expect(testing.args.join(" ")).toContain("mcp__adeptus-code__verdict")
-    expect(yield* Effect.flip(turns.verdict(leading.token, true, "Fine"))).toContain("Only a helper that tests")
+    expect((yield* Effect.flip(turns.verdict(leading.token, true, "Fine"))).message).toContain("Only a helper that tests")
     yield* turns.verdict(testing.token, true, "All fine")
     yield* turns.verdict(testing.token, false, "The title overlaps")
     yield* release(testing)
@@ -152,7 +152,7 @@ live("has the builders' work wait for a test, tells the commander once, and has 
     expect(results.prompt).toContain('create_thread with job "tester"')
     yield* reach(one.turns, lead, why("Not tested yet."))
     expect(yield* ran).toBe("types\ntests\ntypes\ntests\n")
-    expect(yield* Effect.flip(press(one.turns, lead))).toContain("Not tested yet.")
+    expect((yield* Effect.flip(press(one.turns, lead))).message).toContain("Not tested yet.")
     yield* one.shutdown
 
     // Nobody is told twice, also after a restart.
@@ -195,7 +195,7 @@ live("has the branch reviewed before the merge, once its test and its checks pas
     const { start, call, received, release, git, write: put, dir } = kit
     const { turns, person } = yield* start(true, undefined, withReviewer)
     const { lead, leading, builders: [builder] } = yield* built(kit, turns, ["one.txt"])
-    expect(yield* Effect.flip(turns.create(leading.token, { title: "Review", job: "reviewer", brief: "Review it" }))).toContain("Too early: Reviewer comes last, and Tester hasn't passed yet")
+    expect((yield* Effect.flip(turns.create(leading.token, { title: "Review", job: "reviewer", brief: "Review it" }))).message).toContain("Too early: Reviewer comes last, and Tester hasn't passed yet")
     const test = yield* turns.create(leading.token, { title: "Test", job: "tester", brief: "Try it\nHOLD" })
     yield* say(kit, turns, test.id, yield* call("Try it"), true)
     yield* release(leading)
@@ -204,7 +204,7 @@ live("has the branch reviewed before the merge, once its test and its checks pas
     expect(told.prompt).toContain('create_thread with job "reviewer"')
     yield* reach(turns, lead, why("Not reviewed yet."))
     expect((yield* turns.open(lead).pipe(Option.getOrThrow)).asked).toMatchObject({ _tag: "Due", moment: "merge", jobs: [{ id: "reviewer", name: "Reviewer" }] })
-    expect(yield* Effect.flip(press(turns, lead))).toContain("Not reviewed yet.")
+    expect((yield* Effect.flip(press(turns, lead))).message).toContain("Not reviewed yet.")
 
     const again = yield* write(kit, turns, lead, "Review it now")
     const review = yield* turns.create(again.token, { title: "Review", job: "reviewer", brief: "Read it all\nHOLD" })
@@ -239,7 +239,7 @@ live("asks the person after three fails of the same work, and turning the job of
       yield* turns.message(leading.token, test.id, `Try ${n}\nHOLD`)
       yield* say(kit, turns, test.id, yield* call(`Try ${n}`), false, "The title overlaps")
     }
-    expect(yield* Effect.flip(turns.message(leading.token, test.id, "Try 4"))).toContain("Tester failed this 3 times in a row")
+    expect((yield* Effect.flip(turns.message(leading.token, test.id, "Try 4"))).message).toContain("Tester failed this 3 times in a row")
     yield* release(leading)
     expect((yield* call("Results from the threads")).prompt).toContain("Call ask_user in this turn")
     // Its commander didn't, so the server does.
@@ -335,7 +335,7 @@ live("shows in a Codex thread which edit was refused, and why", () =>
     const leading = yield* call("Lead it")
     yield* turns.create(leading.token, { title: "One", job: "builder", brief: commits("one.txt") + "\nBuild one\nHOLD", model: "sonnet" })
     const building = yield* call("Build one")
-    expect(yield* Effect.flip(turns.guardEdit(leading.token, [join(leading.cwd, "src/a.ts"), "b.ts"]))).toContain(`"One" works in this worktree now`)
+    expect((yield* Effect.flip(turns.guardEdit(leading.token, [join(leading.cwd, "src/a.ts"), "b.ts"]))).message).toContain(`"One" works in this worktree now`)
     const log = yield* Effect.promise(() => readFile(join(leading.cwd, "../../threads", lead + ".jsonl"), "utf8"))
     expect(log).toMatch(/"_tag":"tool","id":"([^"]+)","name":"Edit","detail":"src\/a\.ts, b\.ts"[^\n]*\n[^\n]*"_tag":"tool-done","id":"\1","ok":false,"output":"Adeptus Code did not change this\. \\"One\\" works/)
     yield* release(building)

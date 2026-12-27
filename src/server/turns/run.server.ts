@@ -4,6 +4,7 @@ import type { Choice, Entry } from "../../model/turn"
 import { lesserMode, type Limit, type StoppedBy } from "../../model/threads"
 import type { Mail } from "../agents/mail.server"
 import type { Facts } from "../git/worktree.server"
+import type { Refused } from "../refused.server"
 import { onlyReads } from "../../model/crew"
 import { briefOf } from "../../model/health"
 import { conversationIn, type Log, postedOf, promptsOf, type Request } from "./log/log.server"
@@ -15,7 +16,7 @@ import { jobPrompt } from "./notes.server"
 export interface Run {
   readonly modified?: number
   /** Fails, with what to tell the reader, while the thread's file can't be read. */
-  readonly log: Effect.Effect<SubscriptionRef.SubscriptionRef<Log>, string>
+  readonly log: Effect.Effect<SubscriptionRef.SubscriptionRef<Log>, Refused>
   /** How many connections are reading the log now. */
   readonly readers: SubscriptionRef.SubscriptionRef<number>
   /** The latest turn, running or ended. */

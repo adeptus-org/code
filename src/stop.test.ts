@@ -7,6 +7,7 @@ import { options } from "./app.server"
 import type { ThreadSummary } from "./model/threads"
 import { fakeThreads, thread } from "./testing/threads.fake"
 import { WorkingTree } from "./server/git/tree.server"
+import { Refused } from "./server/refused.server"
 import actions from "./server/turns/turn.actions.server"
 import { Turns } from "./server/turns/turns.server"
 
@@ -24,7 +25,7 @@ for (const [while_, extra] of stoppable) {
         ...options,
         services: Layer.mergeAll(
           fakeThreads(new Set(), { ...thread, turns: 2, ...extra }),
-          Layer.mock(Turns, { stop: (id) => Effect.fail(id + " refused."), read: Option.none, soFar: Option.none, get: Option.none, open: Option.none }),
+          Layer.mock(Turns, { stop: (id) => Effect.fail(new Refused({ message: id + " refused." })), read: Option.none, soFar: Option.none, get: Option.none, open: Option.none }),
           Layer.mock(Accounts, {}),
           Layer.mock(WorkingTree, { edited: () => 0, place: () => undefined }),
         ),

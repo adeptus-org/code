@@ -1007,7 +1007,7 @@ live("keeps the other threads when one's file can't be read, and lists it again 
     })
     const turns = yield* makeTurns({ dir })
     expect((yield* turns.list).map(({ id }) => id)).toEqual(["good"])
-    expect(yield* Effect.flip(turns.reply("bad", "Again", plan))).toContain("can't be read")
+    expect((yield* Effect.flip(turns.reply("bad", "Again", plan))).message).toContain("can't be read")
     yield* Effect.promise(async () => {
       await rm(bad, { recursive: true })
       await writeFile(bad, log("bad"))
@@ -1114,7 +1114,7 @@ for (const linked of [false, true]) live(`hands the threads over when new servic
     expect(JSON.parse(written.at(-1)!).event).toEqual({ _tag: "failed", reason: "Stopped when the server restarted." })
     expect((yield* Option.getOrThrow(next.get(id))).state).toBe("stopped")
     // The old services refuse new turns, and their stopped turn writes nothing more.
-    expect(yield* Effect.flip(old.start("Another", plan))).toBe("The server restarted. Reload the page and try again.")
+    expect((yield* Effect.flip(old.start("Another", plan))).message).toBe("The server restarted. Reload the page and try again.")
     yield* Effect.sleep("300 millis")
     expect((yield* file).trim().split("\n")).toEqual(written)
   }),

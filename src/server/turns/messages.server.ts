@@ -4,6 +4,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { guardPath, patchedFiles } from "../agents/guard.server"
 import { Effort, Mode, Model } from "../../model/threads"
 import { messagingPath, ServerOrigin, Turns } from "./turns.server"
+import { Refused } from "../refused.server"
 
 // The tools each turn's Claude Code CLI gets for talking to the other threads. The CLI sends
 // its turn's token with every call, which says which thread is calling: a turn can only speak
@@ -216,43 +217,31 @@ const calling = Effect.map(HttpServerRequest.HttpServerRequest, (request) => ({
   ),
 }))
 
+/** What the calling turn asks of `Turns`. A refusal reaches its agent as the words of it. */
+const asking = <A, R>(ask: (turns: Turns["Service"], token: string) => Effect.Effect<A, Refused, R>) =>
+  Effect.gen(function* () {
+    const { token, origin } = yield* calling
+    return yield* ask(yield* Turns, token).pipe(Effect.provideService(ServerOrigin, origin), Effect.mapError(({ message }) => message))
+  })
+
 type Messaging = ReturnType<typeof messaging>
 const handlers = (tools: Messaging) => tools.toLayer(
   Effect.succeed(
     tools.of({
-      send_message: ({ thread, text, needs_reply, passes_on }) =>
-        Effect.gen(function* () {
-          const { token, origin } = yield* calling
-          const turns = yield* Turns
-          return yield* turns.message(token, thread, text, needs_reply, passes_on).pipe(Effect.provideService(ServerOrigin, origin))
-        }),
-      create_thread: (helper) =>
-        Effect.gen(function* () {
-          const { token, origin } = yield* calling
-          const turns = yield* Turns
-          return yield* turns.create(token, helper).pipe(Effect.provideService(ServerOrigin, origin))
-        }),
-      set_plan: ({ steps }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.setPlan(token, steps))),
-      report: ({ text }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.report(token, text))),
-      goal_done: ({ goal }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.goalDone(token, goal))),
-      verdict: ({ pass, text }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.verdict(token, pass, text))),
-      devtools: ({ tool, arguments: input }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.devtools(token, tool, input))),
-      reopen_goal: ({ thread, goal }) => Effect.flatMap(calling, ({ token }) => Effect.flatMap(Turns, (turns) => turns.reopenGoal(token, thread, goal))),
-      stop_helper: ({ thread }) => Effect.flatMap(calling, ({ token, origin }) => Effect.flatMap(Turns, (turns) => turns.stopHelper(token, thread).pipe(Effect.provideService(ServerOrigin, origin)))),
-      set_aside: ({ thread }) => Effect.flatMap(calling, ({ token, origin }) => Effect.flatMap(Turns, (turns) => turns.setAside(token, thread).pipe(Effect.provideService(ServerOrigin, origin)))),
-      change_model: ({ thread, model, effort }) => Effect.flatMap(calling, ({ token, origin }) => Effect.flatMap(Turns, (turns) => turns.changeModel(token, thread, model, effort).pipe(Effect.provideService(ServerOrigin, origin)))),
-      ask_user: ({ others = [], ...question }) =>
-        Effect.gen(function* () {
-          const { token } = yield* calling
-          return yield* (yield* Turns).ask(token, { ...question, others })
-        }),
-      list_threads: () =>
-        Effect.gen(function* () {
-          const { token } = yield* calling
-          const turns = yield* Turns
-          const threads = yield* turns.others(token)
-          return threads.map(({ id, title, state, inLine, stuck, limit, parent }) => ({ id, title: title.split("\n")[0]!.trim(), state: limit && parent ? "waiting, because its plan ran out" : inLine ? "waiting in line" : stuck ? state + ", its work isn't finished" : state }))
-        }),
+      send_message: ({ thread, text, needs_reply, passes_on }) => asking((turns, token) => turns.message(token, thread, text, needs_reply, passes_on)),
+      create_thread: (helper) => asking((turns, token) => turns.create(token, helper)),
+      set_plan: ({ steps }) => asking((turns, token) => turns.setPlan(token, steps)),
+      report: ({ text }) => asking((turns, token) => turns.report(token, text)),
+      goal_done: ({ goal }) => asking((turns, token) => turns.goalDone(token, goal)),
+      verdict: ({ pass, text }) => asking((turns, token) => turns.verdict(token, pass, text)),
+      devtools: ({ tool, arguments: input }) => asking((turns, token) => turns.devtools(token, tool, input)),
+      reopen_goal: ({ thread, goal }) => asking((turns, token) => turns.reopenGoal(token, thread, goal)),
+      stop_helper: ({ thread }) => asking((turns, token) => turns.stopHelper(token, thread)),
+      set_aside: ({ thread }) => asking((turns, token) => turns.setAside(token, thread)),
+      change_model: ({ thread, model, effort }) => asking((turns, token) => turns.changeModel(token, thread, model, effort)),
+      ask_user: ({ others = [], ...question }) => asking((turns, token) => turns.ask(token, { ...question, others })),
+      list_threads: () => Effect.map(asking((turns, token) => turns.others(token)), (threads) =>
+        threads.map(({ id, title, state, inLine, stuck, limit, parent }) => ({ id, title: title.split("\n")[0]!.trim(), state: limit && parent ? "waiting, because its plan ran out" : inLine ? "waiting in line" : stuck ? state + ", its work isn't finished" : state }))),
     }),
   ),
 )
@@ -266,14 +255,14 @@ const edits = /^(Edit|Write|MultiEdit|NotebookEdit|apply_patch)$/
  * through is refused, with what to tell the agent. */
 export const guardRoute = HttpRouter.add("POST", guardPath, Effect.gen(function* () {
   const { token } = yield* calling
-  const { tool_name = "", tool_input, cwd } = yield* Effect.mapError(HeldCommand, () => "Adeptus Code could not read this command, so it did not run.")
+  const { tool_name = "", tool_input, cwd } = yield* Effect.mapError(HeldCommand, () => new Refused({ message: "Adeptus Code could not read this command, so it did not run." }))
   const turns = yield* Turns
   const { command, file_path: file, notebook_path: notebook } = tool_input
   if (edits.test(tool_name)) yield* turns.guardEdit(token, command === undefined ? [file ?? notebook ?? []].flat() : patchedFiles(command))
-  else if (command === undefined) return yield* Effect.fail("Adeptus Code could not read this command, so it did not run.")
+  else if (command === undefined) return yield* new Refused({ message: "Adeptus Code could not read this command, so it did not run." })
   else yield* turns.guard(token, command, cwd)
   return HttpServerResponse.empty()
-}).pipe(Effect.catch((reason) => Effect.succeed(HttpServerResponse.text(reason, { status: 403 })))))
+}).pipe(Effect.catch(({ message }) => Effect.succeed(HttpServerResponse.text(message, { status: 403 })))))
 
 /** The messaging tools, for the CLI of each running turn. They are at one of two addresses, since what
  * create_thread does depends on whether the thread's conversation has a branch of its own. The server runs in

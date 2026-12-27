@@ -119,10 +119,10 @@ live("waits for a stuck builder until its work is set aside, and changes nothing
     expect(yield* of(turns, stuck.id)).toMatchObject({ turns: 3, stuck: true, worktree: { state: "held" }, pulse: { health: { word: "Not finished" } } })
     expect(yield* of(turns, next.id)).toMatchObject({ inLine: { place: 1, thread: stuck.id, name: "Stuck", why: "stuck" } })
     // Meanwhile nobody else changes files there.
-    expect(yield* Effect.flip(turns.guardEdit(leading.token, [join(leading.cwd, "a.txt")]))).toContain("isn't finished")
+    expect((yield* Effect.flip(turns.guardEdit(leading.token, [join(leading.cwd, "a.txt")]))).message).toContain("isn't finished")
     // Under later work of another one, it can't be taken out by itself.
     const before = git(leading.cwd, "rev-parse", "HEAD")
-    expect(yield* Effect.flip(turns.setAside(leading.token, good.id))).toMatch(/isn't ready|conflict/)
+    expect((yield* Effect.flip(turns.setAside(leading.token, good.id))).message).toMatch(/isn't ready|conflict/)
     expect(git(leading.cwd, "rev-parse", "HEAD")).toBe(before)
 
     // The commander hears of it once.
@@ -148,7 +148,7 @@ live("waits for a stuck builder until its work is set aside, and changes nothing
     const over = yield* turns.create(again.token, { title: "Over", job: "builder", brief: commits("a.txt", "over") })
     yield* reach(turns, over.id, rests)
     const head = git(leading.cwd, "rev-parse", "HEAD")
-    expect(yield* Effect.flip(turns.setAside(again.token, good.id))).toContain("a.txt")
+    expect((yield* Effect.flip(turns.setAside(again.token, good.id))).message).toContain("a.txt")
     expect([git(leading.cwd, "rev-parse", "HEAD"), git(leading.cwd, "status", "--porcelain")]).toEqual([head, ""])
     // One that isn't stuck can be taken back too.
     yield* turns.setAside(again.token, next.id)
@@ -183,9 +183,9 @@ live("waits for the commander's own edits, tells it once, and never mixes them u
     yield* turns.reply(lead, "Do more\nHOLD", build)
     const more = yield* call("Do more")
     for (const command of ["git commit -am x", "git checkout -- .", "git switch main", "git reset --hard"])
-      expect(yield* Effect.flip(turns.guard(more.token, command, leading.cwd))).toContain(`"One" works in this worktree now`)
+      expect((yield* Effect.flip(turns.guard(more.token, command, leading.cwd))).message).toContain(`"One" works in this worktree now`)
     yield* turns.guard(more.token, "git log --oneline", leading.cwd)
-    expect(yield* Effect.flip(turns.guardEdit(more.token, ["src/a.ts"]))).toContain("works in this worktree now")
+    expect((yield* Effect.flip(turns.guardEdit(more.token, ["src/a.ts"]))).message).toContain("works in this worktree now")
     yield* turns.guardEdit(more.token, ["/tmp/notes.txt"])
     yield* turns.guard(building.token, "git commit -am x", leading.cwd)
     yield* release(building)

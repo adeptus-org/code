@@ -69,7 +69,7 @@ it.live("connects Claude with the code its page shows, and says when the code is
     yield* accounts.finish("all#of-it")
     expect(yield* until("claude", ({ state }) => state !== "connecting")).toEqual({ state: "connected" })
     expect(yield* text("claude")).toBe("all#of-it\n")
-    expect(yield* Effect.flip(accounts.finish("late#code"))).toContain("no longer open")
+    expect((yield* Effect.flip(accounts.finish("late#code"))).message).toContain("no longer open")
   }), 40_000)
 
 it.live("connects ChatGPT with a device code, and can fail, start again and be cancelled", () =>

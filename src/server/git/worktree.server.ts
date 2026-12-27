@@ -8,6 +8,7 @@ import { devtoolsOf } from "../agents/devtools.server"
 import { Git, type Answer } from "./git.server"
 import { namesError } from "../../model/health"
 import type { Check } from "../../model/threads"
+import { Refused } from "../refused.server"
 
 // Each builder that another thread creates works in a git worktree of its own, on its own branch,
 // so builders never touch the same files. Its finished work reaches the main checkout only as a
@@ -386,7 +387,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
 
     /** The branch that is checked out at `cwd`, or "" for none. Git's own short name isn't one once a tag has it too. */
     const branchAt = (cwd: string) => Effect.map(git(cwd, "symbolic-ref", "HEAD"), ({ out }) => out.replace(/^refs\/heads\//, ""))
-    const currentBranch = Effect.filterOrFail(branchAt(root), (out) => out !== "", () => ("The main checkout isn't on a branch, so a builder has nowhere to merge its work."))
+    const currentBranch = Effect.filterOrFail(branchAt(root), (out) => out !== "", () => new Refused({ message: "The main checkout isn't on a branch, so a builder has nowhere to merge its work." }))
 
     // Every read of the thread list names each builder's target, so git is asked once, also when it
     // has none. Only `aim` changes it.
@@ -397,7 +398,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     /** Git refuses while someone else writes its config, as when several builders start at once, so it
      * tries again. */
     const configure = (key: string, value: string) => git(root, "config", key, value).pipe(
-      Effect.flatMap((set) => (set.ok ? Effect.void : Effect.fail("Could not record where its work goes: " + said(set)))),
+      Effect.flatMap((set) => (set.ok ? Effect.void : Effect.fail(new Refused({ message: "Could not record where its work goes: " + said(set) })))),
       Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 60 }),
     )
     /** Records the conversation that thread `lead` leads. */
@@ -565,10 +566,10 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       yield* git(root, "worktree", "prune")
       const known = (yield* git(root, "show-ref", "--verify", "--quiet", "refs/heads/" + branch)).ok
       // First, so that no worktree is left without it.
-      if (!alive && !known) return yield* Effect.fail("The conversation it belongs to was deleted, so there is nothing to start from.")
+      if (!alive && !known) return yield* new Refused({ message: "The conversation it belongs to was deleted, so there is nothing to start from." })
       if (alive) yield* known ? aimed(id, into?.branch) : aim(id, into?.branch)
       const added = yield* git(root, "worktree", "add", ...(known ? [cwd, branch] : ["-b", branch, cwd, ...(into === undefined ? [] : ["--no-track", "refs/heads/" + into.branch])]))
-      if (!added.ok) return yield* Effect.fail("Could not make a worktree: " + said(added))
+      if (!added.ok) return yield* new Refused({ message: "Could not make a worktree: " + said(added) })
       if (into !== undefined) {
         yield* furnish(cwd, alive ? path(into.lead) : root, branch)
         return cwd
@@ -688,7 +689,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         if (into !== undefined && !(yield* belongs(tools, root, lead, into.branch))) return held(`The conversation it belongs to was deleted, so nothing was merged. Its work stays on its branch, ${branchOf(id)}.`)
         yield* mend(cwd)
         const found = yield* Effect.result(aimed(id, into?.branch))
-        if (Result.isFailure(found)) return held(found.failure)
+        if (Result.isFailure(found)) return held(found.failure.message)
         const target = found.success
         // Where the target is checked out.
         const home = lead === "" ? root : path(lead)
@@ -851,7 +852,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     /** Makes the worktree of the conversation that thread `id` leads, on a new branch named after `title`, and
      * answers with that branch. Its name never changes, also when the thread gets another one. */
     const begin = Effect.fn("Conversations.begin")(function* (id: string, title: string) {
-      const target = yield* Effect.mapError(currentBranch, () => "The main folder isn't on a branch, so there is nothing to start from. Switch it to one, then try again.")
+      const target = yield* Effect.mapError(currentBranch, () => new Refused({ message: "The main folder isn't on a branch, so there is nothing to start from. Switch it to one, then try again." }))
       yield* git(root, "worktree", "prune")
       const cwd = path(id)
       const slug = branchName(title)
@@ -867,12 +868,12 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         const added = yield* git(root, "worktree", "add", "--no-track", "-b", branch, cwd, "refs/heads/" + target)
         // Another copy of the app can have taken the name since.
         if (!added.ok && (yield* git(root, "show-ref", "--verify", "--quiet", "refs/heads/" + branch)).ok) continue
-        if (!added.ok) return yield* Effect.fail("Could not make a worktree: " + said(added))
+        if (!added.ok) return yield* new Refused({ message: "Could not make a worktree: " + said(added) })
         yield* enter(id, branch, target)
         yield* furnish(cwd, root, branch)
         return branch
       }
-      return yield* Effect.fail("Could not find a free name for a branch.")
+      return yield* new Refused({ message: "Could not find a free name for a branch." })
     }, Effect.uninterruptible)
 
     const contains = (cwd: string, commit: string, branch: string) => Effect.map(git(cwd, "merge-base", "--is-ancestor", commit, branch), ({ ok }) => ok)
@@ -896,11 +897,11 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       const ref = "refs/heads/" + branch
       const target = yield* targetFor(id, branch)
       if (!(yield* exists(join(cwd, ".git")))) {
-        if (target === "") return yield* Effect.fail("This conversation has no worktree any more, and nothing says which branch it goes into. Its work stays on its branch.")
+        if (target === "") return yield* new Refused({ message: "This conversation has no worktree any more, and nothing says which branch it goes into. Its work stays on its branch." })
         yield* git(root, "worktree", "prune")
         const known = (yield* git(root, "show-ref", "--verify", "--quiet", ref)).ok
         const added = yield* git(root, "worktree", "add", ...(known ? [cwd, branch] : ["--no-track", "-b", branch, cwd, "refs/heads/" + target]))
-        if (!added.ok) return yield* Effect.fail("Could not make its worktree again: " + said(added))
+        if (!added.ok) return yield* new Refused({ message: "Could not make its worktree again: " + said(added) })
         yield* enter(id, branch, target)
         yield* furnish(cwd, root, branch)
       } else {
@@ -1099,10 +1100,10 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
      * which is named after that. */
     const prepare = Effect.fn("Conversations.prepare")(function* (name: string | undefined, { head, main }: Pick<Checked, "head" | "main">) {
       const own = yield* git(root, "log", "--no-merges", "--topo-order", "--reverse", "--format=%s", `${main}..${head}`)
-      if (!own.ok) return yield* Effect.fail("Git could not read its commits: " + said(own))
+      if (!own.ok) return yield* new Refused({ message: "Git could not read its commits: " + said(own) })
       const title = name || own.out.split("\n")[0] || "Merge a conversation"
       const made = yield* git(root, "commit-tree", head + "^{tree}", "-p", main, "-p", head, "-m", title)
-      if (!made.ok) return yield* Effect.fail("Git could not make the merge commit: " + said(made))
+      if (!made.ok) return yield* new Refused({ message: "Git could not make the merge commit: " + said(made) })
       return yield* describe(main, made.out)
     }, Effect.uninterruptible)
     const describe = Effect.fnUntraced(function* (main: string, commit: string) {
@@ -1150,7 +1151,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         if (there !== undefined) return there
         if ((yield* commitOf(root, "refs/heads/" + target)) !== main) return { ok: false, moved: true }
         const made = yield* Effect.result(prepare(name, { head, main }))
-        if (Result.isFailure(made)) return { ok: false, reason: made.failure }
+        if (Result.isFailure(made)) return { ok: false, reason: made.failure.message }
         yield* begin(made.success)
         return { ...(yield* enterMain(target, made.success.commit)), made: made.success }
       }))
@@ -1238,15 +1239,15 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
     const setAside = Effect.fn("Conversations.setAside")(function* (id: string, branch: string, ranges: ReadonlyArray<{ readonly from: string; readonly to: string }>, title: string) {
       const cwd = path(id)
       yield* mend(cwd)
-      if ((yield* branchAt(cwd)) !== branch) return yield* Effect.fail(`The worktree isn't on ${branch}. Switch it back first.`)
-      if (yield* midMerge(cwd)) return yield* Effect.fail("The worktree has a merge that isn't finished. Run git merge --abort there first, or have the helper finish it.")
+      if ((yield* branchAt(cwd)) !== branch) return yield* new Refused({ message: `The worktree isn't on ${branch}. Switch it back first.` })
+      if (yield* midMerge(cwd)) return yield* new Refused({ message: "The worktree has a merge that isn't finished. Run git merge --abort there first, or have the helper finish it." })
       const [head, files] = [yield* commitOf(cwd, "HEAD"), yield* changedIn(cwd)]
-      if (head === undefined || files === undefined) return yield* Effect.fail("Git gives no answer there now. Try again in a moment.")
+      if (head === undefined || files === undefined) return yield* new Refused({ message: "Git gives no answer there now. Try again in a moment." })
       const target = yield* targetFor(id, branch)
       const theirs = new Set<string>()
       for (const { from, to } of ranges) if (from !== to) {
         const listed = yield* git(cwd, "rev-list", "--first-parent", to, "^" + from)
-        if (!listed.ok) return yield* Effect.fail("Git can't tell which commits are its own: " + said(listed))
+        if (!listed.ok) return yield* new Refused({ message: "Git can't tell which commits are its own: " + said(listed) })
         for (const commit of listed.out.split("\n").filter(Boolean)) theirs.add(commit)
       }
       // Newest first, and only what the branch still has: a commit can have been replaced by another.
@@ -1258,11 +1259,11 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         // A merge that brought in others' commits isn't its work, and undoing one would keep those out for good.
         if (other !== undefined) continue
         const made = yield* git(cwd, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "--merge-base=" + commit, tree, parent)
-        if (!made.ok) return yield* Effect.fail(`Commit ${commit.slice(0, 7)} can't be taken back, because later commits changed the same lines in ${few([...new Set(names(made).slice(1))]) || "its files"}. Nothing was changed.`)
+        if (!made.ok) return yield* new Refused({ message: `Commit ${commit.slice(0, 7)} can't be taken back, because later commits changed the same lines in ${few([...new Set(names(made).slice(1))]) || "its files"}. Nothing was changed.` })
         const [wrote = ""] = names(made)
         // The next one is merged into a commit, not a tree.
         const step = yield* git(cwd, "commit-tree", wrote, "-p", head, "-m", "step")
-        if (!step.ok) return yield* Effect.fail("Git could not take its work back: " + said(step))
+        if (!step.ok) return yield* new Refused({ message: "Git could not take its work back: " + said(step) })
         tree = step.out
         undone.push(commit)
       }
@@ -1270,7 +1271,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
         const saved = yield* save(cwd, `Unfinished work of "${title}"`)
         if (!saved.ok) {
           yield* git(cwd, "reset")
-          return yield* Effect.fail("Its unfinished work could not be committed: " + said(saved))
+          return yield* new Refused({ message: "Its unfinished work could not be committed: " + said(saved) })
         }
         undone.unshift((yield* commitOf(cwd, "HEAD")) ?? "")
       }
@@ -1280,7 +1281,7 @@ export const makeWorktrees = ({ root = process.cwd(), checks = [["npm", "run", "
       if (!moved.ok) {
         // Its files are as they were, only not committed.
         if (files.length > 0) yield* git(cwd, "reset", head)
-        return yield* Effect.fail("Its work could not be taken back: " + said(moved))
+        return yield* new Refused({ message: "Its work could not be taken back: " + said(moved) })
       }
       return { commit: last.out, undone: undone.length }
     }, Effect.uninterruptible)

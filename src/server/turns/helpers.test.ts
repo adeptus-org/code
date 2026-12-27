@@ -183,21 +183,21 @@ live("reports a helper that failed, and tells of one that a person stopped, whic
     yield* turns.reply(id, "Hurry Halted up", build)
     // Only the commander gives a helper instructions, whether it works or has ended.
     const theirs = "Only its commander"
-    expect(yield* Effect.flip(turns.reply(halted.id, "Do it my way", build))).toContain(theirs)
+    expect((yield* Effect.flip(turns.reply(halted.id, "Do it my way", build))).message).toContain(theirs)
     yield* turns.stop(halted.id)
     yield* settled(turns, failing.id, "failed")
     for (const refused of [turns.reply(failing.id, "Again", build), turns.retry(failing.id, 1, {}), turns.answer(failing.id, "", "Again"), turns.forward(halted.id, failing.id)])
-      expect(yield* Effect.flip(refused)).toContain(theirs)
+      expect((yield* Effect.flip(refused)).message).toContain(theirs)
     // It can't start again what the person stopped, not even in the turn that ran then.
-    expect(yield* Effect.flip(turns.message(lead.token, halted.id, "Go on"))).toContain("The user stopped this helper")
+    expect((yield* Effect.flip(turns.message(lead.token, halted.id, "Go on"))).message).toContain("The user stopped this helper")
     yield* finish(lead, "Waiting")
     const hurry = yield* turn("Hurry Halted up")
-    expect(yield* Effect.flip(turns.message(hurry.token, halted.id, "Hurry"))).toContain("The user stopped this helper")
+    expect((yield* Effect.flip(turns.message(hurry.token, halted.id, "Hurry"))).message).toContain("The user stopped this helper")
     yield* finish(hurry, "It is stopped")
     const told = yield* turn("the user stopped")
     expect(told.prompt).toContain(`the user stopped "Halted" (thread ${halted.id}). Leave it stopped`)
     expect((yield* Option.getOrThrow(turns.open(id))).asked).toEqual({ _tag: "Stops", stops: [{ thread: halted.id, at: expect.any(Number) }] })
-    expect(yield* Effect.flip(turns.message(told.token, halted.id, "Go on"))).toContain("The user stopped this helper")
+    expect((yield* Effect.flip(turns.message(told.token, halted.id, "Go on"))).message).toContain("The user stopped this helper")
     yield* finish(told, "Noted")
     // It has heard of the stop, so only the other one's result is left.
     const rest = yield* turn(results)
@@ -359,10 +359,10 @@ live("starts only jobs that are on, on the model that is set for them, and tells
     const crew = CrewId.make(id)
     const lead = yield* turn("Lead")
     const job = { title: "Job", brief: "Do it" }
-    const off = yield* Effect.flip(turns.create(lead.token, { ...job, job: "reviewer" }))
+    const { message: off } = yield* Effect.flip(turns.create(lead.token, { ...job, job: "reviewer" }))
     expect(off).toContain('turned off the job "reviewer"')
     expect(off).toContain('Those that are on: "builder" (Builder), "tester" (Tester).')
-    expect(yield* Effect.flip(turns.create(lead.token, { ...job, job: "painter" }))).toContain('no job "painter"')
+    expect((yield* Effect.flip(turns.create(lead.token, { ...job, job: "painter" }))).message).toContain('no job "painter"')
 
     // A tester's model is always the one that is set, whatever the commander names, and it isn't a plan.
     const summary = (helper: string) => Option.getOrThrow(turns.get(helper))
@@ -438,12 +438,12 @@ live("limits who can create threads", () =>
     const turns = yield* server
     const job = { title: "Job", job: "builder", brief: "Do a job" }
     yield* turns.start("Only plan", { ...build, mode: "plan" })
-    expect(yield* Effect.flip(turns.create((yield* turn("Only plan")).token, job))).toContain("Plan mode")
+    expect((yield* Effect.flip(turns.create((yield* turn("Only plan")).token, job))).message).toContain("Plan mode")
 
     yield* turns.start("Lead", build)
     const lead = yield* turn("Lead")
     yield* turns.create(lead.token, job)
-    expect(yield* Effect.flip(turns.create((yield* turn("Do a job")).token, job))).toContain("can't create its own")
+    expect((yield* Effect.flip(turns.create((yield* turn("Do a job")).token, job))).message).toContain("can't create its own")
   }))
 
 live("keeps what a person writes to a busy thread, and has its commander pass on what is about a helper", () =>
@@ -462,7 +462,7 @@ live("keeps what a person writes to a busy thread, and has its commander pass on
     const view = (turns: Turns) => Option.getOrThrow(turns.open(id))
     yield* one.turns.reply(id, "Mind the tests", build)
     yield* one.turns.reply(id, "System goes first", { ...build, mode: "full" }, helper.id)
-    expect(yield* Effect.flip(one.turns.reply(id, "To nobody", build, "gone"))).toContain("That helper was deleted")
+    expect((yield* Effect.flip(one.turns.reply(id, "To nobody", build, "gone"))).message).toContain("That helper was deleted")
     expect((yield* view(one.turns)).queued.map(({ text, about }) => [text, about])).toEqual([["Mind the tests", undefined], ["System goes first", helper.id]])
 
     // In the order they were written, and before the results that wait as well.
@@ -507,7 +507,7 @@ live("keeps what a person writes to a busy thread, and has its commander pass on
     yield* two.turns.stop(helper.id)
     expect((yield* passed).map((note) => note[3])).toEqual(["done", "failed", "lost"])
     // It stays stopped. The commander keeps the message, and passes it on in the person's words once they want that.
-    expect(yield* Effect.flip(two.turns.message(rename.token, helper.id, "Rename it"))).toContain("whether to start the helper again with it")
+    expect((yield* Effect.flip(two.turns.message(rename.token, helper.id, "Rename it"))).message).toContain("whether to start the helper again with it")
     const ofThem = Effect.map(view(two.turns), ({ passed }) => passed.map(({ of, changed, read }) => [of, changed, read !== undefined]))
     expect(yield* ofThem).toEqual([[[{ turn: 3 }], true, true], [[], true, true], [[{ turn: 5 }], true, false]])
 
@@ -578,7 +578,7 @@ live("gives an agent at work what the person writes at its next step, and the re
     expect((yield* view).ask).toBeUndefined()
 
     // A command that waits for a yes or a no still does.
-    expect(yield* Effect.flip(turns.guard(lead.token, "git push --force origin main"))).toContain("approval")
+    expect((yield* Effect.flip(turns.guard(lead.token, "git push --force origin main"))).message).toContain("approval")
     yield* turns.reply(id, "Another thing", build)
     yield* step(lead)
     expect((yield* view).ask).toMatchObject({ command: "git push --force origin main" })
@@ -614,7 +614,7 @@ live("gives a helper at work what its commander sends at its next step, and only
     // Passed on in the middle of the turn that reads what the person wrote about the helper.
     yield* turns.reply(id, "System goes first", build, helper.id)
     const view = Option.getOrThrow(turns.open(id))
-    const steps = <A>(call: Call, look: Effect.Effect<A, string>, until: (seen: A) => boolean) => Effect.andThen(act(call, "Read", { file_path: "a.ts" }),
+    const steps = <A, E>(call: Call, look: Effect.Effect<A, E>, until: (seen: A) => boolean) => Effect.andThen(act(call, "Read", { file_path: "a.ts" }),
       look.pipe(Effect.delay("10 millis"), Effect.repeat({ until }), Effect.timeout("30 seconds")))
     yield* steps(lead, view, ({ queued }) => queued.length === 0)
     // The crew view shows what the commander told it last, which isn't its job.
@@ -704,7 +704,7 @@ live("asks before a message starts a helper again that was stopped with its crew
     // The commander gets the message, which was written before the Stop, so it can't start the helper again with it.
     const kept = yield* turn("Then document it")
     expect(kept.prompt).toContain("They stopped that helper")
-    expect(yield* Effect.flip(turns.message(kept.token, helper.id, "Then document it"))).toContain("The user stopped this helper")
+    expect((yield* Effect.flip(turns.message(kept.token, helper.id, "Then document it"))).message).toContain("The user stopped this helper")
     expect(yield* state(turns, helper.id)).toBe("stopped")
     const question = { question: "Start it again?", recommended: "Yes", others: ["No"] }
     yield* turns.ask(kept.token, question)
@@ -767,9 +767,9 @@ live("asks a commander which of several messages its own words pass on", () =>
     const ofs = Effect.map(view, ({ passed }) => passed.map(({ of, changed }) => [of, changed]))
     const one = yield* tell("Use blue")
     const two = yield* tell("Say it in Dutch")
-    const refused = yield* Effect.flip(pass("Take the blue one"))
+    const { message: refused } = yield* Effect.flip(pass("Take the blue one"))
     expect(refused).toContain("1. Use blue\n2. Say it in Dutch")
-    expect(yield* Effect.flip(pass("Take the blue one", [3]))).toContain("Not sent yet")
+    expect((yield* Effect.flip(pass("Take the blue one", [3]))).message).toContain("Not sent yet")
     expect(yield* ofs).toEqual([])
     // One by one, each has its own card. What is the commander's own is for none of them.
     yield* pass("Commit first", [])
@@ -781,7 +781,7 @@ live("asks a commander which of several messages its own words pass on", () =>
     yield* turns.stop(helper.id)
     yield* tell("Use UTC")
     const last = yield* tell("Leave out the UTC, only add a title and go on")
-    expect(yield* Effect.flip(pass("Put a title on top"))).toContain("Use UTC\n")
+    expect((yield* Effect.flip(pass("Put a title on top"))).message).toContain("Use UTC\n")
     yield* pass("Put a title on top", [4])
     yield* turn("Put a title on top")
     expect((yield* ofs).at(-1)).toEqual([[last], true])
@@ -822,7 +822,7 @@ live("keeps an agent's question for the user until they answer it, and only once
     const checking = yield* turn("Check the release")
     const question = { question: "Publish 0.6.0?\nIt can't be undone.", recommended: "Yes, publish 0.6.0", others: ["Not yet"] }
     // A helper answers to its lead, not to the user.
-    expect(yield* Effect.flip(turns.ask(checking.token, question))).toContain("final reply")
+    expect((yield* Effect.flip(turns.ask(checking.token, question))).message).toContain("final reply")
     yield* turns.ask(first.token, question)
     const waiting = Effect.map(turns.list, (threads) => needsYou(threads).map(({ id, ask }) => ({ id, ask })))
     expect(yield* waiting).toEqual([{ id: lead, ask: question }])
@@ -836,11 +836,11 @@ live("keeps an agent's question for the user until they answer it, and only once
     yield* settled(turns, lead, "done")
     expect(yield* waiting).toEqual([{ id: lead, ask: question }])
 
-    expect(yield* Effect.flip(turns.answer(lead, "An older question", "Yes"))).toContain("already answered")
+    expect((yield* Effect.flip(turns.answer(lead, "An older question", "Yes"))).message).toContain("already answered")
     // The inbox's form sends the line break as "\r\n".
     yield* turns.answer(lead, question.question.replace("\n", "\r\n"), "Yes, publish 0.6.0")
     expect(yield* waiting).toEqual([])
-    expect(yield* Effect.flip(turns.answer(lead, question.question, "Not yet"))).toContain("already answered")
+    expect((yield* Effect.flip(turns.answer(lead, question.question, "Not yet"))).message).toContain("already answered")
     // A failure waits for the user too, and its answer continues the thread.
     yield* finish(yield* turn("Yes, publish 0.6.0"), "npm is down", false)
     yield* settled(turns, lead, "failed")
@@ -872,15 +872,15 @@ live("holds back a risky command until the user approves it, for that command an
     expect(yield* waiting).toEqual([])
     // The helper's lead can't approve this, so it reaches the user. Of several sent together, one does.
     const together = yield* Effect.all(Array.from({ length: 8 }, () => Effect.flip(turns.guard(pushing.token, push))), { concurrency: "unbounded" })
-    expect(together.filter((reason) => reason.includes("is now in their inbox"))).toHaveLength(1)
+    expect(together.filter(({ message }) => message.includes("is now in their inbox"))).toHaveLength(1)
     expect(yield* waiting).toEqual([{ id: helper.id, command: push }])
     // Its commander shows it once the helper's turn has ended.
     const asking = Effect.map(Option.getOrThrow(turns.open(lead)), ({ asking }) => asking.map(({ id, ask }) => ({ id, command: ask?.command })))
     expect(yield* asking).toEqual([])
     // Neither another command nor a question takes the place of the first request.
-    expect(yield* Effect.flip(turns.guard(pushing.token, "git push origin --delete old"))).toContain("NOT added")
+    expect((yield* Effect.flip(turns.guard(pushing.token, "git push origin --delete old"))).message).toContain("NOT added")
     expect(yield* waiting).toEqual([{ id: helper.id, command: push }])
-    expect(yield* Effect.flip(turns.ask(pushing.token, { question: "May I?", recommended: "Yes", others: [] }))).toContain("already waits")
+    expect((yield* Effect.flip(turns.ask(pushing.token, { question: "May I?", recommended: "Yes", others: [] }))).message).toContain("already waits")
     yield* finish(pushing, "It waits for approval")
     yield* settled(turns, helper.id, "done")
     expect(yield* asking).toEqual([{ id: helper.id, command: push }])
@@ -891,11 +891,11 @@ live("holds back a risky command until the user approves it, for that command an
     yield* settled(turns, lead, "done")
 
     // A page that still shows another command can't approve this one.
-    expect(yield* Effect.flip(turns.answer(helper.id, question, "Yes, run it once", "git push -f"))).toContain("already answered")
+    expect((yield* Effect.flip(turns.answer(helper.id, question, "Yes, run it once", "git push -f"))).message).toContain("already answered")
     // Any other answer, such as a no, lets nothing through.
     yield* turns.answer(helper.id, question, "No, don't run it", push)
     const refused = yield* turn("No, don't run it")
-    expect(yield* Effect.flip(turns.guard(refused.token, push))).toContain("approval")
+    expect((yield* Effect.flip(turns.guard(refused.token, push))).message).toContain("approval")
     yield* finish(refused, "Tried again")
     yield* settled(turns, helper.id, "done")
     yield* finish(yield* turn("Tried again"), "Noted")
@@ -906,20 +906,20 @@ live("holds back a risky command until the user approves it, for that command an
     expect(approved.prompt).toContain(push)
     expect((yield* Option.getOrThrow(turns.open(helper.id))).asked).toEqual({ _tag: "Decision", command: push, approved: true, text: "Yes, run it once" })
     expect(yield* waiting).toEqual([])
-    expect(yield* Effect.flip(turns.guard(approved.token, push + " --tags"))).toContain("approval")
+    expect((yield* Effect.flip(turns.guard(approved.token, push + " --tags"))).message).toContain("approval")
     yield* turns.guard(approved.token, push)
-    expect(yield* Effect.flip(turns.guard(approved.token, push))).toContain("approval")
+    expect((yield* Effect.flip(turns.guard(approved.token, push))).message).toContain("approval")
     // What came of it returns to the lead.
     yield* finish(approved, "Pushed at last")
     yield* turn("Pushed at last")
     // The approval ends with its turn.
-    expect(yield* Effect.flip(turns.guard(approved.token, push))).toContain("ended")
+    expect((yield* Effect.flip(turns.guard(approved.token, push))).message).toContain("ended")
 
     // An open question stays too.
     const other = yield* turns.start("Ask first", build)
     const { token } = yield* turn("Ask first")
     yield* turns.ask(token, { question: "Which branch?", recommended: "main", others: [] })
-    expect(yield* Effect.flip(turns.guard(token, push))).toContain("NOT added")
+    expect((yield* Effect.flip(turns.guard(token, push))).message).toContain("NOT added")
     expect((yield* turns.list).find(({ id }) => id === other)?.ask?.question).toBe("Which branch?")
   }), 60_000)
 
@@ -931,12 +931,12 @@ live("keeps a commander's plan, its helpers' goals and its report, and stops a h
     const lead = yield* turn("Lead")
     const plan = [{ title: "Build the form", based_on: [] }, { title: "Save it", based_on: [1] }]
     const job = { title: "Form", job: "builder", brief: "Do the form", goals: ["It has labels", "It shows errors"], files: ["src/form.ts"] }
-    expect(yield* Effect.flip(turns.create(lead.token, { ...job, step: 1 }))).toContain("Call set_plan first")
-    expect(yield* Effect.flip(turns.setPlan(lead.token, [...plan].reverse()))).toContain("Step 1 can only be based on steps before it")
-    expect(yield* Effect.flip(turns.setPlan(lead.token, [plan[0]!, { title: " build the form", based_on: [] }]))).toContain("Two steps are called")
+    expect((yield* Effect.flip(turns.create(lead.token, { ...job, step: 1 }))).message).toContain("Call set_plan first")
+    expect((yield* Effect.flip(turns.setPlan(lead.token, [...plan].reverse()))).message).toContain("Step 1 can only be based on steps before it")
+    expect((yield* Effect.flip(turns.setPlan(lead.token, [plan[0]!, { title: " build the form", based_on: [] }]))).message).toContain("Two steps are called")
     yield* turns.setPlan(lead.token, plan)
-    expect(yield* Effect.flip(turns.create(lead.token, { ...job, step: 3 }))).toContain("steps 1 to 2")
-    expect(yield* Effect.flip(turns.report(lead.token, "All fine"))).toContain("no helpers")
+    expect((yield* Effect.flip(turns.create(lead.token, { ...job, step: 3 }))).message).toContain("steps 1 to 2")
+    expect((yield* Effect.flip(turns.report(lead.token, "All fine"))).message).toContain("no helpers")
     const helper = yield* turns.create(lead.token, { ...job, step: 1 })
     const first = yield* turn("Do the form")
     expect(first.prompt).toContain("Goals:\n1. It has labels\n2. It shows errors\n")
@@ -946,8 +946,8 @@ live("keeps a commander's plan, its helpers' goals and its report, and stops a h
 
     // A helper marks its own goals, and nothing else of the crew.
     for (const refused of [turns.setPlan(first.token, plan), turns.report(first.token, "Fine"), turns.stopHelper(first.token, id)])
-      expect(yield* Effect.flip(refused)).toContain("Only the thread that gave you this job")
-    expect(yield* Effect.flip(turns.goalDone(first.token, 3))).toContain("numbered 1 to 2")
+      expect((yield* Effect.flip(refused)).message).toContain("Only the thread that gave you this job")
+    expect((yield* Effect.flip(turns.goalDone(first.token, 3))).message).toContain("numbered 1 to 2")
     expect(yield* turns.goalDone(first.token, 1)).toContain("Not done yet: 2.")
     yield* turns.report(lead.token, "Form is steady.")
     const crew = Effect.map(turns.crew(helper.id), Option.getOrThrow)
@@ -974,7 +974,7 @@ live("keeps a commander's plan, its helpers' goals and its report, and stops a h
     yield* turn("Add the labels")
     expect(yield* turns.stopHelper(told.token, helper.id)).toContain("send_message starts its next turn")
     expect(yield* state(turns, helper.id)).toBe("stopped")
-    expect(yield* Effect.flip(turns.stopHelper(told.token, helper.id))).toContain("isn't working")
+    expect((yield* Effect.flip(turns.stopHelper(told.token, helper.id))).message).toContain("isn't working")
     yield* finish(told, "Stopped it")
     yield* settled(turns, id, "done")
     yield* Effect.sleep("300 millis")
@@ -1120,7 +1120,7 @@ live("lets an answer through after the last message, but no question with it", (
     yield* ask(yield* turn("Which one?"), a, "Which color?")
     yield* ask(yield* turn("Which color?"), b, "Which size?")
     const last = yield* turn("Which size?")
-    expect(yield* Effect.flip(turns.message(last.token, a, "Large, or?", true))).toContain("needs_reply false")
+    expect((yield* Effect.flip(turns.message(last.token, a, "Large, or?", true))).message).toContain("needs_reply false")
     yield* turns.message(last.token, a, "Large")
     // Each still owes the other the answer to an earlier question, and nothing after that.
     const third = yield* turn("Large")
@@ -1130,7 +1130,7 @@ live("lets an answer through after the last message, but no question with it", (
     yield* turns.message(fourth.token, a, "The big one")
     yield* finish(third, "Said it too")
     const done = yield* turn("The big one")
-    expect(yield* Effect.flip(turns.message(done.token, b, "Thanks"))).toContain("already passed 3 messages")
+    expect((yield* Effect.flip(turns.message(done.token, b, "Thanks"))).message).toContain("already passed 3 messages")
   }), 60_000)
 
 live("keeps each question open until its own answer comes, whatever turns come between", () =>
@@ -1305,7 +1305,7 @@ live("starts nothing after a Stop, whatever was about to end, and still delivers
     // An answer from outside the crew comes too late.
     yield* finish(other, "Asked something")
     const late = yield* turn("Which color?")
-    expect(yield* Effect.flip(turns.message(late.token, form.id, "Red"))).toContain("Only its commander can start it again")
+    expect((yield* Effect.flip(turns.message(late.token, form.id, "Red"))).message).toContain("Only its commander can start it again")
 
     // What was merged isn't lost, and only the commander starts a helper again, not another helper.
     yield* turns.reply(id, "Go on", build)
@@ -1315,7 +1315,7 @@ live("starts nothing after a Stop, whatever was about to end, and still delivers
     expect(told.prompt).toContain("The form is in")
     yield* turns.message(told.token, theme.id, "Take the theme up again")
     const again = yield* turn("Take the theme up again")
-    expect(yield* Effect.flip(turns.message(again.token, form.id, "Hello"))).toContain("Only its commander can start it again")
+    expect((yield* Effect.flip(turns.message(again.token, form.id, "Hello"))).message).toContain("Only its commander can start it again")
 
     // The same goes for a helper that the person stops alone, once its work is in.
     yield* turns.message(told.token, form.id, "Add a label")

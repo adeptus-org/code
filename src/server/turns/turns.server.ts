@@ -43,6 +43,7 @@ import { closedOf, isWaiting, needIn, stateOf, turnState, workOf } from "./log/s
 import { jobsIn, pastOf, planOf, reportOf, toldJobs, verdictOf } from "./log/crew.server"
 import { askersOf, holdOf, kept, moreWork, type Run, together } from "./run.server"
 import { approvedPrompt, dueOf, heldNote, jobNote, jobPrompt, jobSent, landedNote, leftNote, limitNote, noticeText, steered, steerNote, unblock, unblockFor } from "./notes.server"
+import { Refused } from "../refused.server"
 
 /** Limit the sidebar, never the lifetime of a bookmarked conversation. */
 const recent = 50
@@ -225,7 +226,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
         const load = Effect.gen(function* () {
           const text = yield* files.readFileString(file).pipe(
             Effect.tapError((error) => Effect.logWarning("Could not read thread file " + file, error.message)),
-            Effect.mapError(() => "This thread's file can't be read, so it can't continue. The server's log says why."),
+            Effect.mapError(() => new Refused({ message: "This thread's file can't be read, so it can't continue. The server's log says why." })),
           )
           const entries = text.split("\n").flatMap((line) => Option.toArray(decodeEntry(line)))
           const last = lastTurnEntry(entries)
@@ -297,7 +298,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
      * no two get the same one. */
     const stamp = Effect.map(Clock.currentTimeMillis, (now) => (stamped = Math.max(now, stamped + 1)))
     /** For lists: a thread that can't be read is left out, not a reason to lose the others. */
-    const readable = <A>(read: Effect.Effect<A, string>) => Effect.map(Effect.option(read), Option.toArray)
+    const readable = <A>(read: Effect.Effect<A, Refused>) => Effect.map(Effect.option(read), Option.toArray)
 
     /** Adds an entry to a thread's log, first to its file by `write`. One at a time, so that both have the
      * entries in the same order: of two plans set at once, a restart must keep the same one. */
@@ -375,8 +376,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const { entries } = yield* current(run)
       const lead = parentOf(entries)
       // The approval would be lost, and an answer to a question doesn't let a command through.
-      if (askOf(entries)?.command !== undefined) return yield* Effect.fail("A command of yours already waits for the user's approval in their inbox. Put the question in your final reply.")
-      if (lead !== undefined && runs.has(lead)) return yield* Effect.fail("The thread that gave you this job decides, not the user. Put the question in your final reply.")
+      if (askOf(entries)?.command !== undefined) return yield* new Refused({ message: "A command of yours already waits for the user's approval in their inbox. Put the question in your final reply." })
+      if (lead !== undefined && runs.has(lead)) return yield* new Refused({ message: "The thread that gave you this job decides, not the user. Put the question in your final reply." })
       yield* append(id, run, { _tag: "ask", question, recommended, others, job: (yield* failing(run, entries))?.job.id, waits: yield* planWaits(entries, [question, recommended, ...others].join(" ")) })
       askers.add(id)
       yield* changed
@@ -404,7 +405,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
     const knowCrew = Effect.fn("Turns.knowCrew")(function* (thread: string) {
       const run = runs.get(thread)
       if (run === undefined) return yield* notOnServer()
-      const unreadable = (message: string) => new LogUnreadable({ message })
+      const unreadable = ({ message }: Refused) => new LogUnreadable({ message })
       if (yield* Effect.mapError(helps(thread), unreadable)) return yield* new HelperHasNoCrew({ message: "A helper has no crew of its own. Change its commander's." })
       yield* settleCrew(thread, (yield* Effect.mapError(current(run), unreadable)).entries)
     })
@@ -412,7 +413,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
     const crewIn = Effect.fnUntraced(function* (id: string) {
       const log = Effect.fnUntraced(function* (thread: string) {
         const run = runs.get(thread)
-        return run === undefined ? yield* Effect.fail(notOnServer().message) : (yield* current(run)).entries
+        return run === undefined ? yield* new Refused({ message: notOnServer().message }) : (yield* current(run)).entries
       })
       const lead = (yield* helps(id)) ? parentOf(yield* log(id))! : id
       return { lead, jobs: yield* jobsOf(yield* log(lead)) }
@@ -427,7 +428,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const entry: Entry = { at: 0, event: { _tag: "crew", jobs } }
       // A copy that isn't in the file isn't in memory either, so that the domain tells it again.
       yield* record(yield* run.log, () => entry, () => dir === undefined ? Effect.void : slip(thread, entry)(dir)).pipe(
-        Effect.mapError(({ message }) => message), Effect.uninterruptible)
+        Effect.mapError(({ message }) => new Refused({ message })), Effect.uninterruptible)
       yield* changed
       // Before the first request nothing goes on, and that one looks at every conversation.
       if (here === undefined) return
@@ -600,9 +601,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
     const refuseGate = Effect.fnUntraced(function* (run: Run, entries: ReadonlyArray<Entry>, id: string) {
       const { building, builders, merge } = yield* gating(run, entries)
       const gate = [...builders, ...merge].find(({ job }) => job.id === id)
-      if (gate && gate.fails >= maxFails && gate.state !== "passed") return yield* Effect.fail("This was not started. " + failsNote(gate))
+      if (gate && gate.fails >= maxFails && gate.state !== "passed") return yield* new Refused({ message: "This was not started. " + failsNote(gate) })
       const untested = unmetIn(builders)
-      if (gate?.job.starts === "merge" && (building || untested)) return yield* Effect.fail(`Too early: ${gate.job.name} comes last, and ${building ? "a builder isn't done yet" : `${untested!.job.name} hasn't passed yet`}. The server tells you when to start it.`)
+      if (gate?.job.starts === "merge" && (building || untested)) return yield* new Refused({ message: `Too early: ${gate.job.name} comes last, and ${building ? "a builder isn't done yet" : `${untested!.job.name} hasn't passed yet`}. The server tells you when to start it.` })
     })
 
     /** The turn that gives thread `id` its results, if any are waiting. What has to start next comes with them, which
@@ -816,7 +817,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
     /** What agents owe thread `id`: whether it goes on where it was cut off, then what its commander sent it before a restart, then which helpers to leave alone, then results, then why it can't be merged yet, then why its line waits, then what has to pass next, then answers that don't
      * come, then news of helpers in trouble. */
     const news = (id: string, run: Run) => Effect.flatMap(outNow(run), (out) => out ? Effect.succeedNone : newsOf(id, run))
-    const newsOf = (id: string, run: Run) => [goOnTurn, keptTurn, fixTurn, stopTurn, delivery, checkTurn, lineTurn, failsAsked, dueTurn, unansweredTurn, noticeTurn].reduce<Effect.Effect<Option.Option<Request>, string>>(
+    const newsOf = (id: string, run: Run) => [goOnTurn, keptTurn, fixTurn, stopTurn, delivery, checkTurn, lineTurn, failsAsked, dueTurn, unansweredTurn, noticeTurn].reduce<Effect.Effect<Option.Option<Request>, Refused>>(
       (before, next) => Effect.filterOrElse(before, Option.isSome, () => next(id, run)), Effect.succeedNone)
 
     /** Whether a helper still has work to do, also when it rests until an answer comes or its plan is back. */
@@ -882,7 +883,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
     }, Effect.uninterruptible)
 
     /** A thread that runs has read its log, which can't fail after that. */
-    const loaded = <A>(work: Effect.Effect<A, string>) => Effect.orDie(work)
+    const loaded = <A>(work: Effect.Effect<A, Refused>) => Effect.orDie(work)
 
     /** Records why a turn, or the merge after it, was cut short. */
     const cutShort = Effect.fnUntraced(function* (id: string, run: Run) {
@@ -1046,7 +1047,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       // Brings the worktree up to date, and answers with what its agent must know first. Only the
       // agent is told: the log keeps the prompt as it was asked.
       const opened = Effect.gen(function* () {
-        if (into !== undefined && worktrees?.conversations === undefined) return yield* Effect.fail("This conversation has a worktree of its own, which this server can't open.")
+        if (into !== undefined && worktrees?.conversations === undefined) return yield* new Refused({ message: "This conversation has a worktree of its own, which this server can't open." })
         if (home === undefined) {
           if (into && leader !== id) yield* worktrees!.conversations!.reopen(leader, into.branch, false)
           if (!into || leader !== id) return []
@@ -1106,7 +1107,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
         yield* changed
       }))
       const work = Effect.matchEffect(opened, {
-        onFailure: (reason) => append(id, run, { _tag: "failed", reason }),
+        onFailure: ({ message }) => append(id, run, { _tag: "failed", reason: message }),
         onSuccess: (notes) => Effect.flatMap(into ? worktrees!.conversations!.home(place, into, home && branchOf(id)) : Effect.undefined, Effect.fnUntraced(function* (around) {
           // They can change a page, so a plan has none. A builder with a worktree of its own has no port for them.
           run.devtools = !messages || choice.mode === "plan" ? undefined : around?.devtools ?? (home === undefined && !into ? yield* Effect.provideService(devtoolsOf(cwd), FileSystem.FileSystem, files) : undefined)
@@ -1279,10 +1280,10 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
 
     const claim = (run: Run) =>
       Effect.suspend(() => {
-        if (retired) return Effect.fail("The server restarted. Reload the page and try again.")
-        if (run.removed) return Effect.fail("This thread is not on the server any more.")
-        if (run.halting) return Effect.fail("This thread is being stopped. Try again in a moment.")
-        if (run.claimed) return Effect.fail("This thread is already running a turn. Wait for it, or stop it.")
+        if (retired) return Effect.fail(new Refused({ message: "The server restarted. Reload the page and try again." }))
+        if (run.removed) return Effect.fail(new Refused({ message: "This thread is not on the server any more." }))
+        if (run.halting) return Effect.fail(new Refused({ message: "This thread is being stopped. Try again in a moment." }))
+        if (run.claimed) return Effect.fail(new Refused({ message: "This thread is already running a turn. Wait for it, or stop it." }))
         run.claimed = true
         return Effect.void
       })
@@ -1399,7 +1400,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const facts = yield* worktrees!.conversations!.facts(id, conversationIn(entries)!, merges, builders, newest ? survey!.git : undefined)
       if (facts.doubt !== undefined) {
         yield* doubted(run, facts.doubt)
-        return yield* Effect.fail(noAnswer)
+        return yield* new Refused({ message: noAnswer })
       }
       run.doubt = undefined
       const lines = facts.added !== run.facts?.added || facts.removed !== run.facts.removed
@@ -1600,7 +1601,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
     })
     /** Asks git again about each conversation whose commits or files changed, as `edited` counts them. Answers whether
      * line counts changed that `changes` doesn't tell of: they do with most edits, and only the list shows them. */
-    const refresh: (edited: (id: string) => number) => Effect.Effect<boolean, string> = Effect.fnUntraced(function* (edited: (id: string) => number) {
+    const refresh: (edited: (id: string) => number) => Effect.Effect<boolean, Refused> = Effect.fnUntraced(function* (edited: (id: string) => number) {
       editedOf = edited
       const all = yield* conversing
       if (all.length === 0 || worktrees?.conversations === undefined) return false
@@ -1652,36 +1653,36 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
      * fixed that by hand. */
     const merge = Effect.fn("Turns.merge")(function* (id: string, head: string) {
       const run = runs.get(id)
-      if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
+      if (run === undefined) return yield* new Refused({ message: "This thread is not on the server any more." })
       const { entries } = yield* current(run)
       const branch = conversationIn(entries)
-      if (branch === undefined || parentOf(entries) !== undefined || worktrees?.conversations === undefined) return yield* Effect.fail("This thread has no branch of its own to merge.")
+      if (branch === undefined || parentOf(entries) !== undefined || worktrees?.conversations === undefined) return yield* new Refused({ message: "This thread has no branch of its own to merge." })
       const { conversations } = worktrees
       const before = mergingOf(entries)
-      if (before.pending || run.pressed) return yield* Effect.fail("This conversation is already being merged.")
-      if (run.checking) return yield* Effect.fail("This conversation is being checked. Wait for that.")
+      if (before.pending || run.pressed) return yield* new Refused({ message: "This conversation is already being merged." })
+      if (run.checking) return yield* new Refused({ message: "This conversation is being checked. Wait for that." })
       const crew = yield* crewState(id, run)
-      if (crew !== "rests") return yield* Effect.fail(crew === "works" ? "Somebody works on this conversation again. Wait until that is done." : crew === "waits" || crew === "stuck" ? "Not all of the work in this conversation is finished. Ask for that first." : "This conversation asks you something first.")
+      if (crew !== "rests") return yield* new Refused({ message: crew === "works" ? "Somebody works on this conversation again. Wait until that is done." : crew === "waits" || crew === "stuck" ? "Not all of the work in this conversation is finished. Ask for that first." : "This conversation asks you something first." })
       run.pressed = true
       const { behind, facts, job } = yield* Effect.gen(function* () {
         const facts = yield* look(id, run)
-        if (facts.head !== head) return yield* Effect.fail("This conversation has changed since. Look at it again before you merge it.")
-        if (facts.main === undefined) return yield* Effect.fail(noTarget(facts.target))
-        if (!facts.clean) return yield* Effect.fail("This conversation isn't ready to be merged: its worktree has changes that aren't committed. Commit them, or undo them.")
-        if (facts.ahead === 0) return yield* Effect.fail(facts.left.length > 0 ? yield* leftOut(entries, facts) : `All of this conversation is already on ${facts.target}.`)
+        if (facts.head !== head) return yield* new Refused({ message: "This conversation has changed since. Look at it again before you merge it." })
+        if (facts.main === undefined) return yield* new Refused({ message: noTarget(facts.target) })
+        if (!facts.clean) return yield* new Refused({ message: "This conversation isn't ready to be merged: its worktree has changes that aren't committed. Commit them, or undo them." })
+        if (facts.ahead === 0) return yield* new Refused({ message: facts.left.length > 0 ? yield* leftOut(entries, facts) : `All of this conversation is already on ${facts.target}.` })
         const { builders, merge } = yield* gating(run, entries, facts)
         const untested = unmetIn(builders)
-        if (untested) return yield* Effect.fail(gateWords(untested))
+        if (untested) return yield* new Refused({ message: gateWords(untested) })
         const unmet = unmetIn(merge)
-        if (unmet && before.checked?.ok && before.checked.head === facts.head) return yield* Effect.fail(gateWords(unmet))
+        if (unmet && before.checked?.ok && before.checked.head === facts.head) return yield* new Refused({ message: gateWords(unmet) })
         const reason = yield* conversations.away(facts.target)
-        if (reason !== undefined) return yield* Effect.fail(reason)
+        if (reason !== undefined) return yield* new Refused({ message: reason })
         // The checks merge the main branch in its worktree.
         yield* conversations.reopen(id, branch, false)
         const behind = arrivals > 0
         // Before a job that has still to pass, the checks only run again.
         const job = yield* work(id, run, branch, unmet ? undefined : { head, main: facts.main ?? "" })
-        if (Option.isNone(job)) return yield* Effect.fail("This conversation went on meanwhile. Look at it again.")
+        if (Option.isNone(job)) return yield* new Refused({ message: "This conversation went on meanwhile. Look at it again." })
         return { behind, facts, job: job.value }
       }).pipe(
         Effect.ensuring(Effect.sync(() => { run.pressed = false })),
@@ -1692,7 +1693,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       if (behind || !before.checked?.ok || before.checked.head !== head || before.checked.main !== facts.main) return ""
       yield* Effect.timeoutOption(Fiber.await(job), "20 seconds")
       const after = mergingOf((yield* current(run)).entries)
-      if (after.refused !== undefined) return yield* Effect.fail(after.refused)
+      if (after.refused !== undefined) return yield* new Refused({ message: after.refused })
       return after.merges.length > before.merges.length ? after.merges.at(-1)!.commit : ""
     }, Effect.uninterruptible)
 
@@ -1700,11 +1701,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
      * Its branch and its worktree stay. */
     const putAway = Effect.fn("Turns.putAway")(function* (id: string, away: boolean) {
       const run = runs.get(id)
-      if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
+      if (run === undefined) return yield* new Refused({ message: "This thread is not on the server any more." })
       const { entries } = yield* current(run)
-      if (leadOf(entries, id) !== id) return yield* Effect.fail("Only a conversation with a branch of its own can be put away.")
+      if (leadOf(entries, id) !== id) return yield* new Refused({ message: "Only a conversation with a branch of its own can be put away." })
       if (mergingOf(entries).away === away) return
-      if (away && (yield* crewState(id, run)) === "works") return yield* Effect.fail("Somebody works on this conversation. Stop that first.")
+      if (away && (yield* crewState(id, run)) === "works") return yield* new Refused({ message: "Somebody works on this conversation. Stop that first." })
       if (away) yield* calm(id)
       yield* quietly(id, run, { at: 0, event: { _tag: "away", away } })
       if (!away) yield* considerSoon(entries, id)
@@ -1856,7 +1857,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
     const start = Effect.fn("Turns.start")(function* (prompt: string, choice: Choice, jobs?: Jobs) {
       const id = crypto.randomUUID()
       const run = yield* fresh([])
-      if (retired) return yield* Effect.fail("The server restarted. Reload the page and try again.")
+      if (retired) return yield* new Refused({ message: "The server restarted. Reload the page and try again." })
       // Before its first turn, since it can't move later: Claude Code finds a session only from the folder it
       // began in. A restart between the two leaves a folder without work in it.
       const conversation = branches && worktrees?.conversations ? yield* worktrees.conversations.begin(id, prompt) : undefined
@@ -1878,7 +1879,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       return lead !== undefined && runs.has(lead)
     })
     const refuseHelper = (id: string) => Effect.flatMap(helps(id), (helper) =>
-      helper ? Effect.fail("Only its commander gives this thread instructions. Write to the commander instead.") : Effect.void)
+      helper ? Effect.fail(new Refused({ message: "Only its commander gives this thread instructions. Write to the commander instead." })) : Effect.void)
 
     /** A person's follow-up, which may be `about` one of the thread's helpers. While the thread is
      * busy it waits in the log, so a restart keeps it. The agent at work gets it at once, unless it is for `after` the turn, or for
@@ -1889,7 +1890,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       if (run === undefined || run.removed || retired) return yield* follow(id, prompt, choice)
       const log = yield* current(run)
       if (about !== undefined && !(runs.has(about) && log.entries.some(({ event }) => event._tag === "child" && event.thread === about)))
-        return yield* Effect.fail("That helper was deleted. Remove its name to send this to the commander alone.")
+        return yield* new Refused({ message: "That helper was deleted. Remove its name to send this to the commander alone." })
       const queue = Effect.gen(function* () {
         yield* append(id, run, { _tag: "queued", id: crypto.randomUUID(), text: prompt, about, ...(when === "after" && { after: true }), ...(when === "done" && about !== undefined && { done: true }), ...choice })
         yield* deliver(run)
@@ -1900,16 +1901,16 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       })
       if (when === "done" || run.claimed || run.halting || stateOf(log) === "running" || (yield* readyOf(log.entries)).length > 0) return yield* queue
       // Another message can take the thread between that look and this one's turn.
-      return yield* Effect.catch(follow(id, prompt, choice, { hops: 0, about }), (reason) => run.claimed || run.halting ? queue : Effect.fail(reason))
+      return yield* Effect.catch(follow(id, prompt, choice, { hops: 0, about }), (refused) => run.claimed || run.halting ? queue : Effect.fail(refused))
     })
 
     /** A follow-up can recover even when the first CLI never established a session. */
     const follow = Effect.fn("Turns.follow")(function* (id: string, prompt: string, choice: Choice, from?: Omit<Request, "prompt" | "choice">) {
       const run = runs.get(id)
-      if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
+      if (run === undefined) return yield* new Refused({ message: "This thread is not on the server any more." })
       const log = yield* current(run)
-      if (unlanded(log.entries)) return yield* Effect.fail("This thread is already running the checks on its work. Wait for them, or stop them.")
-      if (stateOf(log) === "running") return yield* Effect.fail("This thread is already running a turn. Wait for it, or stop it.")
+      if (unlanded(log.entries)) return yield* new Refused({ message: "This thread is already running the checks on its work. Wait for them, or stop them." })
+      if (stateOf(log) === "running") return yield* new Refused({ message: "This thread is already running a turn. Wait for it, or stop it." })
       yield* begin(id, run, { hops: 0, ...from, prompt, choice })
       return id
     })
@@ -1981,7 +1982,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
     /** Stops thread `id`, and the helpers of a commander with it. */
     const stop = Effect.fn("Turns.stop")(function* (id: string) {
       const run = runs.get(id)
-      if (run === undefined) return yield* Effect.fail("This turn is not on the server any more.")
+      if (run === undefined) return yield* new Refused({ message: "This turn is not on the server any more." })
       const { entries } = yield* current(run)
       // At work, or at rest until an answer comes that would start it again.
       const active = (run: Run, log: Log) => run.claimed === true || run.checking !== undefined || turnState(log) === "running" || isParked(log.entries) || isBack(log.entries) ||
@@ -2015,7 +2016,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
     /** Names thread `id`. The name is an entry of its log, so it survives a restart. */
     const rename = Effect.fn("Turns.rename")(function* (id: string, title: string) {
       const run = runs.get(id)
-      if (run === undefined) return yield* Effect.fail("This thread is not on the server any more.")
+      if (run === undefined) return yield* new Refused({ message: "This thread is not on the server any more." })
       yield* quietly(id, run, { at: 0, event: { _tag: "title", text: title } })
       return title
     })
@@ -2058,7 +2059,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       Match.orElse(() => []),
     )
     const summary = (id: string, run: Run) =>
-      Effect.gen(function* (): Effect.fn.Return<ThreadSummary, string> {
+      Effect.gen(function* (): Effect.fn.Return<ThreadSummary, Refused> {
         const log = yield* current(run)
         const prompts = promptsOf(log.entries)
         const latest = prompts.at(-1)
@@ -2218,7 +2219,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
     })
 
     /** Thread `id` for its own page. */
-    const open = (id: string) => Option.map(find(id), (run) => Effect.gen(function* (): Effect.fn.Return<Omit<OpenThread, "place" | "jobs">, string> {
+    const open = (id: string) => Option.map(find(id), (run) => Effect.gen(function* (): Effect.fn.Return<Omit<OpenThread, "place" | "jobs">, Refused> {
       const { entries } = yield* current(run)
       const prompts = promptsOf(entries)
       const named = new Set([...prompts.flatMap((prompt) => namedIn(readPrompt(prompt))), ...(prompts[0]?.parent ? [prompts[0].parent] : [])])
@@ -2272,7 +2273,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
         const event = lastTurnEntry(entries)?.event
         return event?._tag === "tool" ? [[id, doingNow({ ...event, ...calledOf(event) })] as const] : []
       })
-      return yield* Effect.option(Effect.gen(function* (): Effect.fn.Return<CrewView, string> {
+      return yield* Effect.option(Effect.gen(function* (): Effect.fn.Return<CrewView, Refused> {
         const commander = yield* summary(leadId, lead.value.run)
         const helpers = (yield* Effect.forEach(children, ({ id, run }) => readable(summary(id, run)))).flat().sort((a, b) => (a.created ?? 0) - (b.created ?? 0))
         return { now: yield* Clock.currentTimeMillis, lead: commander, helpers, doing: Object.fromEntries(doing), events: eventsOf(members), plan: planOf(lead.value.entries), report: reportOf(lead.value.entries) }
@@ -2300,24 +2301,24 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       if (sender === undefined || receiver === undefined || !(yield* helps(to))) return
       const halt = haltOf((yield* current(receiver)).entries)
       if (halt === undefined) return
-      if (!job) return yield* Effect.fail("That thread was stopped, so it can't read this. Only its commander can start it again. Go on without it.")
+      if (!job) return yield* new Refused({ message: "That thread was stopped, so it can't read this. Only its commander can start it again. Go on without it." })
       if (isByPerson(halt) && writtenAt((yield* current(sender)).entries) <= halt.at)
-        return yield* Effect.fail("The user stopped this helper. Leave it stopped until they ask for it again, and go on with the work that doesn't need it. " +
-          "If this passes on what the user wrote, keep it and ask them with ask_user whether to start the helper again with it.")
+        return yield* new Refused({ message: "The user stopped this helper. Leave it stopped until they ask for it again, and go on with the work that doesn't need it. " +
+          "If this passes on what the user wrote, keep it and ask them with ask_user whether to start the helper again with it." })
     })
 
     /** Sends `text` from thread `from` to thread `to`, where it arrives as a follow-up, in the
      * mode and on the model `to` last ran with. A person sends a reply as it is; an agent's
      * message is one more hop in a conversation between threads. */
     const send = Effect.fn("Turns.send")(function* (from: string, to: string, text: string, by: "person" | "agent" = "person", needsReply = false, passesOn?: ReadonlyArray<number>) {
-      if (from === to) return yield* Effect.fail("A thread can't send a message to itself.")
+      if (from === to) return yield* new Refused({ message: "A thread can't send a message to itself." })
       // An agent can pass on what it just read a moment before its CLI's word of that is in the log.
       const box = runs.get(from)?.mail?.box
       if (by === "agent" && box) yield* current(runs.get(from)!).pipe(
         Effect.repeat({ until: ({ entries }) => !queuedOf(entries).some(({ id, about }) => about === to && box.isPosted(id)), schedule: Schedule.spaced("10 millis") }),
         Effect.timeoutOption("500 millis"))
       const summaryOf = (id: string) =>
-        Option.getOrElse(get(id), () => Effect.fail("That thread is not on the server any more."))
+        Option.getOrElse(get(id), () => Effect.fail(new Refused({ message: "That thread is not on the server any more." })))
       const sender = yield* summaryOf(from)
       const receiver = yield* summaryOf(to)
       const { entries: before } = yield* current(runs.get(to)!)
@@ -2330,11 +2331,11 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const answers = needsReply ? undefined : question
       // The limit was counted for the question, so its answer still goes through. A question back doesn't.
       if (by === "agent" && !job && sent >= maxHops && answers === undefined)
-        return yield* Effect.fail(
-          `This conversation has already passed ${maxHops} messages between threads. ` + (question === undefined
+        return yield* new Refused({
+          message: `This conversation has already passed ${maxHops} messages between threads. ` + (question === undefined
             ? "Tell the user what you need instead; they can carry it on."
             : "You can still answer what that thread asked you: send this again with needs_reply false."),
-        )
+        })
       const hops = by === "person" ? 0 : job ? sent : sent + 1
       // What another thread has a helper do is part of its crew's work too.
       const parent = job ? from : by === "agent" && receiver.parent !== undefined && runs.has(receiver.parent) ? receiver.parent : undefined
@@ -2377,8 +2378,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const thenWait = "The answer arrives as your next prompt. Finish what doesn't depend on it, then end your turn. Don't wait or poll."
       if (by === "agent") yield* refuseStopped(from, to, job)
       if (!same && (passesOn === undefined ? open.length > 1 && !isWhole(open, text) : passesOn.some((number) => abouts[number - 1] === undefined)))
-        return yield* Effect.fail("Not sent yet. This text isn't in the user's own words, so say which of their messages about this helper it passes on. Send it again with passes_on set to the numbers of those, or to [] if it passes on none of them:\n" +
-          abouts.flatMap((about, index) => passesOn || open.some(({ turn, id }) => turn === about.turn && id === about.id) ? [`${index + 1}. ${about.text}`] : []).join("\n"))
+        return yield* new Refused({ message: "Not sent yet. This text isn't in the user's own words, so say which of their messages about this helper it passes on. Send it again with passes_on set to the numbers of those, or to [] if it passes on none of them:\n" +
+          abouts.flatMap((about, index) => passesOn || open.some(({ turn, id }) => turn === about.turn && id === about.id) ? [`${index + 1}. ${about.text}`] : []).join("\n") })
       if (job && lines) yield* refuseGate(runs.get(from)!, (yield* current(runs.get(from)!)).entries, jobOf(briefOf(before)).id)
       const inbox = runs.get(to)?.inbox
       if (by === "agent" && inbox) {
@@ -2400,7 +2401,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
 
     /** The thread whose running turn holds `token`. */
     const caller = (token: string) =>
-      Effect.mapError(Effect.fromNullishOr(tokens.get(token)), () => "This turn has ended, so it can't reach other threads.")
+      Effect.mapError(Effect.fromNullishOr(tokens.get(token)), () => new Refused({ message: "This turn has ended, so it can't reach other threads." }))
 
     /** What the agent of a running turn, holding `token`, sends to thread `to`. */
     const message = Effect.fn("Turns.message")(function* (token: string, to: string, text: string, needsReply = false, passesOn?: ReadonlyArray<number>) {
@@ -2417,18 +2418,18 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const run = runs.get(from)!
       const { entries } = yield* current(run)
       const asked = promptsOf(entries).at(-1)!
-      if (asked.mode === "plan") return yield* Effect.fail("This thread is in Plan mode, so it can't create threads. Ask the user to continue in Build mode.")
-      if (parentOf(entries)) return yield* Effect.fail("A thread created by another thread can't create its own. Say in your reply what else is needed.")
+      if (asked.mode === "plan") return yield* new Refused({ message: "This thread is in Plan mode, so it can't create threads. Ask the user to continue in Build mode." })
+      if (parentOf(entries)) return yield* new Refused({ message: "A thread created by another thread can't create its own. Say in your reply what else is needed." })
       const plan = planOf(entries)
       if (step !== undefined && plan[step - 1] === undefined)
-        return yield* Effect.fail(plan.length ? `Your plan has steps 1 to ${plan.length}, not ${step}. Name one of those, or set the plan again with set_plan.` : "You have no plan yet, so there is no step to name. Call set_plan first, or leave step out.")
+        return yield* new Refused({ message: plan.length ? `Your plan has steps 1 to ${plan.length}, not ${step}. Name one of those, or set the plan again with set_plan.` : "You have no plan yet, so there is no step to name. Call set_plan first, or leave step out." })
       const jobs = yield* settleCrew(from, entries)
       const job = jobs.find(({ id }) => id === jobId)
       if (!job?.on) {
         const on = jobs.filter(({ on }) => on)
-        return yield* Effect.fail((job ? `The user has turned off the job "${job.id}" in this crew.` : `This crew has no job "${jobId}".`) +
+        return yield* new Refused({ message: (job ? `The user has turned off the job "${job.id}" in this crew.` : `This crew has no job "${jobId}".`) +
           (on.length ? ` Those that are on: ${on.map(({ id, name }) => `"${id}" (${name})`).join(", ")}.` : " No job is on.") +
-          " Don't give the work to a helper of another job instead: do it yourself, or leave it out and say so.")
+          " Don't give the work to a helper of another job instead: do it yourself, or leave it out and say so." })
       }
       yield* refuseGate(run, entries, job.id)
       const [testsOnly, own] = [job.may === "read", isOwn(job.id)]
@@ -2440,11 +2441,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const isGone = (model: Model) => isAway(model, { providers: { claude: true, codex: true }, plans: plansNow })
       const planOfModel = (model: Model) => `the user's ${planNames[providerOf(model)]} plan isn't connected`
       const gone = job.runs && isGone(job.runs.model) ? job.runs.model : undefined
-      if (gone !== undefined && !mayDecide(job.id)) return yield* Effect.fail(
-        `This was not started: the user set ${gone} for the job ${job.name}, and ${planOfModel(gone)}. Only the user picks a model for this job. Call ask_user now: they can pick another one for ${job.name} in Crew, or connect that plan again. Start it after they have.`)
+      if (gone !== undefined && !mayDecide(job.id)) return yield* new Refused({
+        message: `This was not started: the user set ${gone} for the job ${job.name}, and ${planOfModel(gone)}. Only the user picks a model for this job. Call ask_user now: they can pick another one for ${job.name} in Crew, or connect that plan again. Start it after they have.`,
+      })
       const set = gone === undefined ? job.runs : undefined
       const runsOn = set ?? { model: model ?? asked.model, effort: effort ?? asked.effort ?? defaultEffort }
-      if (isGone(runsOn.model)) return yield* Effect.fail(`This was not started: ${planOfModel(runsOn.model)}, so nothing runs on ${pinnedModel(runsOn.model)}. Name a model of the other plan, or ask the user with ask_user to connect it again.`)
+      if (isGone(runsOn.model)) return yield* new Refused({ message: `This was not started: ${planOfModel(runsOn.model)}, so nothing runs on ${pinnedModel(runsOn.model)}. Name a model of the other plan, or ask the user with ask_user to connect it again.` })
       const id = crypto.randomUUID()
       // Only builders need one: a thread that just reads works from the main checkout. In a conversation with a branch of its
       // own, all share the worktree of that.
@@ -2478,25 +2480,25 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const id = yield* caller(token)
       const run = runs.get(id)!
       const { entries } = yield* current(run)
-      if (yield* helps(id)) return yield* Effect.fail("Only the thread that gave you this job can do that. Say what you need in your final reply.")
+      if (yield* helps(id)) return yield* new Refused({ message: "Only the thread that gave you this job can do that. Say what you need in your final reply." })
       return { id, run, entries }
     })
     /** Helper `thread` of the running turn that holds `token`. */
     const helperOf = Effect.fnUntraced(function* (token: string, thread: string) {
       const lead = yield* commander(token)
       const helper = (yield* childrenOf(lead.entries)).find(({ id }) => id === thread)
-      return helper ?? (yield* Effect.fail("You didn't create a thread with that ID. list_threads names those that exist."))
+      return helper ?? (yield* new Refused({ message: "You didn't create a thread with that ID. list_threads names those that exist." }))
     })
 
     /** Sets the plan of the running turn's thread. */
     const setPlan = Effect.fn("Turns.setPlan")(function* (token: string, steps: ReadonlyArray<PlanStep>) {
       const { id, run } = yield* commander(token)
-      if (steps.some(({ title }) => title.trim() === "")) return yield* Effect.fail("Each step needs a title. The plan wasn't changed.")
+      if (steps.some(({ title }) => title.trim() === "")) return yield* new Refused({ message: "Each step needs a title. The plan wasn't changed." })
       const wrong = steps.findIndex(({ based_on }, index) => based_on.some((step) => !Number.isInteger(step) || step < 1 || step > index))
-      if (wrong >= 0) return yield* Effect.fail(`Step ${wrong + 1} can only be based on steps before it, counted from 1. Put the steps in the order in which they can be done. The plan wasn't changed.`)
+      if (wrong >= 0) return yield* new Refused({ message: `Step ${wrong + 1} can only be based on steps before it, counted from 1. Put the steps in the order in which they can be done. The plan wasn't changed.` })
       const titles = steps.map(({ title }) => sameStep(title))
       const twice = titles.findIndex((title, index) => titles.indexOf(title) !== index)
-      if (twice >= 0) return yield* Effect.fail(`Two steps are called "${steps[twice]!.title}". Give each a title of its own. The plan wasn't changed.`)
+      if (twice >= 0) return yield* new Refused({ message: `Two steps are called "${steps[twice]!.title}". Give each a title of its own. The plan wasn't changed.` })
       const entries = yield* append(id, run, { _tag: "plan", steps })
       yield* changed
       const lost = (yield* childrenOf(entries)).flatMap(({ log }) => {
@@ -2510,8 +2512,8 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
     /** Keeps the report of the running turn's thread on its crew. */
     const report = Effect.fn("Turns.report")(function* (token: string, text: string) {
       const { id, run, entries } = yield* commander(token)
-      if ((yield* childrenOf(entries)).length === 0) return yield* Effect.fail("You have no helpers, so there is no report to show. Say this in your reply.")
-      if (text.trim() === "") return yield* Effect.fail("This report is empty. The user still sees your last one.")
+      if ((yield* childrenOf(entries)).length === 0) return yield* new Refused({ message: "You have no helpers, so there is no report to show. Say this in your reply." })
+      if (text.trim() === "") return yield* new Refused({ message: "This report is empty. The user still sees your last one." })
       yield* append(id, run, { _tag: "report", text })
       yield* changed
       return "The user sees this report above your crew now."
@@ -2522,7 +2524,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const id = yield* caller(token)
       const run = runs.get(id)!
       const goals = goalsOf((yield* current(run)).entries) ?? []
-      if (goals[goal - 1] === undefined) return yield* Effect.fail(goals.length ? `Your goals are numbered 1 to ${goals.length}.` : "You were given no goals to mark. Say in your final reply what you reached.")
+      if (goals[goal - 1] === undefined) return yield* new Refused({ message: goals.length ? `Your goals are numbered 1 to ${goals.length}.` : "You were given no goals to mark. Say in your final reply what you reached." })
       // An agent can mark several at once, so only the log after this one says what is left.
       const after = yield* append(id, run, { _tag: "goal", goal, done: true })
       yield* changed
@@ -2536,7 +2538,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const run = runs.get(id)!
       const { entries } = yield* current(run)
       const begun = entries.findLast(({ event }) => event._tag === "begun" || event._tag === "prompt")?.event
-      if (!onlyReads(briefOf(entries)) || begun?._tag !== "begun") return yield* Effect.fail("Only a helper that tests or reviews says this, in a turn that has the worktree. Say in your final reply what you found.")
+      if (!onlyReads(briefOf(entries)) || begun?._tag !== "begun") return yield* new Refused({ message: "Only a helper that tests or reviews says this, in a turn that has the worktree. Say in your final reply what you found." })
       yield* append(id, run, { _tag: "verdict", ok, text, head: begun.head })
       yield* changed
       return `Kept: it ${ok ? "passes" : "does not pass"}. Your commander gets this with your final reply.`
@@ -2546,7 +2548,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
     const reopenGoal = Effect.fn("Turns.reopenGoal")(function* (token: string, thread: string, goal: number) {
       const { id, run, log } = yield* helperOf(token, thread)
       const found = goalsOf(log.entries)?.[goal - 1]
-      if (found?.done === undefined) return yield* Effect.fail("That helper has no such goal marked as done.")
+      if (found?.done === undefined) return yield* new Refused({ message: "That helper has no such goal marked as done." })
       yield* append(id, run, { _tag: "goal", goal, done: false })
       yield* changed
       return `Goal ${goal} counts as not done. The helper doesn't know that: tell it with send_message what is missing.`
@@ -2556,7 +2558,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
      * reads next. */
     const stopHelper = Effect.fn("Turns.stopHelper")(function* (token: string, thread: string) {
       const { id, run, log } = yield* helperOf(token, thread)
-      if (stateOf(log) !== "running" && !isParked(log.entries)) return yield* Effect.fail("That helper isn't working now. send_message starts its next turn.")
+      if (stateOf(log) !== "running" && !isParked(log.entries)) return yield* new Refused({ message: "That helper isn't working now. send_message starts its next turn." })
       const { mode, model, effort } = promptsOf(log.entries).at(-1)!
       const merging = unlanded(log.entries)
       const waited = isWaiting(log.entries)
@@ -2584,12 +2586,12 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const cut = cutOf(entries)
       const asked = cut?.prompt ?? promptsOf(entries).at(-1)!
       const out = yield* heldBy(asked)
-      if (run.claimed && !waits) return yield* Effect.fail("That helper is at work now, so its model stays. Call stop_helper for it first if the user wants that.")
+      if (run.claimed && !waits) return yield* new Refused({ message: "That helper is at work now, so its model stays. Call stop_helper for it first if the user wants that." })
       if (!(waits ? out !== undefined || isGone(asked.model) : cut !== undefined || (stateOf({ entries, over: true }) === "failed" && isGone(asked.model))))
-        return yield* Effect.fail("That helper doesn't wait for a plan, so its model stays. send_message gives it more work.")
+        return yield* new Refused({ message: "That helper doesn't wait for a plan, so its model stays. send_message gives it more work." })
       const since = Math.max(entries.findLast(({ event }) => event._tag === "prompt")?.began ?? 0, cut?.at ?? 0)
-      if (writtenAt(lead.entries) <= since) return yield* Effect.fail("Not yet: the user decides this, and they haven't written since. Ask them with ask_user whether to wait or which model to use. Their answer arrives as your next prompt.")
-      if (isGone(model)) return yield* Effect.fail(`The user's ${planNames[providerOf(model)]} plan isn't connected, so nothing runs on ${pinnedModel(model)}. Ask them for another model.`)
+      if (writtenAt(lead.entries) <= since) return yield* new Refused({ message: "Not yet: the user decides this, and they haven't written since. Ask them with ask_user whether to wait or which model to use. Their answer arrives as your next prompt." })
+      if (isGone(model)) return yield* new Refused({ message: `The user's ${planNames[providerOf(model)]} plan isn't connected, so nothing runs on ${pinnedModel(model)}. Ask them for another model.` })
       const unread = run.unread = run.inbox?.splice(0) ?? []
       const again = Effect.suspend(() => begin(id, run, { ...resumption(asked, { model: pinnedModel(model), ...(effort && { effort }) }), hops: lead.run.hops ?? 0, parent: lead.id }))
       yield* (waits ? Effect.andThen(halt(id, run, "commander"), again) : again).pipe(
@@ -2599,22 +2601,22 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
 
     /** Takes the work of a helper of the running turn's thread back out of the conversation's worktree, so that the next
      * one in the line can start. */
-    const setAside: (token: string, thread: string) => Effect.Effect<string, string> = Effect.fn("Turns.setAside")(function* (token: string, thread: string) {
+    const setAside: (token: string, thread: string) => Effect.Effect<string, Refused> = Effect.fn("Turns.setAside")(function* (token: string, thread: string) {
       const { id, run, log } = yield* helperOf(token, thread)
       const lead = yield* caller(token)
       const into = intoOf(log.entries)
       const name = nameOf(log.entries)
-      if (into === undefined || !isShared(log.entries) || worktrees?.conversations === undefined) return yield* Effect.fail("That helper has a worktree of its own, so nothing waits for it. What isn't merged stays on its branch.")
-      if (onlyReads(briefOf(log.entries))) return yield* Effect.fail("That helper only reads and runs, so it has no work to set aside. Look at the files yourself.")
+      if (into === undefined || !isShared(log.entries) || worktrees?.conversations === undefined) return yield* new Refused({ message: "That helper has a worktree of its own, so nothing waits for it. What isn't merged stays on its branch." })
+      if (onlyReads(briefOf(log.entries))) return yield* new Refused({ message: "That helper only reads and runs, so it has no work to set aside. Look at the files yourself." })
       const done = yield* inLining(lead)(Effect.uninterruptible(Effect.gen(function* () {
         const { works, stuck } = yield* lineOf((yield* current(runs.get(lead)!)).entries)
         const { entries } = yield* current(run)
-        if (works?.id === id || run.claimed || run.halting) return yield* Effect.fail(`"${name}" works or waits in the line now. Call stop_helper for it first.`)
-        if (works) return yield* Effect.fail(`"${nameOf(works.log.entries)}" works in the worktree now. Wait for its result, then try again.`)
+        if (works?.id === id || run.claimed || run.halting) return yield* new Refused({ message: `"${name}" works or waits in the line now. Call stop_helper for it first.` })
+        if (works) return yield* new Refused({ message: `"${nameOf(works.log.entries)}" works in the worktree now. Wait for its result, then try again.` })
         const { wrong } = yield* worktrees.conversations!.spot(into.lead, into.branch)
-        if (stuck?.id !== id && wrong !== undefined) return yield* Effect.fail(`Not now, because your worktree isn't ready: ${wrong}. Put that right first, or it would be taken for work of "${name}".`)
+        if (stuck?.id !== id && wrong !== undefined) return yield* new Refused({ message: `Not now, because your worktree isn't ready: ${wrong}. Put that right first, or it would be taken for work of "${name}".` })
         const ranges = rangesOf(entries)
-        if (stuck?.id !== id && ranges.length === 0) return yield* Effect.fail(`"${name}" has no work in this conversation to set aside.`)
+        if (stuck?.id !== id && ranges.length === 0) return yield* new Refused({ message: `"${name}" has no work in this conversation to set aside.` })
         const made = yield* worktrees.conversations!.setAside(into.lead, into.branch, ranges, name)
         yield* append(id, run, { _tag: "aside", ...(made && { commit: made.commit }) })
         yield* changed
@@ -2638,7 +2640,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
     /** Calls `tool` of the DevTools of the dev server of the running turn that holds `token`, or lists their tools. */
     const devtools = Effect.fn("Turns.devtools")(function* (token: string, tool?: string, input?: Readonly<Record<string, unknown>>) {
       const url = runs.get(yield* caller(token))!.devtools
-      return yield* url === undefined ? Effect.fail("This turn has no DevTools.") : askDevtools(url, tool, input)
+      return yield* url === undefined ? Effect.fail(new Refused({ message: "This turn has no DevTools." })) : askDevtools(url, tool, input)
     })
 
     /** Lets the running turn that holds `token` run `command`, or holds it back and asks the user,
@@ -2648,13 +2650,13 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
       const run = runs.get(id)!
       const git = movesFiles(command)
       const locked = git && (yield* lockedFor(id, (yield* current(run)).entries, git === "mends"))
-      if (locked) return yield* Effect.fail("Adeptus Code did not run this. " + locked)
+      if (locked) return yield* new Refused({ message: "Adeptus Code did not run this. " + locked })
       const first = promptsOf((yield* current(run)).entries)[0]
       const main = first?.conversation === undefined || worktrees?.conversations === undefined ? {} : yield* Effect.gen(function* () {
         const { cwd: own, root, target } = yield* worktrees.conversations!.home(first.worktree ? id : first.parent ?? id, { lead: first.parent ?? id, branch: first.conversation! })
         return mainRiskOf(command, { cwd: cwd ?? own, own, root, worktrees: join(root, worktreesDir), target, branch: first.worktree ? branchOf(id) : first.conversation! })
       })
-      if (main.refused !== undefined) return yield* Effect.fail("Adeptus Code did not run this. " + main.refused)
+      if (main.refused !== undefined) return yield* new Refused({ message: "Adeptus Code did not run this. " + main.refused })
       const question = riskOf(command) ?? main.asked
       if (question === undefined) return
       if (run.approved?.trim() === command.trim()) {
@@ -2662,22 +2664,22 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
         return
       }
       const { entries } = yield* current(run)
-      if (promptsOf(entries).at(-1)?.mode === "plan") return yield* Effect.fail("Adeptus Code did not run this. " + question + " This turn only plans.")
+      if (promptsOf(entries).at(-1)?.mode === "plan") return yield* new Refused({ message: "Adeptus Code did not run this. " + question + " This turn only plans." })
       // The inbox shows one request for each thread, and the user hasn't seen to the first one yet.
       const open = askOf(entries)
-      if (open !== undefined) return yield* Effect.fail(
-        `Adeptus Code did not run this. ${question} It needs the user's approval, but it was NOT added to their inbox, because ` +
+      if (open !== undefined) return yield* new Refused({
+        message: `Adeptus Code did not run this. ${question} It needs the user's approval, but it was NOT added to their inbox, because ` +
         (open.command === undefined ? "a question of yours" : open.command === command ? "this same command" : "another command of yours") +
         " already waits there. Don't run it another way. Say in your final reply that this one is still to be approved, then end your turn. Once they have answered, run it again to ask for it.",
-      )
+      })
       yield* append(id, run, { _tag: "ask", question, command, recommended: "Yes, run it once", others: ["No, don't run it"] })
       yield* changed
-      return yield* Effect.fail(
-        `Adeptus Code did not run this. ${question} It needs the user's approval, and the request is now in their inbox. ` +
+      return yield* new Refused({
+        message: `Adeptus Code did not run this. ${question} It needs the user's approval, and the request is now in their inbox. ` +
         "Don't run it another way, give it to another thread or ask again. Finish what doesn't depend on it, say in your final reply that it waits for them to approve it in their inbox, then end your turn. " +
         // Told that a reply in the thread doesn't approve it, Codex took the approval for such a reply.
         `If they approve it, your next prompt starts with "${approvedPrompt}" Then run exactly this command, once. This server checks the approval again as it runs.`,
-      )
+      })
     }, Semaphore.withPermit(asking))
 
     /** Lets the running turn that holds `token` change files with its editing tools, unless it is a commander whose
@@ -2700,19 +2702,19 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
         yield* append(id, run, { _tag: "tool", id: step, name: "Edit", detail: paths.map(short).join(", ") || "files", input: "" })
         yield* append(id, run, { _tag: "tool-done", id: step, ok: false, output: refused })
       }
-      return yield* Effect.fail(refused)
+      return yield* new Refused({ message: refused })
     })
 
     /** Answers the question thread `id` asked, or, with no question, tells a failed thread how to go
      * on. Refuses once that is settled, say from another tab. */
     const answer = Effect.fn("Turns.answer")(function* (id: string, question: string, text: string, command = "") {
-      const thread = yield* Option.getOrElse(get(id), () => Effect.fail("This thread is not on the server any more."))
+      const thread = yield* Option.getOrElse(get(id), () => Effect.fail(new Refused({ message: "This thread is not on the server any more." })))
       // A form sends each line break as "\r\n", whatever the agent wrote.
       const lines = (text: string) => text.replace(/\r\n?/g, "\n")
       const held = thread.ask?.command
       if (question === "") yield* refuseHelper(id)
       if (lines(thread.ask?.question ?? "") !== lines(question) || lines(held ?? "") !== lines(command) || (question === "" && thread.state !== "failed"))
-        return yield* Effect.fail("This was already answered. Open the thread to see where it stands.")
+        return yield* new Refused({ message: "This was already answered. Open the thread to see where it stands." })
       const choice = { mode: thread.mode, model: thread.model, effort: thread.effort ?? defaultEffort }
       if (held === undefined) return yield* follow(id, text, choice)
       // A helper goes on with its job, so what comes of it still returns to its lead.
@@ -2729,9 +2731,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
      * one is given. Refuses once a later turn has started, say from another tab. */
     const retry = Effect.fn("Turns.retry")(function* (id: string, turns: number, choice: Partial<Pick<Choice, "model" | "effort">>) {
       yield* refuseHelper(id)
-      const thread = yield* Option.getOrElse(get(id), () => Effect.fail("This thread is not on the server any more."))
+      const thread = yield* Option.getOrElse(get(id), () => Effect.fail(new Refused({ message: "This thread is not on the server any more." })))
       const trouble = troubleOf({ ...thread, inactive: false })
-      if (thread.turns !== turns || (trouble !== "failed" && trouble !== "held")) return yield* Effect.fail("This thread has gone on since. Look at where it stands.")
+      if (thread.turns !== turns || (trouble !== "failed" && trouble !== "held")) return yield* new Refused({ message: "This thread has gone on since. Look at where it stands." })
       const how = { mode: thread.mode, model: choice.model ?? thread.model, effort: choice.effort ?? thread.effort ?? defaultEffort }
       if (trouble === "failed") return yield* follow(id, "Try again from where you stopped.", how)
       // The agent is told why its work was held back before this.
@@ -2752,7 +2754,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
     /** Sends the newest reply of thread `from` to thread `to`. */
     const forward = Effect.fn("Turns.forward")(function* (from: string, to: string) {
       const run = runs.get(from)
-      if (run === undefined) return yield* Effect.fail("That thread is not on the server any more.")
+      if (run === undefined) return yield* new Refused({ message: "That thread is not on the server any more." })
       yield* refuseHelper(to)
       const log = yield* SubscriptionRef.get(yield* run.log)
       // Only a finished reply: one still being written, or cut short by Stop, is half a message.
@@ -2761,9 +2763,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
         Match.when("done", () => Option.none<string>()),
         Match.orElse(() => Option.some("This thread's last turn didn't finish, so it has no reply to send.")),
       )
-      if (Option.isSome(refusal)) return yield* Effect.fail(refusal.value)
+      if (Option.isSome(refusal)) return yield* new Refused({ message: refusal.value })
       const text = lastReply(log)
-      if (text === "") return yield* Effect.fail("This thread has no reply to send yet.")
+      if (text === "") return yield* new Refused({ message: "This thread has no reply to send yet." })
       return yield* send(from, to, text)
     })
 
@@ -2841,7 +2843,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, plans 
 
     // Until these services end. What comes after that waits in the domain for the next ones.
     yield* Effect.forkIn(post.empty((news) => news._tag === "Usual" ? changed
-      : Effect.tapError(hearCrew(news.thread, news.jobs), (reason) => Effect.logWarning(`Thread ${news.thread} has no copy of its crew's new jobs yet: ${reason}`))), scope)
+      : Effect.tapError(hearCrew(news.thread, news.jobs), ({ message }) => Effect.logWarning(`Thread ${news.thread} has no copy of its crew's new jobs yet: ${message}`))), scope)
 
     return { resume, start, create, reply, read, soFar, call, stop, rename, remove, send, forward, message, setPlan, report, goalDone, devtools, verdict, reopenGoal, stopHelper, setAside, changeModel, limits: limitsNow, ask, guard, guardEdit, answer, retry, merge, putAway, closeTabs, knowCrew, crewIn, refresh, others, list, older, merges, get, pulses, acts, open, crew, touch: changed, version: SubscriptionRef.get(version), changes, over: Deferred.await(over), whileIdle }
   })

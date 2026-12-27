@@ -16,6 +16,7 @@ import { checkout, fakeThreads, thread } from "./testing/threads.fake"
 import { dropJob, keepCrew, saveJob, setJob, Thread, Workspace, type CrewEvent, type Jobs, type Passed, type Pulse, type ThreadSummary } from "./model/threads"
 import { Log, readOn, unread, type Entry, type TurnEvent } from "./model/turn"
 import { WorkingTree } from "./server/git/tree.server"
+import { Refused } from "./server/refused.server"
 import actions from "./server/turns/turn.actions.server"
 import { Turns } from "./server/turns/turns.server"
 
@@ -243,7 +244,7 @@ it.effect("merges a conversation and puts it away and back, from whichever page 
       services: Layer.mergeAll(
         fakeThreads(),
         Layer.mock(Turns, {
-          merge: (id, head) => head === "old" ? Effect.fail("It has changed since.") : Effect.sync(() => { asked.push(["merge", id, head]); return "abc1234" }),
+          merge: (id, head) => head === "old" ? Effect.fail(new Refused({ message: "It has changed since." })) : Effect.sync(() => { asked.push(["merge", id, head]); return "abc1234" }),
           putAway: (id, away) => Effect.sync(() => void asked.push(["putAway", id, away])),
           closeTabs: (ids, to) => Effect.sync(() => void asked.push(["closeTabs", ...ids, to])),
           read: Option.none, soFar: Option.none, get: Option.none, open: Option.none,

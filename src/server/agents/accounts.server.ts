@@ -5,6 +5,7 @@ import { createInterface } from "node:readline"
 import { Clock, Context, type Duration, Effect, Fiber, FiberMap, Layer, Option, Schema, Struct, SubscriptionRef } from "effect"
 import { agentProcess } from "./agent.server"
 import type { Account, Provider } from "../../model/threads"
+import { Refused } from "../refused.server"
 
 // Signing in runs each agent's own official login, which keeps its own credentials. This server
 // passes on the link and the code, and never sees a password or a token.
@@ -185,7 +186,7 @@ export const makeAccounts = ({ commands, fresh = 60_000, patience = "15 seconds"
 
     /** Starts the official login of `provider`, replacing one that is still open. */
     const connect = Effect.fn("Accounts.connect")(function* (provider: Provider) {
-      if (!commands && !installed(provider)) return yield* Effect.fail(`${provider === "claude" ? "Claude Code" : "Codex"} is not installed on this computer.`)
+      if (!commands && !installed(provider)) return yield* new Refused({ message: `${provider === "claude" ? "Claude Code" : "Codex"} is not installed on this computer.` })
       yield* FiberMap.remove(running, provider)
       yield* show(provider, { state: "connecting" })
       yield* FiberMap.run(running, provider, login(provider))
@@ -194,7 +195,7 @@ export const makeAccounts = ({ commands, fresh = 60_000, patience = "15 seconds"
     /** Gives Claude Code the code its sign-in page showed. */
     const finish = Effect.fn("Accounts.finish")(function* (code: string) {
       const child = children.get("claude")
-      if (child === undefined) return yield* Effect.fail("This sign-in is no longer open. Start it again.")
+      if (child === undefined) return yield* new Refused({ message: "This sign-in is no longer open. Start it again." })
       const { claude } = yield* SubscriptionRef.get(logins)
       if (claude) yield* show("claude", { ...claude, error: undefined })
       yield* Effect.sync(() => child.stdin!.write(code + "\n"))

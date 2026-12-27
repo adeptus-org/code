@@ -13,12 +13,18 @@ import { shell } from "../../screens/shell/shell"
 import { threadPage } from "../../screens/thread/thread"
 import { Accounts } from "../agents/accounts.server"
 import { WorkingTree } from "../git/tree.server"
+import type { Refused } from "../refused.server"
 import { CommitRefused, dropJob, keepCrew, saveJob, setJob, type Jobs } from "../../model/threads"
 import type { Choice } from "../../model/turn"
 import { Turns } from "./turns.server"
 
+/** A refusal, as the words of it that the page shows. */
+const says = Effect.mapError(({ message }: { readonly message: string }) => message)
+const withTurns = <A, R>(ask: (turns: Turns["Service"]) => Effect.Effect<A, Refused, R>) => says(Effect.flatMap(Turns, ask))
+const withAccounts = <A, R>(ask: (accounts: Accounts["Service"]) => Effect.Effect<A, Refused, R>) => says(Effect.flatMap(Accounts, ask))
+
 const start = ({ input: { prompt, crew, ...choice } }: { readonly input: { readonly prompt: string; readonly crew?: Jobs | undefined } & Choice }) =>
-  Effect.flatMap(Turns, (turns) => turns.start(prompt, choice, crew))
+  withTurns((turns) => turns.start(prompt, choice, crew))
 // After a turn starts, the browser moves to its thread's page, with or without JavaScript.
 const toThread = { start: { redirect: (id: string) => app.href(threadPage, { id }) } }
 
@@ -30,37 +36,36 @@ const person = <A, E, R>(ask: (person: Context.Service.Shape<typeof PersonApi.Cl
     Effect.catchIf((error) => error instanceof Domain.ConsistencyTimeout, () => Effect.void),
     Effect.catchIf((error) => error instanceof Domain.CommandIdReused || error instanceof RpcClientError, Effect.die),
   )
-const says = Effect.mapError(({ message }: { readonly message: string }) => message)
 
 const crewOf = (id: string) => app.href(threadPage, { id }, { search: { panel: "crew" } })
 
 export default [
   ...ServerActions.forPage(newThread, { start, keepJobs: ({ input }) => person(({ KeepJobs }) => KeepJobs({ jobs: input.crew })) }, toThread),
   ...ServerActions.forPage(connectPage, {
-    connect: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.connect(input.provider)),
-    finish: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.finish(input.code)),
-    cancel: ({ input }) => Effect.flatMap(Accounts, (accounts) => accounts.cancel(input.provider)),
+    connect: ({ input }) => withAccounts((accounts) => accounts.connect(input.provider)),
+    finish: ({ input }) => withAccounts((accounts) => accounts.finish(input.code)),
+    cancel: ({ input }) => withAccounts((accounts) => accounts.cancel(input.provider)),
   }),
   ...ServerActions.forPage(inboxPage, {
-    answer: ({ input }) => Effect.flatMap(Turns, (turns) => turns.answer(input.thread, input.question, input.prompt, input.command)),
+    answer: ({ input }) => withTurns((turns) => turns.answer(input.thread, input.question, input.prompt, input.command)),
   }),
   // The thread page builds its actions in a callback, for the rename's optimistic title, so
   // each is bound to its contract by name.
   // A follow-up stays on the page it was sent from, so a thread open beside stays open.
   ServerActions.bind(threadPage, "reply", reply, ({ input: { prompt, about, when, ...choice }, params }) =>
-    Effect.flatMap(Turns, (turns) => turns.reply(params.id, prompt, choice, about, when))),
+    withTurns((turns) => turns.reply(params.id, prompt, choice, about, when))),
   ServerActions.bind(threadPage, "replyBeside", replyBeside, ({ input: { thread, prompt, about, when, ...choice } }) =>
-    Effect.flatMap(Turns, (turns) => turns.reply(thread, prompt, choice, about, when))),
-  ServerActions.bind(threadPage, "stopBeside", stopBeside, ({ input }) => Effect.flatMap(Turns, (turns) => turns.stop(input.thread)), { fields: ["thread", "turns"] }),
+    withTurns((turns) => turns.reply(thread, prompt, choice, about, when))),
+  ServerActions.bind(threadPage, "stopBeside", stopBeside, ({ input }) => withTurns((turns) => turns.stop(input.thread)), { fields: ["thread", "turns"] }),
   ServerActions.bind(threadPage, "answer", answer, ({ input }) =>
-    Effect.flatMap(Turns, (turns) => turns.answer(input.thread, input.question, input.prompt, input.command)), { fields: ["thread", "at"] }),
+    withTurns((turns) => turns.answer(input.thread, input.question, input.prompt, input.command)), { fields: ["thread", "at"] }),
   ServerActions.bind(threadPage, "retry", retry, ({ input: { thread, turns: turn, ...choice } }) =>
-    Effect.flatMap(Turns, (turns) => turns.retry(thread, turn, choice)), { fields: ["thread", "turns"] }),
+    withTurns((turns) => turns.retry(thread, turn, choice)), { fields: ["thread", "turns"] }),
   // Either pane's reply, sent to the other thread as its next follow-up.
-  ServerActions.bind(threadPage, "sendBeside", sendBeside, ({ input }) => Effect.flatMap(Turns, (turns) => turns.forward(input.from, input.to))),
-  ServerActions.bind(threadPage, "sendBack", sendBack, ({ input }) => Effect.flatMap(Turns, (turns) => turns.forward(input.from, input.to))),
-  ServerActions.bind(threadPage, "stop", stop, ({ params }) => Effect.flatMap(Turns, (turns) => turns.stop(params.id)), { fields: ["turns"] }),
-  ServerActions.bind(threadPage, "rename", rename, ({ input, params }) => Effect.flatMap(Turns, (turns) => turns.rename(params.id, input.title)), {
+  ServerActions.bind(threadPage, "sendBeside", sendBeside, ({ input }) => withTurns((turns) => turns.forward(input.from, input.to))),
+  ServerActions.bind(threadPage, "sendBack", sendBack, ({ input }) => withTurns((turns) => turns.forward(input.from, input.to))),
+  ServerActions.bind(threadPage, "stop", stop, ({ params }) => withTurns((turns) => turns.stop(params.id)), { fields: ["turns"] }),
+  ServerActions.bind(threadPage, "rename", rename, ({ input, params }) => withTurns((turns) => turns.rename(params.id, input.title)), {
     fields: ["title"],
   }),
   ServerActions.bind(threadPage, "setJob", setJob, ({ input: { thread, on, ...rest } }) =>
@@ -76,7 +81,7 @@ export default [
     Effect.as(says(person(({ DropJob }) => DropJob({ crew: CrewId.make(thread), job }))), params.id), { redirect: crewOf, fields: ["thread", "job"] }),
   ServerActions.bind(threadPage, "keepCrew", keepCrew, ({ input }) => says(person(({ KeepCrew }) => KeepCrew({ crew: CrewId.make(input.thread) }))), { fields: ["thread"] }),
   // A deleted thread has no page, so the browser goes on to a new one.
-  ServerActions.bind(threadPage, "remove", remove, ({ params }) => Effect.flatMap(Turns, (turns) => turns.remove(params.id)), {
+  ServerActions.bind(threadPage, "remove", remove, ({ params }) => withTurns((turns) => turns.remove(params.id)), {
     redirect: () => app.href(newThread),
   }),
   ...ServerActions.forPage(shell.layout, {
@@ -90,9 +95,9 @@ export default [
         }
         return made.value
       }),
-    merge: ({ input }) => Effect.flatMap(Turns, (turns) => turns.merge(input.thread, input.head)),
-    putAway: ({ input }) => Effect.flatMap(Turns, (turns) => turns.putAway(input.thread, input.to === "away")),
-    closeTabs: ({ input }) => Effect.flatMap(Turns, (turns) => turns.closeTabs(input.threads.split(" "), input.to)),
+    merge: ({ input }) => withTurns((turns) => turns.merge(input.thread, input.head)),
+    putAway: ({ input }) => withTurns((turns) => turns.putAway(input.thread, input.to === "away")),
+    closeTabs: ({ input }) => withTurns((turns) => turns.closeTabs(input.threads.split(" "), input.to)),
   }, {
     // Without JavaScript a refusal draws the page again; this keeps the message typed.
     commit: { fields: ["message"] },

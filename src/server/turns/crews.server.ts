@@ -11,6 +11,7 @@ import { completeJobs } from "../../model/crew"
 import { Jobs } from "../../model/threads"
 import { layerDomainHost } from "../domain/host.server"
 import { domainFile } from "../domain/store.server"
+import type { Refused } from "../refused.server"
 
 // The crews are in the domain, which decides every change of them. This runs it for `Turns`, which goes by them.
 
@@ -21,12 +22,12 @@ export type CrewNews = { readonly _tag: "Changed"; readonly thread: string; read
  * built after it, and empties this box for as long as it runs. */
 export class CrewPost extends Context.Service<CrewPost, {
   /** Waits until the news was dealt with. What fails here, or is cut off by a restart, the domain gives again. */
-  readonly give: (news: CrewNews) => Effect.Effect<void, string>
-  readonly empty: (hear: (news: CrewNews) => Effect.Effect<void, string>) => Effect.Effect<never>
+  readonly give: (news: CrewNews) => Effect.Effect<void, Refused>
+  readonly empty: (hear: (news: CrewNews) => Effect.Effect<void, Refused>) => Effect.Effect<never>
 }>()("harness/CrewPost") {
-  static readonly layer = Layer.effect(CrewPost, Effect.map(Queue.unbounded<{ readonly news: CrewNews; readonly heard: Deferred.Deferred<void, string> }>(), (box) => ({
+  static readonly layer = Layer.effect(CrewPost, Effect.map(Queue.unbounded<{ readonly news: CrewNews; readonly heard: Deferred.Deferred<void, Refused> }>(), (box) => ({
     give: Effect.fnUntraced(function* (news) {
-      const heard = yield* Deferred.make<void, string>()
+      const heard = yield* Deferred.make<void, Refused>()
       yield* Queue.offer(box, { news, heard })
       yield* Deferred.await(heard)
     }),

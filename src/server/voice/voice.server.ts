@@ -39,7 +39,11 @@ export class NoText extends Schema.TaggedError<NoText, { readonly brand: unique 
   reason: Schema.String,
   /** For the server's output. */
   detail: Schema.optional(Schema.String),
-}) {}
+}) {
+  override get message() {
+    return this.reason
+  }
+}
 const broken = (detail: string) => new NoText({
   status: 502, detail,
   reason: "Codex could not take the recording. How it takes audio isn't documented, so an update of Codex may have changed it. Try again, or type your message.",
