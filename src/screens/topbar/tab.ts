@@ -50,7 +50,8 @@ export const ThreadTab = Page.component(
     const works = group === "working" || [thread, ...helpers.map(({ thread }) => thread)].some(({ state }) => state === "running")
     // Already when the pointer comes, so that the card doesn't grow.
     const read = () => current || helpers.length === 0 ? Effect.void : tabs.readReport(thread.id)
-    return ui.el("li", { class: "tab", "data-thread": thread.id, ...(thread.closed && { "data-closed": "" }), ...(!need && { "data-closes": "" }), ...(current ? { "data-open": "" } : need && { "data-state": "need" }), ...(width !== undefined && { style: `flex: none; width: ${width}px; min-width: 0` }), ...(!works && !need && { "data-resting": "" }) },
+    const { parts } = tabs
+    return ui.el("li", { class: "tab", ref: parts.ref("tab"), "data-thread": thread.id, ...(thread.closed && { "data-closed": "" }), ...(!need && { "data-closes": "" }), ...(current ? { "data-open": "" } : need && { "data-state": "need" }), ...(width !== undefined && { style: `flex: none; width: ${width}px; min-width: 0` }), ...(!works && !need && { "data-resting": "" }) },
       HoverCard(ui, {
         id: "tab-card-" + thread.id, class: "tab-card", side: "bottom", open: ui.state.value === "open" && !current, disabled: current || room === "phone",
         onOpenChange: (next, details) => Effect.suspend(() => {
@@ -59,7 +60,7 @@ export const ThreadTab = Page.component(
           return Effect.andThen(ui.state.set(!next ? "closed" : meant ? "open" : "waits"), next ? read() : Effect.void)
         }),
         host: { class: "tab-host" },
-        link: { class: "tab-link", href, ...(!stop && { tabindex: "-1" }), ...(current && { "aria-current": "page" as const }), on: {
+        link: { class: "tab-link", ref: parts.ref("link"), href, ...(!stop && { tabindex: "-1" }), ...(current && { "aria-current": "page" as const }), on: {
           pointerenter: () => Effect.suspend(() => { tabs.pointer.on = undefined; return read() }), focus: read,
           // Safari sends one after a scroll too, from a pointer that didn't move.
           pointermove: ({ movementX, movementY }: PointerEvent) => Effect.suspend(() => { if (movementX === 0 && movementY === 0) return Effect.void; tabs.pointer.on = thread.id; return ui.state.value === "waits" ? ui.state.set("open") : Effect.void }),
@@ -68,9 +69,9 @@ export const ThreadTab = Page.component(
           stands ? markBeside(ui, stands.mark, 0.94, 16) : glyph(ui, { model: thread.model, state: works ? "running" : "done" }),
           ui.el("span", { class: "title" }, title), ...(stands ? [unseen(ui, ", " + stands.words)] : []),
           // The page of the open one says the state already.
-          ...(current ? [] : need ? [stateTile(ui, need, true)] : words ? [ui.el("small", {}, words)] : [])],
+          ...(current ? [] : need ? [stateTile(ui, need, true, parts.ref("sign"))] : words ? [ui.el("small", {}, words)] : [])],
         content: tabCard(ui, crew, reports[thread.id] ?? "", stands),
       }),
-      ...(need ? [] : [IconButton(ui, { id: "tab-close-" + thread.id, class: "tab-close", icon: "x", size: 12, label: "Close the tab of " + title, attrs: { title: "Close tab", ...(!stop && { tabindex: "-1" }) } })]))
+      ...(need ? [] : [IconButton(ui, { id: "tab-close-" + thread.id, class: "tab-close", icon: "x", size: 12, label: "Close the tab of " + title, attrs: { ref: parts.ref("close"), title: "Close tab", ...(!stop && { tabindex: "-1" }) } })]))
   },
 )

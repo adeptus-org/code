@@ -14,9 +14,9 @@ const tiles = {
 export type TileKind = keyof typeof tiles
 
 /** The tile of a thread's state. `named` when no word beside it says the same. */
-export const stateTile = (ui: Page.TemplateUI, kind: TileKind, named = false) => {
+export const stateTile = (ui: Page.TemplateUI, kind: TileKind, named = false, held?: TileWords["held"]) => {
   const { tone, mark, label } = tiles[kind]
-  return tile(ui, { tone, mark: mark === "notMerged" ? notMerged(ui) : mark, label: named ? label : undefined })
+  return tile(ui, { tone, mark: mark === "notMerged" ? notMerged(ui) : mark, label: named ? label : undefined, held })
 }
 
 /** How a stretch of work ended, or that it goes on, drawn around a point. `cut` keeps the line under it apart. */

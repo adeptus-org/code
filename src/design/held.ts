@@ -23,13 +23,14 @@ const hold = Page.ref<HTMLElement, { readonly spots: ReadonlyArray<Spot> }>()((e
 }))
 
 export const held = (): Held => {
-  const elements = new Map<HTMLElement, string>()
+  const elements = new Map<HTMLElement, { readonly name: string }>()
   const keep: Spot["keep"] = (name, element) => {
-    elements.set(element, name)
-    // Its next name can come before the last one ends.
-    return () => { if (elements.get(element) === name) elements.delete(element) }
+    const own = { name }
+    elements.set(element, own)
+    // It can be held again before this ends, also by the same name.
+    return () => { if (elements.get(element) === own) elements.delete(element) }
   }
-  const all = (name = "") => [...elements].flatMap(([element, own]) => own === name && element.isConnected ? [element] : [])
+  const all = (name = "") => [...elements].flatMap(([element, own]) => own.name === name && element.isConnected ? [element] : [])
     .sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
   const spot = (name = ""): Spot => ({ name, keep })
   return { ref: (name, also) => hold({ spots: also ? [spot(name), also] : [spot(name)] }), spot, all, find: (name) => all(name)[0] }
