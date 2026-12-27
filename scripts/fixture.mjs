@@ -208,7 +208,7 @@ if (set === "cases") {
   const [circles, quiet, low, links, two] = many
   const under = { ...helper, parent: big }
   const steps = [...Array.from({ length: 8 }, (_, i) => `Move screen ${i + 1}`), "Give the theme its own type", "Translate every label", "Clean up the branches", "Keep old links working", "Rename one label",
-    ...["Remove the old screens", "Test every screen on a phone", "Check the contrast", "Write the guide", "Measure how fast it opens", "Update the screenshots", "Check everything together"]]
+    "Remove the old screens", "Test every screen on a phone", "Check the contrast", "Write the guide", "Measure how fast it opens", "Update the screenshots", "Check everything together"]
   const goals = (count) => Array.from({ length: count }, (_, i) => ["The labels are translated", "The dates follow the language", "Plurals read well", "Nothing is cut off at 390px, also in German with its long words"][i % 4] + ` (${i + 1})`)
   /** The job of the helper that does step `n`. */
   const does = (n, ago, count, files) => given(steps[n - 1] + ".", ago, steps[n - 1], goals(count), files, big)
