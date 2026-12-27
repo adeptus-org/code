@@ -795,6 +795,33 @@ live("cuts the step of a helper while its commander rests, and starts the comman
     expect((yield* turn("One more thing")).prompt).toContain("pass it on with send_message")
   }), 60_000)
 
+live("gives the commander a message to be read now when its helper ends or is stopped in that moment", () =>
+  Effect.gen(function* () {
+    const { server, turn, finish } = yield* setup(undefined, undefined, true)
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const view = Option.getOrThrow(turns.open(id))
+    const names = ["Stopped", "Ended 0", "Ended 1", "Ended 2", "Ended 3", "Ended 4"]
+    const helpers = yield* Effect.forEach(names, (title) => turns.create(lead.token, { title, job: "tester", brief: "Do " + title }))
+    const calls = yield* Effect.forEach(names, (title) => turn("Do " + title))
+    yield* Effect.all([turns.reply(id, "Words for Stopped", build, helpers[0]!.id, "cut"), turns.stop(helpers[0]!.id)], { concurrency: "unbounded" })
+    for (const [index, name] of names.entries()) if (index > 0) {
+      yield* finish(calls[index]!, "Done")
+      if (index % 2) yield* settled(turns, helpers[index]!.id, "done")
+      yield* turns.reply(id, "Words for " + name, build, helpers[index]!.id, "cut")
+    }
+    yield* Effect.sleep("1 second")
+    // Either the helper has it, or the commander is to pass it on. None waits for a helper that is over.
+    const { passed, queued } = yield* view
+    expect(passed.filter(({ state }) => state === "waiting")).toEqual([])
+    const direct = new Set(passed.filter(({ read }) => read !== undefined).map(({ text }) => text))
+    const asked = Option.getOrThrow(turns.soFar(id)).pipe(Effect.map(({ said }) => said.map(({ text }) => text)))
+    const kept = new Set([...direct, ...queued.map(({ text }) => text), ...(yield* asked)])
+    expect(names.filter((name) => !kept.has("Words for " + name))).toEqual([])
+    expect(yield* state(turns, helpers[0]!.id)).toBe("stopped")
+  }), 60_000)
+
 live("gives a commander what is for after a helper's work once that is over, at its next step or as a turn", () =>
   Effect.gen(function* () {
     const { server, received, turn, finish, act } = yield* setup(undefined, undefined, true)

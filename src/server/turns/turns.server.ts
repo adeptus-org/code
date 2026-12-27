@@ -1914,16 +1914,22 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
     const refuseHelper = (id: string) => Effect.flatMap(helps(id), (helper) =>
       helper ? Effect.fail("Only its commander gives this thread instructions. Write to the commander instead.") : Effect.void)
 
-    /** Gives helper `to` the person's message `id` about it at once, past its commander `from`, which reads it too. */
-    const hand = Effect.fnUntraced(function* (from: string, lead: Run, to: string, helper: Run, id: string, text: string) {
+    /** Gives helper `to` the person's message `id` about it at once, past its commander `from`, which reads it too. Answers
+     * `false`, with nothing written, if the helper can't take it, as when its turn ends or is stopped in this moment. `queue` records it for the commander. */
+    const hand = Effect.fnUntraced(function* (from: string, lead: Run, to: string, helper: Run, id: string, text: string, queue: Effect.Effect<unknown, string>) {
       const { entries } = yield* current(helper)
+      if (isWaiting(entries)) return false
       const mode = helper.mail?.choice.mode ?? promptsOf(entries).at(-1)!.mode
       const message: Message = { thread: from, turn: promptsOf((yield* current(lead)).entries).length, at: yield* stamp, text, yours: true }
       const posted = yield* Effect.sync(() => crypto.randomUUID())
-      helper.inbox?.push({ id: posted, prompt: moreWork(entries, from, text, mode), message, hops: 0, mode, parent: from, now: true })
+      // Nothing may yield between this check and the message in the inbox, or the inbox could close and the message be lost.
+      if (helper.inbox === undefined || helper.halting) return false
+      helper.inbox.push({ id: posted, prompt: moreWork(entries, from, text, mode), message, hops: 0, mode, parent: from, now: true })
       yield* append(to, helper, { _tag: "posted", id: posted, from: message, hops: 0, mode })
+      yield* queue
       yield* append(from, lead, { _tag: "passed", direct: id, thread: to, turn: message.turn, at: message.at, text })
       yield* deliver(helper)
+      return true
     }, Effect.uninterruptible)
 
     /** A person's follow-up, which may be `about` one of the thread's helpers. While the thread is
@@ -1941,10 +1947,9 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         const message = yield* Effect.sync(() => crypto.randomUUID())
         const helper = when === "cut" && about !== undefined ? runs.get(about) : undefined
         const waits = helper !== undefined && isWaiting((yield* current(helper)).entries)
-        const direct = helper?.inbox !== undefined && !helper.halting && !waits
-        const cut = when === "cut" && !direct && !waits
-        yield* append(id, run, { _tag: "queued", id: message, text: prompt, about, ...(cut && { cut }), ...(when === "after" && { after: true }), ...(when === "done" && about !== undefined && { done: true }), ...choice })
-        if (direct) yield* hand(id, run, about!, helper, message, prompt)
+        const record = (cut: boolean) => append(id, run, { _tag: "queued", id: message, text: prompt, about, ...(cut && { cut }), ...(when === "after" && { after: true }), ...(when === "done" && about !== undefined && { done: true }), ...choice })
+        const direct = helper !== undefined && (yield* hand(id, run, about!, helper, message, prompt, record(false)))
+        if (!direct) yield* record(when === "cut" && !waits)
         yield* deliver(run)
         yield* changed
         yield* press(id, run)
@@ -2283,7 +2288,7 @@ export const makeTurns = ({ command, grace, idleAfter = "5 minutes", dir, crewFi
         const state = reading && stateOf({ entries: reading, over: false, brief: briefOf(its) })
         const waits = due ? stateOf(helper.log) === "running" || isParked(its) || isBack(its)
           : reading === undefined && (postedOf(its).some(({ from }) => same(from)) || helper.run.inbox?.some(({ message }) => same(message)) === true)
-        return [{ thread, turn, at, text, of, changed, cut: direct === undefined ? undefined : true, read, state: waits ? "waiting"
+        return [{ thread, turn, at, text, of, changed, cut: direct !== undefined && helper.run.mail !== undefined ? true : undefined, read, state: waits ? "waiting"
           : state === undefined || (state === "stopped" && read === undefined) ? "lost"
           : state === "running" ? "working" : state === "done" && landedOf(reading!)?.ok === false ? "held" : state }]
       })

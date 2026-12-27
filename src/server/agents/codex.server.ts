@@ -7,6 +7,7 @@ import { codexGuard, codexGuardKey } from "./guard.server"
 import { standingInstructions } from "./instructions.server"
 import { Mail } from "./mail.server"
 import { ranOut } from "../../model/limits"
+import { shellCommand } from "../../model/step"
 import type { Ask, Jobs, Out } from "../../model/threads"
 import type { Choice, TurnEvent } from "../../model/turn"
 
@@ -71,7 +72,7 @@ const toolEvent = (item: typeof Item.Type, completed: boolean): TurnEvent | unde
   }
   const name = type === "commandExecution" ? "Bash" : type === "fileChange" ? "Edit" : `mcp__${item.server}__${item.tool}`
   const input = clip(JSON.stringify(command ? { command } : changes ?? item.arguments ?? {}, null, 2))
-  return { _tag: "tool", id, name, detail: (command ?? input).slice(0, 120), input }
+  return { _tag: "tool", id, name, detail: command ? clip(shellCommand(command)) : input.slice(0, 120), input }
 }
 
 /** What the agent asked with Codex's own question tool, which it sometimes picks over `ask_user`.
