@@ -9,7 +9,7 @@ import { refusalOf, threadField } from "../parts/forms"
 import { glyph } from "../parts/glyph"
 import { closeTo } from "../parts/links"
 import { Drafts, JobDraft, newJob } from "./drafts"
-import { runsMenu, type SetJob, showMenu } from "./job-parts"
+import { runsMenu, type SetJob } from "./job-parts"
 
 /** The actions that a job's form sends, in a conversation that has started. Before that, `set` does the same. */
 export interface EditJob { readonly save: Intent<"saveJob">; readonly drop: Intent<"dropJob"> }
@@ -89,7 +89,7 @@ export const JobEditor = Page.component(
           TextField(ui, { id: "job-name", name: "name", label: "Job", titled: true, look: "boxed", error: issues.name ?? "", attrs: { value: now.name, autocomplete: "off", "aria-required": "true", placeholder: "Design check", on: typed("name") } }),
           ui.el("div", {}, ui.el("span", { class: "field-title", "aria-hidden": "true" }, "Model"), runsMenu(ui, {
             id: "job-form", whose: "this job", name: "", runs, decides: true, away, back, also: (model) => alsoOf(model, id, jobs, leads),
-            onModel: (model) => change({ model }), onEffort: (effort) => change({ effort }), onToggle: showMenu,
+            onModel: (model) => change({ model }), onEffort: (effort) => change({ effort }),
           }))),
         TextField(ui, { id: "job-does", name: "does", label: "What it does", titled: true, look: "boxed", error: issues.does ?? "", area: { rows: 2, value: now.does, "aria-required": "true", placeholder: "Its helper gets this word for word.", on: typed("does") } }),
         ui.el("div", { class: "job-picks" },

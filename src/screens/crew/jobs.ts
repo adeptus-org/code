@@ -1,6 +1,6 @@
 import { Effect, SubscriptionRef } from "effect"
 import { Page, RouterStatus } from "@adeptus/core/web"
-import { Button, buttonLink, notice, Switch, unseen } from "../../design"
+import { Button, buttonLink, held, notice, Switch, unseen } from "../../design"
 import { aboutJob, alsoOf, isAway, isOwn, type JobChange, mayDecide } from "../../model/crew"
 import { defaultEffort, dropJob, Effort, type Job, Jobs, keepCrew, keepJobs, type Limits, Model, type OpenThread, pinnedModel, type PlanStates, type Providers, saveJob, setJob, type ThreadSummary } from "../../model/threads"
 import { backOf, effortLabel, effortOn, modelLabel } from "../composer/models"
@@ -15,14 +15,14 @@ import { titleOf } from "../parts/words"
 import { keepPlace } from "../place/back"
 import { Drafts, JobDraft, type JobDrafts, newJob, recallJobs } from "./drafts"
 import { type EditJob, JobEditor, sameDraft } from "./job-editor"
-import { runsMenu, type SetJob, showMenu } from "./job-parts"
+import { runsMenu, type SetJob } from "./job-parts"
 
 /** Nothing is sent, but its radio buttons are still a group of their own. */
 const heldForm = { on: { submit: (event: Event) => Effect.sync(() => event.preventDefault()) } }
 
 /** One job: who does it, what it runs on and whether it is on, then the helpers that were started for it. */
 const JobRow = Page.component(
-  { state: () => undefined as { readonly model: Model | "commander"; readonly effort: Effort } | undefined },
+  { state: () => ({ picked: undefined as { readonly model: Model | "commander"; readonly effort: Effort } | undefined, parts: held() }) },
   ({ job, lead, jobs, away, back, leads, helpers, set, href, unsaved }: {
     readonly job: Job; readonly lead: string; readonly jobs: Jobs; readonly away: (model: Model) => boolean; readonly back: (model: Model) => string | undefined; /** What the commander runs on. */ readonly leads: Model
     readonly helpers: ReadonlyArray<ThreadSummary>; readonly set: SetJob
@@ -32,21 +32,23 @@ const JobRow = Page.component(
     const { id, name, on } = job
     const now = job.runs && { model: pinnedModel(job.runs.model), effort: effortOn(job.runs.model, job.runs.effort) }
     // The arrow keys go through the choices, so what they are on is sent once the menu closes.
-    const picked = ui.state.value ?? { model: now?.model ?? "commander" as const, effort: now?.effort ?? defaultEffort }
+    const { parts } = ui.state.value
+    const pick = (picked: typeof ui.state.value.picked) => ui.state.set({ picked, parts })
+    const picked = ui.state.value.picked ?? { model: now?.model ?? "commander" as const, effort: now?.effort ?? defaultEffort }
     const runs = picked.model === "commander" ? undefined : { model: picked.model, effort: effortOn(picked.model, picked.effort) }
     const [here, intent] = typeof set === "function" ? [(change: JobChange) => set(id, change), undefined] : [undefined, set]
     const form = here ? heldForm : { method: "post" as const }
     const fields = () => here ? [] : [threadField(ui, lead), ui.el("input", { type: "hidden", name: "job", value: id })]
     const send = (menu: HTMLDetailsElement) => Effect.suspend(() => {
-      if (menu.open) return showMenu(menu)
+      if (menu.open) return Effect.void
       const form = menu.closest("form")!
       // From the form, as a choice made with the pointer closes the menu before it is drawn.
       const posted = new FormData(form)
       const [model, effort] = [posted.get("model"), posted.get("effort")] as [Model | "commander", Effort | null]
       const differs = model !== (now?.model ?? "commander") || (now && effort !== null && effort !== now.effort)
-      if (differs && here) return Effect.andThen(here({ model, effort: effort ?? undefined }), ui.state.set(undefined))
-      if (differs) form.requestSubmit(form.querySelector<HTMLButtonElement>("button[name]"))
-      return ui.state.set(undefined)
+      if (differs && here) return Effect.andThen(here({ model, effort: effort ?? undefined }), pick(undefined))
+      if (differs) form.requestSubmit(parts.find("set"))
+      return pick(undefined)
     })
     return ui.el("li", { class: "job", "data-job": id, ...(!on && { "data-off": "" }) },
       ui.el("span", { class: "job-mark", ...((!on || runs === undefined) && { "data-resting": "" }) }, glyph(ui, { model: runs?.model ?? leads, state: "done", parent: lead })),
@@ -57,9 +59,9 @@ const JobRow = Page.component(
       ui.el("form", { ...form, class: "job-runs", key: "runs" }, ...fields(),
         runsMenu(ui, {
           id: "job-" + id, whose: "the " + name.toLowerCase(), name: "", runs, decides: mayDecide(id), away, back, also: (model) => alsoOf(model, id, jobs, leads),
-          onModel: (model) => ui.state.set({ ...picked, model }), onEffort: (effort) => ui.state.set({ ...picked, effort }), onToggle: send,
+          onModel: (model) => pick({ ...picked, model }), onEffort: (effort) => pick({ ...picked, effort }), onToggle: send,
         }),
-        ...(here ? [] : [Button(ui, { id: `job-${id}-set`, submit: true, text: "Set", class: "no-js-only", attrs: { ...intent, "aria-label": `Set the model of the ${name.toLowerCase()}` } })])),
+        ...(here ? [] : [Button(ui, { id: `job-${id}-set`, submit: true, text: "Set", class: "no-js-only", attrs: { ...intent, ref: parts.ref("set"), "aria-label": `Set the model of the ${name.toLowerCase()}` } })])),
       ui.el("form", { ...form, class: "job-on", key: "on" }, ...fields(), ...(here ? [] : [ui.el("input", { type: "hidden", name: "on", value: on ? "off" : "on" })]),
         Switch(ui, { id: `job-${id}-on`, on, label: name + " in this crew", ...(here ? { onChange: (on) => here({ on }) } : { attrs: intent }) })),
       ...(helpers.length === 0 ? [] : [ui.el("ul", { class: "job-helpers", key: "helpers", "aria-label": `Helpers with the job ${name}` }, ...helpers.map((helper) => {
@@ -126,7 +128,7 @@ export const CrewJobs = Page.component(
           // It goes with the next message, which needs JavaScript to know of this one.
           ui.el("div", { class: "job-runs js-only" }, runsMenu(ui, {
             id: "job-commander", whose: "the commander", name: "commander-", runs, decides: false, away, back, also: (model) => alsoOf(model, "commander", list, runs.model),
-            onModel: (model) => model === "commander" ? Effect.void : picks.pick(lead.id, { model }, lead), onEffort: (effort) => picks.pick(lead.id, { effort }, lead), onToggle: showMenu,
+            onModel: (model) => model === "commander" ? Effect.void : picks.pick(lead.id, { model }, lead), onEffort: (effort) => picks.pick(lead.id, { effort }, lead),
           })),
           ui.el("p", { class: "job-runs no-js-only" }, `${modelLabel(runs.model)}, ${effortLabel(runs.effort)}`)),
         ...list.map((job) => open === job.id && isOwn(job.id) ? form(job)

@@ -23,13 +23,13 @@ export const runsMenu = (ui: Page.TemplateUI, { id, whose, name, runs, decides, 
   readonly also: (model: Model) => string
   readonly onModel: (model: Model | "commander") => Effect.Effect<void>
   readonly onEffort: (effort: Effort) => Effect.Effect<void>
-  readonly onToggle: (menu: HTMLDetailsElement) => Effect.Effect<void>
+  readonly onToggle?: (menu: HTMLDetailsElement) => Effect.Effect<void>
 }) => {
   const gone = runs !== undefined && away(runs.model)
   // One that can't be used is listed only while it is the chosen one.
   const models = modelOptions.filter(({ value }) => value === runs?.model || !away(value))
   return choices(ui, {
-    look: "flat", onToggle,
+    look: "flat", onToggle, intoView: true,
     text: [unseen(ui, `Model of ${whose}: `), ui.el("span", { class: "name", ...(runs === undefined && { "data-open": "" }) }, runs ? modelLabel(runs.model) : "Commander decides"),
       ...(runs ? [ui.el("small", { ...(gone && { "data-tone": "fault" }) }, ...(gone ? ["Not available"] : [unseen(ui, "Effort: "), effortLabel(runs.effort)]))] : [])],
   },
@@ -42,8 +42,6 @@ export const runsMenu = (ui: Page.TemplateUI, { id, whose, name, runs, decides, 
     ui.el("div", {}, ...effortOptions.filter(({ value }) => providerOf(runs.model) === "claude" || value !== "max").map(({ value, label }) =>
       radio(ui, { id: id + "-effort", name: name + "effort", value, chosen: value === runs.effort, onChoose: onEffort }, label))))] : []))
 }
-/** The menu opens over what is below it, which can end sooner than it does. */
-export const showMenu = (menu: HTMLDetailsElement) => Effect.sync(() => { if (menu.open) menu.querySelector(".menu")?.scrollIntoView({ block: "nearest" }) })
 
 /** What sets a job: the form of a conversation, or before there is one this page itself. */
 export type SetJob = Intent<"setJob"> | ((job: string, change: JobChange) => Effect.Effect<void>)
