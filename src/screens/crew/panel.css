@@ -3,7 +3,7 @@
 @media (min-width: 1181px) { .app:has(.panes:not([data-split]) > .crew-panel) > .changes-toggle { margin-right: 391px; } }
 .crew-list { margin: 0; padding: 0; list-style: none; }
 .crew-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; margin-inline: -8px; padding: 13px 8px; border-radius: var(--inner); color: var(--text); text-decoration: none; }
-.crew-list li + li, .disclosure > .crew-list { border-top: 1px solid var(--line); }
+.crew-list li + li, .disclosure > div > .crew-list { border-top: 1px solid var(--line); }
 .crew-row:is(:hover, :has(> [aria-current])) { background: var(--raised); }
 .crew-top { display: flex; align-items: flex-start; gap: 8px; color: inherit; text-decoration: none; outline: none; }
 /* The whole row opens the helper. */

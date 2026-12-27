@@ -5,25 +5,25 @@ import { Schema } from "effect"
  * number of pixels from the top doesn't. */
 export const Anchor = Schema.Struct({
   /** The first turn is 1. */
-  turn: Schema.Number,
+  turn: Schema.Finite,
   /** Its number among the blocks of its turn, from 0. */
-  block: Schema.Number,
+  block: Schema.Finite,
   /** From the top of the block to the top of what shows. Below 0, the block started lower. */
-  offset: Schema.Number,
+  offset: Schema.Finite,
   /** How high the block was. */
-  height: Schema.Number,
+  height: Schema.Finite,
 })
 export type Anchor = typeof Anchor.Type
 
 /** Something that the reader unfolded, such as the steps of a turn: the turn, and its name there. */
-const Fold = Schema.Struct({ turn: Schema.Number, name: Schema.String })
+export const Fold = Schema.Struct({ turn: Schema.Finite, name: Schema.String })
 export type Fold = typeof Fold.Type
 /** How many of them a conversation keeps, about 5 kB. */
 export const mostFolds = 100
 const isFold = ({ turn, name }: Fold) => (other: Fold) => other.turn === turn && other.name === name
-export const isOpen = (folds: ReadonlyArray<Fold> = [], fold: Fold) => folds.some(isFold(fold))
+export const isOpen = (folds: ReadonlyArray<Fold>, fold: Fold) => folds.some(isFold(fold))
 /** What is unfolded once `fold` opened or closed. Past the most, the one opened longest ago goes. */
-export const foldsAfter = (folds: ReadonlyArray<Fold> = [], fold: Fold, open: boolean): ReadonlyArray<Fold> => {
+export const foldsAfter = (folds: ReadonlyArray<Fold>, fold: Fold, open: boolean): ReadonlyArray<Fold> => {
   const others = folds.filter((other) => !isFold(fold)(other))
   return open ? [...others, fold].slice(-mostFolds) : others
 }
@@ -33,11 +33,9 @@ export const Left = Schema.Struct({
   /** Missing when they were at its end, or had never scrolled. */
   anchor: Schema.optional(Anchor),
   /** The newest turn that had ended when they scrolled in it. Its answer isn't shown from the start again. */
-  read: Schema.Number,
+  read: Schema.Finite,
   /** The links to a turn that were followed already, by their entry in the browser's history. */
   links: Schema.Array(Schema.String),
-  /** What they had unfolded, in every turn. A place counts its height, so it is unfolded again first. */
-  folds: Schema.optional(Schema.Array(Fold)),
 })
 export type Left = typeof Left.Type
 export const nowhere: Left = { read: 0, links: [] }

@@ -36,7 +36,7 @@ export const CrewPanel = Page.component(
       ...(crew.report || total.length ? [ui.el("div", { class: "crew-report" }, ...reportOf(ui, crew, "p"), ...total)] : []),
       lineStill(ui, crew),
       ui.el("ul", { class: "crew-list", "aria-label": "Helpers" }, ...byHealth(listed, (helper) => newest(helper, live)?.health.word).map(row)),
-      ...(done.length ? [disclosure(ui, { key: "done", look: "row", words: [`${done.length} done`], open: done.some(({ id }) => id === shown) },
+      ...(done.length ? [disclosure(ui, { id: panel ? "crew-panel-done" : "crew-drawer-done", key: "done", look: "row", words: [`${done.length} done`], open: done.some(({ id }) => id === shown) },
         ui.el("ul", { class: "crew-list", "aria-label": "Helpers that are done" }, ...done.map(row)))] : []))
   },
 )

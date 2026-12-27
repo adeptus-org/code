@@ -11,7 +11,7 @@ export const resultBlocks = (blocks: ReadonlyArray<unknown>) => {
   const lines: string[] = []
   for (const block of blocks) {
     const value = typeof block === "object" && block !== null ? block as Record<string, unknown> : {}
-    const type = String(value.type ?? "attachment").replaceAll("_", " ")
+    const type = (typeof value.type === "string" ? value.type : "attachment").replaceAll("_", " ")
     if (typeof value.text === "string") lines.push(value.text)
     else if (typeof value.tool_name === "string") tools.push(value.tool_name)
     else {

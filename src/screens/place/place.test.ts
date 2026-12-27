@@ -45,8 +45,8 @@ it("keeps the room above a first block, and has no place where nothing shows", (
 
 it("remembers what was unfolded in every turn, up to a limit", () => {
   const [steps, files] = [{ turn: 1, name: "steps" }, { turn: 4, name: "files" }]
-  const both = foldsAfter(foldsAfter(undefined, steps, true), files, true)
-  expect([isOpen(both, steps), isOpen(both, files), isOpen(both, { turn: 4, name: "steps" }), isOpen(undefined, steps)]).toEqual([true, true, false, false])
+  const both = foldsAfter(foldsAfter([], steps, true), files, true)
+  expect([isOpen(both, steps), isOpen(both, files), isOpen(both, { turn: 4, name: "steps" }), isOpen([], steps)]).toEqual([true, true, false, false])
   expect(foldsAfter(both, steps, false)).toEqual([files])
   // Opened again, it is the newest, so it is the last to go.
   let folds: ReadonlyArray<Fold> = foldsAfter(both, steps, true)

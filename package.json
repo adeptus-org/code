@@ -11,7 +11,7 @@
     "build": "vp build",
     "preview": "vp preview",
     "typecheck": "adeptus sync && tsc --noEmit",
-    "lint": "vp lint",
+    "lint": "effect-tsgo vp lint",
     "test": "vp test run",
     "fixture": "node scripts/fixture.mjs",
     "start": "node dist/server/start.mjs",
@@ -22,14 +22,17 @@
   "dependencies": {
     "@adeptus/core": "0.8.3",
     "@adeptus/ui": "0.8.3",
+    "@alchemy.run/domain": "2.0.0-beta.88",
     "@effect/platform-node": "4.2.1",
     "@playwright/mcp": "0.0.88",
     "@primer/octicons": "19.44.0",
+    "alchemy": "2.0.0-beta.88",
     "effect": "4.2.1",
     "marked": "18.4.2"
   },
   "devDependencies": {
     "@adeptus/devtools": "0.8.3",
+    "@effect/tsgo": "0.78.0",
     "@effect/vitest": "4.2.1",
     "@types/node": "^24.12.0",
     "typescript": "7.0.2",

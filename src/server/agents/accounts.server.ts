@@ -2,9 +2,10 @@ import { execFile, type ChildProcess } from "node:child_process"
 import { accessSync, constants } from "node:fs"
 import { delimiter, join } from "node:path"
 import { createInterface } from "node:readline"
-import { Clock, Context, type Duration, Effect, Fiber, FiberMap, Layer, Match, Option, Schema, SubscriptionRef } from "effect"
+import { Clock, Context, type Duration, Effect, Fiber, FiberMap, Layer, Option, Schema, Struct, SubscriptionRef } from "effect"
 import { agentProcess } from "./agent.server"
 import type { Account, Provider } from "../../model/threads"
+import { Refused } from "../refused.server"
 
 // Signing in runs each agent's own official login, which keeps its own credentials. This server
 // passes on the link and the code, and never sees a password or a token.
@@ -22,7 +23,7 @@ const claudeStatus = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Str
   loggedIn: Schema.Boolean, authMethod: Schema.optional(Schema.String), apiProvider: Schema.optional(Schema.String),
 })))
 const codexLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
-  id: Schema.optional(Schema.Number),
+  id: Schema.optional(Schema.Finite),
   method: Schema.optional(Schema.String),
   error: Schema.optional(Schema.Struct({ message: Schema.String })),
   result: Schema.optional(Schema.Struct({ verificationUrl: Schema.optional(Schema.String), userCode: Schema.optional(Schema.String) })),
@@ -30,10 +31,7 @@ const codexLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct
 })))
 
 /** The environment of a login: without API keys, which would bill an account instead of the plan. */
-export const planEnv = () => {
-  const { ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, OPENAI_API_KEY, CODEX_API_KEY, ...env } = process.env
-  return env
-}
+export const planEnv = (): NodeJS.ProcessEnv => Struct.omit(process.env, ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"])
 
 interface Asked { readonly cwd?: string; readonly env: NodeJS.ProcessEnv; readonly patience: Duration.Input }
 /** What a program prints, or nothing when it didn't answer: it took longer than `patience`, didn't start
@@ -134,7 +132,7 @@ export const makeAccounts = ({ commands, fresh = 60_000, patience = "15 seconds"
       child.stdout!.on("data", (chunk) => {
         out += chunk
         // The link is also a terminal hyperlink, so it ends at an escape character.
-        const link = /https:\/\/claude\.(?:ai|com)\/[^\s\x07\x1b]+/.exec(out)?.[0]
+        const link = /https:\/\/claude\.(?:ai|com)\/[^\s\p{Cc}]+/u.exec(out)?.[0]
         if (url !== undefined || link === undefined || !/paste code/i.test(out)) return
         url = link
         report({ state: "connecting", url, paste: true })
@@ -188,7 +186,7 @@ export const makeAccounts = ({ commands, fresh = 60_000, patience = "15 seconds"
 
     /** Starts the official login of `provider`, replacing one that is still open. */
     const connect = Effect.fn("Accounts.connect")(function* (provider: Provider) {
-      if (!commands && !installed(provider)) return yield* Effect.fail(`${provider === "claude" ? "Claude Code" : "Codex"} is not installed on this computer.`)
+      if (!commands && !installed(provider)) return yield* new Refused({ message: `${provider === "claude" ? "Claude Code" : "Codex"} is not installed on this computer.` })
       yield* FiberMap.remove(running, provider)
       yield* show(provider, { state: "connecting" })
       yield* FiberMap.run(running, provider, login(provider))
@@ -197,7 +195,7 @@ export const makeAccounts = ({ commands, fresh = 60_000, patience = "15 seconds"
     /** Gives Claude Code the code its sign-in page showed. */
     const finish = Effect.fn("Accounts.finish")(function* (code: string) {
       const child = children.get("claude")
-      if (child === undefined) return yield* Effect.fail("This sign-in is no longer open. Start it again.")
+      if (child === undefined) return yield* new Refused({ message: "This sign-in is no longer open. Start it again." })
       const { claude } = yield* SubscriptionRef.get(logins)
       if (claude) yield* show("claude", { ...claude, error: undefined })
       yield* Effect.sync(() => child.stdin!.write(code + "\n"))

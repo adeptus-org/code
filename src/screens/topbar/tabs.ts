@@ -1,6 +1,7 @@
 import { Context, Effect, Layer, Queue, Semaphore, Stream, SubscriptionRef } from "effect"
 import { NavigationStatus, Page } from "@adeptus/core/web"
 import { Thread, Workspace } from "../../model/threads"
+import { type Held, held } from "../../design"
 import { type Edges, edgesIn } from "./edges"
 
 /** The width of each tab by its thread, and the room of New thread's closed one, which holds a strip that has scrolled. */
@@ -13,9 +14,13 @@ export class Tabs extends Context.Service<Tabs, {
   readonly readReport: (id: string) => Effect.Effect<void>
   /** What of the strip is out of sight, once it was measured. */
   readonly edges: SubscriptionRef.SubscriptionRef<Edges | undefined>
+  /** The strip and the parts of its tabs that are on the page. See `partOf`. */
+  readonly parts: Held
   readonly measure: (strip: HTMLElement) => Effect.Effect<void>
   /** The tab that has the focus, which is the strip's one stop for the Tab key meanwhile. */
   readonly held: SubscriptionRef.SubscriptionRef<string | undefined>
+  /** The tab that the pointer moved on. A tab that scrolls under a resting pointer isn't pointed at. */
+  readonly pointer: { on: string | undefined }
   /** The widths of the tabs since one was closed with the pointer, until it leaves the bar. */
   readonly kept: SubscriptionRef.SubscriptionRef<Kept | undefined>
   /** The tabs that were closed here, until the server has said so too. */
@@ -47,7 +52,9 @@ export class Tabs extends Context.Service<Tabs, {
       Effect.andThen(readAll), Effect.ignore, line.withPermits(1), Effect.provideContext(reads))
     const without = (threads: ReadonlyArray<string>) => SubscriptionRef.update(shut, (all) => all.filter((id) => !threads.includes(id)))
     const hide = (threads: ReadonlyArray<string>) => SubscriptionRef.update(shut, (all) => [...new Set([...all, ...threads])])
+    const parts = held()
     return {
+      parts,
       shut,
       hide,
       close: (threads, to) => threads.length === 0 ? Effect.void : Effect.andThen(
@@ -55,13 +62,14 @@ export class Tabs extends Context.Service<Tabs, {
         Effect.asVoid(Effect.forkIn(Effect.ensuring(tell(threads, to), without(threads)), scope))),
       opened: (thread, closed) => Effect.flatMap(SubscriptionRef.get(shut), (all) => !closed && !all.includes(thread) ? Effect.void
         : Effect.andThen(without([thread]), Effect.asVoid(Effect.forkIn(tell([thread], "back"), scope)))),
+      pointer: { on: undefined },
       held: yield* SubscriptionRef.make<string | undefined>(undefined),
       kept: yield* SubscriptionRef.make<Kept | undefined>(undefined),
       still: yield* SubscriptionRef.make<NavigationStatus>({ _tag: "Idle" }),
       reports,
       edges,
       measure: (strip) => Effect.flatMap(SubscriptionRef.get(edges), (was) => {
-        const now = edgesIn(strip)
+        const now = edgesIn(strip, parts)
         return JSON.stringify(now) === JSON.stringify(was) ? Effect.void : SubscriptionRef.set(edges, now)
       }),
       // A card shows without the report if it can't be read.
@@ -72,12 +80,14 @@ export class Tabs extends Context.Service<Tabs, {
 }
 /** Brings back the closed tab of the conversation that opens. Only when another one opens: closed in a second browser, it
  * stays closed there while it is open here. */
-export const reopen = Page.ref<HTMLElement, { readonly open: string }>()((bar, { open }) => Effect.flatMap(Tabs, ({ opened }) => Effect.suspend(() =>
-  open === "" ? Effect.void : opened(open, bar.querySelector(".tab[data-open]")?.hasAttribute("data-closed") === true))))
+export const reopen = Page.ref<HTMLElement, { readonly open: string }>()((_, { open }) => Effect.flatMap(Tabs, ({ opened, parts }) => open === "" ? Effect.void
+  // Its tab can be drawn with this one.
+  : Effect.andThen(Effect.yieldNow, Effect.suspend(() => opened(open, parts.all("tab").find(({ dataset }) => dataset.open !== undefined)?.dataset.closed !== undefined)))))
 /** Looks again at what the strip hides when a tab comes, goes, needs the person or changes its width.
  * The strip itself hears when it scrolls. */
-export const watchEdges = Page.ref<HTMLElement, { readonly tabs: string; readonly needs: string }>()((nav) => Effect.flatMap(Tabs, ({ measure }) => {
-  const strip = nav.querySelector<HTMLElement>(".tab-strip")!
+export const watchEdges = Page.ref<HTMLElement, { readonly tabs: string; readonly needs: string }>()(() => Effect.flatMap(Effect.tap(Tabs, () => Effect.yieldNow), ({ measure, parts }) => {
+  const strip = parts.find("strip")
+  if (!strip) return Effect.void
   return Stream.callback<void>((queue) => Effect.acquireRelease(
     Effect.sync(() => {
       const sized = new ResizeObserver(() => Queue.offerUnsafe(queue, undefined))

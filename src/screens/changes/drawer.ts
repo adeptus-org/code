@@ -2,7 +2,9 @@ import { Effect } from "effect"
 import { Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { Drawer } from "../../design"
 import type { FileChange } from "../../model/threads"
+import type { LiveFeed } from "../../model/turn"
 import { fileCount } from "../parts/files"
+import type { Landmarks } from "../parts/landmarks"
 import { closeTo, panelHref } from "../parts/links"
 import { followRoom, Room } from "../parts/room"
 import { sidePanelHead } from "../parts/side-panel"
@@ -21,7 +23,7 @@ export const ChangesDrawer = Page.component(
     const beside = new URLSearchParams(page.href.split("?")[1]).get("with")
     const phone = room === "phone"
     const open = props.asked && room !== undefined && (!props.sides || phone) && (room !== "wide" || (beside !== null && beside !== props.thread))
-    return Drawer(ui, {
+    return Drawer<Landmarks | LiveFeed | RouterStatus, LiveFeed | Room>(ui, {
       id: "changes-drawer", title: "Changes", look: phone ? "tall" : "side", open, finalFocus: ".changes-button",
       onOpenChange: (next) => (next ? Effect.void : closeTo(nav, props.closed)),
       host: { ref: followRoom(), "data-room": room },

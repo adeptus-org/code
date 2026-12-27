@@ -67,13 +67,13 @@ export const Press = (ui: Page.TemplateUI, props: Parameters<typeof Base>[1]) =>
 export const Button = (ui: Page.TemplateUI, { look, wide, icon, text, end, class: own, attrs, ...pressed }: Pressed & ButtonWords) =>
   Press(ui, { ...pressed, attrs: { ...attrs, class: buttonClass({ look, wide, class: own }) }, content: buttonContent(ui, { icon, text, end }) })
 
-interface Linked {
+interface Linked<C> {
   readonly href: string
-  readonly attrs?: Page.TemplateAttributes<HTMLAnchorElement> | undefined
+  readonly attrs?: Page.TemplateAttributes<HTMLAnchorElement, C> | undefined
 }
 
 /** A link that looks like a button. */
-export const buttonLink = (ui: Page.TemplateUI, { href, attrs, ...words }: Linked & ButtonWords) =>
+export const buttonLink = <C = never>(ui: Page.TemplateUI, { href, attrs, ...words }: Linked<C> & ButtonWords) =>
   ui.el("a", { ...attrs, href, class: buttonClass(words) }, ...buttonContent(ui, words))
 
 export interface IconWords {
@@ -92,7 +92,7 @@ export const iconContent = (ui: Page.TemplateUI, { icon: name, size = 16, end = 
 export const IconButton = (ui: Page.TemplateUI, { icon, label, size, class: own, end, attrs, ...pressed }: Pressed & IconWords) =>
   Press(ui, { ...pressed, attrs: { ...attrs, ...iconAttrs({ icon, label, class: own }) }, content: iconContent(ui, { icon, label, size, end }) })
 
-export const iconLink = (ui: Page.TemplateUI, { href, attrs, ...words }: Linked & IconWords) =>
+export const iconLink = <C = never>(ui: Page.TemplateUI, { href, attrs, ...words }: Linked<C> & IconWords) =>
   ui.el("a", { ...attrs, href, ...iconAttrs(words) }, ...iconContent(ui, words))
 
 /** One action, and a menu at its end that changes what it does. Both are drawn with the look `split`. */

@@ -1,8 +1,9 @@
+import { Match } from "effect"
 import { Form, Page, RouterStatus } from "@adeptus/core/web"
 import { Button, disclosure, notice, TextField } from "../../design"
 import type { FileChange, Place } from "../../model/threads"
 import { commit, type Intent } from "../parts/actions"
-import { keepSaid } from "../parts/focus"
+import { followFocus } from "../parts/focus"
 import { plural } from "../parts/words"
 import { sharedWords } from "./changes"
 import { fileList, type PanelPlace } from "./files"
@@ -28,14 +29,12 @@ const commitForm = (place: PanelPlace) =>
       const issues = Form.field(run, { name: "message", id: `${place}-commit-message` })
       // What a refused post sent, so the server's redraw keeps it; a commit starts empty.
       const typed = run._tag === "Idle" || run._tag === "Succeeded" ? "" : (run.input.message ?? "")
-      const said =
-        run._tag === "Succeeded"
-          ? committed(run.result, props.checkout)
-          : run._tag === "Refused"
-            ? run.error.message
-            : run._tag === "Failed"
-              ? run.message
-              : ""
+      const said = Match.value(run).pipe(
+        Match.tag("Succeeded", ({ result }) => committed(result, props.checkout)),
+        Match.tag("Refused", ({ error }) => error.message),
+        Match.tag("Failed", ({ message }) => message),
+        Match.orElse(() => ""),
+      )
       return ui.el(
         "form",
         { method: "post", class: "commit" },
@@ -59,12 +58,12 @@ export const MainCommit = commitForm("main")
 /** Below a commander's helpers: the uncommitted files of the main checkout, in one line that opens. A commit
  * takes them away, so what it did shows in their place and has the focus that was in the form. */
 export const SharedFiles = Page.component(
-  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(commit) }) },
+  { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(commit) }), state: () => followFocus() },
   ({ at, files, checkout, intent, phone }: { readonly at: PanelPlace; readonly files: ReadonlyArray<FileChange>; readonly checkout: Place; readonly intent: Intent<"commit">; readonly phone?: boolean | undefined }, _services, ui, { run }) => {
     const Commit = at === "panel" ? PanelCommit : DrawerCommit
-    return ui.el("div", { class: "shared", ref: keepSaid() },
-      files.length ? disclosure(ui, { key: "files", look: "row", words: [ui.el("span", {}, sharedWords(files.length, checkout))], open: run._tag !== "Idle" && run._tag !== "Succeeded" },
+    return ui.el("div", { class: "shared", ...ui.state.value.around },
+      files.length ? disclosure(ui, { id: at + "-shared", key: "files", look: "row", words: [ui.el("span", {}, sharedWords(files.length, checkout))], open: run._tag !== "Idle" && run._tag !== "Succeeded" },
         fileList(ui, at, files), Commit(ui, { intent, checkout, files: files.length, phone }))
-      : run._tag === "Succeeded" ? ui.el("p", { key: "said", class: "notice", role: "status", "data-tone": "ok", tabindex: "-1" }, committed(run.result, checkout)) : "")
+      : run._tag === "Succeeded" ? ui.el("p", { key: "said", ref: ui.state.value.parts.ref(), class: "notice", role: "status", "data-tone": "ok", tabindex: "-1" }, committed(run.result, checkout)) : "")
   },
 )

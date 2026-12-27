@@ -1,10 +1,11 @@
-import { Effect, Layer, Option } from "effect"
+import { Effect, Layer, Option, Schema } from "effect"
 import { expect, it } from "@effect/vitest"
 import { ServerActions } from "@adeptus/core/server"
 import { Testing } from "@adeptus/core/testing"
 import { Accounts } from "./server/agents/accounts.server"
 import { options } from "./app.server"
 import { App, Page } from "@adeptus/core/web"
+import { PersonApi } from "./domain/PersonApi.api"
 import { builtInJobs } from "./model/crew"
 import { app } from "./app"
 import { newThread } from "./screens/new-thread/new-thread"
@@ -12,9 +13,10 @@ import { stop, stopBeside } from "./screens/parts/actions"
 import { missingContent } from "./screens/thread/missing"
 import { Posted, threadPage } from "./screens/thread/thread"
 import { checkout, fakeThreads, thread } from "./testing/threads.fake"
-import { dropJob, keepCrew, keepJobs, saveJob, setJob, Thread, Workspace, type CrewEvent, type Jobs, type Passed, type Pulse, type ThreadSummary } from "./model/threads"
+import { dropJob, keepCrew, saveJob, setJob, Thread, Workspace, type CrewEvent, type Jobs, type Passed, type Pulse, type ThreadSummary } from "./model/threads"
 import { Log, readOn, unread, type Entry, type TurnEvent } from "./model/turn"
 import { WorkingTree } from "./server/git/tree.server"
+import { Refused } from "./server/refused.server"
 import actions from "./server/turns/turn.actions.server"
 import { Turns } from "./server/turns/turns.server"
 
@@ -70,14 +72,14 @@ it.effect("follows a message about a helper until that has read it, with a card 
       ["eleven", "Stopping its step to read this"], ["twelve", "Stopping Theme switch to read this"],
     ])
     // What waits for a helper at work lets the other go first.
-    expect(html.slice(html.indexOf('class="later"')).match(/Queued \w+/g)!.slice(0, 2)).toEqual(["Queued two", "Queued one"])
+    expect(html.slice(html.indexOf('class="disclosure later"')).match(/Queued \w+/g)!.slice(0, 2)).toEqual(["Queued two", "Queued one"])
     // The card is under its own message, not at the end of the turn.
     expect(conversation.match(/Words for four|Message (?:four|five)/g)).toEqual(["Message four", "Words for four", "Message five"])
     expect(conversation.match(/Words for \w+/g)).toEqual(["Words for four"])
     // While a helper that is named has work, the choices of Send are about that. Else they are about the commander's.
     const menu = (about: string) => Effect.map(Effect.flatMap(server.fetch("/t/a1?about=" + about), (response) => Effect.promise(() => response.text())), (html) => {
       const choices = html.slice(html.indexOf('class="send-when"'))
-      return html.includes('class="send-when"') ? [...choices.slice(0, choices.indexOf('class="voice-button')).matchAll(/value="(cut|now|after|done)".*?<\/label>/gs)].map(([label, value]) => [value, label.replace(/^[^>]*>/, "").replace(/<!--.*?-->|<svg.*?<\/svg>/gs, "").replace(/<[^>]*>/g, "|").replace(/\|+/g, "|")]) : []
+      return html.includes('class="send-when"') ? [...choices.slice(0, choices.indexOf('class="voice-button')).matchAll(/ id="when-(cut|now|after|done)".*?<\/button>/gs)].map(([label, value]) => [value, label.replace(/^[^>]*>/, "").replace(/<!--.*?-->|<svg.*?<\/svg>/gs, "").replace(/<[^>]*>/g, "|").replace(/\|+/g, "|")]) : []
     })
     expect(yield* menu("theme")).toEqual([["cut", "|Now|Theme switch stops its step and reads this first.|"], ["now", "|At the next step|Theme switch reads it while it works and goes on with both.|"], ["done", "|When it's done|Theme switch reads it after its work.|"]])
     expect((yield* menu("line"))[0]).toEqual(["now", "|At the next step|Settings tests reads it when it starts, with its work.|"])
@@ -140,6 +142,9 @@ it.effect("says why a Stop was refused, above the message box of the pane it was
   }),
 )
 
+/** The queries whose answers a document has with it. */
+const Shipped = Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(Schema.Struct({ query: Schema.String })) }))
+
 // The server answers in process, as the built server entry does, without a port.
 it.effect("renders a thread with its sidebar on the server, and a 404 for a missing one", () =>
   Effect.gen(function* () {
@@ -164,10 +169,11 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     // The page's own links keep it open, and those to other threads don't.
     expect(changes.match(/href="\/t\/a1\?([^"]*)">Rename</)?.[1]?.split("&amp;").sort()).toEqual(["manage=rename", "panel=changes"])
     expect(html).toContain('aria-current="page"')
-    // A follow-up starts from the newest turn's mode and model, even before the page hydrates.
+    // A follow-up starts from the newest turn's mode, model and effort, even before the page hydrates.
     expect(html.match(/name="mode" value="[a-z]+" checked/g)).toEqual(['name="mode" value="build" checked'])
     expect(html.match(/name="model" value="[a-z0-9.-]+" checked/g)).toEqual(['name="model" value="sonnet" checked'])
-    expect(html).toMatch(/<summary class="picker">.*?Sonnet 5\.5.*?<\/summary>/s)
+    expect(html.match(/name="effort" value="[a-z]+" checked/g)).toEqual(['name="effort" value="high" checked'])
+    expect(html).toMatch(/<button[^>]* id="model-menu-trigger"[^>]* class="picker"[^>]*>.*?Sonnet 5\.5.*?<\/button>/s)
     // `?manage=` draws its dialog in the first HTML, posting to the thread, so it works without JavaScript.
     expect(html).not.toContain('class="dialog"')
     const text = (path: string) => Effect.flatMap(server.fetch(path), (r) => Effect.promise(() => r.text()))
@@ -196,17 +202,38 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     const pair = yield* text("/t/a1?with=b2&panel=changes")
     // Chromium inspects the server HTML before Field can wire up its nested controls.
     const labels = [...pair.matchAll(/<label\b[^>]*>/g)]
-    expect(labels.length).toBeGreaterThan(20)
+    // Those of both message boxes and of the commit message.
+    expect(labels.length).toBeGreaterThanOrEqual(3)
     for (const [label] of labels) {
       const target = label.match(/\bfor="([^"]+)"/)?.[1]
       expect(target).toBeDefined()
       expect(pair.match(new RegExp(`<(?:textarea|button|input)\\b[^>]* id="${target}"`, "g"))).toHaveLength(1)
     }
+    // A menu goes by the ids of its parts, and both threads have the same ones.
+    const ids = [...pair.matchAll(/ id="([^"]+)"/g)].map(([, id]) => id)
+    expect(ids).toEqual(expect.arrayContaining(["main", "side"].map((pane) => pane + "-menu-trigger")))
+    expect(ids).toEqual(expect.arrayContaining(["", "side-"].flatMap((at) => ["model", "mode"].map((menu) => `${at}${menu}-menu-trigger`))))
+    expect(ids.filter((id, at) => ids.indexOf(id) !== at)).toEqual([])
     expect(pair).toMatch(/href="\/t\/b2\?with=a1"/)
     expect(pair).toContain('value="sendBeside"')
     expect(pair).toContain('value="sendBack"')
     expect(pair.match(/name="turns" value="1"/g)).toHaveLength(2)
     expect((yield* server.fetch("/t/gone")).status).toBe(404)
+  }),
+)
+
+it.effect("sends what each page was drawn from along with it, without which the browser would draw it all again", () =>
+  Effect.gen(function* () {
+    const server = yield* Testing.server(app, { ...options, services: fakeThreads() })
+    const sent = Effect.fnUntraced(function* (path: string) {
+      const html = yield* Effect.flatMap(server.fetch(path), (response) => Effect.promise(() => response.text()))
+      const { entries } = yield* Schema.decodeUnknownEffect(Shipped)(html.match(/id="router-state"[^>]*>(.*?)<\/script>/s)?.[1])
+      return entries.map(({ query }) => query)
+    })
+    // The shell and each of the first three read the same, which is answered at once.
+    for (const path of ["/", "/inbox", "/main"]) expect([path, yield* sent(path)]).toEqual([path, ["harness/Workspace"]])
+    expect(yield* sent("/connect")).toEqual(["harness/Workspace", "harness/Plans"])
+    expect(yield* sent("/t/a1")).toEqual(["harness/Workspace", "harness/Opened"])
   }),
 )
 
@@ -251,11 +278,12 @@ it.effect("merges a conversation and puts it away and back, from whichever page 
       services: Layer.mergeAll(
         fakeThreads(),
         Layer.mock(Turns, {
-          merge: (id, head) => head === "old" ? Effect.fail("It has changed since.") : Effect.sync(() => { asked.push(["merge", id, head]); return "abc1234" }),
+          merge: (id, head) => head === "old" ? Effect.fail(new Refused({ message: "It has changed since." })) : Effect.sync(() => { asked.push(["merge", id, head]); return "abc1234" }),
           putAway: (id, away) => Effect.sync(() => void asked.push(["putAway", id, away])),
           closeTabs: (ids, to) => Effect.sync(() => void asked.push(["closeTabs", ...ids, to])),
           read: Option.none, soFar: Option.none, get: Option.none, open: Option.none,
         }),
+        Layer.mock(PersonApi.Client, { CrewJobs: {} as never, UsualJobs: {} as never }),
         Layer.mock(Accounts, {}),
         Layer.mock(WorkingTree, { edited: () => 0, place: () => undefined }),
       ),
@@ -369,6 +397,12 @@ it.effect("has a Crew tab without a sidebar, where a form sets each job and none
     expect([...rows.keys()]).toEqual(["commander", "builder", "tester", "reviewer"])
     expect([...rows].map(([id, row]) => [id, /role="switch"[^>]*aria-checked="(\w+)"/.exec(row)?.[1], row.includes("Commander decides")]))
       .toEqual([["commander", undefined, false], ["builder", "true", true], ["tester", "true", false], ["reviewer", "false", true]])
+    // Its first form sends the model and the effort that its closed menu says.
+    const sends = (id: string) => [...rows.get(id)!.matchAll(/<input[^>]* name="(intent|job|model|effort)" value="([^"]*)"[^>]*>/g)].filter(([input]) => !input.includes('type="radio"') || / checked/.test(input)).map(([, name, value]) => `${name}=${value}`)
+    expect(sends("builder").slice(0, 4)).toEqual(["job=builder", "intent=setJob", "model=sonnet", "effort=high"])
+    expect(sends("tester").slice(0, 4)).toEqual(["job=tester", "intent=setJob", "model=claude-sonnet-5-6", "effort=medium"])
+    // One that the commander decides has no effort of its own.
+    expect(sends("reviewer").slice(0, 4)).toEqual(["job=reviewer", "intent=setJob", "model=commander", "job=reviewer"])
     const words = (id: string) => rows.get(id)!.replace(/<[^>]*>/g, "")
     expect(words("builder")).toMatch(/form, still on Haiku.*next, waiting/)
     expect(words("tester")).toContain("tests")

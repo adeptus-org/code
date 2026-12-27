@@ -1,5 +1,5 @@
 import { Match } from "effect"
-import { Page, RouterStatus } from "@adeptus/core/web"
+import { Navigator, Page, RouterStatus } from "@adeptus/core/web"
 import { type Need, troubleOf } from "../../model/groups"
 import { buttonLink, HoverCard, icon, notMerged } from "../../design"
 import type { Pulse, ThreadSummary } from "../../model/threads"
@@ -42,19 +42,22 @@ const rowState = (ui: Page.TemplateUI, thread: ThreadSummary, need: Need | undef
 /** A thread's link. Resting on it opens a card with more about the thread. On a phone, holding it does. */
 export const ThreadLink = Page.component(
   {
-    uses: { status: RouterStatus, room: Room },
+    uses: { status: RouterStatus, room: Room, nav: Navigator },
     follows: ({ status, room }) => ({ page: status.page, room }),
-    state: () => false,
+    state: () => ({ open: false, hold: holdForDetails() }),
   },
-  ({ row, asks, leads, commander, pulse }: RowProps, _services, ui, { page, room }) => {
+  ({ held, row, asks, leads, commander, pulse }: RowProps, { nav }, ui, { page, room }) => {
     const { thread, href, beside } = row
+    const { open, hold } = ui.state.value
+    const show = (open: boolean) => ui.state.set({ open, hold })
     const need = asks?.need
     const resting = !need && (thread.waiting || (thread.state !== "running" && !thread.helpers))
     return HoverCard(ui, {
-      id: "card-" + thread.id, class: "thread-card", open: ui.state.value, disabled: room === "phone", onOpenChange: ui.state.set,
-      host: { class: "row-link", ref: holdForDetails({ href: row.details }) },
+      id: "card-" + thread.id, class: "thread-card", open, disabled: room === "phone", onOpenChange: show,
+      host: { class: "row-link", on: hold(nav.go(row.details)) },
       link: {
         class: "thread-link",
+        ref: held,
         href,
         ...(need && { "data-need": need }),
         ...(resting && { "data-resting": "" }),
@@ -71,7 +74,7 @@ export const ThreadLink = Page.component(
       content: [
         ...threadCard(ui, row, commander, pulse, true),
         ui.el("div", { class: "card-actions" },
-          ...(beside === undefined ? [] : [buttonLink(ui, { look: "flat", href: beside, icon: "columns", text: "Open beside", attrs: { on: { click: () => ui.state.set(false) } } })]),
+          ...(beside === undefined ? [] : [buttonLink(ui, { look: "flat", href: beside, icon: "columns", text: "Open beside", attrs: { on: { click: () => show(false) } } })]),
           CopyLink(ui, { id: "copy-" + thread.id, href, place: "card" }))],
     })
   },

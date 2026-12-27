@@ -2,6 +2,7 @@ import { Context, Effect, Layer, SubscriptionRef } from "effect"
 import { Navigator, Page } from "@adeptus/core/web"
 import { Command } from "@adeptus/ui/command"
 import { Dialog } from "../../design"
+import { type Landmark, Landmarks } from "../parts/landmarks"
 import { layoutCookie, providerOf, type Layout, type ThreadSummary } from "../../model/threads"
 
 interface SearchProps {
@@ -18,18 +19,15 @@ export class PickBeside extends Context.Service<PickBeside, SubscriptionRef.Subs
   static readonly layer = Layer.effect(PickBeside, SubscriptionRef.make(false))
 }
 
-const composer = () => Array.from(document.querySelectorAll<HTMLTextAreaElement>('textarea[name="prompt"]'))
-  .find(field => field.getClientRects().length > 0)
-
 export const Palette = Page.component({
-  uses: { nav: Navigator, pick: PickBeside },
+  uses: { nav: Navigator, pick: PickBeside, landmarks: Landmarks },
   follows: ({ pick }) => ({ picking: pick }),
   // `after` is what to do once the palette has closed, and `target` the prompt it was opened from.
   state: () => ({
     open: false, query: "", after: Effect.void, target: null as HTMLTextAreaElement | null,
     command: Command.local({ id: "commands", filter: false }),
   }),
-}, (props: SearchProps, { nav, pick }, ui, { picking }) => {
+}, (props: SearchProps, { nav, pick, landmarks }, ui, { picking }) => {
   const open = ui.state.value.open || picking
   const { query, after, target, command } = ui.state.value
   // Every open and close replaces `after`, so a dismissed or reopened palette forgets the last choice.
@@ -48,7 +46,8 @@ export const Palette = Page.component({
     )] : []
   // Focuses the prompt, and writes a file's `@path` in it.
   const prompt = (mention: string) => Effect.sync(() => {
-    const field = target?.isConnected ? target : composer()
+    const field = target?.isConnected ? target : (["write main", "write side"] satisfies ReadonlyArray<Landmark>).map(name => landmarks.find(name))
+      .find((field): field is HTMLTextAreaElement => field instanceof HTMLTextAreaElement && field.getClientRects().length > 0)
     field?.focus()
     if (field && mention) {
       field.setRangeText(mention + " ", field.selectionStart, field.selectionEnd, "end")
@@ -76,7 +75,7 @@ export const Palette = Page.component({
     // Opening beside takes away the button that had focus, so it goes to the thread that opened, or on
     // a phone to the tabs that show it.
     return show(false, beside && row?.beside
-      ? Effect.andThen(nav.go(row.beside), Effect.sync(() => Array.from(document.querySelectorAll<HTMLElement>('.pane-tabs button, [data-pane="side"] h2')).find((element) => element.checkVisibility())?.focus()))
+      ? Effect.andThen(nav.go(row.beside), Effect.sync(() => (['tab main', 'side title'] satisfies ReadonlyArray<Landmark>).map(name => landmarks.find(name)).find((element) => element?.checkVisibility())?.focus()))
       : nav.go(value))
   }
   return Dialog(ui, {

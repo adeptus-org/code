@@ -15,7 +15,7 @@
   /* Larger than they look, so that the rows keep their height. */
   button.goals { min-height: 44px; margin-block: -8px; }
   .goals-box a { padding-block: 12px; margin-block: -11px; }
-  .crew-now[data-long] .steps-done > summary { min-height: 44px; }
+  .crew-now[data-long] .steps-done > button { min-height: 44px; }
 }
 @media (prefers-reduced-motion: no-preference) { .live { animation: pulse 1s ease-in-out infinite alternate; } }
 @keyframes pulse { from { opacity: 0.35; } }

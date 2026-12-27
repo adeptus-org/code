@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Match, Schema } from "effect"
 
 // What a turn was asked, as a person reads it. A prompt that the server writes for an agent also
 // holds thread IDs and instructions, which are only for that agent.
@@ -22,13 +22,13 @@ export const Starts = Schema.Literals(["commander", "builders", "merge"])
 
 /** What one thread wrote to another, and from which turn of the sender, counted from 1. */
 export const Message = Schema.Struct({
-  thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String,
+  thread: Schema.String, turn: Schema.Finite, at: Schema.Finite, text: Schema.String,
   /** A commander passed on what the person wrote about the helper that got it. */
   yours: Schema.optional(Schema.Boolean),
   /** The sender can't go on without an answer. */
   asks: Schema.optional(Schema.Boolean),
   /** When the message that this one answers was sent. */
-  answers: Schema.optional(Schema.Number),
+  answers: Schema.optional(Schema.Finite),
   /** The server wrote this: no answer came, and `text` says why. */
   missed: Schema.optional(Schema.Boolean),
   /** For a helper's first message, its job: the commander's step that it does, by its title, what it
@@ -47,7 +47,7 @@ export type Message = typeof Message.Type
  * that was kept only name the turn. */
 export const Result = Schema.Struct({
   thread: Schema.String,
-  turn: Schema.Number,
+  turn: Schema.Finite,
   ok: Schema.optional(Schema.Boolean),
   /** Whether it was cut off because its plan ran out. It goes on later. */
   cut: Schema.optional(Schema.Boolean),
@@ -66,16 +66,16 @@ export type Result = typeof Result.Type
 export const Decision = Schema.Struct({ command: Schema.String, approved: Schema.Boolean, text: Schema.String })
 
 /** A helper that its commander is told about, because its health changed for the worse in this turn. */
-export const Notice = Schema.Struct({ thread: Schema.String, turn: Schema.Number, word: Schema.Literals(["In circles", "Off its brief", "Quiet", "Running low"]), reason: Schema.String })
+export const Notice = Schema.Struct({ thread: Schema.String, turn: Schema.Finite, word: Schema.Literals(["In circles", "Off its brief", "Quiet", "Running low"]), reason: Schema.String })
 export type Notice = typeof Notice.Type
 
 /** A helper that the person stopped, and when. */
-export const Stopped = Schema.Struct({ thread: Schema.String, at: Schema.Number })
+export const Stopped = Schema.Struct({ thread: Schema.String, at: Schema.Finite })
 export type Stopped = typeof Stopped.Type
 
 /** Why the line of helpers doesn't move, and the one that is next in it. `plan` when its plan ran out, which is back at
  * `until` if that is known. */
-export const LineNotice = Schema.Struct({ thread: Schema.String, reason: Schema.String, plan: Schema.optional(Schema.Boolean), until: Schema.optional(Schema.Number) })
+export const LineNotice = Schema.Struct({ thread: Schema.String, reason: Schema.String, plan: Schema.optional(Schema.Boolean), until: Schema.optional(Schema.Finite) })
 export type LineNotice = typeof LineNotice.Type
 
 /** A turn that goes on with one that was cut off: by a `restart` of the server, or else because its plan ran out, and then on
@@ -88,7 +88,7 @@ export const Due = Schema.Struct({ moment: Starts.pick(["builders", "merge"]), j
 export type Due = typeof Due.Type
 
 /** Why a conversation can't be merged yet, or a builder's work isn't finished, and how many times in a row its thread was told so. */
-export const Unready = Schema.Struct({ reason: Schema.String, tries: Schema.Number })
+export const Unready = Schema.Struct({ reason: Schema.String, tries: Schema.Finite })
 export type Unready = typeof Unready.Type
 
 /** A message as an older log gives it: the sender's name or ID, whichever its text had. */
@@ -96,12 +96,12 @@ const Note = Schema.Struct({
   thread: Schema.optional(Schema.String),
   name: Schema.optional(Schema.String),
   /** The sender's turn it was written in. */
-  turn: Schema.optional(Schema.Number),
-  at: Schema.optional(Schema.Number),
+  turn: Schema.optional(Schema.Finite),
+  at: Schema.optional(Schema.Finite),
   text: Schema.String,
   yours: Schema.optional(Schema.Boolean),
   asks: Schema.optional(Schema.Boolean),
-  answers: Schema.optional(Schema.Number),
+  answers: Schema.optional(Schema.Finite),
   missed: Schema.optional(Schema.Boolean),
 })
 export type Note = typeof Note.Type
@@ -177,15 +177,18 @@ export const readPrompt = ({ text, forwarded, from, results, notices, stops, dec
 
 /** The threads a prompt names. */
 export const namedIn = (asked: Asked): ReadonlyArray<string> =>
-  asked._tag === "Results" ? asked.results.map(({ thread }) => thread)
-    : asked._tag === "Notices" ? asked.notices.map(({ thread }) => thread)
-    : asked._tag === "Line" ? [asked.thread]
-    : asked._tag === "Stops" ? asked.stops.map(({ thread }) => thread)
-    : asked._tag === "Notes" ? asked.notes.flatMap(({ thread }) => thread ?? []) : []
+  Match.valueTags(asked, {
+    Results: ({ results }) => results.map(({ thread }) => thread),
+    Notices: ({ notices }) => notices.map(({ thread }) => thread),
+    Line: ({ thread }) => [thread],
+    Stops: ({ stops }) => stops.map(({ thread }) => thread),
+    Notes: ({ notes }) => notes.flatMap(({ thread }) => thread ?? []),
+    Words: () => [], Decision: () => [], Unready: () => [], Due: () => [], Resumes: () => [],
+  })
 
 /** A message and what came back, as either thread shows them. `thread` and `at` name the one that
  * arrived. */
-export const Exchange = Schema.Struct({ thread: Schema.String, at: Schema.Number, sent: Schema.String, replied: Schema.String,
+export const Exchange = Schema.Struct({ thread: Schema.String, at: Schema.Finite, sent: Schema.String, replied: Schema.String,
   /** The first is a question, and the other its answer, or why none came. */
   asks: Schema.optional(Schema.Boolean), missed: Schema.optional(Schema.Boolean) })
 export type Exchange = typeof Exchange.Type

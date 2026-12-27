@@ -1,3 +1,4 @@
+import { Match } from "effect"
 import { isOwn, jobOf } from "./crew"
 import { briefOf } from "./health"
 import type { Message } from "./prompt"
@@ -41,19 +42,29 @@ export const looksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Look> => {
   let began = 0
   let begun: { readonly at: number; readonly head: string } | undefined
   let said: { readonly ok: boolean; readonly text: string } | undefined
+  /** The turn has ended. */
+  const look = (ended: number) => {
+    if (begun && !(reads && !said && looks.at(-1)?.head === begun.head))
+      looks.push({ ...begun, ended, ...(!reads ? { outcome: "pass" } : said ? { outcome: said.ok ? "pass" : "fail", text: said.text } : { outcome: "silent" }) })
+  }
   for (const { at: seconds, began: start, event } of entries) {
     began = start ?? began
     const at = began + seconds * 1000
-    if (event._tag === "prompt") {
-      begun = undefined
-      // One that a restart cut short goes on with what it said.
-      if (event.resumes?.restart !== true) said = undefined
-    }
-    else if (event._tag === "begun") begun = { at, head: event.head }
-    else if (event._tag === "worked" && !reads && begun) begun = { ...begun, head: event.to }
-    else if (event._tag === "verdict") said = event
-    else if (begun && (reads ? event._tag === "done" && event.ok : event._tag === "landed" && event.ok) && !(reads && !said && looks.at(-1)?.head === begun.head))
-      looks.push({ ...begun, ended: at, ...(!reads ? { outcome: "pass" } : said ? { outcome: said.ok ? "pass" : "fail", text: said.text } : { outcome: "silent" }) })
+    Match.value(event).pipe(
+      Match.tags({
+        prompt: ({ resumes }) => {
+          begun = undefined
+          // One that a restart cut short goes on with what it said.
+          if (resumes?.restart !== true) said = undefined
+        },
+        begun: ({ head }) => { begun = { at, head } },
+        worked: ({ to }) => { if (!reads && begun) begun = { ...begun, head: to } },
+        verdict: ({ ok, text }) => { said = { ok, text } },
+        done: ({ ok }) => { if (reads && ok) look(at) },
+        landed: ({ ok }) => { if (!reads && ok) look(at) },
+      }),
+      Match.orElse(() => {}),
+    )
   }
   return looks
 }

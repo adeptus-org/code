@@ -18,12 +18,12 @@ const Item = Schema.Struct({
   result: Schema.optional(Schema.Unknown), changes: Schema.optional(Schema.Unknown), error: Schema.optional(Schema.Unknown),
   questions: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ title: Schema.String, options: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))) })))),
 })
-const Usage = Schema.Struct({ totalTokens: Schema.Number, cachedInputTokens: Schema.optional(Schema.Number) })
+const Usage = Schema.Struct({ totalTokens: Schema.Finite, cachedInputTokens: Schema.optional(Schema.Finite) })
 /** How much of a plan is used. `resetsAt` is in seconds. */
-const Window = Schema.optional(Schema.NullOr(Schema.Struct({ usedPercent: Schema.Number, resetsAt: Schema.optional(Schema.NullOr(Schema.Number)) })))
+const Window = Schema.optional(Schema.NullOr(Schema.Struct({ usedPercent: Schema.Finite, resetsAt: Schema.optional(Schema.NullOr(Schema.Finite)) })))
 const Usages = Schema.Struct({ limitId: optionalText, normalModelSlug: optionalText, primary: Window, secondary: Window })
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
-  id: Schema.optional(Schema.Union([Schema.Number, Schema.String])),
+  id: Schema.optional(Schema.Union([Schema.Finite, Schema.String])),
   method: Schema.optional(Schema.String),
   error: Schema.optional(Schema.Struct({ message: Schema.String })),
   result: Schema.optional(Schema.Struct({
@@ -40,10 +40,10 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
     rateLimits: Schema.optional(Schema.NullOr(Usages)),
     tokenUsage: Schema.optional(Schema.Struct({
       total: Usage, last: Usage,
-      modelContextWindow: Schema.optional(Schema.NullOr(Schema.Number)),
+      modelContextWindow: Schema.optional(Schema.NullOr(Schema.Finite)),
     })),
     turn: Schema.optional(Schema.Struct({
-      status: Schema.String, durationMs: Schema.optional(Schema.NullOr(Schema.Number)),
+      status: Schema.String, durationMs: Schema.optional(Schema.NullOr(Schema.Finite)),
       error: Schema.optional(Schema.NullOr(Schema.Struct({ message: Schema.String, codexErrorInfo: Schema.optional(Schema.Unknown) }))),
     })),
   })),
@@ -57,8 +57,8 @@ const outOf = (limits: ReadonlyArray<typeof Usages.Type>, model: string): Out =>
     const own = normalModelSlug === model && limitId !== "codex"
     return ends.length > 0 && (own || !limitId || limitId === "codex") ? [{ own, until: Math.max(...ends) * 1000 }] : []
   })
-  const { own, until = 0 } = full.find(({ own }) => !own) ?? full[0] ?? {}
-  return { ...(own && { models: [model as Choice["model"]] }), ...(until > 0 && { until }) }
+  const out = full.find(({ own }) => !own) ?? full[0]
+  return { ...(out?.own && { models: [model as Choice["model"]] }), ...(out && out.until > 0 && { until: out.until }) }
 }
 
 const toolEvent = (item: typeof Item.Type, completed: boolean): TurnEvent | undefined => {
@@ -115,8 +115,8 @@ const guardHash = (cwd: string, env: NodeJS.ProcessEnv) => Effect.scoped(Effect.
   const send = rpcTo(child)
   return yield* Effect.callback<string | undefined>((resume) => {
     child.stderr.resume()
-    child.on("error", () => resume(Effect.succeed(undefined)))
-    child.on("close", () => resume(Effect.succeed(undefined)))
+    child.on("error", () => resume(Effect.undefined))
+    child.on("close", () => resume(Effect.undefined))
     createInterface({ input: child.stdout }).on("line", (line) => {
       const rpc = Option.getOrUndefined(decode(line))
       if (rpc?.id === 1) {

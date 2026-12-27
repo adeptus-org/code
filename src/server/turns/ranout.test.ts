@@ -35,7 +35,7 @@ live("cuts a builder off without a loss when its plan runs out, and has it go on
     expect([existsSync(join(leading.cwd, "one.txt")), status(leading.cwd)]).toEqual([true, "?? half.txt"])
     expect(yield* of(turns, two.id)).toMatchObject({ inLine: { place: 1, thread: one.id, why: "stuck" } })
     // The commander can't pick another model by itself.
-    expect(yield* Effect.flip(turns.changeModel(leading.token, one.id, "gpt-6.2-sol"))).toContain("the user decides this")
+    expect((yield* Effect.flip(turns.changeModel(leading.token, one.id, "gpt-6.2-sol"))).message).toContain("the user decides this")
 
     // Its commander's plan is the same, and says so when its own turn comes.
     yield* release(leading)
@@ -172,14 +172,14 @@ live("lets the commander decide when the plan of a job isn't connected, and asks
     const one = yield* turns.create(leading.token, { title: "One", job: "builder", brief: "Build one" })
     expect(one.note).toContain("until it is you decide")
     expect(yield* of(turns, one.id)).toMatchObject({ model: "default" })
-    expect(yield* Effect.flip(turns.create(leading.token, { title: "Two", job: "builder", model: "gpt-6.2-sol", brief: "Build two" }))).toContain("ChatGPT plan isn't connected")
+    expect((yield* Effect.flip(turns.create(leading.token, { title: "Two", job: "builder", model: "gpt-6.2-sol", brief: "Build two" }))).message).toContain("ChatGPT plan isn't connected")
     // One that only gave no answer resets nothing.
     delete plans.codex
     const three = yield* turns.create(leading.token, { title: "Three", job: "builder", model: "haiku", brief: "Build three" })
     expect(yield* of(turns, three.id)).toMatchObject({ model: "gpt-6.3-astra", effort: "high" })
     yield* reach(turns, three.id, rests)
     plans.claude = "disconnected"
-    expect(yield* Effect.flip(turns.create(leading.token, { title: "Test", job: "tester", brief: "Test it" }))).toMatch(/set claude-sonnet-5-6 for the job Tester.*ask_user.*in Crew/)
+    expect((yield* Effect.flip(turns.create(leading.token, { title: "Test", job: "tester", brief: "Test it" }))).message).toMatch(/set claude-sonnet-5-6 for the job Tester.*ask_user.*in Crew/)
     yield* release(leading)
   }), 120_000)
 

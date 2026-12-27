@@ -7,6 +7,7 @@ import { PickBeside } from "../palette/palette"
 import { type Pane, type ReadThread, Turn } from "../../model/turn"
 import { branchIn, type CrewView, type OpenThread, type Place, type ThreadSummary } from "../../model/threads"
 import { glyph } from "../parts/glyph"
+import { landmark, type Landmark, Landmarks } from "../parts/landmarks"
 import { threadHref } from "../parts/links"
 import { markBeside } from "../parts/marks"
 import { standing } from "../parts/standing"
@@ -55,8 +56,11 @@ export const titleMark = (ui: Page.TemplateUI, thread: OpenThread, crew: CrewVie
 }
 
 /** What can be done with the thread of a pane. */
-export const paneActions = <R, C>(ui: Page.TemplateUI, pane: Pane, ...items: ReadonlyArray<Page.TemplateNode<R, C>>) =>
-  actions(ui, { label: pane === "main" ? "Thread actions" : "Beside actions", icon: "kebab" }, ...items)
+// ADEPTUS-WORKAROUND: Page.component can't be generic. See ../../design/dialog/dialog.ts.
+export const paneActions = <R, C>(ui: Page.TemplateUI, pane: Pane, ...items: ReadonlyArray<Page.TemplateNode<R, C>>): Page.TemplateRoot<R | Landmarks, C> =>
+  PaneActions(ui, { pane, items: items as ReadonlyArray<Page.TemplateNode> })
+const PaneActions = Page.component({ uses: { landmarks: Landmarks } }, ({ pane, items }: { readonly pane: Pane; readonly items: ReadonlyArray<Page.TemplateNode> }, { landmarks }, ui) =>
+  actions(ui, { id: pane + "-menu", icon: "kebab", ...(pane === "main" ? { label: "Thread actions", attrs: { ref: landmarks.ref("thread menu" satisfies Landmark) } } : { label: "Beside actions" }) }, ...items))
 
 /** The commander of a helper, before the helper's title. */
 export const leadLink = (ui: Page.TemplateUI, lead: ThreadSummary, href: string) => [
@@ -71,7 +75,7 @@ export const sideHead = (
   toolbar(ui, {},
     ui.el("div", { class: "thread-title" },
       ...(props.lead ?? []),
-      ui.el("h2", { tabindex: "-1" }, props.title),
+      ui.el("h2", { tabindex: "-1", ref: landmark({ name: "side title" }) }, props.title),
       paneActions(ui, "side",
         ...(props.swap === undefined ? [] : [ui.el("a", { href: props.swap }, "Swap sides")]),
         ...(props.open === undefined ? [] : [ui.el("a", { href: props.open }, "Open full")]),
@@ -81,6 +85,6 @@ export const sideHead = (
   )
 
 /** A helper's title opens a list of the others that its commander started. */
-export const HelperSwitch = (ui: Page.TemplateUI, { helpers }: CrewView, shown: string) =>
-  actions(ui, { class: "helper-switch", label: "Switch to another helper", icon: "chevronDown", size: 12 }, ...helpers.map((helper) =>
+export const HelperSwitch = (ui: Page.TemplateUI, pane: Pane, { helpers }: CrewView, shown: string) =>
+  actions(ui, { id: pane + "-helpers", class: "helper-switch", label: "Switch to another helper", icon: "chevronDown", size: 12 }, ...helpers.map((helper) =>
     ui.el("a", { key: helper.id, href: threadHref(helper.id), ...(helper.id === shown && { "aria-current": "page" as const }) }, glyph(ui, helper, true), ui.el("span", { class: "title" }, titleOf(helper.title)))))

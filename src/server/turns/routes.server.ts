@@ -7,7 +7,7 @@ import { alive, aliveEvery, feeds, pulsesWire, shortened, tags, wire } from "../
 import type { Pulses } from "../../model/threads"
 import { Turns } from "./turns.server"
 
-const cursor = Schema.decodeUnknownOption(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))
+const cursor = Schema.decodeUnknownOption(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))
 
 // A page can't see the comments that `keepAlive` writes, so this event tells it that the stream still works, and keeps
 // the stream open too. The browser drops an event without data.
@@ -29,7 +29,7 @@ const events = HttpApiEndpoint.get("events", "/api/turns/:id/events", {
 const changes = HttpApiEndpoint.get("changes", "/api/events", {
   success: HttpApiSchema.StreamSse({
     events: Schema.Union([
-      Schema.Struct({ id: Schema.String, event: Schema.Literals(feeds), data: Schema.NumberFromString }),
+      Schema.Struct({ id: Schema.String, event: Schema.Literals(feeds), data: Schema.FiniteFromString }),
       Schema.Struct({ id: Schema.String, event: Schema.Literal("pulses"), data: pulsesWire }),
       Alive,
     ]),

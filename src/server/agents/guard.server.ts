@@ -396,7 +396,7 @@ const commandRisk = ({ words, input }: Command, depth: number, visit?: Visit): s
       // It only looks the program up.
       if (name === "command" && /^-[vV]$/.test(args[0] ?? "")) return
       const rest = pastOptions(args, wrappers[name]!)
-      return command(/timeout$/.test(name) ? rest.slice(1) : rest)
+      return command(name.endsWith("timeout") ? rest.slice(1) : rest)
     }),
     Match.when((name) => shells.test(name), () => {
       const { options, rest: [file = ""] } = opening(args, /^(-[a-zA-Z]*[oO]|--rcfile|--init-file)$/)

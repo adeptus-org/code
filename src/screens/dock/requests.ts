@@ -1,6 +1,6 @@
 import { Page } from "@adeptus/core/web"
 import { fixable } from "../../model/groups"
-import { Button, buttonLink, codeBlock, keycap, notice, Press, TextInput } from "../../design"
+import { Button, buttonLink, codeBlock, type Held, keycap, notice, Press, TextInput } from "../../design"
 import type { Pane, ReadThread, SideTurn, Turn } from "../../model/turn"
 import { type Ask, defaultEffort, type Limits, type Providers, type ThreadSummary } from "../../model/threads"
 import { Dictation } from "../voice/voice"
@@ -9,7 +9,7 @@ import { modelPicker } from "../composer/models"
 import { Picks, runsNext } from "../composer/picks"
 import type { Intent } from "../parts/actions"
 import { threadField } from "../parts/forms"
-import { answering } from "../parts/guard"
+import type { Answers } from "../parts/guard"
 import { stateTile, type TileKind } from "../parts/marks"
 import { linked, parted, unbroken } from "../parts/words"
 import { heldBy, mergeSteps, mergingOf } from "./merging"
@@ -17,10 +17,12 @@ import { heldBy, mergeSteps, mergingOf } from "./merging"
 /** The key that presses an answer. While the keys are `quiet`, no screen reader names it. */
 const pressedBy = (digit: number, quiet: boolean) => ({ "data-digit": String(digit), ...(!quiet && { "aria-keyshortcuts": String(digit) }) })
 
+/** Makes a text field the one that a pane's focus goes to. */
+type Field = ReturnType<Held["ref"]>
 /** The dock's last row: words of one's own. */
-const ownWords = (ui: Page.TemplateUI, { id, placeholder, busy, intent }: { readonly id: string; readonly placeholder: string; readonly busy: boolean; readonly intent: Intent<"answer" | "reply" | "replyBeside"> }) =>
+const ownWords = (ui: Page.TemplateUI, { id, placeholder, busy, intent, field }: { readonly field: Field; readonly id: string; readonly placeholder: string; readonly busy: boolean; readonly intent: Intent<"answer" | "reply" | "replyBeside"> }) =>
   ui.el("div", { class: "own" },
-    TextInput(ui, { id, label: placeholder, look: "flat", attrs: { name: "prompt", required: true, autocomplete: "off", placeholder } }),
+    TextInput(ui, { id, label: placeholder, look: "flat", attrs: { ref: field, name: "prompt", required: true, autocomplete: "off", placeholder } }),
     Button(ui, { id: id + "-send", submit: true, look: "text", text: "Send", busy, attrs: intent }))
 
 /** What the dock says about its thread, beside the tile of its state. */
@@ -68,12 +70,16 @@ interface Asking {
   /** What it says of a press that it held back. That stands above the answers: below them, it would push
    * them up under the finger that presses again. */
   readonly early: string
+  readonly field: Field
+  readonly answers: Answers
+  /** Holds the command that the answers are about. */
+  readonly shown: Field
   readonly quiet: boolean
 }
 
 /** A question, or a command that was held back, with its answers. Every control posts `answer`, which
  * names what it answers and the thread that asked. */
-export const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: ThreadSummary, ask: Ask, { helper, more, strip, busy, said, early, quiet }: Asking) => {
+export const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread: ThreadSummary, ask: Ask, { helper, more, strip, busy, said, early, field, answers: { answering }, shown, quiet }: Asking) => {
   const { question, recommended, others, command } = ask
   const [title, about] = parted(question)
   const waiting = more ? [ui.el("small", { class: "more" }, `${more} more ${more === 1 ? "waits" : "wait"}`)] : []
@@ -95,18 +101,18 @@ export const askDock = (ui: Page.TemplateUI, { pane, answer }: DockProps, thread
     ...strip,
     command === undefined ? dockHead(ui, "question", title, [helper && helper + " asks this.", about].filter(Boolean).join(" "), ...waiting)
       : dockHead(ui, "approval", helper ? `Run this command for ${helper}?` : "Run this command?", question, ...waiting),
-    ...(command === undefined ? [] : [codeBlock(ui, unbroken(ui, command))]),
+    ...(command === undefined ? [] : [codeBlock(ui, unbroken(ui, command), { ref: shown })]),
     notice(ui, early, { tone: "note", class: "early" }),
     ui.el("div", { class: command === undefined ? "options" : "decide" }, ...answers),
     // Nothing failed: it only asks for one more Enter.
     notice(ui, said, said === heldEnter ? { tone: "note" } : {}),
-    form("own", ownWords(ui, { id: pane + "-own-answer", placeholder: command === undefined ? "Or write your own" : "Or say what to do instead", busy, intent: answer })))
+    form("own", ownWords(ui, { id: pane + "-own-answer", placeholder: command === undefined ? "Or write your own" : "Or say what to do instead", busy, field, intent: answer })))
 }
 
 /** A turn that failed: try again, on another model if this one ran out, or say something else. */
 export const FailedDock = Page.component(
   { uses: { picks: Picks }, follows: ({ picks }) => ({ picked: picks.all }) },
-  ({ reason, busy, said, early, ...props }: DockProps & { readonly reason: string; readonly busy: boolean; readonly said: string; readonly early: string }, { picks }, ui, { picked }) => {
+  ({ reason, busy, said, early, field, answers: { answering }, ...props }: DockProps & { readonly reason: string; readonly busy: boolean; readonly said: string; readonly early: string; readonly field: Field; readonly answers: Answers }, { picks }, ui, { picked }) => {
     const { pane, thread } = props
     const { model, effort } = runsNext(picked[thread.id], thread)
     const [title, about] = parted(reason)
@@ -125,7 +131,7 @@ export const FailedDock = Page.component(
             onEffort: (effort) => picks.pick(thread.id, { effort }, thread),
           })),
         notice(ui, said),
-        ownWords(ui, { id: pane + "-own-reply", placeholder: "Or write your own", busy, intent: props.reply })))
+        ownWords(ui, { id: pane + "-own-reply", placeholder: "Or write your own", busy, field, intent: props.reply })))
   },
 )
 
@@ -133,7 +139,7 @@ export const FailedDock = Page.component(
 const retryForm = (ui: Page.TemplateUI, pane: Pane, thread: ThreadSummary) =>
   ui.el("form", { id: pane + "-retry-form", method: "post", hidden: true }, threadField(ui, thread.id), ui.el("input", { type: "hidden", name: "turns", value: String(thread.turns) }))
 
-export const heldDock = (ui: Page.TemplateUI, { pane, thread, retry, reply, changes }: DockProps, busy: boolean, said: string, early: string) => {
+export const heldDock = (ui: Page.TemplateUI, { pane, thread, retry, reply, changes }: DockProps, busy: boolean, said: string, early: string, field: Field, { answering }: Answers) => {
   const { detail = "" } = thread.worktree ?? {}
   const { checked, about } = heldBy(thread.worktree ?? {})
   return ui.el("section", { class: "dock", key: "held", "aria-label": "Merge" },
@@ -148,5 +154,5 @@ export const heldDock = (ui: Page.TemplateUI, { pane, thread, retry, reply, chan
         Button(ui, { id: pane + "-fix", submit: true, look: "main", text: fixable(detail) ? "Fix it and merge" : "Try the merge again", busy, attrs: { ...retry, ...answering(), form: pane + "-retry-form" } }),
         buttonLink(ui, { href: changes, text: "View changes" })),
       notice(ui, said),
-      ownWords(ui, { id: pane + "-own-fix", placeholder: "Or say what to do instead", busy, intent: reply })))
+      ownWords(ui, { id: pane + "-own-fix", placeholder: "Or say what to do instead", busy, field, intent: reply })))
 }

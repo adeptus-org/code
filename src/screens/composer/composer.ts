@@ -1,26 +1,27 @@
 import { Effect, Match, Option } from "effect"
 import { Form, Navigator, Page, RouterStatus } from "@adeptus/core/web"
-import { Button, choice, choices, hint, icon, notice, radio, split, TextField } from "../../design"
+import { Button, choiceGroup, choices, type Held, held, hint, icon, notice, split, type Spot, TextField } from "../../design"
 import type { Pane, When } from "../../model/turn"
 import { Effort, type HelperName, type Limits, type Mode, Model, type OpenThread, providerOf, type Providers } from "../../model/threads"
 import { VoiceBar, VoiceButton } from "../voice/voice"
 import { type Intent, reply, replyBeside, start } from "../parts/actions"
 import { glyph } from "../parts/glyph"
+import { type Landmark, Landmarks, writeIn } from "../parts/landmarks"
 import { threadHref } from "../parts/links"
 import { Room } from "../parts/room"
 import { linked, titleOf } from "../parts/words"
 import { newDraft } from "./drafts"
-import { keepDraft, nameOpen } from "./keep-draft"
-import { type Asked, backOf, effortItems, effortLabel, modelName, modelOptions, modelPicker, modeOptions, setup } from "./models"
+import { type Draft, keepDraft, nameOpen } from "./keep-draft"
+import { type Asked, backOf, effortGroup, effortLabel, modelName, modelOptions, modelPicker, modeOptions, setup } from "./models"
 import { Picks, runsNext } from "./picks"
 
 /** Enter sends, and Shift+Enter starts a line. A touch keyboard has no Shift+Enter, so there Return
  * starts one. While a turn runs there is no button to send with, so Enter does nothing. */
-const sendOnEnter = (event: KeyboardEvent) => Effect.sync(() => {
+const sendOnEnter = (event: KeyboardEvent, send: () => HTMLElement | undefined) => Effect.sync(() => {
   const anyway = event.metaKey || event.ctrlKey
   if (event.key !== "Enter" || event.isComposing || event.shiftKey || event.altKey || (!anyway && matchMedia("(pointer: coarse)").matches)) return
   event.preventDefault()
-  if (!event.repeat) (event.currentTarget as HTMLTextAreaElement).form?.querySelector<HTMLButtonElement>(".send")?.click()
+  if (!event.repeat) send()?.click()
 })
 
 /** Whom a commander's message box writes about. The page's address holds it, so a link can name a
@@ -40,14 +41,11 @@ export interface Addressing {
 /** What is typed after an @, up to the caret. A name can have spaces. */
 const mentionIn = (field: HTMLTextAreaElement) => /(?:^|\s)@((?:[^\s@][^\n@]*)?)$/.exec(field.value.slice(0, field.selectionStart))?.[1]
 
-/** Focuses the text field at the bottom of a pane. */
-export const writeIn = (pane: Pane) =>
-  document.querySelector<HTMLElement>(`[data-pane="${pane}"] .composer-area :is(textarea, input[name="prompt"]:not([type="hidden"]))`)?.focus()
-
-export const startWriting = Page.ref<HTMLElement>()(() => Effect.sync(() => writeIn("main")))
+/** Puts the focus into the text field of the page's own thread, once it is there. */
+export const startWriting = Page.ref<HTMLElement>()(() => writeIn("main"))
 
 /** Naming a helper, also by a link on the same page, goes on to what to say about it. */
-const writeNext = Page.ref<HTMLElement>()((chip) => Effect.sync(() => chip.closest(".write")?.querySelector("textarea")?.focus()))
+const writeNext = Page.ref<HTMLElement, { readonly pane: Pane }>()((_, { pane }) => writeIn(pane))
 const keepInView = Page.ref<HTMLElement, { readonly active: boolean }>()((option, { active }) => Effect.sync(() => {
   if (active) option.scrollIntoView({ block: "nearest" })
 }))
@@ -72,9 +70,9 @@ export const agentDoes = "What should the agent do?"
 // `at` prefixes the ids, so two composers can share a page (two threads side by side).
 export const Composer = Page.component(
   {
-    uses: { status: RouterStatus, room: Room, nav: Navigator, picks: Picks },
+    uses: { status: RouterStatus, room: Room, nav: Navigator, picks: Picks, landmarks: Landmarks },
     follows: ({ status, room, picks }) => ({ start: status.form(start), reply: status.form(reply), replyBeside: status.form(replyBeside), room, picked: picks.all }),
-    state: ({ at }: { readonly at: string }) => ({
+    state: () => ({
       mode: null as Mode | null,
       // Whether the next message ends the step of whoever it is for, or waits for the turn that runs to end, or for the
       // helper that it names to be done.
@@ -87,11 +85,15 @@ export const Composer = Page.component(
       named: undefined as HelperName | undefined,
       // The open helper that the message box has heard of, so a name that was removed stays away.
       opened: undefined as string | undefined,
+      parts: held(),
     }),
   },
   (
     props: {
       readonly at: string
+      readonly draft: Draft
+      /** Holds the text field for what is around the message box. */
+      readonly field?: Spot
       readonly intent: Intent<"start" | "reply" | "replyBeside">
       readonly placeholder: string
       readonly choice: Asked
@@ -100,12 +102,13 @@ export const Composer = Page.component(
       readonly providers: Providers
       readonly limits: Limits | undefined
       /** The Stop button's form and what it posts, while a turn runs. */
-      readonly stop?: Intent<"stop" | "stopBeside"> & { readonly form: string }
+      readonly stop?: Intent<"stop" | "stopBeside"> & { readonly form: string; readonly ref?: ReturnType<Held["ref"]> }
     },
-    { nav, picks },
+    { nav, picks, landmarks },
     ui,
     { room, picked, ...forms },
   ) => {
+    const pane: Pane = props.at === "" ? "main" : "side"
     // The same composer starts a thread or answers in one; its form is the one it posts.
     const latest = forms[props.intent.value]
     // The router keeps a result by the page's path, so one from a thread that was beside before is
@@ -118,7 +121,12 @@ export const Composer = Page.component(
     const provider = providerOf(model)
     const pending = run._tag === "Pending"
     const issues = Form.field(run, { name: "prompt", id: props.at + "prompt" })
-    const refused = run._tag === "Refused" ? run.error : run._tag === "Failed" ? run.message : ""
+    const refused = Match.value(run).pipe(
+      Match.tag("Refused", ({ error }) => error),
+      Match.tag("Failed", ({ message }) => message),
+      // What the field got wrong shows below it.
+      Match.orElse(() => ""),
+    )
     const { label, icon: mark, start: starts } = modeOptions.find(({ value }) => value === mode)!
     const choose = {
       mode: (mode: Mode) => ui.state.update((s) => ({ ...s, mode })),
@@ -131,7 +139,8 @@ export const Composer = Page.component(
     const apart = props.stop === undefined ? undefined : mode !== props.choice.mode ? "This turn runs in another mode, so yours is the next one."
       : model !== runs.model || effort !== runs.effort ? `This turn runs on ${modelName(runs.model)} with ${effortLabel(runs.effort).toLowerCase()} effort, so yours is the next one.` : undefined
     const reader = props.thread?.crewed.length ? "commander" : "agent"
-    const textarea = () => document.getElementById(props.at + "write")?.querySelector("textarea")
+    const textarea = () => landmarks.find(`write ${pane}` satisfies Landmark) as HTMLTextAreaElement | undefined
+    const write = Effect.provideService(writeIn(pane), Landmarks, landmarks)
     const { named } = ui.state.value
     const chosen = ui.state.value.sent ? undefined : props.about?.helper
     // By its name now: it can be renamed while it is named here.
@@ -153,11 +162,11 @@ export const Composer = Page.component(
     const address = (id?: string) => Effect.suspend(() => {
       if (!props.about) return Effect.void
       // One that the address doesn't hold goes without it.
-      if (id === undefined && chosen === undefined) return Effect.andThen(name(undefined), Effect.sync(() => writeIn(props.at === "" ? "main" : "side")))
-      const go = Effect.andThen(nav.go(props.about.href(id), { history: "replace" }), Effect.sync(() => writeIn(props.at === "" ? "main" : "side")))
+      if (id === undefined && chosen === undefined) return Effect.andThen(name(undefined), write)
+      const go = Effect.andThen(nav.go(props.about.href(id), { history: "replace" }), write)
       return id === undefined ? sent(true).pipe(Effect.andThen(go), Effect.ensuring(sent(false))) : Effect.andThen(sent(false), go)
     })
-    const { mention } = ui.state.value
+    const { mention, parts } = ui.state.value
     const offer = (mention: { readonly typed: string; readonly active: number } | null) => ui.state.update((s) => ({ ...s, mention }))
     const found = mention === null ? [] : (props.about?.helpers ?? []).filter(({ title }) => {
       const [name, typed] = [titleOf(title).toLowerCase(), mention.typed.toLowerCase()]
@@ -176,7 +185,7 @@ export const Composer = Page.component(
     })
     const step = (by: number) => offer({ typed: mention?.typed ?? "", active: (active + by + found.length) % found.length })
     const keys = (event: KeyboardEvent): Effect.Effect<void> => {
-      if (found.length === 0 || event.isComposing) return sendOnEnter(event)
+      if (found.length === 0 || event.isComposing) return sendOnEnter(event, () => parts.find("send"))
       const act = Match.value(event.key).pipe(
         Match.when("ArrowDown", () => step(1)),
         Match.when("ArrowUp", () => step(-1)),
@@ -190,13 +199,15 @@ export const Composer = Page.component(
       return act.value
     }
     const said = notice(ui, linked(ui, refused || (props.providers[provider] ? "" : setup(provider))))
-    const microphone = VoiceButton(ui, { key: "voice", id: props.at + "voice", box })
+    const microphone = VoiceButton(ui, { key: "voice", id: props.at + "voice", box, parts })
     const send = { id: props.at + "send", submit: true, busy: pending || !props.providers[provider], class: "send" }
+    const posts = { ...props.intent, ref: parts.ref("send") }
     return ui.el(
       "div",
       {
         class: "composer",
         ref: keepDraft({
+          draft: props.draft, field: textarea,
           id: box, turns: props.thread?.turns ?? 0, latest: props.thread?.latest ?? "", queued: props.thread?.queued ?? [], mode, model, effort,
           accepted: run._tag === "Succeeded" ? run.input.prompt : undefined,
           refused: run._tag === "Refused",
@@ -206,10 +217,10 @@ export const Composer = Page.component(
           restore: ({ about, mode, model, effort }) => Effect.andThen(picks.pick(box, { model, effort }, props.choice), ui.state.update((s) => ({ ...s, mode, named: props.about?.helpers.find(({ id }) => id === about) }))),
         }),
       },
-      ui.el("div", { class: "write", id: props.at + "write", ...(props.about && { ref: nameOpen({ draft: props.thread?.id, opened }) }) },
+      ui.el("div", { class: "write", id: props.at + "write", ...(props.about && { ref: nameOpen({ draft: props.thread?.id, field: textarea, opened }) }) },
       ui.el("div", { class: "about" }, ...(helper ? [
         ui.el("input", { type: "hidden", name: "about", value: helper.id }),
-        ui.el("span", { class: "helper-chip", key: helper.id, ...(chosen && { ref: writeNext() }) }, ...helperChip(ui, helper,
+        ui.el("span", { class: "helper-chip", key: helper.id, ...(chosen && { ref: writeNext({ pane }) }) }, ...helperChip(ui, helper,
           ui.el("a", {
             href: props.about!.href(), "data-router-history": "replace", "aria-label": `Remove ${titleOf(helper.title)}`,
             on: { click: (event: MouseEvent) => Effect.suspend(() => {
@@ -219,17 +230,20 @@ export const Composer = Page.component(
           }, icon(ui, "x", { size: 12 })))),
       ] : [])),
       TextField(ui, { id: props.at + "prompt-field", name: "prompt", label: "Message", look: "flat", error: issues.issues.map((issue) => issue.message).join(" "), area: {
-        rows: 1, required: true, placeholder: props.thread === undefined && room === "phone" ? agentDoes : props.placeholder,
+        ref: landmarks.ref(`write ${pane}` satisfies Landmark, parts.spot("field"), ...(props.field ? [props.field] : [])), rows: 1, required: true, placeholder: props.thread === undefined && room === "phone" ? agentDoes : props.placeholder,
         // A link that names a helper goes on to what to say about it.
         ...(chosen && { "data-router-focus": "" }),
         ...(found.length > 0 && { "aria-autocomplete": "list", "aria-controls": props.at + "mentions", "aria-activedescendant": `${props.at}mention-${active}` }),
         on: {
           keydown: keys,
+          input: (event: Event) => Effect.suspend(() => {
+            // Before the message box draws itself again, which begins the draft anew.
+            props.draft.written()
+            if (!props.about?.helpers.length) return Effect.void
+            const typed = mentionIn(event.currentTarget as HTMLTextAreaElement)
+            return typed === undefined && mention === null ? Effect.void : offer(typed === undefined ? null : { typed, active: 0 })
+          }),
           ...(props.about?.helpers.length && {
-            input: (event: Event) => {
-              const typed = mentionIn(event.currentTarget as HTMLTextAreaElement)
-              return typed === undefined && mention === null ? Effect.void : offer(typed === undefined ? null : { typed, active: 0 })
-            },
             blur: () => (mention === null ? Effect.void : offer(null)),
           }),
         },
@@ -240,23 +254,23 @@ export const Composer = Page.component(
           // The message box keeps the focus.
           on: { mousedown: (event: MouseEvent) => Effect.sync(() => event.preventDefault()), click: () => pick(helper) },
         }, ...helperChip(ui, helper))))] : []),
-      VoiceBar(ui, { key: "voice-bar", id: props.at + "voice", box, first: props.thread === undefined, linked }),
+      VoiceBar(ui, { key: "voice-bar", id: props.at + "voice", box, parts, first: props.thread === undefined, linked }),
       // A new thread on a phone has the whole screen, so every choice is on it.
       ...(props.thread === undefined && room === "phone" ? [ui.el("div", { class: "setup", key: "setup" },
         ui.el("div", { class: "setup-choices" },
-          ui.el("div", { class: "modes", role: "radiogroup", "aria-label": "Mode" }, ...modeOptions.map(({ value, label, icon: mark, short }) =>
-            radio(ui, { id: props.at + "mode", name: "mode", value, chosen: value === mode, class: "mode", onChoose: choose.mode },
-              icon(ui, mark), ui.el("b", {}, label), ui.el("small", {}, short)))),
-          ui.el("div", { class: "models", role: "radiogroup", "aria-label": "Model" },
+          choiceGroup(ui, { id: props.at + "mode", name: "mode", label: "Mode", class: "modes", chosen: mode, onChoose: choose.mode }, ({ radio }) =>
+            modeOptions.map(({ value, label, icon: mark, short }) => radio(value, icon(ui, mark), ui.el("b", {}, label), ui.el("small", {}, short)))),
+          choiceGroup(ui, { id: props.at + "model", name: "model", label: "Model", class: "models", chosen: model, onChoose: choose.model }, ({ choice }) => [
             ...modelOptions.filter(({ value }) => props.providers[providerOf(value)]).map(({ value, label }) =>
-              choice(ui, { id: props.at + "model", name: "model", value, label, icon: glyph(ui, { model: value, state: "done" }), chosen: value === model, note: backOf(value, props.limits), onChoose: choose.model })),
+              choice({ value, label, icon: glyph(ui, { model: value, state: "done" }), note: backOf(value, props.limits) })),
             ...(["claude", "codex"] as const).filter((id) => !props.providers[id]).map((id) =>
-              ui.el("a", { key: id, class: "choice", href: "/connect" }, "Set up " + (id === "claude" ? "Claude Code" : "Codex"))))),
+              ui.el("a", { key: id, class: "choice", href: "/connect" }, "Set up " + (id === "claude" ? "Claude Code" : "Codex"))),
+          ])),
         said,
         ui.el("div", { class: "setup-end" },
-          choices(ui, { look: "plain", text: ["Effort", ui.el("small", {}, effortLabel(effort))], group: "Effort" }, ...effortItems(ui, { at: props.at, model, effort, onEffort: choose.effort })),
+          choices(ui, { id: props.at + "effort-menu", look: "plain", text: ["Effort", ui.el("small", {}, effortLabel(effort))] }, effortGroup(ui, { at: props.at, model, effort, onEffort: choose.effort })),
           microphone,
-          Button(ui, { ...send, look: "main", wide: true, icon: mark, text: pending ? "Starting…" : starts, attrs: props.intent })))] : [ui.el(
+          Button(ui, { ...send, look: "main", wide: true, icon: mark, text: pending ? "Starting…" : starts, attrs: posts })))] : [ui.el(
         "div",
         { class: "controls", key: "controls" },
         modelPicker(ui, { at: props.at, model, effort, providers: props.providers, limits: props.limits, onModel: choose.model, onEffort: choose.effort }),
@@ -267,17 +281,18 @@ export const Composer = Page.component(
           ui.el("input", { key: "mode", type: "hidden", name: "mode", value: mode }),
           // Only once there is something to send.
           ui.el("span", { key: "send", class: "send-when" },
-            Button(ui, { ...send, look: "text", text: pending ? "Sending…" : when === "cut" ? "Send now" : when === "now" ? "Send" : "Send after", attrs: props.intent }),
-            choices(ui, { look: "text", label: "When it is read", group: "When it is read" },
-              ...(cuts ? [choice(ui, { id: props.at + "when", name: "when", value: "cut", label: "Now", about: works ? `${titleOf(works.title)} stops its step and reads this first.` : "Stops its step and reads this first.", icon: "squareFill", chosen: when === "cut", onChoose: choose.when })] : []),
-              ...(apart ? [] : [choice(ui, { id: props.at + "when", name: "when", value: "now", label: "At the next step", about: works === undefined ? `The ${reader} reads it while it works and goes on with both.` : `${titleOf(works.title)} reads it ${works.waiting ? "when it starts, with its work." : "while it works and goes on with both."}`, icon: "arrowRight", chosen: when === "now", onChoose: choose.when })]),
-              choice(ui, { id: props.at + "when", name: "when", value: last, label: last === "done" ? "When it's done" : "When this turn ends", about: apart ?? (works ? `${titleOf(works.title)} reads it after its work.` : "It starts the next turn."), icon: "hourglass", chosen: when === last, onChoose: choose.when }))),
+            Button(ui, { ...send, look: "text", text: pending ? "Sending…" : when === "cut" ? "Send now" : when === "now" ? "Send" : "Send after", attrs: posts }),
+            choices(ui, { id: props.at + "when-menu", look: "text", label: "When it is read" }, choiceGroup(ui, { id: props.at + "when", name: "when", label: "When it is read", chosen: when, onChoose: choose.when }, ({ choice }) => [
+              ...(cuts ? [choice({ value: "cut", label: "Now", about: works ? `${titleOf(works.title)} stops its step and reads this first.` : "Stops its step and reads this first.", icon: "squareFill" })] : []),
+              ...(apart ? [] : [choice({ value: "now", label: "At the next step", about: works === undefined ? `The ${reader} reads it while it works and goes on with both.` : `${titleOf(works.title)} reads it ${works.waiting ? "when it starts, with its work." : "while it works and goes on with both."}`, icon: "arrowRight" })]),
+              choice({ value: last, label: last === "done" ? "When it's done" : "When this turn ends", about: apart ?? (works ? `${titleOf(works.title)} reads it after its work.` : "It starts the next turn."), icon: "hourglass" }),
+            ]))),
           ...(props.stop ? [Button(ui, { key: "stop", id: props.at + "stop", submit: true, look: "stop", icon: "squareFill", text: ["Stop", hint(ui, "esc")], attrs: props.stop })] : [])]
           : [split(ui, "send",
             Button(ui, { ...send, look: "split", icon: mark, text: label, end: [hint(ui, "↵", true)],
-              attrs: { "aria-label": pending ? "Starting" : `Send in ${label} mode`, ...props.intent } }),
-            choices(ui, { look: "split", label: "Change mode", group: "Mode" }, ...modeOptions.map(({ value, label, icon, about }) =>
-              choice(ui, { id: props.at + "mode", name: "mode", value, label, about, icon, chosen: value === mode, onChoose: choose.mode }))))]), microphone),
+              attrs: { "aria-label": pending ? "Starting" : `Send in ${label} mode`, ...posts } }),
+            choices(ui, { id: props.at + "mode-menu", look: "split", label: "Change mode" }, choiceGroup(ui, { id: props.at + "mode", name: "mode", label: "Mode", chosen: mode, onChoose: choose.mode }, ({ choice }) =>
+              modeOptions.map(({ value, label, icon, about }) => choice({ value, label, about, icon })))))]), microphone),
       ), said]),
     )
   },

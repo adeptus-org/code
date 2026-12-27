@@ -2,6 +2,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { expect, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
+import { CrewId } from "../domain/Crew/Crew.id"
 import { builtInJobs } from "./crew"
 import { gatesOf, gateWords, looksOf, type Crewed, type Look } from "./gates"
 import { live } from "../testing/live.fake"
@@ -73,7 +74,7 @@ it("has what changes code go once and first, and what reads look after it, so th
   const [reads, writes, notes, log] = [job("reads", "read", "builders"), job("writes", "change", "builders"), job("notes", "change", "merge"), job("log", "change", "merge")]
   const helper = (job: Job, more: Partial<Crewed>): Crewed => ({ id: job.id, name: job.id, job, busy: false, barred: false, works: [], looks: [], ...more })
   const pass = (at: number, head: string): Look => ({ at, ended: at + 1, head, outcome: "pass" })
-  const at = (crew: ReadonlyArray<Crewed>, still = (_: string) => true) => gatesOf([reads, writes, notes, log], [helper(builtInJobs[0]!, { works: [{ from: "0", to: "1", at: 10 }] }), ...crew], { since: 0, written: 0, reviews: true, still, settled: () => true })
+  const at = (crew: ReadonlyArray<Crewed>, still = (_head: string) => true) => gatesOf([reads, writes, notes, log], [helper(builtInJobs[0]!, { works: [{ from: "0", to: "1", at: 10 }] }), ...crew], { since: 0, written: 0, reviews: true, still, settled: () => true })
   const states = (gates: ReturnType<typeof at>["builders"]) => gates.map(({ job, state }) => [job.id, state])
   expect(states(at([]).builders)).toEqual([["writes", "missing"], ["reads", "missing"]])
   // Its own commit asks for a look, and not for itself again.
@@ -119,7 +120,7 @@ live("keeps a tester's verdict with the commit it looked at, and tells the comma
     const testing = yield* call("Test it")
     expect(testing.prompt).toContain("call verdict once")
     expect(testing.args.join(" ")).toContain("mcp__adeptus-code__verdict")
-    expect(yield* Effect.flip(turns.verdict(leading.token, true, "Fine"))).toContain("Only a helper that tests")
+    expect((yield* Effect.flip(turns.verdict(leading.token, true, "Fine"))).message).toContain("Only a helper that tests")
     yield* turns.verdict(testing.token, true, "All fine")
     yield* turns.verdict(testing.token, false, "The title overlaps")
     yield* release(testing)
@@ -151,7 +152,7 @@ live("has the builders' work wait for a test, tells the commander once, and has 
     expect(results.prompt).toContain('create_thread with job "tester"')
     yield* reach(one.turns, lead, why("Not tested yet."))
     expect(yield* ran).toBe("types\ntests\ntypes\ntests\n")
-    expect(yield* Effect.flip(press(one.turns, lead))).toContain("Not tested yet.")
+    expect((yield* Effect.flip(press(one.turns, lead))).message).toContain("Not tested yet.")
     yield* one.shutdown
 
     // Nobody is told twice, also after a restart.
@@ -192,9 +193,9 @@ live("has the branch reviewed before the merge, once its test and its checks pas
   Effect.gen(function* () {
     const kit = yield* conversing
     const { start, call, received, release, git, write: put, dir } = kit
-    const { turns } = yield* start(true, undefined, withReviewer)
+    const { turns, person } = yield* start(true, undefined, withReviewer)
     const { lead, leading, builders: [builder] } = yield* built(kit, turns, ["one.txt"])
-    expect(yield* Effect.flip(turns.create(leading.token, { title: "Review", job: "reviewer", brief: "Review it" }))).toContain("Too early: Reviewer comes last, and Tester hasn't passed yet")
+    expect((yield* Effect.flip(turns.create(leading.token, { title: "Review", job: "reviewer", brief: "Review it" }))).message).toContain("Too early: Reviewer comes last, and Tester hasn't passed yet")
     const test = yield* turns.create(leading.token, { title: "Test", job: "tester", brief: "Try it\nHOLD" })
     yield* say(kit, turns, test.id, yield* call("Try it"), true)
     yield* release(leading)
@@ -203,7 +204,7 @@ live("has the branch reviewed before the merge, once its test and its checks pas
     expect(told.prompt).toContain('create_thread with job "reviewer"')
     yield* reach(turns, lead, why("Not reviewed yet."))
     expect((yield* turns.open(lead).pipe(Option.getOrThrow)).asked).toMatchObject({ _tag: "Due", moment: "merge", jobs: [{ id: "reviewer", name: "Reviewer" }] })
-    expect(yield* Effect.flip(press(turns, lead))).toContain("Not reviewed yet.")
+    expect((yield* Effect.flip(press(turns, lead))).message).toContain("Not reviewed yet.")
 
     const again = yield* write(kit, turns, lead, "Review it now")
     const review = yield* turns.create(again.token, { title: "Review", job: "reviewer", brief: "Read it all\nHOLD" })
@@ -221,7 +222,7 @@ live("has the branch reviewed before the merge, once its test and its checks pas
     expect((yield* received).filter(({ prompt }) => prompt.includes("All of the work is in and passes"))).toHaveLength(2)
     expect((yield* received).at(-1)!.prompt).toContain(`(thread ${review.id}), which did it before`)
     // Off, it holds nothing back any more.
-    yield* turns.setJob(lead, "reviewer", { on: false })
+    yield* person.SetJob({ crew: CrewId.make(lead), job: "reviewer", on: false })
     yield* reach(turns, lead, stands("ready"))
     expect((yield* of(turns, builder!)).pulse?.health.word).toBe("Finished")
   }), 180_000)
@@ -230,7 +231,7 @@ live("asks the person after three fails of the same work, and turning the job of
   Effect.gen(function* () {
     const kit = yield* conversing
     const { start, call, received, release } = kit
-    const { turns } = yield* start(true, undefined, builtInJobs)
+    const { turns, person } = yield* start(true, undefined, builtInJobs)
     const { lead, leading } = yield* built(kit, turns, ["one.txt"])
     const test = yield* turns.create(leading.token, { title: "Test", job: "tester", brief: "Try 1\nHOLD" })
     yield* say(kit, turns, test.id, yield* call("Try 1"), false)
@@ -238,7 +239,7 @@ live("asks the person after three fails of the same work, and turning the job of
       yield* turns.message(leading.token, test.id, `Try ${n}\nHOLD`)
       yield* say(kit, turns, test.id, yield* call(`Try ${n}`), false, "The title overlaps")
     }
-    expect(yield* Effect.flip(turns.message(leading.token, test.id, "Try 4"))).toContain("Tester failed this 3 times in a row")
+    expect((yield* Effect.flip(turns.message(leading.token, test.id, "Try 4"))).message).toContain("Tester failed this 3 times in a row")
     yield* release(leading)
     expect((yield* call("Results from the threads")).prompt).toContain("Call ask_user in this turn")
     // Its commander didn't, so the server does.
@@ -247,7 +248,7 @@ live("asks the person after three fails of the same work, and turning the job of
     yield* Effect.sleep("1 second")
     const count = (yield* received).length
     // Turning it off also takes the question back.
-    yield* turns.setJob(lead, "tester", { on: false })
+    yield* person.SetJob({ crew: CrewId.make(lead), job: "tester", on: false })
     expect((yield* reach(turns, lead, stands("ready"))).ask).toBeUndefined()
     expect((yield* received).length).toBe(count)
   }), 120_000)
@@ -256,17 +257,18 @@ live("starts a job of the person's own with their words, holds the merge for it,
   Effect.gen(function* () {
     const kit = yield* conversing
     const { start, call, received, release, git } = kit
-    const { turns } = yield* start(true, undefined, builtInJobs.map((job) => ({ ...job, on: job.id === "builder" })))
+    const { turns, person } = yield* start(true, undefined, builtInJobs.map((job) => ({ ...job, on: job.id === "builder" })))
     const { lead, leading } = yield* built(kit, turns, ["one.txt"])
-    const jobs = Effect.map(turns.open(lead).pipe(Option.getOrThrow), ({ jobs }) => jobs!.list.slice(3))
+    const crew = CrewId.make(lead)
+    const jobs = Effect.map(person.CrewJobs.get(crew), (known) => known!.jobs.slice(3))
     const words = { name: " Design  check ", does: "Compare each screen.\r\n\r\n- In \"dark\" too", may: "read", starts: "builders" } as const
-    expect(yield* Effect.flip(turns.saveJob(lead, undefined, { words: { ...words, name: "TESTER", does: " " } }))).toMatchObject({ name: "This crew already has a job called Tester.", does: expect.stringContaining("Say what the job does") })
-    yield* turns.saveJob(lead, undefined, { words, model: "haiku", effort: "low" })
-    yield* turns.saveJob(lead, undefined, { words: { name: "Changelog", does: "Write it down.", may: "change", starts: "merge" }, model: "commander" })
-    yield* turns.saveJob(lead, undefined, { words: { name: "Licenses", does: "Add the headers.", may: "change", starts: "merge" }, model: "commander" })
+    expect(yield* Effect.flip(person.SaveJob({ crew, ...words, name: "TESTER", does: " ", model: "commander" }))).toMatchObject({ aboutName: "This crew already has a job called Tester.", aboutDoes: expect.stringContaining("Say what the job does") })
+    yield* person.SaveJob({ crew, ...words, model: "haiku", effort: "low" })
+    yield* person.SaveJob({ crew, name: "Changelog", does: "Write it down.", may: "change", starts: "merge", model: "commander" })
+    yield* person.SaveJob({ crew, name: "Licenses", does: "Add the headers.", may: "change", starts: "merge", model: "commander" })
     const [own, log, licenses] = yield* jobs
     expect(own).toMatchObject({ id: expect.stringMatching(/^design-check-\w{6}$/), name: "Design check", does: 'Compare each screen.\n\n- In "dark" too', on: true, runs: { model: "haiku", effort: "low" } })
-    expect(yield* Effect.flip(turns.saveJob(lead, "gone-1", { words }))).toMatchObject({ form: expect.stringContaining("no such job") })
+    expect(yield* Effect.flip(person.SaveJob({ crew, job: "gone-1", ...words, model: "commander" }))).toMatchObject({ message: expect.stringContaining("no such job") })
 
     const check = yield* turns.create(leading.token, { title: "Check", job: own!.id, brief: "Only the title\nHOLD", model: "sonnet" })
     const checking = yield* call("Only the title")
@@ -274,7 +276,7 @@ live("starts a job of the person's own with their words, holds the merge for it,
     expect(checking.prompt).toContain("call verdict once")
     expect(checking.args.join(" ")).toContain("haiku")
     // It is renamed while it works. The helper goes on as it began, and its pass counts.
-    yield* turns.saveJob(lead, own!.id, { words: { ...words, name: "Look check", does: "Compare the phone." }, model: "commander" })
+    yield* person.SaveJob({ crew, job: own!.id, ...words, name: "Look check", does: "Compare the phone.", model: "commander" })
     yield* say(kit, turns, check.id, checking, true)
     expect((yield* of(turns, check.id)).job).toEqual({ id: own!.id, name: "Design check" })
     yield* release(leading)
@@ -299,12 +301,12 @@ live("starts a job of the person's own with their words, holds the merge for it,
     yield* reach(turns, lead, why("Not tested yet."))
     expect((yield* received).some(({ prompt }) => prompt.includes("The server says this once.") && prompt.includes(`- Look check: create_thread with job "${own!.id}"`))).toBe(true)
     // Deleted, it holds nothing back, and what comes next is the turn of the others.
-    yield* turns.setJob(lead, own!.id, { gone: true })
+    yield* person.DropJob({ crew, job: own!.id })
     yield* reach(turns, lead, why("Changelog hasn't done its part yet."))
-    yield* turns.setJob(lead, log!.id, { gone: true })
-    yield* turns.setJob(lead, licenses!.id, { on: false })
+    yield* person.DropJob({ crew, job: log!.id })
+    yield* person.SetJob({ crew, job: licenses!.id, on: false })
     yield* reach(turns, lead, stands("ready"))
-    expect(yield* Effect.flip(turns.setJob(lead, "builder", { gone: true }))).toContain("belongs to every crew")
+    expect((yield* Effect.flip(person.DropJob({ crew, job: "builder" }))).message).toContain("belongs to every crew")
   }), 180_000)
 
 live("asks nothing of a conversation from before this", () =>
@@ -333,7 +335,7 @@ live("shows in a Codex thread which edit was refused, and why", () =>
     const leading = yield* call("Lead it")
     yield* turns.create(leading.token, { title: "One", job: "builder", brief: commits("one.txt") + "\nBuild one\nHOLD", model: "sonnet" })
     const building = yield* call("Build one")
-    expect(yield* Effect.flip(turns.guardEdit(leading.token, [join(leading.cwd, "src/a.ts"), "b.ts"]))).toContain(`"One" works in this worktree now`)
+    expect((yield* Effect.flip(turns.guardEdit(leading.token, [join(leading.cwd, "src/a.ts"), "b.ts"]))).message).toContain(`"One" works in this worktree now`)
     const log = yield* Effect.promise(() => readFile(join(leading.cwd, "../../threads", lead + ".jsonl"), "utf8"))
     expect(log).toMatch(/"_tag":"tool","id":"([^"]+)","name":"Edit","detail":"src\/a\.ts, b\.ts"[^\n]*\n[^\n]*"_tag":"tool-done","id":"\1","ok":false,"output":"Adeptus Code did not change this\. \\"One\\" works/)
     yield* release(building)

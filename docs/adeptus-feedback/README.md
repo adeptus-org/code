@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Sixteen findings are open: items 1, 6 to 17 and 20 to 22. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, items 4, 18, 19 and 23 in 0.8.2, and item 24 in 0.8.3, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Thirty-three findings are open: items 1, 6 to 17, 20 to 22 and 25 to 41. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, items 4, 18, 19 and 23 in 0.8.2, and item 24 in 0.8.3, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -47,6 +47,23 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | A page whose read hung once can't be opened any more | Open, item 22 |
 | A component that follows a service describes its whole list again on every change | Fixed in 0.8.2, item 23. The app uses it |
 | An animation fills the recording of the DevTools panel, and its count stops at 5000 | Fixed in 0.8.3, item 24 |
+| `no-raw-control` asks for a `Collapsible` and a `Radio` that don't work without JavaScript | Open, item 25 |
+| `on` can't listen in the capture phase, so a parent misses `toggle`, `scroll` and a press before its control hears it | Open, item 26, with a workaround |
+| `no-imperative-dom` refuses listeners on the window and the document, and nothing takes their place | Open, item 27, with a workaround |
+| Nothing holds many elements by name, to measure, scroll or focus them | Open, item 28, with a workaround |
+| An app can't ask whether a dialog, menu or card is open | Open, item 29, with a workaround |
+| An element takes one ref, and a behavior that needs a ref and handlers has no home | Open, item 30, with a workaround |
+| The type of `routes` refuses a service that `appLayer` has, when a library needs it to build the handlers | Open, item 31. The app's workaround wasn't needed and is gone |
+| A document has no data when its layout and page read the same query and that is answered at once, so the browser draws the page again | Open, item 32. A setting of the framework avoids it |
+| A new tag in the head stands in the page before it has its attributes | Open, item 33 |
+| A text that the browser found before the app started is folded away again | Open, item 34 |
+| The first control in a page makes the browser lay out all of it again | Open, item 35, with a workaround |
+| No `Collapsible` sleeps, so many closed ones make a page slow to start | Open, item 36 |
+| The guides don't say what becomes of a first drawing that differs from the server's | Open, item 37 |
+| A handler that prevents an event in its Effect comes too late for the control | Open, item 38 |
+| A popover hears Escape on its button only after everything around it | Open, item 39, with a workaround |
+| A popover gives the focus to something that is out of sight in it | Open, item 40, with a workaround |
+| A test can't press what a component draws | Open, item 41 |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -181,7 +198,7 @@ Box(ui, { content: [UsesAService(ui, {})] })
 
 **How it was checked:** both types in a file of their own. The guides don't cover components that take content.
 
-**Where:** `Dialog`, `Drawer`, `Tooltip` and `HoverCard` in `src/design`. Each is a component typed with `never`, and a generic function around it that casts the props and writes the needs back in its return type. A mistake in that cast would hide a missing service until the page is drawn.
+**Where:** `Dialog`, `Drawer`, `Tooltip`, `HoverCard`, `actions` and `disclosure` in `src/design`. Each is a component typed with `never`, and a generic function around it that casts the props and writes the needs back in its return type. A mistake in that cast would hide a missing service until the page is drawn. `choiceGroup` is made so for another reason: the values to choose from have a type, such as the names of the models, and a component can't be generic in that either.
 
 **Suggested change:** let a component take children after its props, `Box(ui, props, ...children)`, and add their needs to its own as `ui.el` does. Otherwise, document the generic function as the way to do it.
 
@@ -231,7 +248,7 @@ The guides show every control this way and never suggest wrapping one. So `src/a
 
 **How it was checked:** by counting `.local(` before (`f7b99fd`) and after. The steps are the documented ones.
 
-**Where:** `button`, `field`, `dialog`, `drawer` and `float`, each in its folder in `src/design`, now do this once each.
+**Where:** `button`, `field`, `dialog`, `drawer`, `float`, `menu` and `disclosure`, each in its folder in `src/design`, now do this once each.
 
 **Suggested change:** give the controls without state of their own, `Button` and `Input` first, a form for a single use, such as `Button.simple(ui, { id, type, disabled, attrs }, "Save")`. Add a recipe to the UI skill: "Wrap each control once, in your app's own component", with a button, a labelled field and a dialog.
 
@@ -533,6 +550,336 @@ A test that imports only `strip.ts` fails with "Cannot read properties of undefi
 **Suggested change:** join repeated changes of the same attribute of an element, or give changes of the page a limit of their own. Show "5000+" once older events are gone.
 
 **Fixed in 0.8.3** ([pull request 71](https://github.com/adeptus-org/adeptus/pull/71)). In this app, two icons that a script turned for 10 seconds, over 601 frames, added 90 to the number instead of about 1200. Past 5000 the button should say "5000+", which was not tried here. `get_trace` never lost events to this, because it reads a list of its own.
+
+## 25. `no-raw-control` asks for a `Collapsible` and a `Radio` that don't work without JavaScript
+
+**Expected:** a control that the lint rule asks for does at least what the native one did. In the server's HTML, a `details` opens and a radio button can be chosen before the browser has loaded any JavaScript, or without it.
+
+**What happened (0.8.3):** `adeptus-dom/no-raw-control` refuses `ui.el("details", …)` and `ui.el("input", { type: "radio" })` and names `Collapsible` and `Radio`. Neither works without JavaScript, and neither package guide says so:
+
+- `Collapsible.Trigger` is a `<button type="button">`, and a closed `Collapsible.Panel` has `hidden`. Nothing opens it.
+- `RadioGroup.Root` is a `<button type="button" role="radio">`. A click on a label around it goes to that button. The native radio button that `RadioGroup.Input` draws has `aria-hidden="true"` and `tabindex="-1"`, so the keyboard and a screen reader don't reach it.
+- `Popover`, which suits a menu better than `Collapsible`, is no different: `Popover.Trigger` is a `<button type="button">`, and a closed `Popover.Content` has `hidden`, or isn't in the page at all without `keepMounted`.
+
+**Reproduction:** draw a closed `Collapsible` and a `RadioGroup` as their examples do, and read the answer of `Testing.server(app).fetch("/")`:
+
+```html
+<div data-slot="collapsible" data-closed=""><button data-slot="collapsible-trigger" id="more-trigger" type="button" aria-expanded="false" data-closed="">Show</button><div data-slot="collapsible-panel" id="more-panel" hidden="" data-closed="">Hidden words</div></div>
+<label><button data-slot="radio" role="radio" type="button" aria-checked="false" tabindex="-1" data-unchecked=""></button><input data-slot="radio-input" type="radio" name="plan" value="a" aria-hidden="true" tabindex="-1" style="…">a</label>
+```
+
+**Where:** `src/design/disclosure/disclosure.ts` is drawn with `Collapsible`, so its folds need JavaScript. Where scripting is off, its CSS shows all that is folded away. While the script is still on its way, or when it doesn't come, a closed fold can't be opened. `src/design/menu/menu.ts` is drawn with `Popover` and `RadioGroup`, so without JavaScript no menu opens and nothing else can be chosen. A form still sends the choices that it starts with, since the inputs of a closed menu are in the page. Where scripting is off, its CSS shows only those, and hides every button that would do nothing. That is the price of a lint without errors, which this app has now. `Dialog` and `Switch` have ways around it, a link and a submit button. These three have none.
+
+**Suggested change:** let `Collapsible` draw a `details` with a `summary`, and `RadioGroup` native radio buttons that a label and the keyboard reach until the page is hydrated. `Popover` could send the browser's own `popover`, which a `popovertarget` on its trigger opens without a script. Until then, say in both guides which controls need JavaScript, and let the rule allow `details` and radio buttons, or take an option for it. The message also names "Radio", while the export of `@adeptus/ui/radio` is `RadioGroup`.
+
+Items 26 to 30 come from turning on `adeptus-dom/no-imperative-dom` in this app, on 0.8.3. It had 125 findings.
+
+## 26. `on` can't listen in the capture phase
+
+**Expected:** the rule's advice, "use `on`", covers an element that hears what happens inside it.
+
+**What happened (0.8.3):** `on` takes a handler for each event and no options, and listens in the bubble phase. Three things a parent needs don't reach it that way:
+
+- `toggle` of a `details` and `scroll` of an element inside it don't bubble.
+- A press has to be seen before the control's own handler, which can stop it or take the control off the page.
+- A `wheel` or `touchmove` handler can't be marked as passive.
+
+**Reproduction:** this never logs when the fold opens:
+
+```ts
+ui.el("section", { on: { toggle: () => console.log("folded") } },
+  ui.el("details", {}, ui.el("summary", {}, "More"), "Hidden words"))
+```
+
+**Where:** `src/screens/place/back.ts` hears the scroll of the thread around a view. `src/screens/thread/focus.ts` hears a click before the control, which can take itself off the page, and `src/screens/parts/guard.ts` holds back a press on what only just appeared, before anything on the page hears it. `guard.ts` also hears `wheel` and `touchmove` as passive, since a phone's scrolling would wait for a listener that isn't.
+
+**Suggested change:** let `on` take `{ handler, capture, passive }` beside a function, such as `on: { toggle: { capture: true, handler } }`.
+
+## 27. Nothing takes the place of a listener on the window or the document
+
+**Expected:** when the rule refuses a listener, the framework has another way to hear the event.
+
+**What happened (0.8.3):** the rule flags `addEventListener` by the name of the event, whatever it is called on. It says to use `on`, but `on` belongs to an element that a view draws, and no view draws the window, the document or `visualViewport`. So these have no way that passes: a press outside a part that isn't a control of `@adeptus/ui`, a key for the whole page, `popstate`, `hashchange`, and the scroll of `visualViewport` that tells of a phone's keyboard.
+
+The rule also goes by a literal name only. The same listener passes with its name in a variable, or as `Stream.fromEventListener`. This app has both from before, and didn't use either to quiet the rule.
+
+**Reproduction:** `npm run lint` on this, in a `Page.ref`:
+
+```ts
+document.addEventListener("click", close, { signal })
+```
+
+**Where:** `noticeReturn` in `src/screens/place/back.ts`, `hashchange` in `src/screens/place/follow.ts`, `visualViewport` in `src/screens/shell/shell.ts`, the keys in `src/screens/dock/keys.ts` and `src/screens/voice/voice.ts`, what `guardOf` in `src/screens/parts/guard.ts` hears of the whole page, and `focusin` and `keyup` in `src/screens/thread/focus.ts`: the focus can go elsewhere after its control is gone, and then the pane hears nothing.
+
+**Suggested change:** let a component say what it hears from outside, such as `Page.component({ window: { hashchange }, document: { keydown } }, …)`, ended with the component. Export the press outside that the controls of `@adeptus/ui` use. Tell a service whether a navigation came from Back or Forward. Until then, let the rule allow listeners on the window and the document that have the ref's `signal`.
+
+## 28. Nothing holds many elements by name
+
+**Expected:** a way to reach the elements that a view drew, once the rule refuses `querySelector`.
+
+**What happened (0.8.3):** a `Page.ref` gets the one element it is on. To move the focus to the next tab, scroll to an answer or measure a list, an event of one element needs others. Each needs a ref that puts it into a registry, and takes it out again. This app wrote that registry once for a component and once more for the whole page.
+
+It still can't hold what the app doesn't draw itself, such as the paragraphs of a Markdown answer. A reader's place in a conversation is told by those.
+
+**Reproduction:** draw a list of links and give the focus to the next one when one is removed, without `querySelector`.
+
+**Where:** `src/design/held.ts`, and `Landmarks` in `src/screens/parts/landmarks.ts` for the whole page. `blocksIn` in `src/screens/place/follow.ts` still searches.
+
+**Suggested change:** a `Page.refs()` for a component's `state`: `refs.at(key)` goes on an element, and `refs.get(key)` and `refs.all()` read them in the order of the page. Let the rule allow a search inside a ref's own element that only measures, or say in the guide what to do about Markdown.
+
+## 29. An app can't ask whether a dialog, menu or card is open
+
+**Expected:** a key for the whole page, such as Escape to stop a turn, can tell whether a layer of `@adeptus/ui` will take it.
+
+**What happened (0.8.3):** the controls close their top layer on Escape, so they know which is open. Nothing exported tells an app.
+
+**Reproduction:** hear Escape on the document while a `Dialog` is open. The handler can only search the page for `[role='dialog']`.
+
+**Where:** `nothingOpen` in `src/design/dialog/dialog.ts` searches the page for every kind of layer, and `covered` in `src/screens/parts/guard.ts` for dialogs. A popover has `role="dialog"` too, and leaves the page around it in sight. So `covered`, and `seen` in `src/screens/voice/voice.ts`, leave out this app's menus by their class.
+
+**Suggested change:** export a service such as `Layers`, with the open layers and whether each covers the page, or only whether there are any.
+
+## 30. An element takes one ref, and a behavior that needs a ref and handlers has no home
+
+**Expected:** a behavior can be written once and put on any element, next to others.
+
+**What happened (0.8.3):** two cases, both from replacing listeners with `on`:
+
+- An element takes one `ref`. A second behavior on it needs one ref that does both.
+- A ref that added its listeners was one value to put on an element. With `on`, it is a ref and several handlers that share state. That state has to be made in the `state` of a component, and each user puts both parts on the element. Where the element already has a handler for the same event, the user has to join them by hand.
+
+Related: a component inside a form can't hear the form being sent, so the form has to be drawn by whoever keeps the draft.
+
+**Reproduction:** move a `Page.ref` that adds `pointerdown`, `pointermove` and `pointerup` to `on`, and use it on two elements of different components.
+
+**Where:** `held.ts` joins refs. `followFocus` and `keepFocus` in `src/screens/parts/focus.ts`, `showTab` in `src/screens/topbar/edges.ts` and `holdForDetails` in `src/screens/card/details.ts` are made in `state`. So are `answersOf` in `src/screens/parts/guard.ts`, `makeKeys` in `src/screens/dock/keys.ts` and `paneSection` in `src/screens/thread/focus.ts`, whose handlers do nothing until their ref tells them what to act on. `messageForm` in `src/screens/composer/keep-draft.ts` draws the form.
+
+**Suggested change:** a `Page.behavior(options, (element, input) => ({ on, ref }))` with state of its own, and `use: [a(), b()]` on an element for several of them. `@adeptus/ui` already joins its own ref with the app's, in `partRef` of `dist/primitive.js`, so exporting that would help with refs.
+
+## 31. The type of `routes` refuses a service that `appLayer` has, when a library needs it to build the handlers
+
+**Expected:** `routes` can need, when they are registered, what `appLayer` provides. Or the guide says how to give it to them without building it twice.
+
+**What the guide says:** `adeptus-fullstack/references/live-events.md` has a route read its services inside the handler, on purpose, and the type and its message say the same. For a handler that the app writes, that is right. It also says to supply what registration really needs with `Layer.provide`.
+
+**What happened (0.8.3):** some libraries build the handlers themselves. `toHttpApi(...).layerFor(api)` of `@alchemy.run/domain` 2.0.0-beta.88 is a Layer that needs the domain when it is built, and the app has no handler to read it in. Two things then hide the way out:
+
+- Only the type refuses it. `createServerEntry` builds the routes with `Layer.provideMerge(base)`, and `base` has `appLayer`. With a cast, the routes get the service at registration, built once.
+- `Layer.provide(appLayer)` at the routes passes the type check. It builds nothing twice, because the entry builds both with one memo map, as long as it is the same Layer value. Neither the guide nor the message says so. It looks like a second database or a second owner of a file, so the agent avoided it.
+
+**Reproduction:**
+
+```ts
+class Db extends Context.Service<Db, { readonly name: string }>()("Db") {}
+export const appLayer = Layer.succeed(Db, { name: "one" })
+// As a library does it.
+const handlers = Layer.unwrap(Effect.map(Db, ({ name }) =>
+  HttpRouter.add("GET", "/api/name", Effect.succeed(HttpServerResponse.text(name)))))
+
+export const routes = handlers // Type error: 'Db' is not assignable to type 'RouteInput'. With a cast it answers "one".
+export const routes = handlers.pipe(Layer.provide(appLayer)) // Works, with the same Db.
+```
+
+**Where:** `routes` in `src/app.server.ts` gives `personRoutes` the `appLayer` that way. Before, the app had a service for the finished handler only to avoid it, `PersonHttp` in `a7ad862`.
+
+**Suggested change:** let `routes` need what `appLayer` provides, `HR extends RouteInput | A`. If the type stays strict on purpose, add to the guide and to the message that `Layer.provide(appLayer)` shares the services of the app, with a library's handlers as the example.
+
+## 32. A document has no data when its layout and page read the same query and that is answered at once
+
+**Expected:** a layout and its page can read the same query. It runs once for the document, its answer goes along with the HTML, and the browser keeps the page it was sent. The README says that routes which read the same query with the same arguments "share one entry".
+
+**What happened (0.8.3):** they share it only while the read runs. `Cache.none`, the default on the server, keeps nothing. A read that ends without waiting is over before the second level asks, so the query runs again. The two answers are different objects, and `sharedReads` in `dist/server/document/RenderPayload.js` ships only what every reader got as the same object. The document then has `"entries":[]`. In the browser the first screen has nothing to draw, so the router takes the server's HTML away, draws the loading view, asks for the data once more, and draws the page. In this app the page was gone for 14 to 37 ms on nearly every load, and the query ran three times.
+
+Nothing says so:
+
+- `get_hydration_report` answers `adopted: true`, with `entries: 0`. It only means that the payload belongs to this session. `adeptus-verify/references/mcp.md` and the guide of the DevTools say that it shows whether the client adopted the server's HTML. Only `get_trace` tells: its first `dom-patch` has the `plan` "mount" and not "adopt".
+- The dev server warns when it leaves a route's data to the browser for another reason, but not for this one.
+- A query gets this fault by becoming faster. This app's waited for a file, until its answer came from memory. All of the tests passed, and an agent that tried every page as a user would saw nothing.
+
+**Reproduction:** load `/` a few times, and look at `"entries"` in the source of the page:
+
+```ts
+class Names extends Query.Service<Names>()("mini/Names", { success: Schema.Array(Schema.String) }) {}
+export const queries = [Query.endpoint(Names, { path: "/_data/names" })] as const
+const query = () => Route.query(Names, {})
+const home = Page.define({ path: "/", query, view: (page, ui) => ui.el("p", {}, page.data.join(", ")) })
+const shell = App.layout({ path: "/", query, pages: [home], view: (page, ui) => ui.el("div", {}, String(page.data.length), ui.outlet()) })
+export const app = App.define({ pages: [shell] })
+
+// src/app.server.ts. With `Effect.yieldNow` before the answer, the document has it.
+export const appLayer = Names.toLayer(() => Effect.sync(() => ["one", "two"]))
+```
+
+**Where:** no workaround was needed. `options` in `src/app.server.ts` has `cache: Cache.memory`, which is built anew for each request, so the second level finds the answer of the first. A test in `src/server.test.ts` reads what each page ships.
+
+**Suggested change:** on the first screen, read each key once for all the levels of the branch, whatever the cache keeps, as `loadChain` already does after an action. Let the hydration report say whether the outlet kept the HTML. In development, warn when a document that was drawn has no data for one of its levels.
+
+## 33. A new tag in the head stands in the page before it has its attributes
+
+**Expected:** a page's `head` can name a font to preload without a word in the console.
+
+**What happened (0.8.3):** `apply` in `dist/dom/outlet/HeadOwnership.js` puts a new tag into the page first, and then sets its attributes one by one. A `rel="preload"` so stands there without its `href`, and Chrome warns three times for each link: "`<link rel=preload>` has an invalid `href` value". The font is still loaded, once.
+
+**Reproduction:** follow a link in Chrome to a page with this:
+
+```ts
+head: () => ({ links: [{ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: "/font.woff2" }] }),
+```
+
+**Where:** no workaround. The only preload of this app is in the `head` of `src/screens/shell/shell.ts`. The server draws it, and the browser keeps those tags. It showed only while item 32 had them made anew.
+
+**Suggested change:** set the attributes of a new tag before it goes into the page.
+
+Items 34 to 37 come from drawing this app's folds with `Collapsible` instead of `details`, on 0.8.3 with `@ui-sdk/core` 0.1.0-beta.26. Each was reproduced in a small app of its own, in a production build. All but the last use this component:
+
+```ts
+const Fold = Page.component({ state: ({ id }: { readonly id: string }) => ({ open: false, fold: Collapsible.local({ id }) }) }, (_, __, ui) => {
+  const { open, fold } = ui.state.value
+  return fold.render({ open, onOpenChange: (next) => ui.state.update((s) => ({ ...s, open: next })) }, () =>
+    Collapsible.Root(ui, fold, {}, Collapsible.Trigger(ui, fold, {}, "More"), Collapsible.Panel(ui, fold, { slotProps: { hiddenUntilFound: true } }, "Hidden words")))
+})
+```
+
+## 34. A text that the browser found before the app started is folded away again
+
+**Expected:** a link such as `/notes#:~:text=Hidden%20words` opens the fold that has these words, also when the browser finds them before the app has started. A `details` that it opened by then stays open.
+
+**What happened (0.8.3):** the browser takes `hidden="until-found"` off the panel and scrolls to the words. Nothing hears its `beforematch` yet. Then the app takes over the page. Its first drawing has the fold closed, so `hidden` comes back, and the words are gone from under the reader. `preserveOpen` in `dist/renderer/template/TemplateDom.js` keeps what was opened before the app started, but only on a `details` and a `dialog`. It takes a script that comes later than the words, as on a long page. The app can't help it, since that drawing comes before any ref.
+
+**Reproduction:** draw `Fold`, hold the script back for a second, and open the page with `#:~:text=Hidden%20words`. The panel is open until the script has run. With `ui.el("details", {}, ui.el("summary", {}, "More"), "Hidden words")` in its place it stays open.
+
+**Where:** no workaround. It concerns every fold of `src/design/disclosure/disclosure.ts`.
+
+**Suggested change:** when the first drawing has `hidden="until-found"` and the element in the page has no `hidden`, leave it so, and have the control open, as it does after a `beforematch`.
+
+## 35. The first control in a page makes the browser lay out all of it again
+
+**Expected:** a control that starts in a page from the server costs only what it changes.
+
+**What happened (0.8.3):** the first part that can be hidden adds `<style id="ui-sdk-hidden">` with a rule in `@layer ui-sdk`. `appendStyle` in `dist/foundation/platform/style.js` of `@ui-sdk/core` puts it before everything else in the head. Chrome then lays out all of the page again, and gives "Fonts changed" as the reason for each text. When the browser is idle, `ui-sdk-popover-reset` goes in right after it, with the same effect. In a long conversation of this app that is twice 7,361 objects, and one took 11 ms by itself. The same rule at the end of the head cost nothing, and so did one without `@layer`. The rule is in `layer.css` too, which the guide has an app import first, so by then the page has it.
+
+**Reproduction:** draw one `Fold` above 3,000 paragraphs, and record a load in the Performance panel. It has two layouts of all 6,010 objects. The second comes when the fold starts.
+
+**Where:** the `head` in `src/screens/shell/shell.ts` draws a `meta` with the `id` of that style. The SDK puts its style in the place of what has the `id`, so it comes after the app's style sheets, and its next one after that. Neither has the page laid out again then.
+
+**Suggested change:** put the style at the end of the head once the page has the layer `ui-sdk`, or let the server send it with the document.
+
+## 36. No `Collapsible` sleeps, so many closed ones make a page slow to start
+
+**Expected:** a closed fold costs little until somebody opens it. The SDK means it so: "Closed and uncontrolled, it waits for a press or a mounted panel."
+
+**What happened (0.8.3):** `Collapsible.Panel` is in the page while it is closed too, with `hidden`. So there always is a mounted panel, and it wakes the control at once, also one without `open` and without `hiddenUntilFound`. Each closed fold then has 11 listeners and an observer of its own. A page with 320 of them and nothing else, the median of 20 loads:
+
+| | Script | Memory | Listeners |
+| --- | --- | --- | --- |
+| `details` | 45 ms | 5 MB | 10 |
+| `Collapsible` | 70 ms | 15 MB | 3,536 |
+
+**Reproduction:** draw 320 `Fold`s, each with an `id` of its own, and compare with 320 `details` in the Performance monitor.
+
+**Where:** no workaround. A conversation of this app with 120 turns has 320 folds. Drawn with `Collapsible`, its script takes 10 to 30 ms longer to start than with `details`, although the same change saved work elsewhere. With item 35 worked around, a load in a new window takes 2 to 5% more of the processor's time, 6 to 16 ms. `disclosure` draws its own root, since `Collapsible.Root` would only say again whether it is open.
+
+**Suggested change:** let a closed panel sleep too. All it has to hear is `beforematch`, and one listener on the document can hear that for every panel of the page. Its size matters only once it opens.
+
+## 37. The guides don't say what becomes of a first drawing that differs from the server's
+
+**Expected:** to learn whether a view may draw what only the browser knows, such as what a reader had unfolded, when it takes over the server's page.
+
+**What happened (0.8.3):** the README has a part about hydration, and wants a component's initializer "pure and deterministic". Neither it nor a skill says what comes of a difference. So the plan for these folds took it that the browser then throws the server's page away. Each fold got a ref that opened it after the first drawing, which made a page with 320 of them slower to start.
+
+It isn't so. `patch` in `dist/renderer/template/TemplateDom.js` puts right what differs, such as a text, an attribute or one element more. Only an element of another kind is replaced. All others stay, the console says nothing, and `get_trace` has the `plan` "adopt".
+
+**Reproduction:** the page shows "browser", in the `p` that the server sent:
+
+```ts
+view: (_, ui) => ui.el("p", {}, typeof document === "undefined" ? "server" : "browser")
+```
+
+**Where:** no workaround is needed. `turnFold` in `src/screens/place/folds.ts` counts on it: a fold that the reader had opened in this tab is open in the first drawing.
+
+**Suggested change:** say in the part about hydration that the browser keeps the server's elements and puts right what differs. In development, name the first difference in the console, since most are mistakes.
+
+Items 38 to 41 come from drawing this app's menus with `Popover` and `RadioGroup` instead of `details` and native radio buttons, on 0.8.3 with `@ui-sdk/core` 0.1.0-beta.26. The first three were reproduced in a small app of its own, in a production build.
+
+## 38. A handler that prevents an event in its Effect comes too late for the control
+
+**Expected:** a handler in the `attrs.on` of a part comes before the control's own, and keeps the event from it with `preventDefault()`. The SDK's guide has it so, under "Handle an Event First".
+
+**What happened (0.8.3):** that holds for a plain function only. `mergeHandlers` in `dist/primitive.js` calls the app's handler, looks at `defaultPrevented`, calls the control's, and then returns what the app's gave. If that is an Effect, as in the examples of Adeptus, it runs only then, when the control has done its part. Neither the types nor the console say so, and the guide of `@adeptus/ui` doesn't speak of `preventDefault` at all. In this app, Enter on a choice in the message box sent the message.
+
+**Reproduction:** go to "Free" with Tab and press Enter. The form is sent. With `keydown: (event) => event.preventDefault()` it isn't.
+
+```ts
+const Plan = Page.component({ state: () => ({ plan: RadioGroup.local({ id: "plan", name: "plan", defaultValue: "a" }) }) }, (_, __, ui) => {
+  const { plan } = ui.state.value
+  return plan.render({}, () => RadioGroup.Group(ui, plan, { attrs: { "aria-label": "Plan" } },
+    RadioGroup.Root(ui, plan, { slotProps: { value: "a" }, attrs: { on: { keydown: (event) => Effect.sync(() => event.preventDefault()) } } }, "Free"),
+    RadioGroup.Input(ui, plan, { slotProps: { value: "a" } })))
+})
+// In a page:
+ui.el("form", { action: "/sent" }, Plan(ui, {}), ui.el("button", {}, "Send"))
+```
+
+**Where:** it takes no workaround, once one knows. `keydown` of a choice in `src/design/menu/menu.ts` is a plain function for this.
+
+**Suggested change:** run the Effect before the control's handler, as far as it goes without waiting, and look at `defaultPrevented` after that. Otherwise say in the guide that a handler which prevents something has to be a plain function, and warn in development when an Effect prevents an event that the control has had already.
+
+## 39. A popover hears Escape on its button only after everything around it
+
+**Expected:** Escape closes the innermost thing that is open. What is around it can tell from `defaultPrevented` that the key was for that.
+
+**What happened (0.8.3):** it does while the focus is in the content. While it is on the trigger, as with `initialFocus: "none"`, the popover hears the key on the document. By then every element around the trigger has heard it, with nothing prevented, and has done what Escape does there.
+
+**Reproduction:** press "More", and then Escape. Both close. With the focus on "In it", only the popover does.
+
+```ts
+const Panel = Page.component({ state: () => ({ panel: true, open: false, more: Popover.local({ id: "more" }) }) }, (_, __, ui) => {
+  const { panel, open, more } = ui.state.value
+  return more.render({ open, onOpenChange: (open) => ui.state.update((s) => ({ ...s, open })) }, () =>
+    ui.el("section", { on: { keydown: (event) => event.key === "Escape" && !event.defaultPrevented ? ui.state.update((s) => ({ ...s, panel: false })) : Effect.void } },
+      panel ? "The panel is open" : "The panel is closed",
+      Popover.Trigger(ui, more, {}, "More"),
+      Popover.Content(ui, more, { slotProps: { initialFocus: "none" } }, ui.el("button", {}, "In it"))))
+})
+```
+
+**Where:** `keydown` of the button in `src/design/menu/menu.ts` closes the menu and prevents the key. Without it, Escape on the button of a job's model closed the form around it, in `src/screens/crew/job-editor.ts`.
+
+**Suggested change:** let the trigger of an open layer take Escape itself, as the content does.
+
+## 40. A popover gives the focus to something that is out of sight in it
+
+**Expected:** what gets the focus is in sight, as with the browser's own `focus()`.
+
+**What happened (0.8.3):** `initialFocus` names what gets the focus when the popover opens. It gets it with `preventScroll: true`, so that the page doesn't jump. But a content that scrolls stays at its top as well, and the focus is somewhere below its edge.
+
+**Reproduction:** press "Choose". "Item 25" has the focus, more than 800 pixels below the edge of the list, whether the mouse or a key opened it.
+
+```ts
+const List = Page.component({ state: () => ({ open: false, list: Popover.local({ id: "list" }) }) }, (_, __, ui) => {
+  const { open, list } = ui.state.value
+  return list.render({ open, onOpenChange: (open) => ui.state.update((s) => ({ ...s, open })) }, () => ui.el("div", {},
+    Popover.Trigger(ui, list, {}, "Choose"),
+    Popover.Content(ui, list, { slotProps: { initialFocus: "[aria-current]" }, attrs: { style: "height: 100px; overflow: auto" } },
+      ...Array.from({ length: 30 }, (_, n) => ui.el("p", {}, ui.el("button", { ...(n === 25 && { "aria-current": "true" }) }, "Item " + n))))))
+})
+```
+
+**Where:** `focusin` of the content in `src/design/menu/menu.ts` scrolls to what got the focus. On a low phone, the model that is chosen was out of sight without it.
+
+**Suggested change:** once the focus is given, scroll the content, and nothing around it, until the focus is in sight.
+
+## 41. A test can't press what a component draws
+
+**Expected:** what a component does can be tested in process, as its page can with `Testing.router` and `Testing.server`.
+
+**What happened (0.8.3):** `Testing` has nothing that presses a button or sends a key, and `adeptus-verify` goes to a browser for that. `describe` from `@adeptus/core/renderer/template` gives what is drawn, with its handlers and refs. But before a control of `@adeptus/ui` does anything, a test has to do what the renderer does, and no guide says what that is: describe the page over what was described before, so that the state stays, call `commit` of each ref after each drawing, run the ref on a stand-in for its element, and send the event from there outwards. With that, an open menu, its keys and what it saves can be tested in milliseconds.
+
+**Reproduction:** test without a browser that `Fold`, from item 34, opens at a press.
+
+**Where:** `acting` in `src/testing/drawn.fake.ts` does all of this for the tests of the menus and of the jobs. `src/testing/page.fake.ts` had a part of it before, for the pages of the app.
+
+**Suggested change:** a `Testing.component(draw, { services })` that answers with what is drawn now and with a way to send it an event. A trigger and a radio button ask so little of their element that a stand-in for it is enough.
 
 ## What worked
 

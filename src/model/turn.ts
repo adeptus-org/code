@@ -94,27 +94,27 @@ export const TurnEvent = Schema.Union([
   // they were kept read as empty.
   // `used` is how many tokens of its context the agent had used by then, and `limit` how many it can.
   // A page gets `called` and `answered` in place of the texts, which can be long. No log has them.
-  Schema.TaggedStruct("tool", { id: Schema.String, name: Schema.String, detail: Schema.String, input: kept, called: Schema.optional(Called), used: Schema.optional(Schema.Number), limit: Schema.optional(Schema.Number) }),
+  Schema.TaggedStruct("tool", { id: Schema.String, name: Schema.String, detail: Schema.String, input: kept, called: Schema.optional(Called), used: Schema.optional(Schema.Finite), limit: Schema.optional(Schema.Finite) }),
   Schema.TaggedStruct("tool-done", { id: Schema.String, ok: Schema.Boolean, output: kept, answered: Schema.optional(Answered) }),
   // The agent has answered, but stays for the commands it left running in the background. It
   // continues with another `start` when one ends.
-  Schema.TaggedStruct("waiting", { tasks: Schema.Number }),
+  Schema.TaggedStruct("waiting", { tasks: Schema.Finite }),
   // What the turn has used so far, each time that grows, so that one cut short keeps it. Each replaces
   // the one before, and the numbers of `done` replace them all: never add two of them. `tokens` is
   // everything the model read and wrote, and `cached` the part of it that came from the cache.
-  Schema.TaggedStruct("spent", { tokens: Schema.Number, cached: Schema.optional(Schema.Number) }),
+  Schema.TaggedStruct("spent", { tokens: Schema.Finite, cached: Schema.optional(Schema.Finite) }),
   Schema.TaggedStruct("done", {
     ok: Schema.Boolean,
     // How many background commands were stopped with the turn, because they ran for too long.
-    left: Schema.optional(Schema.Number),
-    ms: Schema.Number,
-    turns: Schema.optional(Schema.Number),
+    left: Schema.optional(Schema.Finite),
+    ms: Schema.Finite,
+    turns: Schema.optional(Schema.Finite),
     // As in `spent`, for the whole turn. Older logs don't have `cached`, or leave out what subagents used.
-    tokens: Schema.optional(Schema.Number),
-    cached: Schema.optional(Schema.Number),
-    cost: Schema.optional(Schema.Number),
+    tokens: Schema.optional(Schema.Finite),
+    cached: Schema.optional(Schema.Finite),
+    cost: Schema.optional(Schema.Finite),
     // How many tokens the model's context can hold.
-    limit: Schema.optional(Schema.Number),
+    limit: Schema.optional(Schema.Finite),
   }),
   // `limit` when its plan ran out. Such a turn is no fail of the agent's.
   Schema.TaggedStruct("failed", { reason: Schema.String, limit: Schema.optional(Out) }),
@@ -142,12 +142,12 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("merge", {
     state: Schema.Literals(["asked", "started", "done", "refused"]), head: Schema.String, main: Schema.String,
     commit: Schema.optional(Schema.String), reason: Schema.optional(Schema.String),
-    added: Schema.optional(Schema.Number), removed: Schema.optional(Schema.Number), packages: Schema.optional(Schema.Boolean),
+    added: Schema.optional(Schema.Finite), removed: Schema.optional(Schema.Finite), packages: Schema.optional(Schema.Boolean),
   }),
   // The person put it away, or took it back.
   Schema.TaggedStruct("away", { away: Schema.Boolean }),
   // The person closed the thread's tab, or it is back because they opened the thread. `at` is when, by the clock.
-  Schema.TaggedStruct("closed", { closed: Schema.Boolean, at: Schema.Number }),
+  Schema.TaggedStruct("closed", { closed: Schema.Boolean, at: Schema.Finite }),
   // The thread's new name. It belongs to the thread, not a turn, so turns skip it.
   Schema.TaggedStruct("title", { text: Schema.String }),
   // A thread this one's agent created.
@@ -162,7 +162,7 @@ export const TurnEvent = Schema.Union([
   // once it is read, which a Stop or a restart can prevent. `of` are the messages that it put in other words. Older logs
   // don't have it.
   // With `direct`, the server gave it the person's message of that ID itself, to be read at once.
-  Schema.TaggedStruct("passed", { direct: Schema.optional(Schema.String), thread: Schema.String, turn: Schema.Number, at: Schema.Number, text: Schema.String, of: Schema.optional(Schema.Array(Schema.Struct({ turn: Schema.Number, id: Schema.optional(Schema.String) }))) }),
+  Schema.TaggedStruct("passed", { direct: Schema.optional(Schema.String), thread: Schema.String, turn: Schema.Finite, at: Schema.Finite, text: Schema.String, of: Schema.optional(Schema.Array(Schema.Struct({ turn: Schema.Finite, id: Schema.optional(Schema.String) }))) }),
   // A commander's plan, each time it sets it, and its report for the person. A step is based on others,
   // by their numbers from 1.
   Schema.TaggedStruct("plan", { steps: Schema.Array(PlanStep) }),
@@ -170,10 +170,10 @@ export const TurnEvent = Schema.Union([
   // The jobs of the conversation's crew, each time they are set: all of them, as they are from then on.
   Schema.TaggedStruct("crew", { jobs: Jobs }),
   // A helper marked goal `goal`, counted from 1, as done, or its commander undid that.
-  Schema.TaggedStruct("goal", { goal: Schema.Number, done: Schema.Boolean }),
+  Schema.TaggedStruct("goal", { goal: Schema.Finite, done: Schema.Boolean }),
   // The agent asked `thread` something, and can't go on without the answer. `at` is that message's time.
   // That thread's log has the message only once it reads it.
-  Schema.TaggedStruct("asked", { thread: Schema.String, at: Schema.Number, text: Schema.optional(Schema.String) }),
+  Schema.TaggedStruct("asked", { thread: Schema.String, at: Schema.Finite, text: Schema.optional(Schema.String) }),
   // The thread was stopped, whatever it did then: by the person, with its crew or by its commander. It
   // stays so until its next prompt. A turn that ran also ends with `failed` or `landed`.
   Schema.TaggedStruct("halted", { by: StoppedBy }),
@@ -185,10 +185,10 @@ export const TurnEvent = Schema.Union([
   Schema.TaggedStruct("read", { id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String) }),
   // The person had the agent read the message `id` at once, so its step was ended: the calls `steps`, of which `what` says
   // the first, `after` that many seconds. The turn goes on with the message, so this is neither a stop nor a failure.
-  Schema.TaggedStruct("cut", { id: Schema.String, steps: Schema.Array(Schema.String), what: Schema.optional(Schema.String), after: Schema.optional(Schema.Number) }),
+  Schema.TaggedStruct("cut", { id: Schema.String, steps: Schema.Array(Schema.String), what: Schema.optional(Schema.String), after: Schema.optional(Schema.Finite) }),
   // What its commander wrote to a helper that was busy. It reads it at its next step, or as its next turn, also after a
   // restart. `hops` is how many messages between threads led to it.
-  Schema.TaggedStruct("posted", { id: Schema.String, from: Message, hops: Schema.Number, mode: Choice.mode }),
+  Schema.TaggedStruct("posted", { id: Schema.String, from: Message, hops: Schema.Finite, mode: Choice.mode }),
   // A helper read what its commander wrote, in the same way.
   Schema.TaggedStruct("heard", { id: Schema.String, from: Message }),
 ])
@@ -199,7 +199,7 @@ export const tags = ["prompt", "start", "text-start", "text", "tool", "tool-done
 
 /** One event of a turn's log with when it happened, in seconds since the turn started. It is
  * the `data` of each server-sent event, whose name is the event's `_tag`. */
-export const Entry = Schema.Struct({ at: Schema.Number, began: Schema.optional(Schema.Number), event: TurnEvent })
+export const Entry = Schema.Struct({ at: Schema.Finite, began: Schema.optional(Schema.Finite), event: TurnEvent })
 export type Entry = typeof Entry.Type
 export const wire = Schema.fromJsonString(Entry)
 
@@ -215,10 +215,10 @@ export const shortened = (entry: Entry): Entry => ({ ...entry, event: Match.valu
 
 export const Status = Schema.Union([
   Schema.TaggedStruct("Connecting", {}),
-  Schema.TaggedStruct("Running", { model: Schema.String, waiting: Schema.optional(Schema.Number) }),
+  Schema.TaggedStruct("Running", { model: Schema.String, waiting: Schema.optional(Schema.Finite) }),
   Schema.TaggedStruct("Done", {
-    ok: Schema.Boolean, left: Schema.optional(Schema.Number), ms: Schema.Number, turns: Schema.optional(Schema.Number),
-    tokens: Schema.optional(Schema.Number), cached: Schema.optional(Schema.Number), cost: Schema.optional(Schema.Number),
+    ok: Schema.Boolean, left: Schema.optional(Schema.Finite), ms: Schema.Finite, turns: Schema.optional(Schema.Finite),
+    tokens: Schema.optional(Schema.Finite), cached: Schema.optional(Schema.Finite), cost: Schema.optional(Schema.Finite),
   }),
   Schema.TaggedStruct("Failed", { reason: Schema.String, limit: Schema.optional(Out) }),
 ])
@@ -305,7 +305,7 @@ const entries = (id: string, turns: number, after: number) =>
 
 /** What a turn is as its log says so far, or was in the end. */
 const turnFields = {
-  began: Schema.optional(Schema.Number),
+  began: Schema.optional(Schema.Finite),
   asked: Asked,
   mode: Mode,
   /** The effort it was asked to run at, if its log says. */
@@ -315,11 +315,11 @@ const turnFields = {
   reply: Schema.Array(Schema.String),
   /** What the agent read in the middle of it, and how many steps and parts of the reply came before. The person wrote it, or
    * else the thread that `from` names. */
-  said: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), from: Schema.optional(Message), steps: Schema.Number, parts: Schema.Number, at: Schema.Number })),
+  said: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String, about: Schema.optional(Schema.String), from: Schema.optional(Message), steps: Schema.Finite, parts: Schema.Finite, at: Schema.Finite })),
   /** The model the CLI reported, once it has. */
   model: Schema.String,
   /** Seconds since the turn started, as of its latest step or its end. */
-  elapsed: Schema.Number,
+  elapsed: Schema.Finite,
   landed: Schema.optional(Landed),
 }
 /** A turn that has ended, kept as it was last drawn. */
@@ -330,20 +330,20 @@ export type Exchange = typeof Exchange.Type
  * loads one, and each entry that follows makes the next. */
 export const Reading = Schema.Struct({
   id: Schema.String,
-  seen: Schema.Number,
+  seen: Schema.Finite,
   /** How many turns have ended. */
-  ended: Schema.Number,
+  ended: Schema.Finite,
   history: Schema.Array(Exchange),
   ...turnFields,
   /** What the newest turn was asked, as the agent got it. Empty before the first one. */
   prompt: Schema.String,
   /** How many parts of the reply came before the newest step. */
-  partsAtTool: Schema.Number,
+  partsAtTool: Schema.Finite,
   /** The newest turn's session with Claude, and what each session had cost by its last turn. */
   session: Schema.optional(Schema.String),
-  costs: Schema.Record(Schema.String, Schema.Number),
+  costs: Schema.Record(Schema.String, Schema.Finite),
   /** How many seconds the newest turn waited in the line before it began. That isn't work, so its times start after it. */
-  waited: Schema.Number,
+  waited: Schema.Finite,
 })
 export type Reading = typeof Reading.Type
 
@@ -364,62 +364,55 @@ export const readOn = (was: Reading, { at: written, event, began }: Entry): Read
     ...now, status, elapsed: at, ended: was.ended + 1,
     steps: was.steps.map((step) => (step.state === "running" ? { ...step, state, ended: at } : step)),
   })
-  switch (event._tag) {
-    case "prompt": {
-      const { asked, mode, effort, status, steps, reply, said, model, elapsed, landed } = was
-      return {
-        ...now, ...newTurn, began, asked: readPrompt(event), prompt: event.text, mode: event.mode, effort: event.effort, model: event.model === "default" ? "" : event.model,
-        history: was.prompt ? [...was.history, { began: was.began, asked, mode, effort, status, steps, reply, said, model, elapsed, landed }] : was.history,
-      }
-    }
-    // What the agent wrote before stays above it, so no later step takes that as its caption.
-    case "read":
-    case "heard":
-      return { ...now, elapsed: at, partsAtTool: was.reply.length, said: [...was.said, { id: event.id, ...(event._tag === "read" ? { text: event.text, about: event.about } : { text: event.from.text, from: event.from }), steps: was.steps.length, parts: was.reply.length, at }] }
-    case "begun":
-      return { ...now, waited: written, began: was.began === undefined ? undefined : was.began + written * 1000 }
-    case "start":
-      return { ...now, session: event.provider === "claude" ? event.session : undefined, model: event.model, status: { _tag: "Running", model: event.model } }
-    case "text-start":
-      return { ...now, reply: [...was.reply, ""] }
-    case "text":
-      return { ...now, reply: [...was.reply.slice(0, -1), (was.reply.at(-1) ?? "") + event.text] }
-    // Only steps move the trace's clock, so a token of the reply never redraws it.
-    case "tool": {
-      const narration = was.reply.slice(was.partsAtTool).join(" ").trim()
-      // The first words after a message that it read are its answer to that.
-      const answers = was.said.at(-1)?.parts === was.partsAtTool
-      const caption = !answers && was.steps.length && narration.length < 80 && narration ? narration : undefined
-      // Its answer stands above all of the steps since that message, so the step keeps what was said right before it.
-      const spoken = was.said.length && narration ? was.reply.slice(was.partsAtTool).join("\n\n").trim() : undefined
-      return {
-        ...now, elapsed: at,
-        ...(caption ? { reply: was.reply.slice(0, was.partsAtTool) } : { partsAtTool: was.reply.length }),
-        steps: [...was.steps, { id: event.id, name: event.name, ...(event.called ?? calledOf(event)), at, state: "running", caption: caption ?? spoken }],
-      }
-    }
-    case "tool-done":
-      return { ...now, elapsed: at, steps: was.steps.map((step) => step.id === event.id ? { ...step, state: event.ok ? "done" : "failed", ended: at, answered: event.answered ?? answeredOf(event.output) } : step) }
-    // The turn goes on, so what was cut neither failed nor ended with it.
-    case "cut":
-      return { ...now, elapsed: at, steps: was.steps.map((step) => event.steps.includes(step.id) && step.state === "running" ? { ...step, state: "cut", ended: at } : step) }
-    case "waiting":
-      return { ...now, status: { _tag: "Running", model: was.model, waiting: event.tasks } }
-    case "done": {
-      const { _tag, limit: _, cost: total, ...result } = event
-      // Claude reports cumulative API-equivalent cost, including on replay of old logs.
-      const previous = was.session ? was.costs[was.session] ?? 0 : 0
-      const cost = total === undefined || total < previous ? total : total - previous
-      return { ...over(event.ok ? "done" : "failed", { _tag: "Done", ...result, cost }), ...(was.session && total !== undefined && { costs: { ...was.costs, [was.session]: total } }) }
-    }
-    case "failed":
-      return over("failed", { _tag: "Failed", reason: event.reason, limit: event.limit })
-    case "landed":
-      return { ...now, landed: event }
+  // What the agent wrote before stays above it, so no later step takes that as its caption.
+  const heard = (message: Pick<Reading["said"][number], "id" | "text" | "about" | "from">): Reading =>
+    ({ ...now, elapsed: at, partsAtTool: was.reply.length, said: [...was.said, { ...message, steps: was.steps.length, parts: was.reply.length, at }] })
+  return Match.value(event).pipe(
+    Match.withReturnType<Reading>(),
+    Match.tags({
+      prompt: (event) => {
+        const { asked, mode, effort, status, steps, reply, said, model, elapsed, landed } = was
+        return {
+          ...now, ...newTurn, began, asked: readPrompt(event), prompt: event.text, mode: event.mode, effort: event.effort, model: event.model === "default" ? "" : event.model,
+          history: was.prompt ? [...was.history, { began: was.began, asked, mode, effort, status, steps, reply, said, model, elapsed, landed }] : was.history,
+        }
+      },
+      read: ({ id, text, about }) => heard({ id, text, about }),
+      heard: ({ id, from }) => heard({ id, text: from.text, from }),
+      begun: () => ({ ...now, waited: written, began: was.began === undefined ? undefined : was.began + written * 1000 }),
+      start: (event) => ({ ...now, session: event.provider === "claude" ? event.session : undefined, model: event.model, status: { _tag: "Running", model: event.model } }),
+      "text-start": () => ({ ...now, reply: [...was.reply, ""] }),
+      text: ({ text }) => ({ ...now, reply: [...was.reply.slice(0, -1), (was.reply.at(-1) ?? "") + text] }),
+      // Only steps move the trace's clock, so a token of the reply never redraws it.
+      tool: (event) => {
+        const narration = was.reply.slice(was.partsAtTool).join(" ").trim()
+        // The first words after a message that it read are its answer to that.
+        const answers = was.said.at(-1)?.parts === was.partsAtTool
+        const caption = !answers && was.steps.length && narration.length < 80 && narration ? narration : undefined
+        // Its answer stands above all of the steps since that message, so the step keeps what was said right before it.
+        const spoken = was.said.length && narration ? was.reply.slice(was.partsAtTool).join("\n\n").trim() : undefined
+        return {
+          ...now, elapsed: at,
+          ...(caption ? { reply: was.reply.slice(0, was.partsAtTool) } : { partsAtTool: was.reply.length }),
+          steps: [...was.steps, { id: event.id, name: event.name, ...(event.called ?? calledOf(event)), at, state: "running", caption: caption ?? spoken }],
+        }
+      },
+      "tool-done": (event) => ({ ...now, elapsed: at, steps: was.steps.map((step) => step.id === event.id ? { ...step, state: event.ok ? "done" : "failed", ended: at, answered: event.answered ?? answeredOf(event.output) } : step) }),
+      // The turn goes on, so what was cut neither failed nor ended with it.
+      cut: (event) => ({ ...now, elapsed: at, steps: was.steps.map((step) => event.steps.includes(step.id) && step.state === "running" ? { ...step, state: "cut", ended: at } : step) }),
+      waiting: ({ tasks }) => ({ ...now, status: { _tag: "Running", model: was.model, waiting: tasks } }),
+      done: ({ _tag, limit: _limit, cost: total, ...result }) => {
+        // Claude reports cumulative API-equivalent cost, including on replay of old logs.
+        const previous = was.session ? was.costs[was.session] ?? 0 : 0
+        const cost = total === undefined || total < previous ? total : total - previous
+        return { ...over(result.ok ? "done" : "failed", { _tag: "Done", ...result, cost }), ...(was.session && total !== undefined && { costs: { ...was.costs, [was.session]: total } }) }
+      },
+      failed: ({ reason, limit }) => over("failed", { _tag: "Failed", reason, limit }),
+      landed: (landed) => ({ ...now, landed }),
+    }),
     // The page reads the rest from its queries.
-    default:
-      return now
-  }
+    Match.orElse(() => now),
+  )
 }
 
 /** What of a reading the page draws. */
@@ -465,13 +458,16 @@ export interface TurnReader {
   readonly leave: Effect.Effect<void>
 }
 
-/** The conversations that a pane of this page reads on in, by thread. Only the browser watches, so on the server it is
- * empty. */
-const held = new Map<string, TurnState>()
+/** The conversations that the panes read on in, by thread. The browser has one for the whole app, since a page that
+ * loads asks what the panes of the page before have. The server gives each request an empty one: nothing watches there. */
+export class Held extends Context.Service<Held, Map<string, TurnState>>()("harness/Held") {
+  static readonly layer = Layer.sync(Held, () => new Map<string, TurnState>())
+}
 
 // Given with the page's `provides`: leaving the page closes the scope, which stops reading
 // and closes the connection. The turn itself runs on the server until it ends or is stopped.
-const makeTurn: Effect.Effect<TurnReader, never, Scope.Scope> = Effect.gen(function* () {
+const makeTurn: Effect.Effect<TurnReader, never, Held | Scope.Scope> = Effect.gen(function* () {
+  const held = yield* Held
   const states = new Map<string, TurnState>()
   const nothing = makeState(unread(""))
   const reading = yield* FiberHandle.make()
@@ -482,9 +478,9 @@ const makeTurn: Effect.Effect<TurnReader, never, Scope.Scope> = Effect.gen(funct
 
   const of: TurnReader["of"] = (log) => {
     if (!log) return nothing
-    const held = states.get(log.id)
+    const known = states.get(log.id)
     // The one on screen reads on by itself.
-    if (held && (watched === log.id || held.reading().seen >= log.seen)) return held
+    if (known && (watched === log.id || known.reading().seen >= log.seen)) return known
     const state = makeState(log)
     states.set(log.id, state)
     return state
@@ -562,7 +558,7 @@ export const ReadThread = Schema.Struct({ ...OpenThread.fields, log: Schema.Null
 export type ReadThread = typeof ReadThread.Type
 const panes = { ...MissingThread.fields, beside: Schema.NullOr(ReadThread), texts: CallTexts.definition.success }
 /** What a pane has of thread `id`, or else what the server has. */
-const logOf = (id: string) => Effect.suspend(() => Option.match(Option.fromUndefinedOr(held.get(id)), {
+const logOf = (id: string) => Effect.flatMap(Held, (held) => Option.match(Option.fromUndefinedOr(held.get(id)), {
   onNone: () => Log.get({ id }),
   onSome: (state) => Effect.succeed(state.reading()),
 }))

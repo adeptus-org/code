@@ -81,7 +81,7 @@ const edit = (at, path, before, after) => tool(at, "Edit", path, { file_path: pa
 const bash = (at, command, output = "ok", ok = true) => tool(at, "Bash", command, { command }, output, ok)
 const say = (at, text) => [[at, { _tag: "text-start" }], [at, { _tag: "text", text }]]
 /** `cached` of its tokens came from the cache, which older logs don't tell. `hours` is work that took longer than the turn seems to. */
-const done = (at, tokens = 12_000, cached = undefined, hours = undefined) => [[at, { _tag: "done", ok: true, ms: hours ? hours * 3_600_000 : at * 1000, turns: 3, tokens, ...(cached !== undefined && { cached }), cost: 0.12 }]]
+const done = (at, tokens = 12_000, cached, hours) => [[at, { _tag: "done", ok: true, ms: hours ? hours * 3_600_000 : at * 1000, turns: 3, tokens, ...(cached !== undefined && { cached }), cost: 0.12 }]]
 /** One turn that began `ago` minutes ago. Each entry is `[seconds into the turn, event]`. */
 const turn = (ago, text, choice, entries, more = {}) => [
   { at: 0, began: minutes(ago), event: { _tag: "prompt", text, ...more, ...choice } },
@@ -208,7 +208,7 @@ if (set === "cases") {
   const [circles, quiet, low, links, two] = many
   const under = { ...helper, parent: big }
   const steps = [...Array.from({ length: 8 }, (_, i) => `Move screen ${i + 1}`), "Give the theme its own type", "Translate every label", "Clean up the branches", "Keep old links working", "Rename one label",
-    ...["Remove the old screens", "Test every screen on a phone", "Check the contrast", "Write the guide", "Measure how fast it opens", "Update the screenshots", "Check everything together"]]
+    "Remove the old screens", "Test every screen on a phone", "Check the contrast", "Write the guide", "Measure how fast it opens", "Update the screenshots", "Check everything together"]
   const goals = (count) => Array.from({ length: count }, (_, i) => ["The labels are translated", "The dates follow the language", "Plurals read well", "Nothing is cut off at 390px, also in German with its long words"][i % 4] + ` (${i + 1})`)
   /** The job of the helper that does step `n`. */
   const does = (n, ago, count, files) => given(steps[n - 1] + ".", ago, steps[n - 1], goals(count), files, big)
@@ -834,7 +834,7 @@ async function standIn(provider, args, ids) {
   if (prompt.includes("Test a reload")) {
     out({ type: "system", subtype: "background_tasks_changed", tasks: [{ id: "1" }] })
     say("The tests are ready. I'm waiting for the build to finish.")
-    finish()
+    await finish()
     return forever()
   }
   const [, seconds] = /\btake (\d+) seconds/i.exec(prompt) ?? []
@@ -855,7 +855,7 @@ async function standIn(provider, args, ids) {
     return forever()
   }
   say("Done. This is the fixture's stand-in, so nothing was changed.")
-  finish()
+  await finish()
 }
 for (const provider of ["claude", "codex"]) writeFileSync(join(bin, provider), agent(provider), { mode: 0o755 })
 

@@ -9,9 +9,9 @@ import { Testing } from "@adeptus/core/testing"
 import type { RefreshStatus } from "@adeptus/core/web"
 import { app } from "./app"
 import { drawing, find, paneOf, run, textOf } from "./testing/page.fake"
-import { fakeThreads, thread } from "./testing/threads.fake"
+import { fakeThreads, panes, thread } from "./testing/threads.fake"
 import { Thread } from "./model/threads"
-import { Log, LiveFeed, Opened, readOn, SideTurn, Turn, unread, type Entry, type TurnEvent } from "./model/turn"
+import { Held, Log, LiveFeed, Opened, readOn, SideTurn, Turn, unread, type Entry, type TurnEvent } from "./model/turn"
 
 const ask = (text: string): TurnEvent => ({ _tag: "prompt", text, mode: "build", model: "opus", effort: "high" })
 const done: TurnEvent = { _tag: "done", ok: true, ms: 100 }
@@ -44,7 +44,7 @@ it("comes to the turns that a log tells of", () => {
 const served = Effect.gen(function* () {
   const server = { takes: 0, seen: 3, broken: false, logs: 0 }
   const read = Context.get(yield* Layer.build(fakeThreads()), Log)
-  const services = Layer.merge(fakeThreads(), Layer.succeed(Log, (args, fetch) => Effect.suspend(() => {
+  const services = Layer.mergeAll(fakeThreads(), Layer.succeed(Held, yield* Held), Layer.succeed(Log, (args, fetch) => Effect.suspend(() => {
     server.logs++
     return Effect.andThen(Effect.sleep(server.takes), server.broken ? Effect.fail(new Query.TransportError({ path: "/_data/log", message: "500" })) : Effect.map(read(args, fetch), (log) => log && { ...log, seen: args.id === "a1" ? server.seen : log.seen }))
   })))
@@ -68,7 +68,7 @@ it.effect("keeps the page before until the thread's conversation is here, also o
       yield* Fiber.join(opening)
       expect((yield* router.state).screen).toMatchObject({ href: "/t/a1?with=b2", data: { log: { seen: 3, reply: ["Reply 1"], status: { _tag: "Done" } }, beside: { log: { id: "b2", seen: 3 } } } })
     }
-  }),
+  }).pipe(Effect.provide(panes)),
 )
 
 it.effect("opens a thread at its newest end after its first load went on without the page", () =>
@@ -101,7 +101,7 @@ it.effect("opens a thread at its newest end after its first load went on without
     yield* TestClock.adjust("1 second")
     server.seen = 9
     expect(yield* open).toMatchObject({ href: "/t/a1", data: { log: { seen: 9 } } })
-  }),
+  }).pipe(Effect.provide(panes)),
 )
 
 it.effect("loads a conversation only for a visit or a change, not again and again", () =>
@@ -120,7 +120,7 @@ it.effect("loads a conversation only for a visit or a change, not again and agai
     yield* router.navigate("/t/a1?step=toolu_1")
     expect((yield* router.state).screen).toMatchObject({ _tag: "Ready", href: "/t/a1?step=toolu_1" })
     yield* quiet
-  }),
+  }).pipe(Effect.provide(panes)),
 )
 
 it.effect("downloads no conversation that a pane already reads, until the pane leaves it", () =>
@@ -146,7 +146,8 @@ it.effect("downloads no conversation that a pane already reads, until the pane l
     yield* change
     expect(yield* shown).toMatchObject({ data: { log: { seen: 3 } } })
     expect(server.logs).toBe(logs + 3)
-  }),
+    // With a layer of the panes here, the one above would be the same and stay until the test ends.
+  }).pipe(Effect.provide(Held.layer)),
 )
 
 it.effect("downloads a thread again that was closed beside, though its page stays", () =>
@@ -159,12 +160,12 @@ it.effect("downloads a thread again that was closed beside, though its page stay
     expect((yield* router.state).screen).toMatchObject({ data: { beside: { log: { seen: 2 } } } })
     expect(server.logs).toBe(1)
     const alone = yield* (yield* drawing(fakeThreads()))("/t/a1")
-    yield* run(alone, {}, new AbortController().signal)
+    yield* run(alone, {}, yield* Effect.abortSignal)
     yield* router.navigate("/connect")
     yield* TestClock.adjust("1 second")
     yield* router.navigate("/t/a1?with=b2")
     expect((yield* router.state).screen).toMatchObject({ data: { beside: { log: { seen: 3 } } } })
-  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+  }).pipe(Effect.provide(panes)),
 )
 
 it.effect("stays on the page before when a thread can't be loaded, and says so at its own address", () =>
@@ -180,7 +181,7 @@ it.effect("stays on the page before when a thread can't be loaded, and says so a
     const page = yield* (yield* drawing(fakeThreads(new Set(), undefined, (path) => path === "/_data/log")))("/t/a1")
     expect(textOf(page)).toContain("Could not load this thread")
     expect(find(page, (node) => node.tag === "a" && textOf(node) === "Try again")?.attributes.href).toBe("/t/a1")
-  }),
+  }).pipe(Effect.provide(panes)),
 )
 
 it.effect("draws both conversations on the server", () =>
@@ -217,7 +218,7 @@ it.effect("starts from the loaded log in one go, and streams only what follows i
     // Another thread has a state of its own, so this one stays as it is until it is gone.
     expect(yield* SubscriptionRef.get(pane.of(unread("b")).reply)).toEqual([])
     expect(yield* SubscriptionRef.get(state.reply)).toEqual(["Third"])
-  }).pipe(Effect.provide(Turn.layer)),
+  }).pipe(Effect.provide(panes)),
 )
 
 it.effect("reads a thread beside on its own", () =>
@@ -226,5 +227,5 @@ it.effect("reads a thread beside on its own", () =>
     const loaded = entries.reduce(readOn, unread("a"))
     expect(main.of(loaded)).not.toBe(side.of(loaded))
     expect(yield* SubscriptionRef.get(main.of(null).prompt)).toBe("")
-  }).pipe(Effect.provide(Layer.merge(Turn.layer, SideTurn.layer))),
+  }).pipe(Effect.provide(panes)),
 )

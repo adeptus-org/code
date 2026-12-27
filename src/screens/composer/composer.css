@@ -40,14 +40,13 @@
 .ends { position: relative; }
 .send-when > .choices { position: static; }
 .send-when > .choices > .menu { right: 0; left: auto; min-width: 0; width: 280px; }
-/* Its hidden radio button stays inside the menu that scrolls, or on a low screen the page would scroll too. */
-.send-when .choice { position: relative; align-items: flex-start; padding-block: 7px; }
+.send-when .choice { align-items: flex-start; padding-block: 7px; }
 .send-when .choice > .octicon { margin-top: 2px; }
-.send-when > .choices[open] > summary { background: var(--sunken); }
+.send-when > .choices[data-open] > button { background: var(--sunken); }
 .send-when > .send { color: var(--accent-text); }
-.send-when > .choices > summary { justify-content: center; width: 28px; padding: 0; color: var(--text2); }
-.send-when > .choices > summary > .ico { margin: 0; }
-.send-when > .send, .send-when > .choices > summary { height: 32px; }
+.send-when > .choices > button { justify-content: center; width: 28px; padding: 0; color: var(--text2); }
+.send-when > .choices > button > .ico { margin: 0; }
+.send-when > .send, .send-when > .choices > button { height: 32px; }
 .send-when + .stop { margin-left: 2px; }
 /* It comes where the button that started the turn was, so for a moment the second tap of two goes past it. */
 .ends > .stop { animation: past 600ms; }
@@ -75,42 +74,42 @@
 /* A box of 480px, with its border, has room for the words. A phone goes by a finger's sizes, so there it never has. */
 @media (max-width: 760px), (pointer: coarse) { .composer { --phone: 1; } }
 @container box (max-width: 477.98px) or style(--phone: 1) {
-  .controls:has(> .ends > .send-when) > .choices > summary small, .ends > .stop > .tx { position: absolute; width: 1px; overflow: hidden; clip-path: inset(50%); }
+  .controls:has(> .ends > .send-when) > .choices > button small, .ends > .stop > .tx { position: absolute; width: 1px; overflow: hidden; clip-path: inset(50%); }
   .ends > .stop > .ico { margin-inline: var(--edge); }
   /* A menu would cover the text, so the choices open between the text and the buttons, and the box grows upwards. They are
    * a row above the buttons, for which everything around them gives up its box. */
-  .controls:has(.send-when > [open]) { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); padding-top: 0; }
+  .controls:has(.send-when > [data-open]) { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); padding-top: 0; }
   /* While a commander rests, the box has no Stop, and an empty column would keep its gap. */
-  .controls:has(.send-when > [open]):not(:has(> .ends > .stop)) { grid-template-columns: minmax(0, 1fr) repeat(3, auto); }
-  .controls:has(.send-when > [open]) :is(.ends, .send-when, .send-when > .choices), .send-when > .choices[open]::details-content { display: contents; }
-  .controls:has(.send-when > [open]) :is(.choices, .send, summary, .stop, .voice-button) { grid-row: 2; }
-  .send-when:has(> [open]) > .send { margin-right: -2px; }
-  .controls:has(.send-when > [open]) > .choices { justify-self: start; max-width: 100%; }
-  .send-when > .choices[open] > .menu { position: static; grid-row: 1; grid-column: 1 / -1; width: auto; max-width: none; margin: 0 -8px 14px; padding: 4px 8px; border-width: 1px 0; border-radius: 0; background: none; box-shadow: none; }
+  .controls:has(.send-when > [data-open]):not(:has(> .ends > .stop)) { grid-template-columns: minmax(0, 1fr) repeat(3, auto); }
+  .controls:has(.send-when > [data-open]) :is(.ends, .send-when, .send-when > .choices) { display: contents; }
+  .controls:has(.send-when > [data-open]) :is(.choices, .choices > button, .send, .stop, .voice-button) { grid-row: 2; }
+  .send-when:has(> [data-open]) > .send { margin-right: -2px; }
+  .controls:has(.send-when > [data-open]) > .choices { justify-self: start; max-width: 100%; }
+  .send-when > .choices[data-open] > .menu { position: static; grid-row: 1; grid-column: 1 / -1; width: auto; max-width: none; margin: 0 -8px 14px; padding: 4px 8px; border-width: 1px 0; border-radius: 0; background: none; box-shadow: none; }
   /* The text, and then the choices, scroll before the buttons would leave the screen. */
-  .composer:has(.send-when > [open]) textarea { max-height: clamp(46px, 100cqh - 506px - var(--chip) - var(--rows), 16rem); }
+  .composer:has(.send-when > [data-open]) textarea { max-height: clamp(46px, 100cqh - 506px - var(--chip) - var(--rows), 16rem); }
   @container thread (max-height: 536px) {
-    .send-when > .choices[open] > .menu { max-height: calc(100cqh - 222px - var(--chip)); }
+    .send-when > .choices[data-open] > .menu { max-height: calc(100cqh - 222px - var(--chip)); }
   }
 }
 /* Too narrow for a model's name beside "Send after". The same for a phone is in touch.css, where the buttons are wider. */
 @container box (max-width: 290px) {
-  .controls:has(> .ends > .send-when) > .choices > summary { justify-content: center; width: 32px; padding: 0; }
-  .controls:has(> .ends > .send-when) > .choices > summary > .tx { margin: 0; }
-  .controls:has(> .ends > .send-when) > .choices > summary .model-mark { display: flex; }
-  .controls:has(> .ends > .send-when) > .choices > summary .name { position: absolute; width: 1px; overflow: hidden; clip-path: inset(50%); }
-  .controls:has(> .ends > .send-when) > .choices > summary > .ico { display: none; }
+  .controls:has(> .ends > .send-when) > .choices > button { justify-content: center; width: 32px; padding: 0; }
+  .controls:has(> .ends > .send-when) > .choices > button > .tx { margin: 0; }
+  .controls:has(> .ends > .send-when) > .choices > button .model-mark { display: flex; }
+  .controls:has(> .ends > .send-when) > .choices > button .name { position: absolute; width: 1px; overflow: hidden; clip-path: inset(50%); }
+  .controls:has(> .ends > .send-when) > .choices > button > .ico { display: none; }
 }
 /* The thinnest of two threads side by side. */
 @container box (max-width: 230px) {
   .controls:has(> .ends > .send-when) { gap: 0; padding-inline: 4px; }
-  .controls:has(> .ends > .send-when) > .choices > summary { width: 26px; }
+  .controls:has(> .ends > .send-when) > .choices > button { width: 26px; }
   .ends:has(> .send-when) { gap: 0; }
   .ends > .stop + .voice-button { margin-left: 0; }
   .send-when > .send { padding-inline: 6px 2px; }
-  .send-when:has(> [open]) > .send { margin-right: 0; }
-  .send-when > .choices[open] > .menu { margin-inline: -4px; padding-inline: 2px; }
-  .send-when > .choices > summary { width: 20px; }
+  .send-when:has(> [data-open]) > .send { margin-right: 0; }
+  .send-when > .choices[data-open] > .menu { margin-inline: -4px; padding-inline: 2px; }
+  .send-when > .choices > button { width: 20px; }
   .send-when .choice { gap: 6px; padding-inline: 6px; }
   .composer:has(.send-when) textarea { padding-inline: 7px; }
 }

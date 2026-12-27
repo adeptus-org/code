@@ -1,19 +1,37 @@
-.disclosure[open] > summary > .octicon { rotate: 90deg; }
+/* Its first line is a button that looks like text. A screen's own name for that line wins over this. */
+:where(.disclosure, .disclosure-over) > button { width: 100%; margin: 0; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
+.disclosure[data-open] > button > .octicon { rotate: 90deg; }
 
 /* A sentence of two lines keeps its chevron and its time on the first. */
-.disclosure[data-look="line"] > summary { display: flex; align-items: baseline; gap: 8px; width: fit-content; max-width: 100%; padding-block: 2.25px; border-radius: 5px; color: var(--text3); }
-.disclosure[data-look="line"] > summary:hover { color: var(--text2); }
-.disclosure[data-look="line"] > summary > .octicon { align-self: flex-start; margin-top: 3.75px; }
-.disclosure[data-look="line"] > summary small { flex: none; font-size: 11px; }
-.disclosure[data-look="line"][open] > summary { margin-bottom: 8px; }
+.disclosure[data-look="line"] > button { display: flex; align-items: baseline; gap: 8px; width: fit-content; max-width: 100%; padding-block: 2.25px; border-radius: 5px; color: var(--text3); }
+.disclosure[data-look="line"] > button:hover { color: var(--text2); }
+.disclosure[data-look="line"] > button > .octicon { align-self: flex-start; margin-top: 3.75px; }
+.disclosure[data-look="line"] > button small { flex: none; font-size: 11px; }
+.disclosure[data-look="line"][data-open] > button { margin-bottom: 8px; }
 
 .disclosure[data-look="row"] { border-top: 1px solid var(--line); }
-.disclosure[data-look="row"] > summary { display: flex; align-items: center; gap: 12px; min-height: 44px; border-radius: var(--inner); color: var(--text2); font-weight: 500; }
-.disclosure[data-look="row"] > summary:hover { color: var(--text); }
-.disclosure[data-look="row"] > summary small { color: var(--text3); font-size: 11px; font-weight: 400; }
+.disclosure[data-look="row"] > button { display: flex; align-items: center; gap: 12px; min-height: 44px; border-radius: var(--inner); color: var(--text2); font-weight: 500; }
+.disclosure[data-look="row"] > button:hover { color: var(--text); }
+.disclosure[data-look="row"] > button small { color: var(--text3); font-size: 11px; font-weight: 400; }
+
+/* A line with a link in it. The button lies over the line, and the link on top of the button. */
+.disclosure-over { position: relative; }
+.disclosure-over > button { position: absolute; inset: 0; }
+.disclosure-over a { position: relative; z-index: 1; }
 
 @media (max-width: 760px) {
   /* Tall enough for a finger, in the room that the gaps around it already leave. */
-  .disclosure[data-look="line"] > summary { margin-block: -10px; padding-block: 12.25px; }
-  .disclosure[data-look="line"][open] > summary { margin-bottom: -2px; }
+  .disclosure[data-look="line"] > button { margin-block: -10px; padding-block: 12.25px; }
+  .disclosure[data-look="line"][data-open] > button { margin-bottom: -2px; }
+}
+
+/* Without JavaScript nothing can open it, so all of it shows, and its line is only a line. */
+@media (scripting: none) {
+  .disclosure > [hidden] { display: block; content-visibility: visible; }
+  .disclosure > button, .disclosure-over > button { pointer-events: none; }
+  .disclosure > button > .octicon { rotate: 90deg; }
+  .disclosure[data-look="line"] > button { margin-bottom: 8px; }
+}
+@media (scripting: none) and (max-width: 760px) {
+  .disclosure[data-look="line"] > button { margin-bottom: -2px; }
 }

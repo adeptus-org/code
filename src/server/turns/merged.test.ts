@@ -6,9 +6,13 @@ import { Effect, Layer, Option } from "effect"
 import { expect, vi } from "@effect/vitest"
 import { Testing } from "@adeptus/core/testing"
 import * as NodeServices from "@effect/platform-node/NodeServices"
+import { Git } from "../git/git.server"
 import { Accounts, makeAccounts } from "../agents/accounts.server"
 import { app } from "../../app"
+import { PersonApi } from "../../domain/PersonApi.api"
+import { personOf } from "../../testing/crews.fake"
 import { options } from "../../app.server"
+import { Held } from "../../model/turn"
 import { live } from "../../testing/live.fake"
 import { threadServices } from "./threads.server"
 import { makeWorkingTree, WorkingTree } from "../git/tree.server"
@@ -57,9 +61,9 @@ live("keeps a helper in Changes once its work is merged, while the server runs",
     const server = yield* Testing.server(app, {
       ...options,
       services: threadServices.pipe(
-        Layer.provide(Layer.mergeAll(Layer.succeed(Turns, turns), Layer.effect(WorkingTree, makeWorkingTree({ cwd: root, settle: 50 })),
+        Layer.provide(Layer.mergeAll(Layer.succeed(Turns, turns), Layer.succeed(PersonApi.Client, yield* personOf(turns)), Layer.effect(WorkingTree, makeWorkingTree({ cwd: root, settle: 50 })),
           Layer.effect(Accounts, makeAccounts({ commands: { claude: ["false"], codex: ["false"] } })))),
-        Layer.provide(NodeServices.layer)),
+        Layer.provide(Git.layer), Layer.provide(NodeServices.layer), Layer.merge(Held.layer)),
     })
     const panel = (id: string) => Effect.map(Effect.flatMap(server.fetch(`/t/${id}?panel=changes`), (response) => Effect.promise(() => response.text())),
       (html) => /<aside[^>]*class="changes".*?<\/aside>/s.exec(html)![0])

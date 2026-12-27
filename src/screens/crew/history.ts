@@ -4,7 +4,7 @@ import { type Line, type Mark, railOf, type Row, tallyOf } from "../../model/eve
 import { icon, type IconName, unseen } from "../../design"
 import { LiveFeed } from "../../model/turn"
 import type { CrewEvent, CrewView } from "../../model/threads"
-import { keepRow } from "../parts/focus"
+import { followFocus } from "../parts/focus"
 import { threadHref } from "../parts/links"
 import { markAt, markBeside } from "../parts/marks"
 import { crewLine } from "../parts/standing"
@@ -16,10 +16,16 @@ import { type CrewTabs, crewTabs } from "./tabs"
 /** Whether anyone in the crew does something that the panel shows as it changes. */
 const isBusy = ({ lead, helpers }: CrewView) => [lead, ...helpers].some(({ state }) => state === "running")
 
+/** From a row such as what a helper does now to the newest row of the same thread. */
+const keepRow = () => followFocus((rows, last) => {
+  const by = last.closest("li")?.dataset.by
+  return (by === undefined ? undefined : rows.all().find((row) => row.closest("li")?.dataset.by === by)) ?? rows.find()
+})
+
 /** What the crew does now, then what happened in it, newest first. Beside it, each helper has a line
  * that leaves the commander's where it was started. With `tabs` it takes the conversation's place. A
  * phone's sheet has its own. */
-export const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew, tabs, part, leadHref }: { readonly crew: CrewView; readonly tabs?: CrewTabs; /** Beside the commander, whose turns then open where it is. */ readonly part?: boolean; readonly leadHref?: string }, _services, ui) => {
+export const CrewHistory = Page.component({ uses: { feed: LiveFeed }, state: keepRow }, ({ crew, tabs, part, leadHref }: { readonly crew: CrewView; readonly tabs?: CrewTabs; /** Beside the commander, whose turns then open where it is. */ readonly part?: boolean; readonly leadHref?: string }, _services, ui) => {
   const { lead, helpers, events, now } = crew
   const threads = new Map([lead, ...helpers].map((thread) => [thread.id, thread]))
   const nameOf = (id: string | undefined) => id === undefined ? "You" : id === lead.id ? "Commander" : titleOf(threads.get(id)?.title ?? "A deleted thread")
@@ -61,7 +67,7 @@ export const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew,
   const crowded = columns > 7
   const row = (key: string, by: string | undefined, href: string, name: string, before: ReadonlyArray<Page.TemplateNode>, said: ReadonlyArray<Page.TemplateNode | string>, { took = "", when = "", quote, fault }: { readonly took?: string; /** Missing for what goes on now. */ readonly when?: string; readonly quote?: string | undefined; readonly fault?: boolean }, drawn: Row) => {
     const mark = drawn.cells.find(({ thread }) => thread === by)?.mark
-    return ui.el("li", { key, ...(by && { "data-by": by }), ...(by === lead.id && { "data-lead": "" }), ...(when === "" && { "data-now": "" }) }, rail(drawn), ui.el("a", { href },
+    return ui.el("li", { key, ...(by && { "data-by": by }), ...(by === lead.id && { "data-lead": "" }), ...(when === "" && { "data-now": "" }) }, rail(drawn), ui.el("a", { href, ref: ui.state.value.parts.ref() },
       ui.el("b", { class: "title" }, name),
       // Without the lines, their mark stands here.
       ui.el("span", { class: "said", ...(fault && { "data-tone": "fault" }) }, ...(crowded && mark && mark !== "point" ? [markBeside(ui, mark)] : []), ...before, ui.el("span", {}, ...said)),
@@ -97,7 +103,7 @@ export const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew,
       Match.when("stopped", () => [[], ["Stopped" + (text ? " " + text : "")]]),
       Match.exhaustive,
     )
-    return row(`${at} ${kind} ${by} ${to}`, by, leadHref !== undefined && open.thread === lead.id ? `${leadHref}#turn-${open.turn}` : threadHref(open.thread, { turn: open.turn }), nameOf(by), before,
+    return row(`${at} ${kind} ${by} ${to.join()}`, by, leadHref !== undefined && open.thread === lead.id ? `${leadHref}#turn-${open.turn}` : threadHref(open.thread, { turn: open.turn }), nameOf(by), before,
       // The ring says this to the eye. The same words stay once the wait is over.
       drawn.cells.some(({ thread, mark }) => thread === by && mark === "waits") ? [...said, unseen(ui, kind === "question" ? ", still waiting for the answer" : ", still open")] : said,
       { took: took === undefined ? "" : more ? `after ${ageOf(took).replace(" ", " more ")}` : "after " + ageOf(took), when: sentAt(at), quote, fault: kind === "failed" || kind === "held" }, drawn)
@@ -119,7 +125,7 @@ export const CrewHistory = Page.component({ uses: { feed: LiveFeed } }, ({ crew,
     ui.el("ul", { class: "state-key", "aria-label": "How the helpers stand" },
       ...key("works", tally.works, "working"), ...key("waits", tally.waits, "waiting"), ...key("done", tally.done, "done"),
       ...key("fault", tally.fault, "failed", tally.checks ? tally.fault === 1 ? "check" : "checks" : ""), ...key("stopped", tally.stopped, "stopped")),
-    ui.el("ol", { "aria-label": "What happened, newest first", ref: keepRow(), ...(crowded && { "data-crowded": "" }), style: `--rail: ${x(columns - 1) + end}px` },
+    ui.el("ol", { "aria-label": "What happened, newest first", ...ui.state.value.around, ...(crowded && { "data-crowded": "" }), style: `--rail: ${x(columns - 1) + end}px` },
       ...(working.length ? [group("Working", rows.at(-1)!, "8"), ...working.reverse()] : []),
       ...(working.length && past.length ? [group("Earlier", rows[past.length - 1]!, "0")] : []),
       ...past.reverse()))

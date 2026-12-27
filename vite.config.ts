@@ -1,7 +1,9 @@
 import { lstatSync } from "node:fs"
 import { basename, join } from "node:path"
 import { defineConfig } from "vite-plus"
+import { recommended } from "@adeptus/core/lint"
 import { adeptus } from "@adeptus/core/vite"
+import { strict } from "@effect/tsgo/oxlint-presets"
 
 // `npm run link:adeptus` replaces @adeptus/* with links to ../adeptus. While they are linked,
 // resolve their imports from the link, so the app keeps one copy of effect and @ui-sdk/core,
@@ -29,6 +31,65 @@ export default defineConfig({
   // times in a row, at about 4 s each when it was measured under load. Builders' worktrees in
   // .adeptus-code have their own copies of the tests, which are not this checkout's to run.
   test: { include: ["src/**/*.test.ts"], globalSetup: "./scripts/test-queue.mjs", testTimeout: 300_000 },
+  // The practices of Effect as lint rules, for all of src, and those of Adeptus, for the app without its tests.
+  // `npm run lint` checks them. It runs vp through effect-tsgo, whose Oxlint has Effect's rules. The modules of Effect
+  // without a stable version that may be used are in tsconfig.json, where those rules look for them.
+  lint: {
+    jsPlugins: ["@adeptus/core/lint", "@adeptus/ui/lint"],
+    // Effect's rules go by the types, and so do some of Oxlint's own, which this turns on with them.
+    options: { typeAware: true },
+    overrides: [
+      {
+        // Every rule that Effect has on by default. The two that are off would come with the plugin, and Effect has
+        // them off by default.
+        files: ["src/**"],
+        plugins: strict.plugins,
+        rules: {
+          ...strict.rules,
+          "effecttsgo/any-unknown-in-error-context": "off",
+          "effecttsgo/unsafe-effect-type-assertion": "off",
+        },
+      },
+      {
+        // What runs on the server has no promises or clocks of its own beside Effect's.
+        files: ["src/server/**", "src/domain/**"],
+        excludeFiles: ["src/**/*.test.ts", "src/**/*.fake.ts"],
+        plugins: strict.plugins,
+        rules: {
+          "effecttsgo/async-function": "error",
+          "effecttsgo/new-promise": "error",
+          "effecttsgo/global-date": "error",
+          "effecttsgo/global-date-in-effect": "error",
+          "effecttsgo/effect-try-without-catch": "error",
+          "effecttsgo/prefer-schema-tagged-error": "error",
+        },
+      },
+      {
+        files: ["src/**"],
+        excludeFiles: ["src/**/*.test.ts"],
+        rules: {
+          ...recommended,
+          "adeptus-dom/no-raw-control": "error",
+          "adeptus-dom/no-imperative-dom": "error",
+        },
+      },
+      {
+        // These can't do without it yet, so here it only warns. Items 26 to 30 in docs/adeptus-feedback/README.md say
+        // what Adeptus lacks for that. A file without a finding goes off this list, and no other comes on it.
+        files: [
+          "src/design/dialog/dialog.ts",
+          "src/screens/dock/keys.ts",
+          "src/screens/parts/guard.ts",
+          "src/screens/place/back.ts",
+          "src/screens/place/follow.ts",
+          "src/screens/shell/shell.ts",
+          "src/screens/thread/focus.ts",
+          "src/screens/voice/voice.ts",
+        ],
+        rules: { "adeptus-dom/no-imperative-dom": "warn" },
+      },
+    ],
+  },
   plugins: [
     adeptus({ devtools: true }),
   ],

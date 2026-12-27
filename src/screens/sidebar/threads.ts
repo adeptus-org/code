@@ -1,7 +1,10 @@
+import type { Held } from "../../design"
 import type { Crew } from "../../model/groups"
 import type { FileChange, Layout, Pulse, ThreadSummary } from "../../model/threads"
 
 export interface RowProps {
+  /** Holds its link, for the focus. */
+  readonly held: ReturnType<Held["ref"]>
   readonly row: ThreadsProps["threads"][number]
   /** What the person must see to, on the thread that asks for it. */
   readonly asks?: Pick<Crew<ThreadsProps["threads"][number]>, "need" | "from">

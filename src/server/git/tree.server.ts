@@ -1,7 +1,7 @@
 import { watch } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { Clock, Context, Duration, Effect, Layer, Option, Queue, Stream, SubscriptionRef } from "effect"
-import { makeGit, type Git } from "./git.server"
+import { Git, type RunGit } from "./git.server"
 import { CommitRefused, NothingToCommit, type Place } from "../../model/threads"
 import { worktreesDir } from "./worktree.server"
 
@@ -24,7 +24,7 @@ const headState = /^\.git\/(HEAD|refs\/heads\/.*|worktrees\/[^/]+(\/HEAD)?)$/
 
 /** Where each checkout of the repository at `cwd` is: "" for that one, and each builder's by its ID.
  * One call of git tells of all. */
-const readPlaces = Effect.fnUntraced(function* (git: Git, cwd: string) {
+const readPlaces = Effect.fnUntraced(function* (git: RunGit, cwd: string) {
   const [listed, top] = yield* Effect.all([git(cwd, ["worktree", "list", "--porcelain", "-z"]), git(cwd, ["rev-parse", "--show-toplevel"])], { concurrency: 2 })
   const root = top.ok ? top.out.trim() : cwd
   const places = new Map<string, Place>([["", { path: root, own: false }]])
@@ -41,13 +41,13 @@ const readPlaces = Effect.fnUntraced(function* (git: Git, cwd: string) {
 })
 
 /** The paths of `paths` that git ignores in `cwd`. */
-const ignored = (git: Git, cwd: string, paths: ReadonlyArray<string>) =>
+const ignored = (git: RunGit, cwd: string, paths: ReadonlyArray<string>) =>
   // --stdin with -z reads and writes NUL-separated paths; it exits 1 when none is ignored.
   Effect.map(git(cwd, ["check-ignore", "--stdin", "-z"], paths.join("\0") + "\0"), ({ out }) => new Set(out.split("\0").filter(Boolean)))
 
 /** The checkouts where one of `paths`, relative to `cwd`, can change what a diff or the untracked
  * files show: "" for the main one, and each builder's by its ID. */
-const checkoutsOf = (git: Git, cwd: string, paths: ReadonlyArray<string>) =>
+const checkoutsOf = (git: RunGit, cwd: string, paths: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const found = new Set(paths.flatMap((path) => (gitState.test(path) ? [""] : worktreeState.exec(path)?.slice(1, 2) ?? [])))
     // The main checkout ignores the worktrees, so each is asked about its own files.
@@ -76,7 +76,7 @@ const longest = 1000
  * logs or a build, are not counted. */
 export const makeWorkingTree = ({ cwd = process.cwd(), settle = "200 millis" }: WorkingTreeOptions = {}) =>
   Effect.gen(function* () {
-    const run = yield* makeGit
+    const { run } = yield* Git
     const version = yield* SubscriptionRef.make(0)
     // Counts per checkout, so an edit in one never makes the others be read again.
     const edits = new Map<string, number>()

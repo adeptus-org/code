@@ -3,6 +3,7 @@ import { TestClock } from "effect/testing"
 import { expect, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { Turn, TurnEvent, unread } from "./turn"
+import { panes } from "../testing/threads.fake"
 
 it("leaves out the effort of a prompt logged before turns recorded one", () => {
   const decode = Schema.decodeUnknownSync(TurnEvent)
@@ -48,7 +49,7 @@ it.effect("resumes after a refused reconnect without counting the failure as a l
     yield* watch("a", 2)
     yield* TestClock.adjust(0)
     expect(opened[2]!.url).toBe("/api/turns/a/events?after=5")
-  }).pipe(Effect.provide(Turn.layer)),
+  }).pipe(Effect.provide(panes)),
 )
 
 it.effect("reads on where it was when a running turn's stream died without being closed, however often", () =>
@@ -88,7 +89,7 @@ it.effect("reads on where it was when a running turn's stream died without being
     expect(yield* SubscriptionRef.get(turn.status)).toMatchObject({ _tag: "Done" })
     yield* TestClock.adjust("5 minutes")
     expect(opened).toHaveLength(words.length + 1)
-  }).pipe(Effect.provide(Turn.layer)),
+  }).pipe(Effect.provide(panes)),
 )
 
 it.effect("moves only short inter-tool narration into the next step", () =>
@@ -102,7 +103,7 @@ it.effect("moves only short inter-tool narration into the next step", () =>
     for (const event of events) yield* turn.apply({ at: 0, event })
     expect((yield* SubscriptionRef.get(turn.steps)).map(s => s.caption)).toEqual([undefined, "Look here", undefined])
     expect(yield* SubscriptionRef.get(turn.reply)).toEqual(["Intro", "x".repeat(80), "Final"])
-  }).pipe(Effect.provide(Turn.layer)),
+  }).pipe(Effect.provide(panes)),
 )
 
 it.effect("keeps the first words after a message that the agent read in the middle of its turn", () =>
@@ -115,7 +116,7 @@ it.effect("keeps the first words after a message that the agent read in the midd
     expect(yield* SubscriptionRef.get(turn.reply)).toEqual(["Before", "I will"])
     expect((yield* SubscriptionRef.get(turn.steps)).map(({ caption }) => caption)).toEqual([undefined, "I will", "Look here"])
     expect(yield* SubscriptionRef.get(turn.said)).toMatchObject([{ text: "Mind the tests", steps: 1, parts: 1 }])
-  }).pipe(Effect.provide(Turn.layer)),
+  }).pipe(Effect.provide(panes)),
 )
 
 it.effect("displays only the increase in Claude cost for the resumed session", () =>
@@ -128,7 +129,7 @@ it.effect("displays only the increase in Claude cost for the resumed session", (
       const status = yield* SubscriptionRef.get(turn.status)
       expect(status._tag === "Done" && status.cost).toBeCloseTo(expected)
     }
-  }).pipe(Effect.provide(Turn.layer)),
+  }).pipe(Effect.provide(panes)),
 )
 
 it.effect("draws a turn from its events", () =>
@@ -182,5 +183,5 @@ it.effect("draws a turn from its events", () =>
     expect(yield* SubscriptionRef.get(turn.reply)).toEqual([])
     expect(yield* SubscriptionRef.get(turn.steps)).toEqual([])
     expect(yield* SubscriptionRef.get(turn.status)).toEqual({ _tag: "Connecting" })
-  }).pipe(Effect.provide(Turn.layer)),
+  }).pipe(Effect.provide(panes)),
 )

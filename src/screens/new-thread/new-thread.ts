@@ -4,14 +4,16 @@ import { Page } from "@adeptus/core/web"
 import { buttonLink, iconLink, toolbar } from "../../design"
 import { builtInJobs } from "../../model/crew"
 import { defaultEffort, defaultOpus, keepJobs, type Layout, Workspace } from "../../model/threads"
-import { agentDoes, Composer, writeIn } from "../composer/composer"
+import { agentDoes, Composer } from "../composer/composer"
 import { newDraft } from "../composer/drafts"
+import { messageForm } from "../composer/keep-draft"
 import { Picks, type RunsOn } from "../composer/picks"
 import { connectWords } from "../connect/plans"
 import { Drafts, NewCrew } from "../crew/drafts"
 import { crewTabs } from "../crew/tabs"
 import { start } from "../parts/actions"
 import { focusHere } from "../parts/focus"
+import { writeIn } from "../parts/landmarks"
 import { JobForm, Panel } from "../parts/links"
 import { ReopenPair } from "../parts/pair"
 import { NewCrewField, NewCrewJobs } from "./crew"
@@ -62,12 +64,10 @@ export const newThread = Page.define({
         ...connectWords(plans).map((text) => buttonLink(ui, { class: "connect-button", href: "/connect", text })),
         ReopenPair(ui, {}),
       ),
-      ui.el(
-        "form",
-        { method: "post", class: "composer-area" },
+      messageForm(ui, { class: "composer-area", content: (draft) => [
         ...(sides ? [ui.el("p", { class: "crew-ready" }, "Say what you want and start. The crew is ready as it is, and you can change it while they work."), NewCrewField(ui, { key: "crew", usual })] : []),
-        ui.el("div", { class: "dock" }, Composer(ui, { at: "", providers, limits, intent: page.intent("start"), placeholder: sides ? "What should they build?" : agentDoes, choice: { mode: "build", ...runs } })),
-      ),
+        ui.el("div", { class: "dock" }, Composer(ui, { draft, at: "", providers, limits, intent: page.intent("start"), placeholder: sides ? "What should they build?" : agentDoes, choice: { mode: "build", ...runs } })),
+      ] }),
       ...(sides ? [ui.el("span", { key: "fresh", hidden: true, ref: startFresh({ runs }) })] : []),
     )
     if (!sides) return form
@@ -87,5 +87,5 @@ const startFresh = Page.ref<HTMLElement, { readonly runs: RunsOn }>()((_, { runs
   const { activeElement, body } = document
   if (new URLSearchParams(location.search).has("job")) return
   // What was pressed to come here doesn't keep it.
-  if (activeElement === null || activeElement === body || activeElement.closest(".tab-new, .tab-link")) writeIn("main")
+  if (activeElement === null || activeElement === body || activeElement.closest(".tab-new, .tab-link")) yield* writeIn("main")
 }))

@@ -4,6 +4,7 @@ import { buttonLink, toolbar } from "../../design"
 import type { Pane, TurnReader } from "../../model/turn"
 import { decodeDraft, unsavedDrafts } from "../composer/drafts"
 import { focusHere } from "../parts/focus"
+import { landmark, Landmarks } from "../parts/landmarks"
 import { readStored } from "../parts/storage"
 import { droppedIn, focused } from "./focus"
 import { sideHead } from "./head"
@@ -15,13 +16,10 @@ interface Notice {
   readonly draft?: string
 }
 
-export const noticeFor = (turn: TurnReader, id: string, node: HTMLElement) =>
+export const noticeFor = (turn: TurnReader, id: string, doc: Document, title: () => Pick<HTMLElement, "focus"> | undefined) =>
   Effect.gen(function* () {
     const deleted = yield* turn.missing(id)
-    const doc = node.ownerDocument
-    if (deleted && droppedIn(turn, doc)) {
-      node.closest("section")?.querySelector<HTMLElement>("h1, h2")?.focus()
-    }
+    if (deleted && droppedIn(turn, doc)) title()?.focus()
     focused.delete(turn)
     const saved = Option.getOrUndefined(Option.flatMap(readStored("adeptus-code:draft:" + id), decodeDraft))
     return { deleted, draft: unsavedDrafts.get(id) ?? saved?.text }
@@ -30,7 +28,8 @@ export const noticeFor = (turn: TurnReader, id: string, node: HTMLElement) =>
 const readNotice = Page.ref<HTMLElement, { pane: Pane; id: string; show: (notice: Notice) => Effect.Effect<void> }>()(
   (node, { pane, id, show }) => Effect.gen(function* () {
     const turn = yield* turnIn(pane)
-    yield* show(yield* noticeFor(turn, id, node))
+    const landmarks = yield* Landmarks
+    yield* show(yield* noticeFor(turn, id, node.ownerDocument, () => landmarks.find(`${pane} title`)))
   }),
 )
 
@@ -56,7 +55,7 @@ export const missingPane = (ui: Page.TemplateUI, id: string, close?: string) =>
     "section",
     close === undefined ? { class: "thread", "data-pane": "main", "aria-label": "Thread" } : sideAttrs,
     close === undefined
-      ? toolbar(ui, {}, ui.el("h1", focusHere, "Thread not found"))
+      ? toolbar(ui, {}, ui.el("h1", { ...focusHere, ref: landmark({ name: "main title" }) }, "Thread not found"))
       : sideHead(ui, { title: "Thread not found", close }),
     MissingNotice(ui, { key: id, pane: close === undefined ? "main" : "side", id }),
   )

@@ -54,7 +54,7 @@ export const pulseStrip = (ui: Page.TemplateUI, pulse: Pulse, size: keyof typeof
   if (slots === 0) return []
   const middle = String(high / 2)
   return [ui.svg("svg", { class: "pulse", ...(named ? { "aria-hidden": "true" } : { role: "img", "aria-label": healthLine(pulse) }), width: String(width), height: String(high), viewBox: `0 0 ${width} ${high}` },
-    ...[...drawn].map((bar, index) => {
+    ...Array.from(drawn, (bar, index) => {
       const tall = barHeights[bar]! * high
       // Its number in all that the helper did, so that a bar keeps its element while newer ones push it left.
       return ui.svg("rect", { key: String(first + index), "data-bar": bar, y: String((high - tall) / 2), width: String(wide), height: String(tall), rx: String(wide / 2), style: `transform: translateX(${index * step}px)` })
@@ -204,7 +204,7 @@ export const holding = (hold: (id: string | undefined) => Effect.Effect<void>) =
     relatedTarget instanceof Element && !relatedTarget.closest("li[data-helper]") ? hold(undefined) : Effect.void,
   focusin: ({ target }: Event) => Effect.suspend(() => {
     if (!(target instanceof HTMLElement) || !target.matches(":focus-visible")) return Effect.void
-    return hold(target.closest("details, [data-done]") ? undefined : target.closest<HTMLElement>("li[data-helper]")?.dataset.helper)
+    return hold(target.closest(".disclosure, [data-done]") ? undefined : target.closest<HTMLElement>("li[data-helper]")?.dataset.helper)
   }),
 })
 

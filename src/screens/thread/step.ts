@@ -59,7 +59,7 @@ export const StepInspector = Page.component(
             ui.el("h3", {}, isRefused(step) ? "Why it was refused" : step.state === "failed" ? "Error" : "Result"),
             // Logs from before results were kept read as empty, and the CLI words a tool's
             // empty answer itself, so an empty result was never recorded.
-            codeBlock(ui, texts === null ? "Reading this step…" : !texts.over ? "The tool hasn't answered yet." : info?.output || (step.state === "cut" ? "It was cut short before it answered." : "Not recorded for this step."), step.state === "failed")),
+            codeBlock(ui, texts === null ? "Reading this step…" : !texts.over ? "The tool hasn't answered yet." : info?.output || (step.state === "cut" ? "It was cut short before it answered." : "Not recorded for this step."), { failed: step.state === "failed" })),
       ],
     })
   },

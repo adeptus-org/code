@@ -174,7 +174,7 @@ const browser = Effect.gen(function* () {
     }
     const place = { visible: true, clipped: false }
     const bar = { parentElement: { parentElement: null, getBoundingClientRect: () => ({ width: place.clipped ? 1 : 390 }) }, checkVisibility: () => place.visible, getBoundingClientRect: () => ({ left: 0, top: 0, height: 34 }) }
-    return { text, place, element: { querySelector: (name: string) => name === "textarea" ? text : bar, contains: () => false } as unknown as HTMLElement }
+    return { text, place, parts: { find: (name?: string) => (name === "field" ? text : bar) as unknown as HTMLElement | undefined } }
   }
   const voice = yield* Dictation
   // Real promises settle between the steps of the test's clock.
@@ -188,7 +188,7 @@ dictating("keeps the words of a recording for its own thread, however late they 
   Effect.gen(function* () {
     const { state, field, voice, settle, phase } = yield* browser
     const [one, two] = [field("Draft"), field("")]
-    const open = yield* Effect.forkChild(voice.hold("a1", one.element))
+    const open = yield* Effect.forkChild(voice.hold("a1", one.parts))
     yield* settle
     yield* voice.press("a1")
     yield* settle
@@ -197,7 +197,7 @@ dictating("keeps the words of a recording for its own thread, however late they 
     expect(yield* SubscriptionRef.get(voice.elapsed)).toBe(5)
     // Going to another thread ends the recording.
     yield* Fiber.interrupt(open)
-    yield* Effect.forkChild(voice.hold("b2", two.element))
+    yield* Effect.forkChild(voice.hold("b2", two.parts))
     yield* settle
     expect([state.live, state.posts]).toEqual([0, 1])
     state.answer(200, "Late words")
@@ -205,7 +205,7 @@ dictating("keeps the words of a recording for its own thread, however late they 
     expect([one.text.value, two.text.value]).toEqual(["Draft", ""])
     // They wait for the way back.
     const back = field("Draft")
-    yield* Effect.forkChild(voice.hold("a1", back.element))
+    yield* Effect.forkChild(voice.hold("a1", back.parts))
     yield* settle
     expect([back.text.value, two.text.value]).toEqual(["Draft Late words", ""])
   }))
@@ -213,8 +213,8 @@ dictating("keeps the words of a recording for its own thread, however late they 
 dictating("cancels at every step, keeps a recording to try again, and stops at the longest", () =>
   Effect.gen(function* () {
     const { state, field, voice, settle, phase } = yield* browser
-    const { text, element } = field("Kept")
-    yield* Effect.forkChild(voice.hold("a1", element))
+    const { text, parts } = field("Kept")
+    yield* Effect.forkChild(voice.hold("a1", parts))
     yield* settle
     const record = Effect.andThen(voice.press("a1"), settle)
     yield* record
@@ -254,11 +254,32 @@ dictating("cancels at every step, keeps a recording to try again, and stops at t
     expect([state.live, yield* phase("a1")]).toMatchObject([0, { _tag: "Failed", reason: expect.stringContaining("Connect your plans") }])
   }))
 
+dictating("keeps a message box that is held again before the last hold ends", () =>
+  Effect.gen(function* () {
+    const { state, field, voice, settle, phase } = yield* browser
+    const { text, parts } = field()
+    const first = yield* Effect.forkChild(voice.hold("a1", parts))
+    yield* settle
+    yield* Effect.forkChild(voice.hold("a1", parts))
+    yield* settle
+    yield* Fiber.interrupt(first)
+    yield* settle
+    yield* voice.press("a1")
+    yield* TestClock.adjust("2 seconds")
+    yield* settle
+    expect((yield* phase("a1"))?._tag).toBe("Recording")
+    yield* voice.press("a1")
+    yield* settle
+    state.answer(200, "Words")
+    yield* settle
+    expect(text.value).toBe("Words")
+  }))
+
 dictating("ends a recording when its box goes out of sight, also while it stays on the page", () =>
   Effect.gen(function* () {
     const { state, field, voice, settle, phase } = yield* browser
-    const { place, text, element } = field()
-    yield* Effect.forkChild(voice.hold("new", element))
+    const { place, text, parts } = field()
+    yield* Effect.forkChild(voice.hold("new", parts))
     yield* settle
     for (const [hide, back] of [[() => { place.visible = false }, () => { place.visible = true }], [() => { place.clipped = true }, () => { place.clipped = false }], [() => { state.over = { contains: () => false } }, () => { state.over = null }]] as const) {
       yield* voice.press("new")
@@ -281,12 +302,10 @@ dictating("ends a recording when its box goes out of sight, also while it stays 
 dictating("cancels a recording with the first Escape, and leaves the next to the page", () =>
   Effect.gen(function* () {
     const { state, document, field, voice, settle, phase } = yield* browser
-    const { element } = field()
+    const { parts } = field()
     // The line has Cancel only while it records.
     const drawn = { recording: false }
-    const plain = element.querySelector.bind(element)
-    Object.assign(element, { querySelector: (name: string) => name === ".voice-cancel" ? (drawn.recording ? {} : null) : plain(name) })
-    yield* Effect.forkChild(voice.hold("a1", element))
+    yield* Effect.forkChild(voice.hold("a1", { find: (name) => name === "cancel" && !drawn.recording ? undefined : parts.find(name) }))
     yield* settle
     yield* voice.press("a1")
     yield* settle
@@ -308,7 +327,7 @@ dictating("keeps words that wait over a reload, and tells of a recording that a 
     const { state, page, field, voice, settle, phase } = yield* browser
     const reloaded = <A, E>(test: Effect.Effect<A, E, Dictation | import("effect").Scope.Scope>) => Effect.andThen(Effect.sync(() => page.dispatchEvent(new Event("pagehide"))), Effect.provide(test, Layer.fresh(Dictation.layer)))
     const [one, two] = [field("Draft"), field()]
-    const open = yield* Effect.forkChild(voice.hold("a1", one.element))
+    const open = yield* Effect.forkChild(voice.hold("a1", one.parts))
     yield* settle
     yield* voice.press("a1")
     yield* TestClock.adjust("2 seconds")
@@ -317,7 +336,7 @@ dictating("keeps words that wait over a reload, and tells of a recording that a 
     yield* settle
     state.answer(200, "Late words")
     yield* settle
-    yield* Effect.forkChild(voice.hold("b2", two.element))
+    yield* Effect.forkChild(voice.hold("b2", two.parts))
     yield* settle
     yield* voice.press("b2")
     yield* settle
@@ -325,8 +344,8 @@ dictating("keeps words that wait over a reload, and tells of a recording that a 
     yield* reloaded(Effect.gen(function* () {
       const after = yield* Dictation
       const [first, second] = [field("Draft"), field()]
-      yield* Effect.forkChild(after.hold("a1", first.element))
-      yield* Effect.forkChild(after.hold("b2", second.element))
+      yield* Effect.forkChild(after.hold("a1", first.parts))
+      yield* Effect.forkChild(after.hold("b2", second.parts))
       yield* settle
       expect(first.text.value).toBe("Draft Late words")
       const { b2 } = yield* SubscriptionRef.get(after.boxes)
@@ -337,7 +356,7 @@ dictating("keeps words that wait over a reload, and tells of a recording that a 
 dictating("keeps a recording that failed until it is tried again or deleted", () =>
   Effect.gen(function* () {
     const { state, field, voice, settle, phase } = yield* browser
-    yield* Effect.forkChild(voice.hold("a1", field().element))
+    yield* Effect.forkChild(voice.hold("a1", field().parts))
     yield* settle
     yield* voice.press("a1")
     yield* TestClock.adjust("2 seconds")
@@ -359,7 +378,7 @@ dictating("gives a thread the words that were spoken for the message that starte
   Effect.gen(function* () {
     const { state, field, voice, settle, phase } = yield* browser
     const [start, thread, next] = [field(), field(), field()]
-    const open = yield* Effect.forkChild(voice.hold("new", start.element))
+    const open = yield* Effect.forkChild(voice.hold("new", start.parts))
     yield* settle
     yield* voice.press("new")
     yield* TestClock.adjust("2 seconds")
@@ -368,11 +387,11 @@ dictating("gives a thread the words that were spoken for the message that starte
     yield* voice.starts("Look at this\n")
     yield* voice.began("new", "b2", "Another first message")
     yield* voice.began("new", "a1", "Look at this")
-    yield* Effect.forkChild(voice.hold("a1", thread.element))
+    yield* Effect.forkChild(voice.hold("a1", thread.parts))
     yield* Fiber.interrupt(open)
     yield* settle
     expect([state.live, (yield* phase("a1"))?._tag, yield* phase("new")]).toEqual([0, "Writing", undefined])
-    yield* Effect.forkChild(voice.hold("new", next.element))
+    yield* Effect.forkChild(voice.hold("new", next.parts))
     state.answer(200, "For that thread")
     yield* settle
     expect([thread.text.value, next.text.value]).toEqual(["For that thread", ""])

@@ -1,7 +1,7 @@
 import { Context, Effect, Layer, Match, Option } from "effect"
 import { type QueryContext, Route } from "@adeptus/core"
 import { Page } from "@adeptus/core/web"
-import { buttonLink, iconLink, toolbar } from "../../design"
+import { buttonLink, toolbar } from "../../design"
 import { changeJob } from "../../model/crew"
 import { Opened, type Pane, SideTurn, Turn } from "../../model/turn"
 import { dropJob, keepCrew, saveJob, setJob, type ThreadSummary, Workspace } from "../../model/threads"
@@ -13,20 +13,22 @@ import { CrewHistory } from "../crew/history"
 import { CrewJobs } from "../crew/jobs"
 import { CrewNow, nowAlone } from "../crew/now"
 import { CrewPanel } from "../crew/panel"
-import { crewTabs, toCrewButton, viewLink } from "../crew/tabs"
+import { viewLink } from "../crew/tabs"
 import { Dock } from "../dock/dock"
 import type { Lead } from "../dock/requests"
 import { answer, remove, rename, reply, replyBeside, retry, sendBack, sendBeside, stop, stopBeside } from "../parts/actions"
 import { CopyLink } from "../parts/copy-link"
 import { focusHere } from "../parts/focus"
+import { landmark, LinkAway } from "../parts/landmarks"
 import { pairHref, panelHref, threadHref, threadParams, threadPath, threadSearch, withField } from "../parts/links"
 import { rememberPair } from "../parts/pair"
 import { sidePanelHead } from "../parts/side-panel"
 import { crewStill, leadOf } from "../parts/standing"
 import { plural, titleOf } from "../parts/words"
-import { followNewest } from "../place/follow"
+import { Folds } from "../place/folds"
+import { conversation } from "../place/follow"
 import { everyThread } from "../sidebar/threads"
-import { watch } from "./focus"
+import { paneSection } from "./focus"
 import { HeadLine, HelperSwitch, leadLink, OpenBeside, paneActions, placeLine, titleMark } from "./head"
 import { HelperEnd } from "./helper-end"
 import { Earlier, History } from "./history"
@@ -36,7 +38,7 @@ import { Asked, knownOf, NewestPassed, Queued } from "./messages"
 import { missingPane, NotLoaded } from "./missing"
 import { Answer, NewestEnd, Reply } from "./reply"
 import { SendBeside } from "./send-over"
-import { PaneTabs, SidePane, takeFocus } from "./side"
+import { PaneTabs, PartTop, SidePane } from "./side"
 import { StepInspector } from "./step"
 import { type StepLinks, Trace } from "./trace"
 
@@ -57,7 +59,7 @@ const besideLead = ({ params, search, url }: { readonly params: { readonly id: s
   next.set("with", params.id)
   // The way back from one that was opened in the crew's list of jobs leads there.
   if (search.panel !== "changes" && search.panel !== "crew") next.delete("panel")
-  return yield* Route.redirect(`/t/${encodeURIComponent(lead)}?${next}${url.hash}`)
+  return yield* Route.redirect(threadHref(lead) + `?${next}${url.hash}`)
 })
 
 export const threadPage = Page.define({
@@ -67,7 +69,7 @@ export const threadPage = Page.define({
   search: threadSearch,
   query: ({ params, search }: QueryContext<{ readonly id: string }, { readonly with?: string; readonly step?: string }>) =>
     Route.query(Opened, { id: params.id, with: search.with, step: search.step }),
-  provides: Layer.mergeAll(Turn.layer, SideTurn.layer, Picks.layer, Drafts.layer),
+  provides: Layer.mergeAll(Turn.layer, SideTurn.layer, Picks.layer, Drafts.layer, Folds.layer),
   // A new name shows at once, and goes back if the server refuses it.
   actions: ({ action }) => ({
     reply: action({ ...reply }),
@@ -127,22 +129,21 @@ export const threadPage = Page.define({
     const tabs = { now: page.hrefSelf({ search: { with: side, panel: "now", about } }), history: page.hrefSelf({ search: { with: side, panel: "history", about } }), ...(sides && { changes: page.hrefSelf({ search: { with: side, panel: "changes", about } }), ...(jobs && { crew: crewHref }) }) }
     // Closing the thread beside also closes its step, if one is open.
     const alone = page.hrefSelf({ search: { panel: !sides || panel === "crew" ? panel : crew || jobs ? "now" : "changes", about } })
-    const links = (pane: Pane): StepLinks => ({ pane, href: (step) => page.hrefSelf({ search: { ...keep, step } }), open: page.search.step })
+    const links = (pane: Pane): StepLinks => ({ pane, href: (step) => withField(closed, "step", step), open: page.search.step })
     const dock = { answer: page.intent("answer"), retry: page.intent("retry"), about, address }
     const part = !sides || side !== undefined || panel === "changes" ? undefined : panel === "crew" && jobs ? "crew" as const : crew ? view ?? "now" : jobs ? "now" as const : undefined
-    const main = page.data.id === null ? missingPane(ui, page.params.id) : ui.el(
-      "section",
-      { class: "thread", key: "main", "data-pane": "main", "aria-label": sides && leads ? "Commander" : "Thread", ref: watch({ pane: "main", id: page.params.id, turns: page.data.turns }) },
+    const { data } = page
+    const main = data.id === null ? missingPane(ui, page.params.id) : paneSection(ui, { key: "main", pane: "main", label: sides && leads ? "Commander" : "Thread", id: page.params.id, turns: data.turns, content: (sent) => [
       toolbar(ui, {},
         ui.el("div", { class: "thread-title" },
         ...(crew && !leads ? leadLink(ui, crew.lead, threadHref(crew.lead.id)) : []),
-        ui.el("h1", writes || (sides && side !== undefined) ? { tabindex: "-1" } : focusHere, titleOf(page.data.title)),
-        ...titleMark(ui, page.data, crew),
-        ...(crew && !leads && crew.helpers.length > 1 ? [HelperSwitch(ui, crew, page.data.id)] : []),
-        paneActions(ui, "main", ...(page.data.beside ? [
-          ui.el("a", { href: pairHref(page.data.beside.id, page.data.id) }, "Swap sides"),
+        ui.el("h1", { ref: landmark({ name: "main title" }), ...(writes || (sides && side !== undefined) ? { tabindex: "-1" } : focusHere) }, titleOf(data.title)),
+        ...titleMark(ui, data, crew),
+        ...(crew && !leads && crew.helpers.length > 1 ? [HelperSwitch(ui, "main", crew, data.id)] : []),
+        paneActions(ui, "main", ...(data.beside ? [
+          ui.el("a", { href: pairHref(data.beside.id, data.id) }, "Swap sides"),
           ui.el("a", { href: alone }, "Open full"),
-          ui.el("a", { href: threadHref(page.data.beside.id) }, "Close"),
+          ui.el("a", { href: threadHref(data.beside.id) }, "Close"),
         ].slice(helper ? 1 : 0, sides ? 2 : 3) : sides ? [OpenBeside(ui, { words: true })] : []),
           CopyLink(ui, { key: closed, id: "copy-thread" }),
           ui.el("a", { href: page.hrefSelf({ search: { ...keep, manage: "rename" } }) }, "Rename"),
@@ -150,15 +151,15 @@ export const threadPage = Page.define({
         )),
         ...(crew ? [buttonLink(ui, {
           look: "flat", class: "crew-button", href: crewShown || view ? unpanelled : crewHref, icon: "workflow", text: String(crew.helpers.length),
-          attrs: { "aria-label": "Crew, " + plural(crew.helpers.length, "helper"), ...((crewShown || view) && { "aria-current": "true" }) },
+          attrs: { ref: landmark({ name: "crew button" }), "aria-label": "Crew, " + plural(crew.helpers.length, "helper"), ...((crewShown || view) && { "aria-current": "true" }) },
         })]
           // On a phone, the title opens the crew, or else the details.
-          : [ui.el("a", { class: "details-button", href: withField(closed, "details", page.data.id), "aria-label": "Details of this thread" })]),
-        HeadLine(ui, { thread: page.data, crew }),
+          : [ui.el("a", { class: "details-button", ref: landmark({ name: "details button" }), href: withField(closed, "details", data.id), "aria-label": "Details of this thread" })]),
+        HeadLine(ui, { thread: data, crew }),
         ...(side === undefined && !sides ? [OpenBeside(ui, {})] : []),
         ThreadActions(ui, {
           key: page.params.id,
-          title: page.data.title,
+          title: data.title,
           manage: page.search.manage,
           closed,
           // The page without the dialog leads a helper to its commander, which can't take these forms.
@@ -166,41 +167,39 @@ export const threadPage = Page.define({
           rename: page.intent("rename"),
           remove: page.intent("remove"),
         }),
-        placeLine(ui, page.data),
+        placeLine(ui, data),
       ),
-      ...(sides ? [] : crew && view === "now" ? [CrewNow(ui, { key: "now", crew, shown: page.data.id, tabs, stop: page.intent("stopBeside") })]
+      ...(sides ? [] : crew && view === "now" ? [CrewNow(ui, { key: "now", crew, shown: data.id, tabs, stop: page.intent("stopBeside") })]
         : crew && view === "history" ? [CrewHistory(ui, { key: "history", crew, tabs })] : []),
       // The styles hide it where the crew view takes its place, which isn't so on a phone.
-      ui.el(
-        "div",
-        { class: "conversation", key: "conversation", ref: followNewest({ id: page.params.id, pane: "main" }) },
-        History(ui, { ...links("main"), log: page.data.log, known: knownOf(page.data), into: mergedInto(page.data), target: page.data.worktree?.target, helps: page.data.worktree?.helps, shared: page.data.worktree?.shared }),
-        Asked(ui, { pane: "main", thread: page.data }),
-        Earlier(ui, { ...links("main"), log: page.data.log, known: knownOf(page.data) }),
+      conversation(ui, { key: "conversation", id: page.params.id, pane: "main", sent },
+        History(ui, { ...links("main"), log: data.log, known: knownOf(data), into: mergedInto(data), target: data.worktree?.target, helps: data.worktree?.helps, shared: data.worktree?.shared }),
+        Asked(ui, { pane: "main", thread: data }),
+        Earlier(ui, { ...links("main"), log: data.log, known: knownOf(data) }),
         ui.el(
           "div",
           { class: "agent-message" },
-          Answer(ui, { pane: "main", log: page.data.log }),
-          Trace(ui, { ...links("main"), log: page.data.log, crewed: lead !== undefined }),
-          Reply(ui, { pane: "main", log: page.data.log }),
-          NewestEnd(ui, { pane: "main", log: page.data.log }),
+          Answer(ui, { pane: "main", log: data.log }),
+          Trace(ui, { ...links("main"), log: data.log, crewed: lead !== undefined }),
+          Reply(ui, { pane: "main", log: data.log }),
+          NewestEnd(ui, { pane: "main", log: data.log }),
         ),
-        NewestPassed(ui, { pane: "main", thread: page.data }),
-        ...(page.data.conversation?.merges.length ? [NewestMerges(ui, { key: "merges", pane: "main", thread: page.data })] : []),
-        ...(lead ? [HelperEnd(ui, { pane: "main", thread: page.data })] : crewStill(ui, page.data)),
-        Queued(ui, { pane: "main", thread: page.data }),
-        ...(page.data.beside === null || leadOf(page.data.beside) ? [] : [SendBeside(ui, { from: page.params.id, to: page.data.beside.id, intent: page.intent("sendBeside"), log: page.data.log, otherLog: page.data.beside.log })]),
+        NewestPassed(ui, { pane: "main", thread: data }),
+        ...(data.conversation?.merges.length ? [NewestMerges(ui, { key: "merges", pane: "main", thread: data })] : []),
+        ...(lead ? [HelperEnd(ui, { pane: "main", thread: data })] : crewStill(ui, data)),
+        Queued(ui, { pane: "main", thread: data }),
+        ...(data.beside === null || leadOf(data.beside) ? [] : [SendBeside(ui, { from: page.params.id, to: data.beside.id, intent: page.intent("sendBeside"), log: data.log, otherLog: data.beside.log })]),
       ),
       ...(page.search.write === undefined ? [] : [ui.el("span", { key: "write", hidden: true, ref: startWriting() })]),
-      Dock(ui, { ...dock, changes: panelHref(unpanelled, "changes"), key: page.params.id, pane: "main", ...((view || sides) && leads && { placeholder: "Message the commander" }), open: helper, thread: page.data, lead: lead && leadAt(lead), providers: page.data.providers, limits: page.data.limits, reply: page.intent("reply"), stop: page.intent("stop") }),
-    )
+      Dock(ui, { ...dock, changes: panelHref(unpanelled, "changes"), key: page.params.id, pane: "main", ...((view || sides) && leads && { placeholder: "Message the commander" }), open: helper, thread: data, lead: lead && leadAt(lead), providers: data.providers, limits: data.limits, reply: page.intent("reply"), stop: page.intent("stop") }),
+    ] })
     return ui.el(
       "div",
       { class: "panes", ...(side === undefined ? {} : { "data-split": "" }), ...(helper && { "data-helper": "" }),
         ref: rememberPair({ id: page.params.id, with: page.search.with, pair: page.data.id !== null && page.data.beside !== null }) },
       ...(side === undefined
         ? [main, ...(part && page.data.id !== null ? [ui.el("section", { class: "thread crew-part", key: "crew", "aria-label": "Crew" },
-            toolbar(ui, { ref: takeFocus() }, crewTabs(ui, part, crew ? tabs : { ...tabs, history: undefined }, true)),
+            PartTop(ui, { shown: part, hrefs: crew ? tabs : { ...tabs, history: undefined } }),
             part === "crew" ? CrewJobs(ui, { key: "jobs", lead: crew?.lead ?? page.data, helpers: crew?.helpers ?? [], jobs: jobs!, providers: page.data.providers, plans: page.data.plans, limits: page.data.limits, set: page.intent("setJob"), keep: page.intent("keepCrew"),
               edit: { save: page.intent("saveJob"), drop: page.intent("dropJob") }, open: page.search.job, href: (job) => page.hrefSelf({ search: { with: side, panel, about, job } }) })
               : crew === null ? nowAlone(ui, page.data) : part === "now" ? CrewNow(ui, { key: "now", crew, shown: page.data.id ?? "", stop: page.intent("stopBeside") })
@@ -232,7 +231,7 @@ export const threadPage = Page.define({
         ui.el("aside", { class: "crew-panel", "aria-label": "Crew" },
           sidePanelHead(ui, { shown: "crew", crew: closed, changes: panelHref(unpanelled, "changes") },
             viewLink(ui, tabs.now),
-            iconLink(ui, { href: unpanelled, icon: "x", label: "Close the crew", attrs: { on: toCrewButton } })),
+            LinkAway(ui, { key: "close", href: unpanelled, to: "crew button", icon: "x", label: "Close the crew" })),
           CrewPanel(ui, { crew, shown: page.params.id, panel: "crew" })),
       ] : []),
       ...(crew ? [CrewDrawer(ui, { crew, thread: page.params.id, split: side !== undefined, shown: crewShown, open: crewHref, closed: unpanelled, view, sides, tabs: { now: tabs.now, history: tabs.history } })] : []),

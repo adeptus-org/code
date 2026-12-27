@@ -11,6 +11,7 @@ import { drawChip } from "../composer/composer"
 import { modelName } from "../composer/models"
 import { glyph } from "../parts/glyph"
 import { goalCount, goalItem } from "../parts/goals"
+import { landmark } from "../parts/landmarks"
 import { threadHref } from "../parts/links"
 import { sentAt } from "../parts/times"
 import { plural, titleOf } from "../parts/words"
@@ -251,7 +252,7 @@ export const drawPrompt = (ui: Page.TemplateUI, asked: Prompted, { turn, over, b
         ? ui.el("div", { class: "brief" },
           ui.el("p", { class: "started" }, "Started by ", nameIn(ui, lead, first?.name), ...(time ? [" at " + time] : [])),
           ui.el("div", { class: "reply" }, ...markdown(ui, first!.text)),
-          ...(known.goals?.length ? [ui.el("section", { class: "all-goals", "aria-label": "Goals" }, ui.el("span", { class: "goals" }, ...goalCount(ui, known.goals)),
+          ...(known.goals?.length ? [ui.el("section", { class: "all-goals", ref: landmark({ name: "goals" }), "aria-label": "Goals" }, ui.el("span", { class: "goals" }, ...goalCount(ui, known.goals)),
             ui.el("ol", {}, ...known.goals.map(({ text, done }) => goalItem(ui, text, done === undefined ? "next" : "done"))))] : []))
         : ui.el("div", { class: "notes-in" }, ...notes.map((note) => drawNote(ui, note, known, began)))
     },

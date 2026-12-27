@@ -1,5 +1,4 @@
-
-
+import { held } from "../../design"
 /** Calls `look` whenever elements of `area` come or go. */
 export const whenChanged = (area: Element, look: (records: ReadonlyArray<MutationRecord>) => void, signal: AbortSignal) => {
   const changed = new MutationObserver(look)
@@ -9,9 +8,29 @@ export const whenChanged = (area: Element, look: (records: ReadonlyArray<Mutatio
 
 /** How long, in milliseconds, an answer has to stand in its place before it can be given. */
 export const moment = 600
-/** Marks a button that answers a request or starts work, for `guardOf`. `asked` tells two requests with the
- * same words apart. */
-export const answering = (asked: string | number = "") => ({ "data-answer": String(asked) })
+/** The answers of a list, for `standsIn`. Make it in the `state` of the component that draws what scrolls them, and
+ * put `on` on that element. */
+export const answersOf = () => {
+  const parts = held()
+  let heard: Heard | undefined
+  return {
+    parts,
+    /** Marks a button that answers a request or starts work. `asked` tells two requests with the same words apart. */
+    answering: (asked: string | number = "") => ({ "data-answer": String(asked), ref: parts.ref() }),
+    on: {
+      pointerdown: (event: PointerEvent) => heard?.pointerdown(event),
+      // While the scrollbar is dragged, the page hears no pointer.
+      pointermove: () => heard?.pointermove(),
+      scroll: () => heard?.scroll(),
+    },
+    hear: (now: Heard, signal: AbortSignal) => {
+      heard = now
+      signal.addEventListener("abort", () => { if (heard === now) heard = undefined })
+    },
+  }
+}
+export type Answers = ReturnType<typeof answersOf>
+interface Heard { readonly pointerdown: (event: PointerEvent) => void; readonly pointermove: () => void; readonly scroll: () => void }
 /** What is said when it holds a press back. */
 export const heldPress = "This only just appeared here, so nothing was sent. Press again."
 
@@ -54,8 +73,10 @@ export const guardOf = (doc: Document): Guard => {
   const checkAll = () => guard.regions.forEach((region) => region.check())
   const renewAll = () => guard.regions.forEach((region) => region.renew())
 
-  /** While a dialog covers the page, nobody sees an answer behind it. Its closing brings them all. */
-  const covered = () => Array.from(doc.querySelectorAll("[role='dialog']:not(.hover-card), [role='alertdialog']")).some((dialog) => dialog.getClientRects().length > 0)
+  // ADEPTUS-WORKAROUND: @adeptus/ui doesn't tell which of its layers are open, so this searches the page.
+  /** While a dialog covers the page, nobody sees an answer behind it. Its closing brings them all. A card and a menu
+   * have the role of one, and leave the page in sight. */
+  const covered = () => Array.from(doc.querySelectorAll("[role='dialog']:not(.hover-card, .menu), [role='alertdialog']")).some((dialog) => dialog.getClientRects().length > 0)
   let covering = false
   const cover = () => {
     if (covering || !covered()) return
@@ -67,6 +88,8 @@ export const guardOf = (doc: Document): Guard => {
     }, 50)
     wait()
   }
+  // ADEPTUS-WORKAROUND: `on` can't hear the document, and it can't capture. These have to hear a press before
+  // anything on the page does, and also between two drawings.
   doc.addEventListener("focusin", cover)
   doc.addEventListener("visibilitychange", renewAll)
 
@@ -84,8 +107,8 @@ export const guardOf = (doc: Document): Guard => {
     const on = (selector: string) => (target as Partial<Element>).closest?.(selector)
     // Each repeat of a held Enter would press the button again, whatever it asks by then.
     if (repeat && key === "Enter" && on("[data-answer]")) event.preventDefault()
-    // In a text these keys move the caret, and Space presses a button.
-    if (key === "Tab" || /^(Arrow(Up|Down)|Page(Up|Down)|Home|End| )$/.test(key) && !on("input, textarea, select, [contenteditable]" + (key === " " ? ", button, a, summary" : ""))) guard.key = performance.now()
+    // In a text these keys move the caret, on a choice they go to the next one, and Space presses a button.
+    if (key === "Tab" || /^(Arrow(Up|Down)|Page(Up|Down)|Home|End| )$/.test(key) && !on("input, textarea, select, [contenteditable], [role='radio']" + (key === " " ? ", button, a" : ""))) guard.key = performance.now()
   }, { capture: true })
   doc.addEventListener("click", (event) => {
     const answer = (event.target as Partial<Element>).closest?.("[data-answer]")
@@ -118,30 +141,31 @@ const scrollOf = (scroller: Element, guard: Guard, signal: AbortSignal) => {
     return bar || now - Math.max(input, guard.key) < 200 || now - ran < 150
   }
   const moves = () => { input = performance.now() }
+  // ADEPTUS-WORKAROUND: `on` can't be passive, and the scrolling of a phone would wait for a listener that isn't.
   scroller.addEventListener("wheel", moves, { passive: true, signal })
   scroller.addEventListener("touchmove", moves, { passive: true, signal })
-  scroller.addEventListener("pointerdown", (event) => {
-    const { clientX, pointerType, target } = event as PointerEvent
-    bar = target === scroller && pointerType === "mouse" && scroller.getBoundingClientRect().right - clientX < 18
-  }, { signal })
-  // While the scrollbar is dragged, the page hears no pointer.
-  scroller.addEventListener("pointermove", () => { bar = false }, { signal })
-  scroller.addEventListener("scroll", () => { if (own()) ran = performance.now() }, { passive: true, signal })
-  return own
+  return {
+    own,
+    pointerdown: ({ clientX, pointerType, target }: PointerEvent) => {
+      bar = target === scroller && pointerType === "mouse" && scroller.getBoundingClientRect().right - clientX < 18
+    },
+    pointermove: () => { bar = false },
+    scrolled: () => { if (own()) ran = performance.now() },
+  }
 }
-/** Tells the guard where the answers of `list` stand, which scrolls in `scroller`. An answer that moved
+/** Tells the guard where the `answers` of `list` stand, which scrolls in `scroller`. An answer that moved
  * begins its moment again, whatever moved it. It keeps it only when nothing but the person's scrolling can
  * have: they do scroll, it moved by just as much, and everything in the list is still the same, for the
  * same requests, in the same order, place and size. A list that did change stays in doubt until the browser
  * has drawn it, since only then does it correct the scroll. Answers with what to call when the list shows
  * again. */
-export const standsIn = (list: Element, scroller: Element, signal: AbortSignal) => {
+export const standsIn = (list: Element, scroller: Element, { parts, hear }: Answers, signal: AbortSignal) => {
   const guard = guardOf(list.ownerDocument)
-  const own = scrollOf(scroller, guard, signal)
+  const { own, pointerdown, pointermove, scrolled } = scrollOf(scroller, guard, signal)
   const look = () => {
     const screen = window.visualViewport
     const scrolled = scroller.scrollTop
-    const answers = Array.from(list.querySelectorAll("[data-answer]"), (answer) => {
+    const answers = parts.all().map((answer) => {
       // Its middle: a button shrinks a little while it is pressed.
       const { left, right, top, bottom } = answer.getBoundingClientRect()
       return { answer, sends: sends(answer), x: (left + right) / 2 - (screen?.offsetLeft ?? 0), y: (top + bottom) / 2 - (screen?.offsetTop ?? 0) }
@@ -209,7 +233,7 @@ export const standsIn = (list: Element, scroller: Element, signal: AbortSignal) 
   sized.observe(list)
   sized.observe(scroller)
   signal.addEventListener("abort", () => sized.disconnect())
-  scroller.addEventListener("scroll", check, { passive: true, signal })
+  hear({ pointerdown, pointermove, scroll: () => { scrolled(); check() } }, signal)
   for (const name of ["scroll", "resize"]) {
     window.addEventListener(name, check, { passive: true, signal })
     window.visualViewport?.addEventListener(name, check, { passive: true, signal })

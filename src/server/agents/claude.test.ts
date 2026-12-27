@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, open, readFile, rm, stat, symlink, utimes, write
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import * as NodeServices from "@effect/platform-node/NodeServices"
+import { Git } from "../git/git.server"
 import { Duration, Effect, Layer, Option, Schedule, Stream, SubscriptionRef } from "effect"
 import { expect, it } from "@effect/vitest"
 import { live } from "../../testing/live.fake"
@@ -17,6 +18,8 @@ import { threadServices } from "../turns/threads.server"
 import { Accounts, makeAccounts } from "./accounts.server"
 import { WorkingTree } from "../git/tree.server"
 import { routes } from "../turns/routes.server"
+import { crewsLayer } from "../turns/crews.server"
+import { personLayer } from "../turns/person.server"
 import { makeTurns, Turns } from "../turns/turns.server"
 import { messagingRoutes } from "../turns/messages.server"
 
@@ -409,11 +412,11 @@ const serve = (
     Effect.sync(() =>
       createServerEntry(app, {
         routes: Layer.mergeAll(routes, messagingRoutes),
-        appLayer: threadServices.pipe(Layer.provideMerge(Layer.mergeAll(
+        appLayer: threadServices.pipe(Layer.provideMerge(personLayer), Layer.provideMerge(Layer.mergeAll(
           Layer.effect(Turns, makeTurns({ command: fake(script), grace: 200, idleAfter, dir, messages })),
           Layer.effect(Accounts, makeAccounts({ commands: { claude: ["false"], codex: ["false"] } })),
           Layer.succeed(WorkingTree, { version: Stream.runHead(tree).pipe(Effect.map(Option.getOrThrow)), changes: tree, edited: () => 0, place: () => undefined, placed: Effect.succeed(0), moves: Stream.concat(Stream.make(0), Stream.never), builders: Stream.never, touch: Effect.void, commit: () => Effect.succeed("abc1234") }),
-        )), Layer.provide(NodeServices.layer)),
+        )), Layer.provideMerge(crewsLayer()), Layer.provide(Git.layer), Layer.provide(NodeServices.layer)),
         requestLayer: services,
         actions,
       }),
@@ -627,14 +630,13 @@ live("answers two follow-ups sent to a thread at the same moment one after the o
     yield* read(yield* get(entry, "/api/turns/" + id + "/events"))
     // Two tabs, say, both answering the finished thread. The
     // thread itself makes the second wait.
-    const sent = yield* Effect.all(
-      ["one", "two"].map((prompt) => post(entry, "/t/" + id, "reply", { prompt })),
+    const sent = yield* Effect.forEach(["one", "two"], (prompt) => post(entry, "/t/" + id, "reply", { prompt }),
       { concurrency: "unbounded" },
     )
     expect(sent.map(({ status }) => status)).toEqual([303, 303])
     const events = yield* read(yield* get(entry, "/api/turns/" + id + "/events", { ...ours, "last-event-id": "3" }))
     expect(events.map(({ data }) => data._tag).filter((tag) => tag !== "queued")).toEqual(["prompt", "start", "done", "prompt", "start", "done"])
-    expect(events.flatMap(({ data }) => (data._tag === "prompt" ? [data.text] : [])).sort()).toEqual(["one", "two"])
+    expect(events.flatMap(({ data }): Array<string> => (data._tag === "prompt" ? [data.text] : [])).sort()).toEqual(["one", "two"])
   }),
 )
 
@@ -1052,7 +1054,7 @@ live("keeps the other threads when one's file can't be read, and lists it again 
     })
     const turns = yield* makeTurns({ dir })
     expect((yield* turns.list).map(({ id }) => id)).toEqual(["good"])
-    expect(yield* Effect.flip(turns.reply("bad", "Again", plan))).toContain("can't be read")
+    expect((yield* Effect.flip(turns.reply("bad", "Again", plan))).message).toContain("can't be read")
     yield* Effect.promise(async () => {
       await rm(bad, { recursive: true })
       await writeFile(bad, log("bad"))
@@ -1159,7 +1161,7 @@ for (const linked of [false, true]) live(`hands the threads over when new servic
     expect(JSON.parse(written.at(-1)!).event).toEqual({ _tag: "failed", reason: "Stopped when the server restarted." })
     expect((yield* Option.getOrThrow(next.get(id))).state).toBe("stopped")
     // The old services refuse new turns, and their stopped turn writes nothing more.
-    expect(yield* Effect.flip(old.start("Another", plan))).toBe("The server restarted. Reload the page and try again.")
+    expect((yield* Effect.flip(old.start("Another", plan))).message).toBe("The server restarted. Reload the page and try again.")
     yield* Effect.sleep("300 millis")
     expect((yield* file).trim().split("\n")).toEqual(written)
   }),

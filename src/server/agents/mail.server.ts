@@ -73,7 +73,7 @@ const makeMail = Effect.gen(function* () {
     isPosted: (id: string) => posted.has(id),
     /** Hands each letter to the agent's CLI for as long as the scope lasts. */
     handOver: (taker: Taker): Effect.Effect<void, never, Scope.Scope> => Queue.take(letters).pipe(
-      Effect.flatMap((letter) => letter.now ? cutFor(letter, taker) : Effect.succeed(letter)),
+      Effect.filterOrElse(({ now }) => !now, (letter) => cutFor(letter, taker)),
       Effect.tap((letter) => Effect.map(taker.give(letter), (took) => { if (took) taken.set(letter.event.id, letter.event) })),
       Effect.forever,
       Effect.forkScoped,
