@@ -84,7 +84,8 @@ export const describeStep = (step: Pick<Call, "name" | "state" | "detail" | "inp
   const selected = step.name === "ToolSearch" && subject.startsWith("select:")
     ? subject.slice(7).split(",").map(s => readable(s.trim().split("__").at(-1)!)).filter(Boolean) : []
   const command = name === "Bash" ? shellCommand(subject) : subject
-  const detail = selected.length ? selected.join(", ") : friendly(command).replace(/\s+/g, " ").slice(0, 120) + range
+  const line = friendly(command).replace(/\s+/g, " ")
+  const detail = selected.length ? selected.join(", ") : (line.length > 120 ? line.slice(0, 119) + "…" : line) + range
   const target = tool === "send_message" && typeof input.thread === "string" ? `to ${input.thread.slice(0, 8)}` : detail
   const title = name === "Read" || name === "Bash" ? `${name === "Bash" ? "Run" : name} ${detail}`.trim()
     : target ? `${name} · ${target}` : name
