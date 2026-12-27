@@ -40,7 +40,8 @@
 .ends { position: relative; }
 .send-when > .choices { position: static; }
 .send-when > .choices > .menu { right: 0; left: auto; min-width: 0; width: 280px; }
-.send-when .choice { align-items: flex-start; padding-block: 7px; }
+/* Its hidden radio button stays inside the menu that scrolls, or on a low screen the page would scroll too. */
+.send-when .choice { position: relative; align-items: flex-start; padding-block: 7px; }
 .send-when .choice > .octicon { margin-top: 2px; }
 .send-when > .choices[open] > summary { background: var(--sunken); }
 .send-when > .send { color: var(--accent-text); }
@@ -79,6 +80,8 @@
   /* A menu would cover the text, so the choices open between the text and the buttons, and the box grows upwards. They are
    * a row above the buttons, for which everything around them gives up its box. */
   .controls:has(.send-when > [open]) { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); padding-top: 0; }
+  /* While a commander rests, the box has no Stop, and an empty column would keep its gap. */
+  .controls:has(.send-when > [open]):not(:has(> .ends > .stop)) { grid-template-columns: minmax(0, 1fr) repeat(3, auto); }
   .controls:has(.send-when > [open]) :is(.ends, .send-when, .send-when > .choices), .send-when > .choices[open]::details-content { display: contents; }
   .controls:has(.send-when > [open]) :is(.choices, .send, summary, .stop, .voice-button) { grid-row: 2; }
   .send-when:has(> [open]) > .send { margin-right: -2px; }
