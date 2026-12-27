@@ -184,7 +184,7 @@ Check every change that users can see, and every change to loaders, queries, nav
 - **MCP client:** the endpoint answers only loopback requests whose `Origin` is the dev server, such as `http://localhost:5176`. If your session has neither the `adeptus` tools nor `devtools`, call it over JSON-RPC: `initialize` first, then send its `mcp-session-id` header with every `tools/call`.
 - **Loop:**
   1. Open the page in a browser tab on `localhost`, then call `list_tabs`.
-  2. After a hard reload, call `get_hydration_report` and expect `adopted: true`.
+  2. After a hard reload, call `get_hydration_report` and expect `adopted: true` with 1 or more `entries`. With 0, the browser threw the server's page away and drew it again, whatever `adopted` says (item 32 in `docs/adeptus-feedback/README.md`).
   3. Call `navigate` with `{ "href": "/t/<id>" }`. The argument is `href`, not `path`. Then call `wait_for_idle`.
   4. Read `get_console` for errors, `get_trace` with `view: "summary"`, then `get_bottleneck`.
   5. `invalidate` with `keys` reloads a query on screen, such as `harness/Workspace`.

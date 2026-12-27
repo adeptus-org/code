@@ -1,3 +1,4 @@
+import * as Cache from "@adeptus/core/cache"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Git } from "./server/git/git.server"
 import { Accounts } from "./server/agents/accounts.server"
@@ -45,6 +46,9 @@ export const routes = Layer.mergeAll(turnRoutes, messagingRoutes, guardRoute, vo
 // Missing threads render as data so a refresh can clear just one pane. Keep document 404s.
 const missing = Schema.is(MissingThread)
 export const options = {
+  // Kept for one request. The shell and most of its pages read the same query, and each would run it when it is
+  // answered at once. The document then has neither answer, so the browser draws the page that it was sent again.
+  cache: Cache.memory,
   status: ({ screen }: { screen: { _tag: string; data?: unknown } }) =>
     screen._tag === "Ready" && missing(screen.data) ? Option.some(404) : Option.none(),
 }

@@ -2,7 +2,7 @@
 
 An agent (Claude Opus 5.5 in Amp) is building this app on Adeptus, linked to a local checkout of the framework (`npm run link:adeptus`). This file records where the skills and packages led it wrong, so they can be fixed in the Adeptus repository. Each open item says what the agent read, what went wrong, and a suggested change.
 
-Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twenty-three findings are open: items 1, 6 to 17, 20 to 22 and 25 to 31. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, items 4, 18, 19 and 23 in 0.8.2, and item 24 in 0.8.3, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
+Adeptus `main` (through `ffa6b818`) addresses every finding from the first two rounds, and this app no longer carries a workaround for any of them. Twenty-five findings are open: items 1, 6 to 17, 20 to 22 and 25 to 33. Items 2, 3 and 5 are fixed in 0.8.0, item 16 in part, items 4, 18, 19 and 23 in 0.8.2, and item 24 in 0.8.3, which this app uses. Items 1, 6 to 15, 17, 20 and 21 were found on 0.7.1 and not tried again since.
 
 Items 3 to 11 come from the third round: building the component library in `src/design` with Claude Code, on the published 0.7.1. Each was reproduced in a small app of its own or a separate type check, so this app's code isn't the cause.
 
@@ -54,6 +54,8 @@ Items 3 to 11 come from the third round: building the component library in `src/
 | An app can't ask whether a dialog, menu or card is open | Open, item 29, with a workaround |
 | An element takes one ref, and a behavior that needs a ref and handlers has no home | Open, item 30, with a workaround |
 | The type of `routes` refuses a service that `appLayer` has, when a library needs it to build the handlers | Open, item 31. The app's workaround wasn't needed and is gone |
+| A document has no data when its layout and page read the same query and that is answered at once, so the browser draws the page again | Open, item 32. A setting of the framework avoids it |
+| A new tag in the head stands in the page before it has its attributes | Open, item 33 |
 
 ## 1. Developing against a linked checkout needs three Vite settings
 
@@ -672,6 +674,52 @@ export const routes = handlers.pipe(Layer.provide(appLayer)) // Works, with the 
 **Where:** `routes` in `src/app.server.ts` gives `personRoutes` the `appLayer` that way. Before, the app had a service for the finished handler only to avoid it, `PersonHttp` in `a7ad862`.
 
 **Suggested change:** let `routes` need what `appLayer` provides, `HR extends RouteInput | A`. If the type stays strict on purpose, add to the guide and to the message that `Layer.provide(appLayer)` shares the services of the app, with a library's handlers as the example.
+
+## 32. A document has no data when its layout and page read the same query and that is answered at once
+
+**Expected:** a layout and its page can read the same query. It runs once for the document, its answer goes along with the HTML, and the browser keeps the page it was sent. The README says that routes which read the same query with the same arguments "share one entry".
+
+**What happened (0.8.3):** they share it only while the read runs. `Cache.none`, the default on the server, keeps nothing. A read that ends without waiting is over before the second level asks, so the query runs again. The two answers are different objects, and `sharedReads` in `dist/server/document/RenderPayload.js` ships only what every reader got as the same object. The document then has `"entries":[]`. In the browser the first screen has nothing to draw, so the router takes the server's HTML away, draws the loading view, asks for the data once more, and draws the page. In this app the page was gone for 14 to 37 ms on nearly every load, and the query ran three times.
+
+Nothing says so:
+
+- `get_hydration_report` answers `adopted: true`, with `entries: 0`. It only means that the payload belongs to this session. `adeptus-verify/references/mcp.md` and the guide of the DevTools say that it shows whether the client adopted the server's HTML. Only `get_trace` tells: its first `dom-patch` has the `plan` "mount" and not "adopt".
+- The dev server warns when it leaves a route's data to the browser for another reason, but not for this one.
+- A query gets this fault by becoming faster. This app's waited for a file, until its answer came from memory. All of the tests passed, and an agent that tried every page as a user would saw nothing.
+
+**Reproduction:** load `/` a few times, and look at `"entries"` in the source of the page:
+
+```ts
+class Names extends Query.Service<Names>()("mini/Names", { success: Schema.Array(Schema.String) }) {}
+export const queries = [Query.endpoint(Names, { path: "/_data/names" })] as const
+const query = () => Route.query(Names, {})
+const home = Page.define({ path: "/", query, view: (page, ui) => ui.el("p", {}, page.data.join(", ")) })
+const shell = App.layout({ path: "/", query, pages: [home], view: (page, ui) => ui.el("div", {}, String(page.data.length), ui.outlet()) })
+export const app = App.define({ pages: [shell] })
+
+// src/app.server.ts. With `Effect.yieldNow` before the answer, the document has it.
+export const appLayer = Names.toLayer(() => Effect.sync(() => ["one", "two"]))
+```
+
+**Where:** no workaround was needed. `options` in `src/app.server.ts` has `cache: Cache.memory`, which is built anew for each request, so the second level finds the answer of the first. A test in `src/server.test.ts` reads what each page ships.
+
+**Suggested change:** on the first screen, read each key once for all the levels of the branch, whatever the cache keeps, as `loadChain` already does after an action. Let the hydration report say whether the outlet kept the HTML. In development, warn when a document that was drawn has no data for one of its levels.
+
+## 33. A new tag in the head stands in the page before it has its attributes
+
+**Expected:** a page's `head` can name a font to preload without a word in the console.
+
+**What happened (0.8.3):** `apply` in `dist/dom/outlet/HeadOwnership.js` puts a new tag into the page first, and then sets its attributes one by one. A `rel="preload"` so stands there without its `href`, and Chrome warns three times for each link: "`<link rel=preload>` has an invalid `href` value". The font is still loaded, once.
+
+**Reproduction:** follow a link in Chrome to a page with this:
+
+```ts
+head: () => ({ links: [{ rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: "/font.woff2" }] }),
+```
+
+**Where:** no workaround. The only preload of this app is in the `head` of `src/screens/shell/shell.ts`. The server draws it, and the browser keeps those tags. It showed only while item 32 had them made anew.
+
+**Suggested change:** set the attributes of a new tag before it goes into the page.
 
 ## What worked
 

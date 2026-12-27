@@ -1,4 +1,4 @@
-import { Effect, Layer, Option } from "effect"
+import { Effect, Layer, Option, Schema } from "effect"
 import { expect, it } from "@effect/vitest"
 import { ServerActions } from "@adeptus/core/server"
 import { Testing } from "@adeptus/core/testing"
@@ -142,6 +142,9 @@ it.effect("says why a Stop was refused, above the message box of the pane it was
   }),
 )
 
+/** The queries whose answers a document has with it. */
+const Shipped = Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(Schema.Struct({ query: Schema.String })) }))
+
 // The server answers in process, as the built server entry does, without a port.
 it.effect("renders a thread with its sidebar on the server, and a 404 for a missing one", () =>
   Effect.gen(function* () {
@@ -209,6 +212,21 @@ it.effect("renders a thread with its sidebar on the server, and a 404 for a miss
     expect(pair).toContain('value="sendBack"')
     expect(pair.match(/name="turns" value="1"/g)).toHaveLength(2)
     expect((yield* server.fetch("/t/gone")).status).toBe(404)
+  }),
+)
+
+it.effect("sends what each page was drawn from along with it, without which the browser would draw it all again", () =>
+  Effect.gen(function* () {
+    const server = yield* Testing.server(app, { ...options, services: fakeThreads() })
+    const sent = Effect.fnUntraced(function* (path: string) {
+      const html = yield* Effect.flatMap(server.fetch(path), (response) => Effect.promise(() => response.text()))
+      const { entries } = yield* Schema.decodeUnknownEffect(Shipped)(html.match(/id="router-state"[^>]*>(.*?)<\/script>/s)?.[1])
+      return entries.map(({ query }) => query)
+    })
+    // The shell and each of the first three read the same, which is answered at once.
+    for (const path of ["/", "/inbox", "/main"]) expect([path, yield* sent(path)]).toEqual([path, ["harness/Workspace"]])
+    expect(yield* sent("/connect")).toEqual(["harness/Workspace", "harness/Plans"])
+    expect(yield* sent("/t/a1")).toEqual(["harness/Workspace", "harness/Opened"])
   }),
 )
 
