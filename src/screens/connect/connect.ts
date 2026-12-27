@@ -16,6 +16,7 @@ const planCard = (provider: Provider) =>
       state: () => ({
         // The answer to a code from an earlier sign-in, which the next one must not show.
         past: undefined as unknown,
+        focus: keepFocus(),
       }),
     },
     (
@@ -24,7 +25,7 @@ const planCard = (provider: Provider) =>
       ui,
       { started, finished: answered },
     ) => {
-      const { past } = ui.state.value
+      const { past, focus } = ui.state.value
       const finished: typeof answered = answered === past ? { _tag: "Idle" } : answered
       const { name, tool, install } = planNames[provider]
       const pending = started._tag === "Pending" && started.input.provider === provider
@@ -55,8 +56,8 @@ const planCard = (provider: Provider) =>
         ]),
         Match.exhaustive,
       )
-      return ui.el("section", { class: "plan", ref: keepFocus(), "data-state": account.state, "aria-labelledby": provider + "-plan" },
-        ui.el("h2", { id: provider + "-plan", tabindex: "-1" }, name, ui.el("span", { class: "plan-state", role: "status" },
+      return ui.el("section", { class: "plan", ...focus.around, "data-state": account.state, "aria-labelledby": provider + "-plan" },
+        ui.el("h2", { id: provider + "-plan", tabindex: "-1", ref: focus.parts.ref() }, name, ui.el("span", { class: "plan-state", role: "status" },
           { missing: "Not installed", disconnected: "Not connected", unanswered: "No answer", connecting: "Waiting for you", connected: "Connected" }[account.state])),
         ...steps,
         notice(ui, refusal || unsent || account.error || ""),

@@ -60,11 +60,14 @@ const InboxItem = Page.component(
 )
 
 /** The inbox. It says of one item at most that it held back a press, until an answer is sent. */
-const InboxList = Page.component({ state: () => "" }, ({ items, intent }: { readonly items: ReadonlyArray<ThreadSummary>; readonly intent: Intent<"answer"> }, _services, ui) =>
-  ui.el("div", { class: "welcome plans inbox", ref: keepFocus(), on: { submit: () => ui.state.set("") } },
-    ui.el("h1", focusHere, "Inbox"),
+const InboxList = Page.component({ state: () => ({ early: "", focus: keepFocus() }) }, ({ items, intent }: { readonly items: ReadonlyArray<ThreadSummary>; readonly intent: Intent<"answer"> }, _services, ui) => {
+  const { early, focus } = ui.state.value
+  const hold = (early: string) => ui.state.set({ early, focus })
+  return ui.el("div", { class: "welcome plans inbox", ref: focus.around.ref, on: { ...focus.around.on, submit: () => hold("") } },
+    ui.el("h1", { ...focusHere, ref: focus.parts.ref() }, "Inbox"),
     ui.el("p", { role: "status" }, items.length ? `${items.length} ${items.length === 1 ? "thread needs" : "threads need"} you.` : "Nothing needs you right now."),
-    ...items.map((thread) => InboxItem(ui, { key: thread.id, thread, href: threadHref(thread.id), intent, held: ui.state.value, hold: ui.state.set }))))
+    ...items.map((thread) => InboxItem(ui, { key: thread.id, thread, href: threadHref(thread.id), intent, held: early, hold })))
+})
 
 /** Everything that waits for the user, in one list. */
 export const inboxPage = Page.define({

@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { Page, RouterStatus } from "@adeptus/core/web"
 import { againText, canCheckAgain, changedBy, checksAgain, distance, mergeWords, queues } from "../../model/main"
-import { Button, icon, notice, Press, unseen } from "../../design"
+import { Button, type Held, icon, notice, Press, unseen } from "../../design"
 import { type Conversation, merge } from "../../model/threads"
 import type { Intent } from "../parts/actions"
 import { counted } from "../parts/files"
@@ -29,13 +29,13 @@ export const mergeRun = (run: { readonly _tag: string; readonly input?: { readon
 /** Asks the server to merge the conversation into the main branch, and says what became of it. */
 export const MergeForm = Page.component(
   { uses: { status: RouterStatus }, follows: ({ status }) => ({ run: status.form(merge) }), state: () => undefined as Conversation | undefined },
-  ({ id, thread, conversation, pressed, intent, text, again = false, words, label }: { /** What `mergeRun` asks for, when another form of the row sent it. */ readonly pressed?: Conversation | undefined; readonly id: string; readonly thread: string; readonly conversation: Conversation; readonly intent: Intent<"merge">; readonly text: string; /** Whether it takes one that was held back. */ readonly again?: boolean; readonly words?: string; /** Its name, where the text alone says too little. */ readonly label?: string }, _services, ui, { run }) => {
+  ({ id, thread, conversation, pressed, intent, text, again = false, words, label, held }: { /** What `mergeRun` asks for, when another form of the row sent it. */ readonly pressed?: Conversation | undefined; readonly id: string; readonly thread: string; readonly conversation: Conversation; readonly intent: Intent<"merge">; readonly text: string; /** Whether it takes one that was held back. */ readonly again?: boolean; readonly words?: string; /** Its name, where the text alone says too little. */ readonly label?: string; /** Holds its button. */ readonly held?: ReturnType<Held["ref"]> }, _services, ui, { run }) => {
     const { state, head } = conversation
     const { busy, doing, said } = mergeRun(run, thread, conversation, pressed ?? ui.state.value)
     return ui.el("form", { method: "post", class: "merge", on: { submit: () => ui.state.set(conversation) } },
       ui.el("input", { type: "hidden", name: "thread", value: thread }), ui.el("input", { type: "hidden", name: "head", value: head ?? "" }),
       // Off, it can still be focused, which tells why.
-      Button(ui, { id, submit: true, text: doing ?? text, busy: busy || (state !== "ready" && !again) || head === undefined, attrs: { ...intent, ...(words !== undefined && { "aria-describedby": id + "-why" }), ...(label !== undefined && !busy && { "aria-label": label }) } }),
+      Button(ui, { id, submit: true, text: doing ?? text, busy: busy || (state !== "ready" && !again) || head === undefined, attrs: { ...intent, ...(held && { ref: held }), ...(words !== undefined && { "aria-describedby": id + "-why" }), ...(label !== undefined && !busy && { "aria-label": label }) } }),
       ...(words === undefined ? [] : [ui.el("p", { id: id + "-why", class: "merge-why" }, words)]),
       // A list has its own place for that.
       ...(words === undefined ? [] : [notice(ui, said)]))

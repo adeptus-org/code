@@ -46,7 +46,7 @@ export const ThreadLink = Page.component(
     follows: ({ status, room }) => ({ page: status.page, room }),
     state: () => false,
   },
-  ({ row, asks, leads, commander, pulse }: RowProps, _services, ui, { page, room }) => {
+  ({ held, row, asks, leads, commander, pulse }: RowProps, _services, ui, { page, room }) => {
     const { thread, href, beside } = row
     const need = asks?.need
     const resting = !need && (thread.waiting || (thread.state !== "running" && !thread.helpers))
@@ -55,6 +55,7 @@ export const ThreadLink = Page.component(
       host: { class: "row-link", ref: holdForDetails({ href: row.details }) },
       link: {
         class: "thread-link",
+        ref: held,
         href,
         ...(need && { "data-need": need }),
         ...(resting && { "data-resting": "" }),
