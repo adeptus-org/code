@@ -11,6 +11,9 @@ export const haltOf = (entries: ReadonlyArray<Entry>) => {
   return halt?.event._tag === "halted" ? { by: halt.event.by, at: (entries[index]?.began ?? 0) + halt.at * 1000 } : undefined
 }
 
+/** Whether the person ended it, alone or with its crew. It then stays so until they want it to go on. */
+export const isByPerson = (halt: ReturnType<typeof haltOf>) => halt !== undefined && halt.by !== "commander"
+
 /** Why a turn was cut short. A result cut short by a restart is delivered; one that Stop on the
  * asking thread cancelled is not, since a person ended that work. */
 export const stopped = "Stopped."

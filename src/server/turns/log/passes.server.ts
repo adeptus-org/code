@@ -4,18 +4,22 @@ import type { Entry, TurnEvent } from "../../../model/turn"
 
 // How what the person wrote about a helper gets to that helper: the commander reads it, passes it on, and the helper reads that.
 
-/** What the person wrote about helper `thread`, in turn `turn` of its commander. The one that began the turn has no `id`. */
-interface About { readonly id?: string; readonly turn: number; readonly thread: string; readonly text: string }
+/** What the person wrote about helper `thread`, in turn `turn` of its commander, which read it `at` that time. The one that began the turn has no `id`. */
+interface About { readonly id?: string; readonly turn: number; readonly at: number; readonly thread: string; readonly text: string }
 
 const plain = (text: string) => text.replace(/\s+/g, " ").trim()
 
 /** What the person wrote about a helper that the thread with `entries` has read, oldest first. */
 export const aboutsOf = (entries: ReadonlyArray<Entry>) => {
   let turn = 0
-  return entries.flatMap(({ event }): ReadonlyArray<About> => {
-    if (event._tag === "prompt") turn++
-    if (event._tag === "prompt" && !event.forwarded && event.about !== undefined) return [{ turn, thread: event.about, text: event.text }]
-    return event._tag === "read" && event.about !== undefined ? [{ id: event.id, turn, thread: event.about, text: event.text }] : []
+  let start = 0
+  return entries.flatMap(({ event, began, at }): ReadonlyArray<About> => {
+    if (event._tag === "prompt") {
+      turn++
+      start = began ?? start
+    }
+    if (event._tag === "prompt" && !event.forwarded && event.about !== undefined) return [{ turn, at: start, thread: event.about, text: event.text }]
+    return event._tag === "read" && event.about !== undefined ? [{ id: event.id, turn, at: start + at * 1000, thread: event.about, text: event.text }] : []
   })
 }
 /** The newest of `abouts` that `text`, for helper `to`, repeats word for word. It can be from an earlier turn: the commander
@@ -32,7 +36,7 @@ export const passesOf = (entries: ReadonlyArray<Entry>) => {
     if (event._tag !== "passed") return []
     const abouts = aboutsOf(entries.slice(0, index))
     const same = repeatedIn(abouts, event.thread, event.text)
-    const of = same ? [same] : abouts.filter((about) => about.turn === event.turn && about.thread === event.thread && !done.has(keyOf(about)))
+    const of = same ? [same] : event.of ? abouts.filter((about) => event.of!.some(({ turn, id }) => turn === about.turn && id === about.id)) : abouts.filter((about) => about.turn === event.turn && about.thread === event.thread && !done.has(keyOf(about)))
     for (const about of of) done.add(keyOf(about))
     return [{ ...event, of: of.map(({ turn, id }) => ({ turn, id })), changed: of.length === 0 || plain(of.map(({ text }) => text).join(" ")) !== plain(event.text) }]
   })
@@ -52,4 +56,12 @@ export const readingOf = (entries: ReadonlyArray<Entry>, same: (message: Message
     if ((event._tag === "start" && due) || (event._tag === "heard" && same(event.from))) return { at: began + entry.at * 1000, due: false }
   }
   return { due }
+}
+
+/** What the person wrote about helper `to` that its commander `from`, with `entries`, still keeps while that helper, with `its`
+ * entries, is stopped: all that it read since the last turn that the helper began, and that didn't reach the helper. */
+export const keptFor = (entries: ReadonlyArray<Entry>, from: string, to: string, its: ReadonlyArray<Entry>) => {
+  const began = its.slice(0, its.findLastIndex(({ event }) => event._tag === "start") + 1).findLast(({ event }) => event._tag === "prompt")?.began ?? 0
+  const reached = passesOf(entries).filter(({ thread, at, text }) => thread === to && readingOf(its, (message) => message.thread === from && message.at === at && message.text === text).at !== undefined)
+  return aboutsOf(entries).filter(({ thread, at, turn, id }) => thread === to && at > began && !reached.some(({ of }) => of.some((message) => message.turn === turn && message.id === id)))
 }

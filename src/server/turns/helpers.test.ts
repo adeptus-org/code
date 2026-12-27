@@ -718,6 +718,59 @@ live("gives a commander what is for after a helper's work once that is over, at 
     expect((yield* view).passed).toMatchObject([{ thread: icons.id, changed: false }])
   }), 60_000)
 
+live("asks before a message starts a helper again that was stopped with its crew, and follows it until it is read", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, finish } = yield* setup()
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const helper = yield* turns.create(lead.token, { title: "Theme switch", job: "builder", brief: "Add the switch" })
+    yield* turn("Add the switch")
+    yield* finish(lead, "Started one")
+    yield* settled(turns, id, "done")
+    yield* turns.reply(id, "Then document it", build, helper.id, "done")
+    yield* turns.stop(id)
+
+    // The commander gets the message, which was written before the Stop, so it can't start the helper again with it.
+    const kept = yield* turn("Then document it")
+    expect(kept.prompt).toContain("They stopped that helper")
+    expect(yield* Effect.flip(turns.message(kept.token, helper.id, "Then document it"))).toContain("The user stopped this helper")
+    expect(yield* state(turns, helper.id)).toBe("stopped")
+    const question = { question: "Start it again?", recommended: "Yes", others: ["No"] }
+    yield* turns.ask(kept.token, question)
+    yield* finish(kept, "I kept it")
+    yield* settled(turns, id, "done")
+
+    // Once they agree it can, also in other words, and the person sees what became of theirs.
+    yield* turns.answer(id, question.question, "Yes")
+    const agreed = yield* turn("Yes")
+    yield* turns.message(agreed.token, helper.id, "Write the docs for the switch")
+    yield* turn("Write the docs for the switch")
+    const passed = Effect.map(Option.getOrThrow(turns.open(id)), ({ passed }) => passed)
+    yield* passed.pipe(Effect.delay("10 millis"), Effect.repeat({ until: ([note]) => note?.read !== undefined }), Effect.timeout("30 seconds"))
+    expect(yield* passed).toMatchObject([{ of: [{ turn: 2 }], changed: true, state: "working" }])
+    expect((yield* received).filter(({ prompt }) => prompt.includes("Then document it"))).toHaveLength(1)
+  }), 60_000)
+
+live("knows what a commander passes on before its CLI has said that it read that", () =>
+  Effect.gen(function* () {
+    const { server, turn, act } = yield* setup(undefined, undefined, true)
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const helper = yield* turns.create(lead.token, { title: "Theme switch", job: "builder", brief: "Add the switch" })
+    yield* turn("Add the switch")
+    const view = Option.getOrThrow(turns.open(id))
+    yield* turns.reply(id, "System goes first", build, helper.id)
+    yield* view.pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ queued }) => queued[0]?.soon === true }), Effect.timeout("30 seconds"))
+    const sending = yield* Effect.forkScoped(turns.message(lead.token, helper.id, "System goes first"), { startImmediately: true })
+    yield* Effect.sleep("50 millis")
+    yield* act(lead, "Read", { file_path: "a.ts" })
+    yield* Fiber.join(sending)
+    const [message] = (yield* Option.getOrThrow(turns.soFar(id))).said
+    expect((yield* view).passed).toMatchObject([{ of: [{ turn: 1, id: message!.id }], changed: false }])
+  }), 60_000)
+
 live("keeps an agent's question for the user until they answer it, and only once", () =>
   Effect.gen(function* () {
     const { server, turn, finish } = yield* setup()

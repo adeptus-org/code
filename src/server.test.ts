@@ -43,14 +43,15 @@ it.effect("follows a message about a helper until that has read it, with a card 
     const events: ReadonlyArray<TurnEvent> = [
       { _tag: "prompt", text: "Message one", about: "theme", ...ran }, { _tag: "done", ok: true, ms: 1000 },
       { _tag: "prompt", text: "Go on", ...ran }, read("two", "theme"), read("three", "line"), read("four", "theme"), read("five", "theme"), read("six", "halted"), { _tag: "read", id: "own", text: "Message own" }, { _tag: "done", ok: true, ms: 1000 },
-      { _tag: "prompt", text: "Message seven", about: "theme", ...ran }, read("eight", "halted"),
+      { _tag: "prompt", text: "Message seven", about: "theme", ...ran }, read("eight", "halted"), read("nine", "gone"),
     ]
     const names = [{ id: "theme", title: "Theme switch", state: "running" }, { id: "line", title: "Settings tests", state: "running", waiting: true }, { id: "halted", title: "Docs", state: "stopped" }] as const
     const pass = (turn: number, id: string | undefined, state: Passed["state"], more: Partial<Passed> = {}): Passed => ({ turn, thread: "theme", at: turn, text: "Words for " + (id ?? "one"), of: [{ turn, id }], changed: false, state, ...more })
     // The one that was lost was passed on once more, and read then.
     const passed = [pass(1, undefined, "lost"), pass(1, undefined, "working", { read: 1000 }), pass(2, "two", "waiting"), pass(2, "three", "waiting", { thread: "line" }), pass(2, "four", "lost", { changed: true })]
     const page = Thread.toLayer(() => Effect.succeed({ layout: "sidebar" as const, project: "demo", providers: { claude: true, codex: false }, beside: null, crew: null, ...thread, turns: 3, state: "running" as const, place: checkout, asked: { _tag: "Words" as const, text: "Message seven", about: "theme" },
-      others: [], exchanges: [], asking: [], crewed: names.map((helper) => ({ ...helper, model: "sonnet" as const, parent: "a1" })), line: [], passed, latest: "", queued: [] }))
+      others: [], exchanges: [], asking: [], crewed: names.map((helper) => ({ ...helper, model: "sonnet" as const, parent: "a1" })), line: [], passed, latest: "",
+      queued: [{ id: "q1", text: "Queued one", about: "theme", done: true }, { id: "q2", text: "Queued two" }] }))
     const log = Log.toLayer(() => Effect.succeed(events.map((event, at): Entry => ({ at, event })).reduce(readOn, unread("a1"))))
     const server = yield* Testing.server(app, { ...options, services: Layer.mergeAll(fakeThreads(), page, log) })
     const html = yield* Effect.flatMap(server.fetch("/t/a1"), (response) => Effect.promise(() => response.text()))
@@ -60,8 +61,10 @@ it.effect("follows a message about a helper until that has read it, with a card 
       ["one", "Theme switch read this at …"], ["two", "Theme switch reads this at its next step"], ["three", "Settings tests reads this when it starts"], ["four", "Theme switch never read this"],
       ["five", "Theme switch never read this"], ["six", "Docs never read this"], ["own", "Read"], ["seven", "The commander passes this on at its next step"],
       // It was stopped before, so the commander keeps the message.
-      ["eight", "Docs never read this"],
+      ["eight", "Docs never read this"], ["nine", "The helper this was for is deleted"],
     ])
+    // What waits for a helper at work lets the other go first.
+    expect(html.slice(html.indexOf('class="later"')).match(/Queued \w+/g)!.slice(0, 2)).toEqual(["Queued two", "Queued one"])
     // The card is under its own message, not at the end of the turn.
     expect(conversation.match(/Words for four|Message (?:four|five)/g)).toEqual(["Message four", "Words for four", "Message five"])
     expect(conversation.match(/Words for \w+/g)).toEqual(["Words for four"])

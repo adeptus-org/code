@@ -58,7 +58,7 @@ export const jobNote = (entries: ReadonlyArray<Entry>, turn: ReadonlyArray<Entry
     (waits ? "\n\nIt asked another thread something and waits for the answer. It goes on by itself once that comes." : "") +
     leftNote(entries.slice(0, entries.indexOf(turn.at(-1)!) + 1)) +
     (turn.at(-1) === entries.at(-1) && unfinishedSince(entries) !== undefined && outOf(turn) === undefined ? `\n\nThe line waits for it. ${unblock}` : "") +
-    (haltOf(turn)?.by === "crew" ? "\n\nThe user then stopped it with the rest of the crew. send_message starts it again." : "")
+    (haltOf(turn)?.by === "crew" ? "\n\nThe user then stopped it with the rest of the crew. It stays stopped until they want its work to go on. send_message then starts it again." : "")
 }
 
 /** What is wrong with `helper`, and each step to take. Told in general words, half of the models only

@@ -40,8 +40,10 @@ export interface In { readonly turn: number; readonly over: boolean }
 /** How far what the person wrote about a helper has come: to the commander, to the helper, and read by it. The check is only
  * for the last. `id` is the message's, unless it began the turn. */
 const wayOf = ({ crewed, passed }: Known, { turn, over }: In, about: string | undefined, id?: string): readonly [IconName, string] | undefined => {
+  if (about === undefined) return undefined
   const helper = crewed.find((helper) => helper.id === about)
-  if (helper === undefined) return undefined
+  // Whether it read this went with its log.
+  if (helper === undefined) return ["x", "The helper this was for is deleted"]
   const name = titleOf(helper.title)
   const passes = passed.filter(({ thread, of }) => thread === about && of.some((message) => message.turn === turn && message.id === id))
   const pass = passes.find(({ read }) => read !== undefined) ?? passes.at(-1)
