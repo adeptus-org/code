@@ -53,6 +53,7 @@ const wayOf = ({ crewed, passed }: Known, { turn, over }: In, about: string | un
   return Match.value({ pass, over, kept }).pipe(
     Match.withReturnType<readonly [IconName, string]>(),
     Match.when({ pass: { read: Match.number } }, ({ pass }) => ["check", `${name} read this at ${sentAt(pass.read)}`]),
+    Match.when({ pass: { state: "waiting", cut: true } }, () => ["hourglass", `Stopping ${name} to read this`]),
     Match.when({ pass: { state: "waiting" } }, () => ["hourglass", `${name} reads this ${helper.waiting ? "when it starts" : "at its next step"}`]),
     Match.when({ pass: undefined, over: false, kept: false }, () => ["hourglass", "The commander passes this on at its next step"]),
     Match.orElse(() => ["alert", `${name} never read this`]),
@@ -93,10 +94,17 @@ export const NewestPassed = Page.component(
  * than `thread` that it has. What waits for the turn to end is on the message box: see `Later`. */
 export const Queued = Page.component(
   { uses: panes, follows: (turns, { pane, thread }: { readonly pane: Pane; readonly thread: ReadThread }) => ({ said: turns[pane].of(thread.log).said }) },
-  ({ thread: { queued, crewed } }: { readonly pane: Pane; readonly thread: ReadThread }, _services, ui, { said }) =>
-    ui.el("div", { class: "queued" }, ...queued.filter(({ id, soon }) => soon && !said.some((read) => read.id === id)).map((message) =>
-      ui.el("div", { key: message.id }, drawWords(ui, message, crewed),
-        drawWay(ui, ["hourglass", `The ${crewed.length ? "commander" : "agent"} ${crewed.some(({ id, state }) => id === message.about && state !== "stopped") ? "passes this on" : "reads this"} at its next step`])))),
+  ({ thread }: { readonly pane: Pane; readonly thread: ReadThread }, _services, ui, { said }) => {
+    const { queued, crewed, passed } = thread
+    return ui.el("div", { class: "queued" }, ...queued.filter(({ id, soon, cut }) => (soon || cut) && !said.some((read) => read.id === id)).map((message) => {
+      // The helper can have it before the commander reads it.
+      const pass = passed.find(({ of }) => of.some(({ id }) => id === message.id))
+      const words = message.cut ? "Stopping its step to read this"
+        : `The ${crewed.length ? "commander" : "agent"} ${crewed.some(({ id, state }) => id === message.about && state !== "stopped") ? "passes this on" : "reads this"} at its next step`
+      return ui.el("div", { key: message.id }, drawWords(ui, message, crewed),
+        drawWay(ui, (pass && wayOf(knownOf(thread), { turn: pass.turn, over: false }, message.about, undefined, message.id)) ?? ["hourglass", words]))
+    }))
+  },
 )
 
 /** What the person, or a helper's commander, wrote in the middle of a turn that `began` then, once the agent has read it. */

@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline"
-import { Duration, Effect, FiberHandle, Option, Queue, Schema, Stream } from "effect"
+import { Deferred, Duration, Effect, FiberHandle, Option, Queue, Schema, Stream } from "effect"
 import { claudeConnected, installed } from "./accounts.server"
 import { agentProcess, clip, resultBlocks } from "./agent.server"
 import { Mail } from "./mail.server"
@@ -360,6 +360,8 @@ export const claudeTurn = (
         open = false
         child.stdin.end()
       }
+      /** Set while a step is being cut: whether the result that then comes is of the cut. */
+      let cut: Deferred.Deferred<boolean> | undefined
       /** Waits for what may follow a result: a background command that ends and what the agent does then, or a message that it
        * hasn't read. */
       const rest = () => runTimer(Effect.andThen(Effect.sleep(tasks > 0 ? linger.tasks : linger.exit), Effect.sync(() => finish(tasks))))
@@ -383,16 +385,19 @@ export const claudeTurn = (
           if (e._tag === "start") model = e.model
           waiting = e._tag === "done"
           if (e._tag === "done") {
+            // The CLI calls a turn that was cut an error. This one goes on with the message that it was cut for.
+            const wasCut = cut !== undefined && !e.ok
             // The cost already counts the results before it. If one doesn't tell its tokens, their sum isn't the turn's.
             const both = (of: "tokens" | "cached") => result === undefined ? e[of] : result[of] === undefined || e[of] === undefined ? undefined : result[of] + e[of]
-            result = { ...e, ms: e.ms + (result?.ms ?? 0), turns: plus(result?.turns, e.turns), tokens: both("tokens"), cached: both("cached") }
-            if (tasks > 0) Queue.offerUnsafe(queue, { _tag: "waiting", tasks })
+            result = { ...e, ...(wasCut && { ok: true }), ms: e.ms + (result?.ms ?? 0), turns: plus(result?.turns, e.turns), tokens: both("tokens"), cached: both("cached") }
+            if (cut) Deferred.doneUnsafe(cut, Effect.succeed(wasCut))
+            if (tasks > 0 && !wasCut) Queue.offerUnsafe(queue, { _tag: "waiting", tasks })
             if (tasks === 0 && !mail.isPending()) close()
             rest()
             continue
           }
           runTimer(Effect.void)
-          Queue.offerUnsafe(queue, e)
+          if (mail.follow(e)) Queue.offerUnsafe(queue, e)
         }
       })
       child.on("close", (code) => {
@@ -404,10 +409,20 @@ export const claudeTurn = (
       // The prompt goes in on stdin, so one that starts with "-" is never read as a flag.
       if (!open) return void child.stdin.end(prompt)
       write(prompt)
-      yield* mail.handOver(({ event, input }) => {
-        if (!open || finished) return false
-        write(input, event.id)
-        return true
+      yield* mail.handOver({
+        report: (event) => { if (!finished) Queue.offerUnsafe(queue, event) },
+        give: ({ event, input }) => Effect.sync(() => {
+          if (!open || finished) return false
+          write(input, event.id)
+          return true
+        }),
+        // Past a result there is no step to cut.
+        cut: Effect.suspend(() => {
+          if (!open || finished || waiting) return Effect.succeed(false)
+          const over = cut = Deferred.makeUnsafe<boolean>()
+          child.stdin.write(JSON.stringify({ type: "control_request", request_id: crypto.randomUUID(), request: { subtype: "interrupt" } }) + "\n")
+          return Effect.ensuring(Deferred.await(over), Effect.sync(() => { cut = undefined }))
+        }),
       })
     }),
   )

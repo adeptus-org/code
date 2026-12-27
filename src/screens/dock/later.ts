@@ -9,7 +9,7 @@ import { panes } from "../thread/panes"
 export const Later = Page.component(
   { uses: panes, follows: (turns, { pane, thread }: { readonly pane: Pane; readonly thread: ReadThread }) => ({ said: turns[pane].of(thread.log).said }) },
   ({ thread: { queued, crewed } }: { readonly pane: Pane; readonly thread: ReadThread }, _services, ui, { said }) => {
-    const waits = queued.filter(({ id, soon }) => !soon && !said.some((read) => read.id === id))
+    const waits = queued.filter(({ id, soon, cut }) => !soon && !cut && !said.some((read) => read.id === id))
     // What a helper at work holds up lets the others go first.
     const isHeld = ({ done, about }: (typeof waits)[number]) => done === true && crewed.some(({ id, state }) => id === about && state === "running")
     const [next, ...others] = [...waits.filter((message) => !isHeld(message)), ...waits.filter(isHeld)]

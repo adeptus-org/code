@@ -5,8 +5,9 @@ import { againOf, haltOf, isByPerson } from "./stops.server"
 
 // How what the person wrote about a helper gets to that helper: the commander reads it, passes it on, and the helper reads that.
 
-/** What the person wrote about helper `thread`, in turn `turn` of its commander, which read it `at` that time. The one that began the turn has no `id`. */
-interface About { readonly id?: string; readonly turn: number; readonly at: number; readonly thread: string; readonly text: string }
+/** What the person wrote about helper `thread`, in turn `turn` of its commander, which read it `at` that time. The one that began the turn has no `id`, but
+ * its ID in the queue if it was `queued` before. */
+interface About { readonly id?: string; readonly queued?: string | undefined; readonly turn: number; readonly at: number; readonly thread: string; readonly text: string }
 
 const plain = (text: string) => text.replace(/\s+/g, " ").trim()
 
@@ -19,7 +20,7 @@ export const aboutsOf = (entries: ReadonlyArray<Entry>) => {
       turn++
       start = began ?? start
     }
-    if (event._tag === "prompt" && !event.forwarded && event.about !== undefined) return [{ turn, at: start, thread: event.about, text: event.text }]
+    if (event._tag === "prompt" && !event.forwarded && event.about !== undefined) return [{ queued: event.queued, turn, at: start, thread: event.about, text: event.text }]
     return event._tag === "read" && event.about !== undefined ? [{ id: event.id, turn, at: start + at * 1000, thread: event.about, text: event.text }] : []
   })
 }
@@ -38,6 +39,12 @@ export const passesOf = (entries: ReadonlyArray<Entry>) => {
   const keyOf = ({ turn, id }: About) => `${turn} ${id}`
   return entries.flatMap(({ event }, index): ReadonlyArray<Extract<TurnEvent, { _tag: "passed" }> & Pick<Passed, "of" | "changed">> => {
     if (event._tag !== "passed") return []
+    // The helper can have it before its commander.
+    if (event.direct !== undefined) {
+      const about = aboutsOf(entries).find(({ id, queued }) => id === event.direct || queued === event.direct)
+      if (about) done.add(keyOf(about))
+      return [{ ...event, of: [about ? { turn: about.turn, id: about.id } : { turn: event.turn, id: event.direct }], changed: false }]
+    }
     const abouts = aboutsOf(entries.slice(0, index))
     const same = repeatedIn(abouts, event.thread, event.text)
     const of = same ? [same] : event.of ? abouts.filter((about) => event.of!.some(({ turn, id }) => turn === about.turn && id === about.id)) : abouts.filter((about) => about.turn === event.turn && about.thread === event.thread && !done.has(keyOf(about)))

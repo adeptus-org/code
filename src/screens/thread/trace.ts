@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { Page } from "@adeptus/core/web"
 import { tokenWords, took } from "../../model/groups"
-import { buttonLink, disclosure } from "../../design"
+import { buttonLink, disclosure, icon } from "../../design"
 import { editsOf, isRefused, type Step, stepsSentence } from "../../model/step"
 import type { Pane, ReadThread, Status } from "../../model/turn"
 import { Effort, type Mode, providerOf, type ThreadState } from "../../model/threads"
@@ -58,7 +58,7 @@ const StepRow = Page.component({ uses: {} }, ({ step, end, href, current }: {
       ui.el("code", { class: "label" }, step.label),
       ui.el("span", { class: "dur", title: seconds(end - step.at) }, lines
         ? `${lines}${step.answered?.more ? "+" : ""} ${lines === 1 ? "line" : "lines"}`
-        : step.state === "done" ? seconds(end - step.at) : isRefused(step) ? "refused" : step.state),
+        : step.state === "done" ? seconds(end - step.at) : isRefused(step) ? "refused" : step.state === "cut" ? "cut short" : step.state),
     ),
   )
 })
@@ -112,6 +112,10 @@ export const drawTrace = (
         ui.el("ul", { class: "chips" }, ...chips))]),
     ...said)
 }
+
+/** The commands and calls that were ended for a message that the person wanted read at once. */
+export const drawCut = (ui: Page.TemplateUI, steps: ReadonlyArray<Step>) => steps.filter(({ state }) => state === "cut").map(({ id, label, kind, at, ended = at }) =>
+  ui.el("p", { class: "cut-short", key: "cut-" + id }, icon(ui, "squareFill", { size: 10 }), ui.el("span", {}, "Cut short: ", ui.el("code", {}, kind === "Bash" ? label : `${kind} ${label}`.trim()), `, after ${took(ended - at)}`)))
 
 /** The newest turn's steps. The dock says why it failed. `crewed` in a helper, the end of its thread says
  * who stopped it instead. */

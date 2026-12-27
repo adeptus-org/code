@@ -19,7 +19,8 @@ interface Call {
 const build = { mode: "build", model: "default", effort: "medium" } as const
 
 /** With `land`, builders have worktrees in name only, and that is what merges their work. With `steers`, the CLI takes
- * messages while it works, reads one for each tool that `act` has it use, and exits at its result without reading more. */
+ * messages while it works, reads one for each tool that `act` has it use, and exits at its result without reading more. Once
+ * its step is cut, it reads the next one at once. */
 const setup = (idleAfter: Duration.Input = "5 minutes", land?: Worktrees["land"], steers = false) => Effect.gen(function* () {
   const dir = yield* Effect.acquireRelease(
     Effect.promise(() => mkdtemp(join(tmpdir(), "helpers-"))),
@@ -32,9 +33,10 @@ const setup = (idleAfter: Duration.Input = "5 minutes", land?: Worktrees["land"]
     const token = JSON.parse(process.argv[process.argv.indexOf("--mcp-config") + 1]).mcpServers["adeptus-code"].headers.Authorization.slice(7)
     const say = (line) => console.log(JSON.stringify(line))
     const steers = ${steers}, letters = []
-    let prompt = ""
+    let prompt = "", cut = false
     if (steers) require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
-      const { uuid, message } = JSON.parse(line)
+      const { type, uuid, message } = JSON.parse(line)
+      if (type === "control_request") return cut = true, say({ type: "result", is_error: true, duration_ms: 1, num_turns: 1 })
       if (prompt) return letters.push({ uuid, message })
       prompt = message.content[0].text
       begin()
@@ -48,6 +50,7 @@ const setup = (idleAfter: Duration.Input = "5 minutes", land?: Worktrees["land"]
         const acts = fs.existsSync(dir + "/" + token + ".acts") ? fs.readFileSync(dir + "/" + token + ".acts", "utf8").split("\\n").slice(0, -1) : []
         for (const line of acts.slice(shown)) console.log(line)
         reads += acts.slice(shown).filter((line) => line.includes("tool_result")).length
+        if (cut && letters.length > 0) cut = false, reads++
         for (; reads > 0 && letters.length > 0; reads--) {
           const letter = letters.shift()
           say({ type: "user", isReplay: true, ...letter })
@@ -645,6 +648,148 @@ live("gives a helper at work what its commander sends at its next step, and only
     expect(result.prompt).toContain("It is first")
     expect(result.prompt).toContain("It works")
     expect((yield* received).filter(({ prompt }) => !prompt.includes(results))).toHaveLength(3)
+  }), 60_000)
+
+live("cuts the step of an agent for a message that it is to read now, and the turn goes on", () =>
+  Effect.gen(function* () {
+    const { dir, server, received, turn, write, finish } = yield* setup(undefined, undefined, true)
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const soFar = Option.getOrThrow(turns.soFar(id))
+    const until = <A, E>(look: Effect.Effect<A, E>, is: (seen: A) => boolean) => look.pipe(Effect.delay("10 millis"), Effect.repeat({ until: is }), Effect.timeout("30 seconds"))
+    const use = (call: Call, step: string) => write(call, { type: "assistant", message: { content: [{ type: "tool_use", id: step, name: "Bash", input: { command: "npm test" } }] } })
+    yield* use(lead, "slow")
+    yield* until(soFar, ({ steps }) => steps.length === 1)
+    yield* turns.reply(id, "For later", build, undefined, "after")
+    yield* turns.reply(id, "Only the inbox", build, undefined, "cut")
+    const cut = yield* until(soFar, ({ said }) => said.length === 1)
+    expect(cut).toMatchObject({ steps: [{ id: "slow", state: "cut" }], said: [{ text: "Only the inbox", steps: 1 }], status: { _tag: "Running" } })
+    expect(yield* Effect.promise(() => readFile(join(dir, "letters"), "utf8"))).toMatch(/Cut short: `npm test`[^]*Only the inbox\n$/)
+    expect(yield* state(turns, id)).toBe("running")
+    expect(yield* received).toHaveLength(1)
+
+    // On another effort it can't join the turn, which ends for it once a file is saved. Then it goes before what was to wait.
+    yield* use(lead, "again")
+    yield* write(lead, { type: "assistant", message: { content: [{ type: "tool_use", id: "save", name: "Write", input: { file_path: "a.ts" } }] } })
+    yield* until(soFar, ({ steps }) => steps.length === 3)
+    yield* turns.reply(id, "Think harder", { ...build, effort: "high" }, undefined, "cut")
+    yield* Effect.sleep("300 millis")
+    expect((yield* soFar).history).toEqual([])
+    yield* write(lead, { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "save", content: "ok" }] } })
+    const harder = yield* turn("Think harder")
+    expect(harder.prompt).toMatch(/Cut short: `npm test`[^]*Think harder$/)
+    expect((yield* soFar).history).toMatchObject([{ status: { _tag: "Done", ok: true }, steps: [{ state: "cut" }, { id: "again", state: "cut" }, { id: "save", state: "done" }] }])
+
+    // Two at once, each on another effort: the turn of the first gives way to the second.
+    yield* Effect.all([turns.reply(id, "Think less", { ...build, effort: "low" }, undefined, "cut"), turns.reply(id, "Think most", { ...build, effort: "max" }, undefined, "cut")], { concurrency: "unbounded" })
+    yield* finish(yield* turn("Think most"), "Thought")
+    yield* finish(yield* turn("For later"), "Fine")
+    yield* settled(turns, id, "done")
+    expect((yield* soFar).history).toMatchObject(["Lead", "Think harder", "Think less", "Think most"].map((text) => ({ asked: { text } })))
+  }), 60_000)
+
+live("cuts the step of a helper for a message about it, and has its commander mind that at its next step", () =>
+  Effect.gen(function* () {
+    const { dir, server, received, turn, finish, act, write } = yield* setup(undefined, undefined, true)
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const helper = yield* turns.create(lead.token, { title: "Settings tests", job: "builder", brief: "Test the settings" })
+    const other = yield* turns.create(lead.token, { title: "Icons", job: "builder", brief: "Draw the icons" })
+    const work = yield* turn("Test the settings")
+    const drawing = yield* turn("Draw the icons")
+    const until = <A, E>(look: Effect.Effect<A, E>, is: (seen: A) => boolean) => look.pipe(Effect.delay("10 millis"), Effect.repeat({ until: is }), Effect.timeout("30 seconds"))
+    const [view, its, letters] = [Option.getOrThrow(turns.open(id)), Option.getOrThrow(turns.soFar(helper.id)), Effect.promise(() => readFile(join(dir, "letters"), "utf8"))]
+    for (const call of [work, drawing, lead]) yield* write(call, { type: "assistant", message: { content: [{ type: "tool_use", id: "slow", name: "Bash", input: { command: "npm test" } }] } })
+    yield* until(its, ({ steps }) => steps.length === 1)
+    yield* turns.reply(id, "Test it at phone size too", build, helper.id, "cut")
+
+    // The helper has read it, while the commander still has its step.
+    expect(yield* until(its, ({ said }) => said.length === 1)).toMatchObject({ steps: [{ state: "cut" }], said: [{ from: { text: "Test it at phone size too", yours: true } }] })
+    const before = yield* view
+    expect(before.queued).toMatchObject([{ text: "Test it at phone size too", cut: true, soon: true }])
+    expect(before.passed).toMatchObject([{ thread: helper.id, of: [{ turn: 1, id: before.queued[0]!.id }], changed: false, cut: true, state: "working", read: expect.any(Number) }])
+    expect(yield* letters).not.toContain("Don't send it again")
+    for (const thread of [helper.id, other.id, id]) expect(yield* state(turns, thread)).toBe("running")
+
+    yield* act(lead, "Read", { file_path: "a.ts" })
+    const after = yield* until(view, ({ queued }) => queued.length === 0)
+    expect(yield* letters).toContain("Don't send it again")
+    const [said] = (yield* Option.getOrThrow(turns.soFar(id))).said
+    expect(after.passed).toMatchObject([{ of: [{ turn: 1, id: said!.id }], changed: false }])
+    // Sent on all the same, it doesn't reach the helper twice.
+    expect(yield* turns.message(lead.token, helper.id, "Test it at phone size too")).toContain("already has this")
+    expect((yield* Option.getOrThrow(turns.soFar(other.id))).steps).toMatchObject([{ state: "running" }])
+    expect(yield* received).toHaveLength(3)
+    yield* finish(work, "Both sizes work")
+    yield* finish(drawing, "Drawn")
+    for (const { id } of [helper, other]) yield* settled(turns, id, "done")
+    yield* finish(lead, "Waiting")
+    const result = yield* turn(results)
+    expect(result.prompt).toContain("Both sizes work")
+  }), 60_000)
+
+live("cuts the step of a helper while its commander rests, and starts the commander with the same message", () =>
+  Effect.gen(function* () {
+    const { server, received, turn, finish, write } = yield* setup(undefined, undefined, true)
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const helper = yield* turns.create(lead.token, { title: "Settings tests", job: "builder", brief: "Test the settings" })
+    const work = yield* turn("Test the settings")
+    yield* finish(lead, "Waiting")
+    yield* settled(turns, id, "done")
+    const its = Option.getOrThrow(turns.soFar(helper.id))
+    yield* write(work, { type: "assistant", message: { content: [{ type: "tool_use", id: "slow", name: "Bash", input: { command: "npm test" } }] } })
+    yield* its.pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ steps }) => steps.length === 1 }), Effect.timeout("30 seconds"))
+    // Another effort is for the commander's own turn, and keeps nothing from the helper.
+    yield* turns.reply(id, "Test it at phone size too", { ...build, effort: "high" }, helper.id, "cut")
+    const told = yield* turn("Test it at phone size too")
+    expect(told.prompt).toContain("Don't send it again")
+    expect(told.prompt).not.toContain("Cut short")
+    const read = yield* its.pipe(Effect.delay("10 millis"), Effect.repeat({ until: ({ said }) => said.length === 1 }), Effect.timeout("30 seconds"))
+    expect(read).toMatchObject({ steps: [{ state: "cut" }], status: { _tag: "Running" } })
+    const view = yield* Option.getOrThrow(turns.open(id))
+    expect(view.queued).toEqual([])
+    expect(view.passed).toMatchObject([{ thread: helper.id, of: [{ turn: 2 }], changed: false, read: expect.any(Number) }])
+    expect(yield* turns.message(told.token, helper.id, "Test it at phone size too")).toContain("already has this")
+    expect(yield* received).toHaveLength(3)
+    // Once the helper is done, it is an ordinary message to the commander.
+    yield* finish(work, "Tested")
+    yield* settled(turns, helper.id, "done")
+    yield* finish(told, "Minded")
+    yield* finish(yield* turn(results), "Noted")
+    yield* settled(turns, id, "done")
+    yield* turns.reply(id, "One more thing", build, helper.id, "cut")
+    expect((yield* turn("One more thing")).prompt).toContain("pass it on with send_message")
+  }), 60_000)
+
+live("gives the commander a message to be read now when its helper ends or is stopped in that moment", () =>
+  Effect.gen(function* () {
+    const { server, turn, finish } = yield* setup(undefined, undefined, true)
+    const turns = yield* server
+    const id = yield* turns.start("Lead", build)
+    const lead = yield* turn("Lead")
+    const view = Option.getOrThrow(turns.open(id))
+    const names = ["Stopped", "Ended 0", "Ended 1", "Ended 2", "Ended 3", "Ended 4"]
+    const helpers = yield* Effect.forEach(names, (title) => turns.create(lead.token, { title, job: "tester", brief: "Do " + title }))
+    const calls = yield* Effect.forEach(names, (title) => turn("Do " + title))
+    yield* Effect.all([turns.reply(id, "Words for Stopped", build, helpers[0]!.id, "cut"), turns.stop(helpers[0]!.id)], { concurrency: "unbounded" })
+    for (const [index, name] of names.entries()) if (index > 0) {
+      yield* finish(calls[index]!, "Done")
+      if (index % 2) yield* settled(turns, helpers[index]!.id, "done")
+      yield* turns.reply(id, "Words for " + name, build, helpers[index]!.id, "cut")
+    }
+    yield* Effect.sleep("1 second")
+    // Either the helper has it, or the commander is to pass it on. None waits for a helper that is over.
+    const { passed, queued } = yield* view
+    expect(passed.filter(({ state }) => state === "waiting")).toEqual([])
+    const direct = new Set(passed.filter(({ read }) => read !== undefined).map(({ text }) => text))
+    const asked = Option.getOrThrow(turns.soFar(id)).pipe(Effect.map(({ said }) => said.map(({ text }) => text)))
+    const kept = new Set([...direct, ...queued.map(({ text }) => text), ...(yield* asked)])
+    expect(names.filter((name) => !kept.has("Words for " + name))).toEqual([])
+    expect(yield* state(turns, helpers[0]!.id)).toBe("stopped")
   }), 60_000)
 
 live("gives a commander what is for after a helper's work once that is over, at its next step or as a turn", () =>

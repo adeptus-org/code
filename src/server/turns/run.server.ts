@@ -29,11 +29,13 @@ export interface Run {
   approved?: string
   /** Exists only while this thread takes messages into its turns. A Stop cancels them. A restart keeps only what its
    * commander sent, which the log has too. */
-  inbox?: Array<{ readonly id: string; prompt: string; message: Message; hops: number; mode: Choice["mode"]; parent?: string }>
+  inbox?: Array<{ readonly id: string; prompt: string; message: Message; hops: number; mode: Choice["mode"]; parent?: string; /** Whether its step is ended for this. */ readonly now?: boolean }>
   /** How the agent at work, which runs as `choice`, gets what the person writes meanwhile. */
   mail?: { readonly choice: Choice; readonly box: Context.Service.Shape<typeof Mail> } | undefined
   /** What it hasn't read yet, while its commander stops it to have it read that at once. */
   unread?: Run["inbox"]
+  /** The message in its queue that its turn is being ended for, since that asks for another mode, model or effort. */
+  yields?: string | undefined
   /** Who is stopping it, until that is done. Nothing starts in it meanwhile. */
   halting?: StoppedBy | undefined
   /** What git last said of the conversation that it leads, and of which commits and edits. */

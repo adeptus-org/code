@@ -56,6 +56,12 @@ it("hands each session only the turns since its latest successful reply", () => 
   expect(again.input.match(/alpha|beta|gamma|review/g)).toEqual(["gamma", "review"])
 })
 
+it("goes on in the session of a turn that was ended for a message, unless it had done nothing yet", () => {
+  const cut = { _tag: "cut", id: "m", steps: [] } as const
+  expect(continuation(log(ask("alpha"), claude, { _tag: "text", text: "one" }, cut, done), "claude", "next")).toEqual({ session: Option.some("c1"), input: "next" })
+  expect(continuation(log(ask("alpha"), claude, cut, done), "claude", "next").session).toEqual(Option.none())
+})
+
 it("rebuilds interrupted sessions with visible text and status only", () => {
   const partial = log(ask("beta API_KEY=hidden"), codex,
     { _tag: "text", text: "partial sk-" }, { _tag: "text", text: "hidden" },

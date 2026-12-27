@@ -459,12 +459,22 @@ async function codex(out) {
   // What the person writes while a turn runs. It reads that between two steps, as Codex does.
   let running = false
   const letters = []
-  const steps = async (seconds) => {
-    for (let left = seconds; left > 0; left -= 3) {
-      const item = { id: "step-" + left, type: "commandExecution", command: "sed -n 1,40p src/app.ts" }
+  // Set while a step runs, which "Now" cuts, and then while it waits for the message that it was cut for.
+  let cut, goOn
+  const steps = async (seconds, length = 3, command = "sed -n 1,40p src/app.ts") => {
+    for (let left = seconds; left > 0; left -= length) {
+      const item = { id: "step-" + left, type: "commandExecution", command: `/bin/zsh -lc '${command}'`, processId: "1" }
       say("item/started", { item: { ...item, status: "inProgress" } })
-      await new Promise((resolve) => setTimeout(resolve, Math.min(left, 3) * 1000))
-      say("item/completed", { item: { ...item, status: "completed", aggregatedOutput: "contents" } })
+      const wasCut = await new Promise((resolve) => {
+        const over = setTimeout(resolve, Math.min(left, length) * 1000)
+        cut = () => { clearTimeout(over); resolve(true) }
+      })
+      cut = undefined
+      if (wasCut) {
+        const next = new Promise((resolve) => { goOn = resolve })
+        say("turn/completed", { turn: { status: "interrupted", durationMs: 1000 } })
+        letters.push(await next)
+      } else say("item/completed", { item: { ...item, status: "completed", aggregatedOutput: "contents" } })
       for (const { clientUserMessageId, input } of letters.splice(0)) {
         say("item/completed", { item: { id: "said-" + clientUserMessageId, type: "userMessage", clientId: clientUserMessageId } })
         say("item/completed", { item: { id: "heard-" + clientUserMessageId, type: "agentMessage", text: "I read this while I worked: " + input[0].text } })
@@ -480,6 +490,12 @@ async function codex(out) {
       if (!running) return out({ id, error: { code: -32600, message: "no active turn to steer" } })
       letters.push(params)
       return out({ id, result: { turnId: "turn" } })
+    }
+    if (method === "turn/interrupt") return out({ id, result: {} }), cut?.()
+    if (method === "turn/start" && goOn) {
+      out({ id, result: { turn: { id: "turn" } } })
+      goOn(params)
+      return goOn = undefined
     }
     model = params?.model ?? model
     if (method === "account/rateLimits/read") {
@@ -506,6 +522,8 @@ async function codex(out) {
       await fetch(new URL("/api/guard", messaging.url), { method: "POST", headers: { ...messaging.http_headers, "content-type": "application/json" }, body: JSON.stringify({ tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Update File: src/theme.ts\n@@\n-a\n+b\n*** End Patch" } }) })
     }
     await steps(Number(/\btake (\d+) seconds/i.exec(params.input[0].text)?.[1] ?? 0))
+    const tests = Number(/\btest for (\d+) seconds/i.exec(params.input[0].text)?.[1] ?? 0)
+    await steps(tests, tests, "npm test")
     const fixing = params.input[0].text.includes("Fix what kept your work from being merged")
     if (fixing) {
       const command = "git commit -am 'Give the preferences their type'"
@@ -529,13 +547,18 @@ async function standIn(provider, args, ids) {
   // Its messages come as lines. It reads those after the first between two steps, or once it is done with what it did.
   const letters = []
   let idle = false
+  // Set while a step runs, which "Now" cuts, and then while it waits for the message that it was cut for.
+  let cut, goOn
   let prompt = await new Promise((resolve) => {
     let first = true
     process.getBuiltinModule("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
-      const { uuid, message } = JSON.parse(line), text = message.content[0].text
+      const { type, uuid, message } = JSON.parse(line)
+      if (type === "control_request") return cut?.()
+      const text = message.content[0].text
       if (first) return first = false, resolve(text)
       letters.push({ uuid, message, text })
-      if (idle) void round()
+      if (goOn) goOn()
+      else if (idle) void round()
     })
   })
   // Each session keeps what it was asked last, so one that a restart of the server cut off can do that again.
@@ -556,6 +579,7 @@ async function standIn(provider, args, ids) {
     const id = "live_" + process.pid + "_" + ++calls
     out({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } })
     if (output !== undefined) out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: output, ...(failed && { is_error: true }) }] } })
+    return id
   }
   const result = () => out({ type: "result", is_error: false, duration_ms: 2000, num_turns: 1, usage: { input_tokens: 900, output_tokens: 100 }, total_cost_usd: 0.01 })
   const hear = async () => {
@@ -577,10 +601,22 @@ async function standIn(provider, args, ids) {
     idle = true
     if (letters.length > 0) await round()
   }
-  const steps = async (seconds) => {
-    for (let left = seconds; left > 0; left -= 3) {
-      await pause(Math.min(left, 3) * 1000)
-      use("Read", { file_path: "src/app.ts" }, "1\tcontents")
+  const steps = async (seconds, length = 3, name = "Read", input = { file_path: "src/app.ts" }) => {
+    for (let left = seconds; left > 0; left -= length) {
+      const id = use(name, input)
+      const wasCut = await new Promise((resolve) => {
+        const over = setTimeout(resolve, Math.min(left, length) * 1000)
+        cut = () => { clearTimeout(over); resolve(true) }
+      })
+      cut = undefined
+      out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: wasCut ? "Interrupted" : "1\tcontents", ...(wasCut && { is_error: true }) }] } })
+      if (wasCut) {
+        const next = new Promise((resolve) => { goOn = resolve })
+        out({ type: "result", subtype: "error_during_execution", is_error: true, duration_ms: 1000, num_turns: 1 })
+        await next
+        goOn = undefined
+        out({ type: "system", subtype: "init", model, session_id: session })
+      }
       await hear()
     }
   }
@@ -602,6 +638,7 @@ async function standIn(provider, args, ids) {
   }
   // "In other words" has the commander change the person's words. It leaves a helper that they stopped alone, until they say "again".
   const passOn = async (thread, note, words) => {
+    if (note.includes("Don't send it again")) return "The helper has that already, so I only mind it in the plan."
     const said = note.includes("They stopped that helper") && !words.includes("again") ? "stopped" : await send(thread, words.includes("In other words") ? "Put the system option first in the switch, above light and dark." : words)
     if (!said.includes("stopped")) return "That only changes this part, so the others keep going."
     await callTool("ask_user", { question: "You stopped that helper. Should it go on with your message?", recommended: "Yes, start it again", others: ["No, leave it stopped"] })
@@ -805,6 +842,8 @@ async function standIn(provider, args, ids) {
     use("Read", { file_path: "src/app.ts" }, "1\tcontents")
     await steps(Number(seconds))
   }
+  const tests = Number(/\btest for (\d+) seconds/i.exec(prompt)?.[1] ?? 0)
+  await steps(tests, tests, "Bash", { command: "npm test", description: "Running the tests" })
   // "Ask me" gets a question, and any other message answers it.
   if (/\bask me\b/i.test(prompt.slice(prompt.lastIndexOf("\n\n") + 1))) {
     await callTool("ask_user", { question: "Which one do you want?", recommended: "The first one", others: ["The second one"] })

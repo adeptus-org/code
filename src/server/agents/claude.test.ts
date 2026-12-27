@@ -11,6 +11,7 @@ import { createServerEntry } from "@adeptus/core/server"
 import { app } from "../../app"
 import { choiceArgs, claudeTurn as turnWithMail, toEvents } from "./claude.server"
 import { Mail } from "./mail.server"
+import type { TurnEvent } from "../../model/turn"
 import actions from "../turns/turn.actions.server"
 import { services } from "../../app.server"
 import { threadServices } from "../turns/threads.server"
@@ -218,6 +219,52 @@ live("goes on after a result while the CLI has a message that the agent hasn't r
       letter.event,
       { _tag: "text", text: "Both" },
       { _tag: "done", ok: true, ms: 20, turns: 2, cost: 3 },
+    ])
+  }),
+)
+
+it.live("cuts a command for a message, waits for a file to be saved first, and goes on in the same turn", () =>
+  Effect.gen(function* () {
+    const event = { _tag: "read" as const, id: "one", text: "Use blue" }
+    /** `call` runs when the message comes. The stand-in says what it got, in order. */
+    const cut = (call: { readonly name: string; readonly [field: string]: unknown }, during: string) => Effect.gen(function* () {
+      const mail = yield* Mail
+      const seen: Array<TurnEvent> = []
+      yield* turnWithMail("hello", process.cwd(), [...fake(`
+        const got = [], say = (line) => console.log(JSON.stringify(line))
+        const answer = (id, is_error) => say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error, content: "x" }] } })
+        require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+          const more = JSON.parse(line)
+          got.push(more.request?.subtype ?? "message")
+          if (got.length === 1) {
+            say({ type: "system", subtype: "init", model: "m", session_id: "s" })
+            say({ type: "assistant", message: { content: [${JSON.stringify(call)}] } })
+            ${during}
+          } else if (more.request) {
+            say({ type: "control_response", response: { subtype: "success", request_id: more.request_id } })
+            if (${call.name === "Bash"}) answer("t1", true)
+            say({ ...${JSON.stringify(result(1))}, subtype: "error_during_execution", is_error: true })
+          } else {
+            say({ ...more, isReplay: true })
+            say({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: got.join() + " " + more.message.content[0].text } } })
+            say(${JSON.stringify(result(3))})
+          }
+        })`), "--input-format", "stream-json", "--replay-user-messages"], 200, { exit: "20 seconds", tasks: "30 seconds" }).pipe(Stream.runForEach((e) => {
+        seen.push(e)
+        return e._tag === "tool" ? mail.post({ event, input: "Use blue", now: true }) : Effect.void
+      }))
+      return seen.filter(({ _tag }) => _tag !== "start" && _tag !== "tool")
+    }).pipe(Effect.provide(Mail.layer), Effect.timeout("15 seconds"))
+    const use = { type: "tool_use", id: "t1", input: {} }
+    const done = { _tag: "done", ok: true, ms: 20, turns: 2, cost: 3 }
+    expect(yield* cut({ ...use, name: "Bash", input: { command: "npm test" } }, "")).toEqual([
+      { _tag: "cut", id: "one", steps: ["t1"], what: "npm test", after: 0 }, event,
+      { _tag: "text", text: expect.stringMatching(/^message,interrupt,message Note[^]*Cut short: `npm test`[^]*Use blue$/) }, done,
+    ])
+    // The save ends by itself, so nothing of it is cut.
+    expect(yield* cut({ ...use, name: "Edit", input: { file_path: "a.ts" } }, `setTimeout(() => answer("t1", false), 400)`)).toEqual([
+      { _tag: "tool-done", id: "t1", ok: true, output: "x" }, { _tag: "cut", id: "one", steps: [] }, event,
+      { _tag: "text", text: expect.stringContaining("No command was cut.") }, done,
     ])
   }),
 )

@@ -118,6 +118,16 @@ export const actionsOf = (entries: ReadonlyArray<Entry>, files = briefOf(entries
         actions[index] = { ...action, ok, step: { ...action.step!, state: ok ? "done" : "failed", ended: at, output }, ...(error !== undefined && { error: comparable(error), line: plain(error) }) }
         open.delete(id)
       }),
+      // It says nothing of how a check would have gone.
+      Match.tag("cut", ({ steps }) => {
+        for (const id of steps) {
+          const index = open.get(id)
+          if (index === undefined) continue
+          const { check: _, ...action } = actions[index]!
+          actions[index] = { ...action, kind: "other", ok: false, step: { ...action.step!, state: "cut" } }
+          open.delete(id)
+        }
+      }),
       // A tool that still ran when its turn ended was cut short.
       Match.tag("done", "failed", () => {
         for (const index of open.values()) actions[index] = { ...actions[index]!, kind: "other", ok: false }

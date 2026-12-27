@@ -7,12 +7,13 @@ import { codexGuard, codexGuardKey } from "./guard.server"
 import { standingInstructions } from "./instructions.server"
 import { Mail } from "./mail.server"
 import { ranOut } from "../../model/limits"
+import { shellCommand } from "../../model/step"
 import type { Ask, Jobs, Out } from "../../model/threads"
 import type { Choice, TurnEvent } from "../../model/turn"
 
 const optionalText = Schema.optional(Schema.NullOr(Schema.String))
 const Item = Schema.Struct({
-  id: Schema.String, type: Schema.String, clientId: optionalText, text: optionalText, command: optionalText, status: optionalText,
+  id: Schema.String, type: Schema.String, clientId: optionalText, processId: optionalText, text: optionalText, command: optionalText, status: optionalText,
   aggregatedOutput: optionalText, server: optionalText, tool: optionalText, arguments: Schema.optional(Schema.Unknown),
   result: Schema.optional(Schema.Unknown), changes: Schema.optional(Schema.Unknown), error: Schema.optional(Schema.Unknown),
   questions: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ title: Schema.String, options: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))) })))),
@@ -71,7 +72,7 @@ const toolEvent = (item: typeof Item.Type, completed: boolean): TurnEvent | unde
   }
   const name = type === "commandExecution" ? "Bash" : type === "fileChange" ? "Edit" : `mcp__${item.server}__${item.tool}`
   const input = clip(JSON.stringify(command ? { command } : changes ?? item.arguments ?? {}, null, 2))
-  return { _tag: "tool", id, name, detail: (command ?? input).slice(0, 120), input }
+  return { _tag: "tool", id, name, detail: command ? clip(shellCommand(command)) : input.slice(0, 120), input }
 }
 
 /** What the agent asked with Codex's own question tool, which it sometimes picks over `ask_user`.
@@ -99,7 +100,8 @@ const appServer = ({ mode }: Choice, cwd: string, guard: ReadonlyArray<string>, 
 
 const rpcTo = (child: { readonly stdin: { write: (text: string) => unknown } }) => (method: string, id?: number, params?: object) =>
   child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n")
-const hello = { clientInfo: { name: "adeptus_code", version: "1" } }
+/** Ending a command that an interrupted turn left running is still experimental in Codex, so it has to be asked for. */
+const hello = { clientInfo: { name: "adeptus_code", version: "1" }, capabilities: { experimentalApi: true } }
 
 /** The hook that holds back risky commands, as Codex lists it. */
 const guardIn = (rpc: Option.Option.Value<ReturnType<typeof decode>>) =>
@@ -135,7 +137,8 @@ const permissions = {
   full: { ask: { approvalPolicy: "never", sandbox: "danger-full-access" }, confirmed: "dangerFullAccess" },
 } as const
 
-/** The IDs of the requests that hand over a message start here. Those before are of the turn itself. */
+/** The IDs of the requests that hand over a message or cut a step start here. Those before are of the turn itself. One of
+ * these can fail without an end to the turn: a message then stays unread, or a command goes on. */
 const firstSteer = 100
 
 /** One app-server per turn. A new process must check its login before receiving any history. */
@@ -191,16 +194,53 @@ export const codexTurn = (
   }), "45 seconds"))
   // Codex takes a message only for the turn that runs, by its ID. It answers whether it took it, and tells of it like of any
   // other item once the model gets it. What it doesn't take stays unread, and becomes the thread's next turn.
-  const working = Deferred.makeUnsafe<string>()
+  // After a cut the turn is over for Codex, so there the message starts another, which is still this one here.
+  let working = Deferred.makeUnsafe<string>()
   let steers = firstSteer
-  yield* Deferred.await(working).pipe(
-    Effect.flatMap((expectedTurnId) => mail.handOver(({ event, input }) => {
+  /** Set while a step is being cut: whether Codex says that it was. */
+  let cut: Deferred.Deferred<boolean> | undefined
+  let isCut = false
+  /** The commands that the agent waits for, by call, each with the answer of the model that began it, and the requests that
+   * end them. Codex doesn't say which ones it leaves running, such as a dev server: those are the ones before a call that came
+   * with a later answer. */
+  const processes = new Map<string, { readonly process: string; readonly answer: number }>()
+  let answers = 0
+  const ending = new Map<number, Deferred.Deferred<void>>()
+  /** How long the parts before the newest cut took. */
+  let before = 0
+  yield* mail.handOver({
+    report: (event) => emit(event),
+    give: ({ event, input }) => Effect.gen(function* () {
+      // Before its first turn it hasn't said which thread this is.
+      const expectedTurnId = isCut ? undefined : yield* Deferred.await(working)
       if (finished) return false
-      send("turn/steer", steers++, { threadId, expectedTurnId, clientUserMessageId: event.id, input: [{ type: "text", text: input, text_elements: [] }] })
+      const message = { threadId, clientUserMessageId: event.id, input: [{ type: "text", text: input, text_elements: [] }] }
+      if (expectedTurnId === undefined) {
+        isCut = false
+        working = Deferred.makeUnsafe<string>()
+        send("turn/start", 4, { ...message, effort })
+        return true
+      }
+      send("turn/steer", steers++, { ...message, expectedTurnId })
       return true
-    })),
-    Effect.forkScoped,
-  )
+    }),
+    cut: Effect.gen(function* () {
+      const turnId = yield* Deferred.await(working)
+      if (finished) return false
+      const over = cut = Deferred.makeUnsafe<boolean>()
+      send("turn/interrupt", steers++, { threadId, turnId })
+      if (!(yield* Deferred.await(over))) return false
+      yield* Effect.forEach([...processes.values()], ({ process: processId }) => {
+        const id = steers++
+        const ended = Deferred.makeUnsafe<void>()
+        ending.set(id, ended)
+        send("thread/backgroundTerminals/terminate", id, { threadId, processId })
+        return Deferred.await(ended)
+      }, { concurrency: "unbounded", discard: true }).pipe(Effect.timeoutOption("3 seconds"))
+      processes.clear()
+      return true
+    }).pipe(Effect.ensuring(Effect.sync(() => { cut = undefined }))),
+  })
   child.stderr.resume()
   child.on("error", () => fail("Could not start Codex. Install the Codex CLI and sign in with ChatGPT."))
   child.on("close", () => limited ? endOut(used) : fail("Codex closed before the turn finished. Check your Codex installation and login."))
@@ -228,7 +268,11 @@ export const codexTurn = (
     if (id === 7) return endOut(result?.rateLimitsByLimitId ? Object.values(result.rateLimitsByLimitId) : result?.rateLimits ? [result.rateLimits] : used)
     if (limited) return
     if (method === "account/rateLimits/updated" && params?.rateLimits) used = [params.rateLimits]
-    if (typeof id === "number" && id >= firstSteer) return
+    if (typeof id === "number" && id >= firstSteer) {
+      const ended = ending.get(id)
+      if (ended) Deferred.doneUnsafe(ended, Effect.void)
+      return
+    }
     if (error) return fail(clip(error.message))
     if (id === 1) {
       send("initialized")
@@ -265,6 +309,7 @@ export const codexTurn = (
         prior ??= { tokens: total.totalTokens - last.totalTokens, cached: (total.cachedInputTokens ?? 0) - (last.cachedInputTokens ?? 0) }
         const tokens = total.totalTokens - prior.tokens
         if (tokens !== spent?.tokens) {
+          answers++
           spent = { tokens, ...(total.cachedInputTokens !== undefined && { cached: total.cachedInputTokens - prior.cached }) }
           emit({ _tag: "spent", ...spent })
         }
@@ -278,7 +323,14 @@ export const codexTurn = (
         const read = item.type === "userMessage" && item.clientId ? mail.read(item.clientId) : undefined
         if (read) emit(read)
         const event = toolEvent(item, method === "item/completed")
-        if (event) emit(event._tag === "tool" ? { ...event, ...context } : event)
+        if (event?._tag === "tool") {
+          for (const [id, { answer }] of processes) if (answer < answers) {
+            processes.delete(id)
+            mail.leave(id)
+          }
+          if (item.processId) processes.set(item.id, { process: item.processId, answer: answers })
+        } else if (event) processes.delete(item.id)
+        if (event && mail.follow(event)) emit(event._tag === "tool" ? { ...event, ...context } : event)
         if (method === "item/completed" && item.type === "agentMessage" && item.text && messageId !== item.id) {
           emit({ _tag: "text-start" })
           emit({ _tag: "text", text: item.text })
@@ -292,8 +344,14 @@ export const codexTurn = (
           send("account/rateLimits/read", 7, {})
           return void setTimeout(() => endOut(used), 5000).unref()
         }
+        if (cut && turn.status === "interrupted") {
+          before += turn.durationMs ?? 0
+          isCut = true
+          return Deferred.doneUnsafe(cut, Effect.succeed(true))
+        }
+        if (cut) Deferred.doneUnsafe(cut, Effect.succeed(false))
         if (turn.status !== "completed") return fail(clip(turn.error?.message ?? "Codex interrupted the turn."))
-        emit({ _tag: "done", ok: true, ms: turn.durationMs ?? 0, ...spent })
+        emit({ _tag: "done", ok: true, ms: before + (turn.durationMs ?? 0), ...spent })
       }
     }
   })
